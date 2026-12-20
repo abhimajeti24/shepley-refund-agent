@@ -2,8 +2,9 @@ import { asc } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { withWorkspace } from "@/db/client";
 import { cases, shopActions, shopOrders } from "@/db/schema";
-import { applyProposal, type Proposal } from "@/shop/actions";
-import { now, type Setup, shop } from "./helpers/shop";
+import { checkProposal, type Proposal, saveProposal } from "@/shop/actions";
+import { execute } from "@/shop/executor";
+import { type Setup, shop } from "./helpers/shop";
 
 const refundHat: Proposal = {
   action: "refund",
@@ -13,10 +14,25 @@ const refundHat: Proposal = {
   clauses: ["4.1"],
   reply: "Your refund is on its way.",
 };
-const apply = (ws: string, change: Partial<Proposal> = {}, caseId = "case1") =>
+const check = (ws: string, change: Partial<Proposal> = {}, caseId = "case1") =>
   withWorkspace(ws, (tx) =>
-    applyProposal(tx, caseId, { ...refundHat, ...change }, now),
+    checkProposal(tx, caseId, { ...refundHat, ...change }),
   );
+/** What the agent's propose and the executor do together. */
+const apply = async (
+  ws: string,
+  change: Partial<Proposal> = {},
+  caseId = "case1",
+) => {
+  const p = { ...refundHat, ...change };
+  const saved = await withWorkspace(ws, async (tx) => {
+    const checked = await checkProposal(tx, caseId, p);
+    return checked.ok ? saveProposal(tx, caseId, p, "agent") : checked;
+  });
+  if ("ok" in saved) return saved;
+  const done = await execute(ws, saved.id);
+  return done === "done" ? { ok: true } : { ok: false, problem: done };
+};
 const look = (ws: string) =>
   withWorkspace(ws, async (tx) => ({
     orders: await tx
@@ -198,10 +214,15 @@ const refusals: Refusal[] = [
 ];
 
 describe.concurrent("what a shop's own system would refuse", () => {
-  test.for(refusals)("%s", async ([, setup, change, problem]) => {
+  test.for(refusals)("%s, and checkProposal writes nothing", async ([
+    ,
+    setup,
+    change,
+    problem,
+  ]) => {
     const ws = await shop(setup);
     const before = await look(ws);
-    const result = await apply(ws, change);
+    const result = await check(ws, change);
     expect(result).toEqual({
       ok: false,
       problem: expect.stringMatching(problem),
@@ -261,7 +282,7 @@ describe.concurrent("what it carries out", () => {
           kind: "refund",
           amountCents: 2400,
           lines: [{ lineId: "o1-hat", quantity: 1 }],
-          createdAt: now,
+          createdAt: expect.any(Date),
         },
       ],
       cases: [
@@ -357,10 +378,7 @@ describe.concurrent("what it carries out", () => {
     const ws = await shop();
     const results = await Promise.all([apply(ws), apply(ws)]);
     expect(results).toContainEqual({ ok: true });
-    expect(results).toContainEqual({
-      ok: false,
-      problem: expect.stringMatching(/^This case is already closed/),
-    });
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
     const after = await look(ws);
     expect(after.actions).toHaveLength(1);
     expect(after.orders[0].refunded).toBe(2400);

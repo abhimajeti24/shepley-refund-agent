@@ -4,6 +4,7 @@ import { agentVersion, systemPrompt } from "@/agent/prompt";
 import { type ModelClient, type RunResult, runCase } from "@/agent/run";
 import { tools } from "@/agent/tools";
 import { withWorkspace } from "@/db/client";
+import { execute } from "@/shop/executor";
 import {
   calls,
   fails,
@@ -56,15 +57,20 @@ describe.concurrent("the loop", () => {
       order(10001),
       calls("propose", refundHat),
     );
-    expect(await run(ws, model)).toEqual({
-      state: "closed",
+    const result = await run(ws, model);
+    expect(result).toEqual({
+      state: "working",
       gaveUp: null,
+      proposalId: expect.any(String),
       turns: 3,
       toolCalls: 3,
       refusedProposals: 0,
       costMicros: 18000,
       agentVersion,
     });
+    // Proposing carries nothing out; the executor does.
+    expect(await read(ws)).toMatchObject({ state: "working", action: null });
+    expect(await execute(ws, result.proposalId ?? "")).toBe("done");
     expect(await read(ws)).toMatchObject({
       state: "closed",
       reply: "Your refund is on its way.",
@@ -168,7 +174,11 @@ describe.concurrent("the loop", () => {
       usage: { input_tokens: 1000, output_tokens: 100 },
       content: [{}, { name: "propose", input: refundHat }],
     });
-    expect(events[4].data).toEqual({ state: "closed", gaveUp: null });
+    expect(events[4].data).toEqual({
+      state: "working",
+      gaveUp: null,
+      proposalId: result.proposalId,
+    });
   });
 
   test("asking a person ends it", async () => {
@@ -192,7 +202,7 @@ describe.concurrent("the loop", () => {
       calls("propose", refundHat),
     );
     expect(await run(ws, model)).toMatchObject({
-      state: "closed",
+      state: "working",
       refusedProposals: 1,
     });
     expect(model.requests[1].messages[2].content).toMatchObject([
@@ -206,7 +216,7 @@ describe.concurrent("the loop", () => {
       says("I think a refund."),
       calls("propose", refundHat),
     );
-    expect(await run(ws, model)).toMatchObject({ state: "closed", turns: 2 });
+    expect(await run(ws, model)).toMatchObject({ state: "working", turns: 2 });
     expect(model.requests[1].messages[2]).toEqual({
       role: "user",
       content: "Finish with propose or ask_person.",
@@ -416,6 +426,9 @@ describe.concurrent("a broken run is an error, not an answer", () => {
       "fulfilled",
       "rejected",
     ]);
+    const won = results.find((r) => r.status === "fulfilled");
+    const { proposalId } = (won as PromiseFulfilledResult<RunResult>).value;
+    expect(await execute(ws, proposalId ?? "")).toBe("done");
     const after = await read(ws);
     expect(after).toMatchObject({ state: "closed", action: refundHatDone });
     expect(after.events.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5]);

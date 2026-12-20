@@ -3,6 +3,7 @@ import { addEvent, openCase, readCase } from "@/agent/cases";
 import { agentVersion, firstMessage, systemPrompt } from "@/agent/prompt";
 import { runTool, tools } from "@/agent/tools";
 import { withWorkspace } from "@/db/client";
+import { execute } from "@/shop/executor";
 import { limits, policyText } from "@/shop/policy";
 import { now, shop } from "./helpers/shop";
 
@@ -151,7 +152,7 @@ describe.concurrent("using a tool", () => {
 
   test("an order shows prices, what is settled and no one's email", async () => {
     const ws = await shop();
-    await use(ws, "propose", {
+    const { proposalId } = await use(ws, "propose", {
       action: "refund",
       orderNumber: 10001,
       lines: [{ lineId: "o1-stove", quantity: 1 }],
@@ -159,11 +160,12 @@ describe.concurrent("using a tool", () => {
       clauses: ["4.1"],
       reply: "Refunded.",
     });
+    expect(await execute(ws, proposalId ?? "")).toBe("done");
     const { content } = await use(ws, "get_order", { orderNumber: 10001 });
     expect(JSON.parse(content)).toMatchObject({
       totalCents: 10200,
       refundedCents: 3900,
-      earlierActions: [{ kind: "refund", amountCents: 3900, daysAgo: 0 }],
+      earlierActions: [{ kind: "refund", amountCents: 3900 }],
       lines: [
         {
           lineId: "o1-hat",
@@ -213,9 +215,18 @@ describe.concurrent("using a tool", () => {
       isError: true,
       done: false,
     });
-    expect(
-      await use(ws, "propose", { ...proposal, amountCents: 2400 }),
-    ).toMatchObject({ isError: false, done: true });
+    const proposed = await use(ws, "propose", {
+      ...proposal,
+      amountCents: 2400,
+    });
+    expect(proposed).toMatchObject({
+      isError: false,
+      done: true,
+      proposalId: expect.any(String),
+    });
+    // Proposing carries nothing out.
+    expect(await read(ws)).toMatchObject({ state: "working", action: null });
+    expect(await execute(ws, proposed.proposalId ?? "")).toBe("done");
     expect(await read(ws)).toMatchObject({
       state: "closed",
       reply: "Refunded.",
@@ -263,6 +274,11 @@ describe("the prompt", () => {
     for (const cents of Object.values(limits))
       expect(systemPrompt).toContain(`$${cents / 100}`);
     expect(agentVersion).toMatch(/^solo-[0-9a-f]{8}$/);
+  });
+
+  test("the agent is still the Phase 1 baseline", () => {
+    // Phase 2a changes what happens to a proposal, not what the model sees.
+    expect(agentVersion).toBe("solo-aa68a193");
   });
 });
 

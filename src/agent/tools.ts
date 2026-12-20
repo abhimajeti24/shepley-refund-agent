@@ -9,7 +9,12 @@ import {
   shopOrders,
   shopProducts,
 } from "@/db/schema";
-import { applyProposal, Proposal, settledLines } from "@/shop/actions";
+import {
+  checkProposal,
+  Proposal,
+  saveProposal,
+  settledLines,
+} from "@/shop/actions";
 import { getOrder, parseOrderNumber } from "@/shop/queries";
 
 export const Ask = z.object({
@@ -169,8 +174,10 @@ async function orderInFull(
 export type ToolResult = {
   content: string;
   isError: boolean;
-  /** The case is over: an action was carried out or a person was asked. */
+  /** The agent is finished: it proposed something or a person was asked. */
   done: boolean;
+  /** The proposal it made, to be decided on and carried out elsewhere. */
+  proposalId?: string;
 };
 const data = (value: unknown): ToolResult => ({
   content: JSON.stringify(value),
@@ -239,8 +246,11 @@ export async function runTool(
     case "propose": {
       const parsed = parse(inputs.propose, input);
       if ("error" in parsed) return parsed.error;
-      const result = await applyProposal(tx, caseId, parsed.value, now);
-      return result.ok ? finished("Done.") : problem(result.problem);
+      // Proposing carries nothing out: the gate and the executor do that.
+      const checked = await checkProposal(tx, caseId, parsed.value);
+      if (!checked.ok) return problem(checked.problem);
+      const { id } = await saveProposal(tx, caseId, parsed.value, "agent");
+      return { ...finished("Done."), proposalId: id };
     }
 
     case "ask_person": {

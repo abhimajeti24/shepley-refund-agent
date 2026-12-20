@@ -13,6 +13,7 @@ import { agentVersion } from "@/agent/prompt";
 import { type Effort, type ModelClient, runCase } from "@/agent/run";
 import { organization } from "@/db/auth-schema";
 import { authDb, withWorkspace } from "@/db/client";
+import { execute } from "@/shop/executor";
 import { cases } from "./cases";
 import { buildCase, type EvalCase, evalNow } from "./fixture";
 import { judge, type Row } from "./score";
@@ -133,7 +134,7 @@ export async function runEval(
       });
       caseId = await buildCase(workspaceId, c);
       const start = performance.now();
-      const { state, gaveUp, ...counts } = await runCase({
+      const { state, gaveUp, proposalId, ...counts } = await runCase({
         workspaceId,
         caseId,
         now: evalNow,
@@ -141,12 +142,18 @@ export async function runEval(
         model,
         effort,
       });
+      // The baseline has no gate: what it proposes is carried out at once.
+      if (proposalId) {
+        const done = await execute(workspaceId, proposalId);
+        if (done !== "done") throw new Error(`Carrying it out: ${done}`);
+      }
       const ms = Math.round(performance.now() - start);
       const after = await read(caseId);
       // The state in the database is what counts, not what the loop reported.
       const actual = { state: after.state, action: after.action, gaveUp };
-      if (after.state !== state)
-        throw new Error(`Reported ${state}, but the case is ${after.state}`);
+      const expected = proposalId ? "closed" : state;
+      if (after.state !== expected)
+        throw new Error(`Reported ${expected}, but the case is ${after.state}`);
       const row: Row = {
         id: c.id,
         set: c.set,

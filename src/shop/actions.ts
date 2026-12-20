@@ -1,8 +1,14 @@
-import { randomUUID } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { createHash, randomUUID } from "node:crypto";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Tx } from "@/db/client";
-import { cases, shopActions, shopOrderLines, shopOrders } from "@/db/schema";
+import {
+  cases,
+  proposals,
+  shopActions,
+  shopOrderLines,
+  shopOrders,
+} from "@/db/schema";
 import { parseOrderNumber } from "./queries";
 
 export const Proposal = z.object({
@@ -30,7 +36,7 @@ export const Proposal = z.object({
 export type Proposal = z.infer<typeof Proposal>;
 
 type Result = { ok: true } | { ok: false; problem: string };
-const no = (problem: string): Result => ({ ok: false, problem });
+const no = (problem: string) => ({ ok: false as const, problem });
 
 /** How many of each order line earlier refunds and replacements have settled. */
 export async function settledLines(tx: Tx, orderId: string) {
@@ -49,31 +55,47 @@ export async function settledLines(tx: Tx, orderId: string) {
   return settled;
 }
 
+export type StoredProposal = Proposal & {
+  id: string;
+  caseId: string;
+  hash: string;
+};
+type Order = typeof shopOrders.$inferSelect;
+/** What carrying it out needs, once it is known to be possible. */
+export type Checked =
+  | { ok: true; order: Order | null; lines: Map<string, number> }
+  | { ok: false; problem: string };
+
 /**
- * The only code that changes an order. It refuses what any shop's own system
- * would refuse and does not judge the policy, so a wrong judgement shows up in
- * the score. Nothing has changed when the result is not ok.
+ * Refuses what any shop's own system would refuse, and does not judge the
+ * policy, so a wrong judgement shows up in the score. Writes nothing.
  */
-export async function applyProposal(
+export async function checkProposal(
   tx: Tx,
   caseId: string,
   proposal: Proposal,
-  now: Date,
 ): Promise<Result> {
-  // The case first and then the order, always, so two runs queue here.
+  const checked = await examine(tx, caseId, proposal);
+  return checked.ok ? { ok: true } : checked;
+}
+
+/**
+ * checkProposal, plus what carrying it out needs. It locks the case and then
+ * the order, always in that order, so two attempts on one case queue here.
+ */
+export async function examine(
+  tx: Tx,
+  caseId: string,
+  proposal: Proposal,
+): Promise<Checked> {
   const [found] = await tx
     .select({ state: cases.state, customerId: cases.customerId })
     .from(cases)
     .where(eq(cases.id, caseId))
     .for("update");
-  if (!found) throw new Error("applyProposal: no such case");
+  if (!found) throw new Error("checkProposal: no such case");
   if (found.state !== "working")
     return no(`This case is already ${found.state}.`);
-  const close = () =>
-    tx
-      .update(cases)
-      .set({ state: "closed", reply: proposal.reply })
-      .where(eq(cases.id, caseId));
 
   const { action, orderNumber, amountCents } = proposal;
   if (!proposal.reply.trim()) return no("Missing reply.");
@@ -92,10 +114,8 @@ export async function applyProposal(
     return no(`Extra amountCents: ${action} moves no money.`);
   if (!takesLines && proposal.lines.length)
     return no(`Extra lines: ${action} takes no items.`);
-  if (action === "reply_only") {
-    await close();
-    return { ok: true };
-  }
+  const lines = new Map<string, number>();
+  if (action === "reply_only") return { ok: true, order: null, lines };
 
   if (orderNumber === null) return no(`Missing orderNumber for ${action}.`);
   if (takesLines && !proposal.lines.length)
@@ -124,7 +144,6 @@ export async function applyProposal(
   if (action === "return_label" && order.status !== "delivered")
     return no("Not delivered, so there is nothing to send back.");
 
-  const lines = new Map<string, number>();
   if (takesLines) {
     const bought = await tx
       .select({ id: shopOrderLines.id, quantity: shopOrderLines.quantity })
@@ -155,26 +174,53 @@ export async function applyProposal(
       return no(`Amount must be between 1 and ${most} cents for ${action}.`);
     if (action === "cancel_order" && amountCents !== left)
       return no(`Amount must be ${left} cents: cancelling refunds all of it.`);
-    if (action !== "store_credit")
-      await tx
-        .update(shopOrders)
-        .set({
-          refundedCents: order.refundedCents + amountCents,
-          ...(action === "cancel_order" && { status: "cancelled" }),
-        })
-        .where(eq(shopOrders.id, order.id));
   }
+  return { ok: true, order, lines };
+}
 
-  await tx.insert(shopActions).values({
-    workspaceId: order.workspaceId,
-    id: `act_${randomUUID()}`,
+/** SHA-256 of the proposal with its keys sorted, so an approval binds to exactly it. */
+export function hashProposal(p: Proposal): string {
+  const sorted = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(sorted)
+      : v && typeof v === "object"
+        ? Object.fromEntries(
+            Object.keys(v)
+              .sort()
+              .map((k) => [k, sorted((v as Record<string, unknown>)[k])]),
+          )
+        : v;
+  const { action, orderNumber, lines, amountCents, clauses, reply } = p;
+  return createHash("sha256")
+    .update(
+      JSON.stringify(
+        sorted({ action, orderNumber, lines, amountCents, clauses, reply }),
+      ),
+    )
+    .digest("hex");
+}
+
+/** Stores a proposal as a new row. Proposals are never edited. */
+export async function saveProposal(
+  tx: Tx,
+  caseId: string,
+  p: Proposal,
+  author: string,
+): Promise<{ id: string; hash: string }> {
+  const id = `prop_${randomUUID()}`;
+  const hash = hashProposal(p);
+  await tx.insert(proposals).values({
+    workspaceId: sql`current_setting('app.workspace_id', true)`,
+    id,
     caseId,
-    orderId: order.id,
-    kind: action,
-    amountCents,
-    lines: [...lines].map(([lineId, quantity]) => ({ lineId, quantity })),
-    createdAt: now,
+    action: p.action,
+    orderNumber: p.orderNumber,
+    lines: p.lines,
+    amountCents: p.amountCents,
+    clauses: p.clauses,
+    reply: p.reply,
+    hash,
+    author,
   });
-  await close();
-  return { ok: true };
+  return { id, hash };
 }

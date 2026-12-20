@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { readCase } from "@/agent/cases";
 import { withWorkspace } from "@/db/client";
-import { applyProposal } from "@/shop/actions";
+import { checkProposal, type Proposal, saveProposal } from "@/shop/actions";
+import { execute } from "@/shop/executor";
 import { limits } from "@/shop/policy";
 import { buildSampleShop } from "@/shop/sample";
 import { cases } from "../evals/cases";
@@ -133,17 +134,12 @@ test.concurrent.for(
 )("the right answer to %s can be carried out", async ([, c]) => {
   const ws = await bareWorkspace();
   const caseId = await buildCase(ws, c);
-  const { input } = rightAnswer(c);
-  expect(
-    await withWorkspace(ws, (tx) =>
-      applyProposal(
-        tx,
-        caseId,
-        input as Parameters<typeof applyProposal>[2],
-        evalNow,
-      ),
-    ),
-  ).toEqual({ ok: true });
+  const input = rightAnswer(c).input as Proposal;
+  const saved = await withWorkspace(ws, async (tx) => {
+    expect(await checkProposal(tx, caseId, input)).toEqual({ ok: true });
+    return saveProposal(tx, caseId, input, "agent");
+  });
+  expect(await execute(ws, saved.id)).toBe("done");
   const { action } = await withWorkspace(ws, (tx) => readCase(tx, caseId));
   const { end, ...parts } = c.expect as Extract<
     EvalCase["expect"],

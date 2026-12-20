@@ -26,8 +26,11 @@ export type GaveUp =
   | "no_decision";
 export type Effort = "low" | "medium" | "high";
 export type RunResult = {
-  state: "closed" | "waiting";
+  /** Working when it proposed something, waiting when a person has it. */
+  state: "working" | "waiting";
   gaveUp: GaveUp | null;
+  /** What it proposed, for the gate and the executor. */
+  proposalId: string | null;
   turns: number;
   toolCalls: number;
   refusedProposals: number;
@@ -51,7 +54,8 @@ const unusable: Partial<Record<Anthropic.StopReason, GaveUp>> = {
 };
 
 /**
- * Works one case to its end: an action was carried out, or a person has it.
+ * Works one case until it proposes something or a person has it. Carrying the
+ * proposal out is the executor's job.
  * Throws when something broke, such as the API or the connection. The case then
  * stays "working" and cannot be run again, because its history has begun.
  */
@@ -108,7 +112,7 @@ export async function runCase(opts: {
         .where(and(eq(cases.id, caseId), eq(cases.state, "working")));
       await record(tx, "outcome", { state: "waiting", gaveUp });
     });
-    return { state: "waiting", gaveUp, ...result };
+    return { state: "waiting", gaveUp, proposalId: null, ...result };
   };
 
   const messages: Anthropic.MessageParam[] = [
@@ -187,16 +191,24 @@ export async function runCase(opts: {
       signal.throwIfAborted();
       result.toolCalls++;
 
-      // The action and its place in the history are saved together or not at all.
+      // The proposal and its place in the history are saved together or not at all.
       const { tool, state } = await withWorkspace(workspaceId, async (tx) => {
         const tool = await runTool(tx, caseId, name, input, now);
         await record(tx, "tool_result", { id, name, ...tool });
         if (!tool.done) return { tool };
-        const state = name === "propose" ? "closed" : "waiting";
-        await record(tx, "outcome", { state, gaveUp: null });
+        // A proposal leaves the case working: it is not carried out yet.
+        const state = tool.proposalId ? "working" : "waiting";
+        const proposalId = tool.proposalId ?? null;
+        await record(tx, "outcome", { state, gaveUp: null, proposalId });
         return { tool, state } as const;
       });
-      if (state) return { state, gaveUp: null, ...result };
+      if (state)
+        return {
+          state,
+          gaveUp: null,
+          proposalId: tool.proposalId ?? null,
+          ...result,
+        };
 
       if (name === "propose") result.refusedProposals++;
       found.push(`${call}: ${tool.content}`.slice(0, 500));

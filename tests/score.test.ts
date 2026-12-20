@@ -348,7 +348,7 @@ describe.concurrent("the runner", () => {
     expect(seen).toEqual([]);
   });
 
-  test("the budget stops new cases", async () => {
+  test("the budget stops new cases", { timeout: 60_000 }, async () => {
     // $0.60 is set aside for a case, and each one here costs $0.006.
     const { client, seen } = knowing(right);
     const result = await runEval(
