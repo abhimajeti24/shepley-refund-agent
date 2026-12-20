@@ -15,6 +15,13 @@
       "when": 1797786088738,
       "tag": "0001_row_security",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797786293848,
+      "tag": "0002_sign_in",
+      "breakpoints": true
     }
   ]
 }

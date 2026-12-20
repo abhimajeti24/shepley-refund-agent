@@ -155,7 +155,7 @@ test("deleting a workspace deletes its shop rows", async () => {
 });
 
 // These read the catalogue, so a table added later fails here until it is protected.
-describe("the database itself", () => {
+describe.concurrent("the database itself", () => {
   test("every public table is protected", async () => {
     const { rows } = await owner.query(`
       select c.relname, c.relrowsecurity rls, c.relforcerowsecurity forced,

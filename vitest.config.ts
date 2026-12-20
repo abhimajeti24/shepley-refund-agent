@@ -19,6 +19,8 @@ for (const name of [
   process.env[name] = withDatabase(url, database);
 }
 
+process.env.MAIL_FILE = `.local/outbox-${database}.jsonl`;
+
 export default defineConfig({
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
