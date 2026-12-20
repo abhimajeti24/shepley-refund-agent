@@ -52,3 +52,13 @@
     @apply bg-carbon text-on-carbon;
   }
 }
+
+/* Placeholders wait 300 ms before they show, so a fast page never flashes one. */
+@utility late {
+  animation: late 1ms 300ms both;
+}
+@keyframes late {
+  from {
+    opacity: 0;
+  }
+}

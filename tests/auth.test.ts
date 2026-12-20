@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { AuthError, requireMember } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
@@ -177,6 +178,17 @@ describe.concurrent("workspaces and roles", () => {
     expect(await requireMember(await signIn(email))).toMatchObject({
       workspaceId,
     });
+  });
+
+  test("a workspace name is trimmed, and a blank or huge one is refused", async () => {
+    const headers = await signIn(newEmail());
+    const create = (name: string) =>
+      post("/organization/create", { name, slug: randomUUID() }, headers);
+    expect((await create("   ")).status).toBe(400);
+    expect((await create("x".repeat(61))).status).toBe(400);
+    expect((await (await create("  Tarn & Field ")).json()).name).toBe(
+      "Tarn & Field",
+    );
   });
 
   test("a viewer cannot do an approver's work, and a role change applies at once", async () => {

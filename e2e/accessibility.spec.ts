@@ -1,0 +1,36 @@
+import {
+  ACCOUNT,
+  askForLink,
+  expect,
+  newEmail,
+  signInAsNewPerson,
+  test,
+} from "./fixtures";
+import { inspect } from "./inspect";
+
+test("signed-out screens and welcome", async ({ page }) => {
+  await page.goto("/sign-in?error=INVALID_TOKEN");
+  await inspect(page, "sign-in with a message");
+  await askForLink(page, newEmail());
+  await inspect(page, "link sent");
+  await signInAsNewPerson(page);
+  await inspect(page, "welcome");
+});
+
+test.describe("signed in", () => {
+  test.use({ storageState: ACCOUNT });
+  // The heading proves it is the right screen, and not an accessible error page.
+  for (const [path, heading] of [
+    ["/shop", "Orders"],
+    ["/shop?find=torn", "Orders"],
+    ["/shop/10482", "Order 10482"],
+    ["/account", "Account"],
+    ["/nothing-here", "Page not found"],
+  ])
+    test(path, async ({ page }) => {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(heading);
+      await page.waitForLoadState("networkidle");
+      await inspect(page, path);
+    });
+});

@@ -1,0 +1,38 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page } from "@playwright/test";
+
+/** No serious axe findings, and nothing wider than the window on a small phone. */
+export async function inspect(page: Page, screen: string) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    // Colours fade when the theme changes. Measure them once they have arrived.
+    await page.evaluate(() =>
+      Promise.all(document.getAnimations().map((a) => a.finished)),
+    );
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    const found = violations
+      .filter((v) => v.impact === "serious" || v.impact === "critical")
+      .map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(", ")}`);
+    expect(found, `${screen}, ${colorScheme}`).toEqual([]);
+  }
+  const before = page.viewportSize();
+  await page.setViewportSize({ width: 375, height: 700 });
+  const extra = await page.evaluate(
+    () =>
+      document.documentElement.scrollWidth -
+      document.documentElement.clientWidth,
+  );
+  expect(extra, `${screen} at 375 px`).toBe(0);
+  // WCAG asks for 24 px. This product promises 44.
+  const small = await page.evaluate(() =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        "main button, main input, nav a",
+      ),
+    ]
+      .filter((el) => el.offsetHeight > 0 && el.offsetHeight < 44)
+      .map((el) => `${el.innerText || el.id}: ${el.offsetHeight}`),
+  );
+  expect(small, `${screen}: targets under 44 px`).toEqual([]);
+  if (before) await page.setViewportSize(before);
+}

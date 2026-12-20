@@ -1,0 +1,272 @@
+import type { Locator, Page } from "@playwright/test";
+import pg from "pg";
+import {
+  ACCOUNT,
+  askForLink,
+  expect,
+  linkFor,
+  nameWorkspace,
+  newEmail,
+  signInAsNewPerson,
+  test,
+} from "./fixtures";
+
+test("a new person reaches a full shop", async ({ page }) => {
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/sign-in/);
+  const email = newEmail();
+  await askForLink(page, email);
+  await expect(page.getByText(email)).toBeVisible();
+  await page.goto(await linkFor(email));
+  await nameWorkspace(page);
+  await expect(page.getByRole("heading", { name: "Orders" })).toBeVisible();
+  await expect(page.getByRole("row")).toHaveCount(51); // 50 orders and the column names
+  await page.goto("/shop/10482");
+  await expect(
+    page.getByRole("heading", { name: "Order 10482" }),
+  ).toBeVisible();
+  await expect(page.getByText("Beck 2 tent")).toBeVisible();
+  await expect(page.getByText("9 days late")).toBeVisible();
+});
+
+test("signed in without a workspace goes to welcome", async ({ page }) => {
+  await signInAsNewPerson(page);
+  for (const path of ["/shop", "/shop/10482", "/account", "/sign-in"]) {
+    await page.goto(path);
+    await expect(page).toHaveURL(/\/welcome$/);
+  }
+});
+
+test("signed out goes to sign-in, and back to the page first asked for", async ({
+  page,
+}) => {
+  await page.goto("/shop?cursor=10433");
+  await expect(page).toHaveURL(/\/sign-in\?next=/);
+  const email = newEmail();
+  await askForLink(page, email);
+  const link = new URL(await linkFor(email));
+  expect(link.searchParams.get("callbackURL")).toBe("/shop?cursor=10433");
+});
+
+test("a used link explains itself and offers a new one", async ({
+  page,
+  browser,
+}) => {
+  const email = newEmail();
+  await page.goto("/sign-in");
+  await askForLink(page, email);
+  const link = await linkFor(email);
+  await page.goto(link);
+  await expect(page).toHaveURL(/\/welcome$/);
+
+  const other = await browser.newPage();
+  await other.goto(link);
+  await expect(
+    other.getByText(
+      "This link has expired or was already used. Send a new one.",
+    ),
+  ).toBeVisible();
+  await expect(other.getByRole("button", { name: "Send link" })).toBeVisible();
+  await other.close();
+});
+
+test("too many requests says to wait, and keeps the address", async ({
+  page,
+}) => {
+  const email = newEmail();
+  await page.goto("/sign-in");
+  for (let i = 0; i < 3; i++) {
+    await askForLink(page, email);
+    await page.getByRole("button", { name: "Use another address" }).click();
+  }
+  await page.getByLabel("Email").fill(email);
+  await page.getByRole("button", { name: "Send link" }).click();
+  await expect(
+    page.getByText("Too many tries. Wait a minute, then send it again."),
+  ).toBeVisible();
+  await expect(page.getByLabel("Email")).toHaveValue(email);
+});
+
+test("a passkey can be added, used to sign in, and removed", async ({
+  page,
+}) => {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  const email = await signInAsNewPerson(page);
+  await nameWorkspace(page);
+  await page.getByRole("link", { name: "Account" }).click();
+  await expect(page.getByText("No passkeys yet.")).toBeVisible();
+  await page.getByRole("button", { name: "Add a passkey" }).click();
+  await expect(page.getByText(/^Added \d/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page).toHaveURL(/\/sign-in$/);
+  await page.goto("/account");
+  await page.getByRole("button", { name: "Use a passkey" }).click();
+  await expect(page).toHaveURL(/\/account$/);
+  await expect(page.getByText(email)).toBeVisible();
+
+  await page.getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByText("No passkeys yet.")).toBeVisible();
+});
+
+async function tabTo(page: Page, target: Locator) {
+  for (let i = 0; i < 15; i++) {
+    if (await target.evaluate((el) => el === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  throw new Error(`Tab never reached ${target}`);
+}
+
+test("the whole first run works by keyboard alone", async ({ page }) => {
+  const email = newEmail();
+  await page.goto("/sign-in");
+  await tabTo(page, page.getByLabel("Email"));
+  await page.keyboard.type(email);
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "Check your email" }),
+  ).toBeFocused();
+  await page.goto(await linkFor(email));
+  await tabTo(page, page.getByLabel("Workspace name"));
+  await page.keyboard.type("Keyboard shop");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/shop$/, { timeout: 30_000 });
+
+  await page.getByRole("row").nth(1).waitFor();
+  await tabTo(page, page.getByRole("link", { name: "Skip to content" }));
+  await page.keyboard.press("Enter");
+  const first = page.getByRole("row").nth(1).getByRole("link");
+  const number = await first.innerText();
+  await tabTo(page, first);
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("heading", { name: `Order ${number}` }),
+  ).toBeVisible();
+});
+
+test("a shop that was never filled can be filled", async ({ page }) => {
+  const email = await signInAsNewPerson(page);
+  await nameWorkspace(page);
+  const owner = new pg.Client({
+    connectionString: process.env.DATABASE_URL_OWNER,
+  });
+  await owner.connect();
+  const mine = `workspace_id in (select m.organization_id from auth.member m
+    join auth."user" u on u.id = m.user_id where u.email = $1)`;
+  for (const table of ["shop_orders", "shop_customers", "shop_products"])
+    await owner.query(`delete from ${table} where ${mine}`, [email]);
+  await owner.end();
+
+  await page.reload();
+  await expect(page.getByText("No orders yet")).toBeVisible();
+  await page.getByRole("button", { name: "Add the sample orders" }).click();
+  await expect(page.getByRole("row")).toHaveCount(51, { timeout: 30_000 });
+});
+
+test.describe("looking around", () => {
+  test.use({ storageState: ACCOUNT });
+
+  test("older orders, and back to the newest", async ({ page }) => {
+    await page.goto("/shop");
+    const first = page.getByRole("row").nth(1).getByRole("link");
+    await expect(first).toHaveText("11200");
+    await expect(page.getByRole("link", { name: "Newest" })).toHaveCount(0);
+    await page.getByRole("link", { name: "Older orders" }).click();
+    await expect(first).toHaveText("11150");
+    await page.getByRole("link", { name: "Newest" }).click();
+    await expect(first).toHaveText("11200");
+    await page.goto("/shop?cursor=10051");
+    await expect(page.getByRole("row")).toHaveCount(51);
+    await expect(page.getByRole("link", { name: "Older orders" })).toHaveCount(
+      0,
+    );
+  });
+
+  test("an order can be found by its number", async ({ page }) => {
+    await page.goto("/shop");
+    const field = page.getByLabel("Find an order");
+    await field.fill("10482");
+    await field.press("Enter");
+    await expect(
+      page.getByRole("heading", { name: "Order 10482" }),
+    ).toBeVisible();
+
+    await page.goto("/shop");
+    await field.fill(" #10482 ");
+    await page.getByRole("button", { name: "Find" }).click();
+    await expect(page).toHaveURL(/\/shop\/10482$/);
+
+    await page.goto("/shop");
+    await field.fill("torn tent");
+    await field.press("Enter");
+    await expect(
+      page.getByText("Use the order number, like 10482."),
+    ).toBeVisible();
+    await expect(field).toHaveValue("torn tent");
+  });
+
+  test("addresses that lead nowhere are a 404, never a crash", async ({
+    page,
+  }) => {
+    for (const path of [
+      "/shop/abc",
+      "/shop/-1",
+      "/shop/99999999999999999999",
+      "/shop/99999",
+      "/shop?cursor=abc",
+      "/nothing-here",
+    ]) {
+      const res = await page.goto(path);
+      expect(res?.status(), path).toBe(404);
+      await expect(
+        page.getByRole("heading", { name: "Page not found" }),
+      ).toBeVisible();
+    }
+  });
+
+  test("fixed headers reach the browser on pages, data and files", async ({
+    page,
+    request,
+  }) => {
+    const script = page.waitForResponse(/_next\/static.*\.js/);
+    const responses = [
+      await page.goto("/shop"),
+      await request.get("/api/shop/orders"),
+      await script,
+    ];
+    for (const res of responses) {
+      const headers = res?.headers() ?? {};
+      expect(headers["x-content-type-options"]).toBe("nosniff");
+      expect(headers["strict-transport-security"]).toContain("63072000");
+    }
+  });
+});
+
+test("a script that gets into the page does not run", async ({ browser }) => {
+  // Its own page: the shared one would fail on the very error this looks for.
+  const page = await browser.newPage();
+  const refused = page.waitForEvent("console", (m) =>
+    /content.security.policy/i.test(m.text()),
+  );
+  await page.goto("/sign-in");
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML(
+      "beforeend",
+      `<img src="data:," onerror="document.title = 'taken over'">`,
+    );
+  });
+  await refused;
+  await expect(page).toHaveTitle(/^Sign in/);
+  await page.close();
+});

@@ -1,0 +1,42 @@
+import { defineConfig, devices } from "@playwright/test";
+import { pointAtTestDatabase } from "./tests/test-env.ts";
+
+pointAtTestDatabase("shepley_e2e");
+const origin = "http://localhost:3100"; // not 3000, so a running dev server is left alone
+process.env.BETTER_AUTH_URL = origin;
+
+// Browser tests run against the real build: development mode needs a looser
+// Content Security Policy, so it would not show what visitors get.
+export default defineConfig({
+  testDir: "e2e",
+  outputDir: ".local/e2e",
+  globalSetup: "./tests/global-setup.ts",
+  fullyParallel: true,
+  workers: 4,
+  forbidOnly: Boolean(process.env.CI),
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
+  reporter: process.env.CI
+    ? [["list"], ["html", { open: "never", outputFolder: ".local/report" }]]
+    : "list",
+  use: {
+    baseURL: origin,
+    actionTimeout: 10_000,
+    trace: "retain-on-failure",
+  },
+  projects: [
+    { name: "account", testMatch: "account.setup.ts" },
+    {
+      name: "chromium",
+      use: devices["Desktop Chrome"],
+      dependencies: ["account"],
+    },
+  ],
+  webServer: {
+    command: "pnpm build && pnpm start --port 3100",
+    url: `${origin}/api/health`,
+    timeout: 180_000,
+    stdout: "ignore",
+    stderr: "pipe",
+  },
+});

@@ -1,0 +1,29 @@
+"use client";
+
+import type { ComponentProps } from "react";
+
+const look = {
+  primary:
+    "bg-carbon px-4 font-semibold text-on-carbon hover:bg-carbon/90 active:bg-carbon/80",
+  secondary: "border border-slate bg-paper px-4 hover:bg-sheet active:bg-line",
+  quiet: "text-carbon underline underline-offset-4 hover:no-underline",
+};
+
+/** A busy button stays focusable, so keyboard users keep their place. */
+export function Button({
+  kind = "secondary",
+  busy = false,
+  onClick,
+  className = "",
+  ...rest
+}: ComponentProps<"button"> & { kind?: keyof typeof look; busy?: boolean }) {
+  return (
+    <button
+      type="button"
+      {...rest}
+      aria-disabled={busy || undefined}
+      onClick={(e) => (busy ? e.preventDefault() : onClick?.(e))}
+      className={`min-h-11 cursor-pointer rounded-sm transition-colors aria-disabled:cursor-default aria-disabled:opacity-70 ${look[kind]} ${className}`}
+    />
+  );
+}

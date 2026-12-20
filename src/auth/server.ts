@@ -1,6 +1,7 @@
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError } from "better-auth/api";
 import { magicLink, organization } from "better-auth/plugins";
 import * as schema from "@/db/auth-schema";
 import { authDb } from "@/db/client";
@@ -51,8 +52,14 @@ export const auth = betterAuth({
       creatorRole: "admin",
       organizationLimit: 5,
       organizationHooks: {
+        beforeCreateOrganization: async ({ organization }) => {
+          const name = organization.name?.trim() ?? "";
+          if (!name || name.length > 60)
+            throw new APIError("BAD_REQUEST", { message: "name: 1 to 60" });
+          return { data: { ...organization, name } };
+        },
         // The workspace already exists here. If the shop cannot be filled, the
-        // welcome screen offers to try again, so this must not fail the request.
+        // orders page offers to try again, so this must not fail the request.
         afterCreateOrganization: ({ organization }) =>
           seedSampleShop(organization.id).catch((e) =>
             logError("sample shop", e),

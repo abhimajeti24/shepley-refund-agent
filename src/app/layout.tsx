@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Hanken_Grotesk, Spline_Sans_Mono } from "next/font/google";
+import { connection } from "next/server";
 import { product } from "@/lib/product";
 import "./globals.css";
 
@@ -14,7 +15,9 @@ export const metadata: Metadata = {
   description: product.tagline,
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  // Pages are never built ahead of time: their scripts need a nonce per request.
+  await connection();
   return (
     <html lang="en" className={`${sans.variable} ${mono.variable}`}>
       <body>{children}</body>

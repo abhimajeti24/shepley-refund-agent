@@ -1,0 +1,39 @@
+import Link from "next/link";
+import { currentWorkspace } from "@/auth/page";
+import { product } from "@/lib/product";
+import { NavLink } from "./nav-link";
+
+export default async function AppLayout({ children }: LayoutProps<"/">) {
+  const workspace = await currentWorkspace();
+  return (
+    <>
+      <a
+        href="#content"
+        className="sr-only rounded-sm bg-carbon px-4 py-3 text-on-carbon focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-10"
+      >
+        Skip to content
+      </a>
+      <header className="border-b border-line bg-paper">
+        <div className="mx-auto flex max-w-5xl items-center gap-x-6 px-4 sm:px-6">
+          <Link href="/shop" className="py-4 text-xl leading-6 font-semibold">
+            {product.name}
+          </Link>
+          <p className="hidden min-w-0 flex-1 truncate text-slate sm:block">
+            {workspace?.name}
+          </p>
+          <nav aria-label="Main" className="ml-auto flex gap-x-5">
+            <NavLink href="/shop">Orders</NavLink>
+            <NavLink href="/account">Account</NavLink>
+          </nav>
+        </div>
+      </header>
+      <main
+        id="content"
+        tabIndex={-1}
+        className="mx-auto max-w-5xl px-4 py-8 focus:outline-none sm:px-6"
+      >
+        {children}
+      </main>
+    </>
+  );
+}
