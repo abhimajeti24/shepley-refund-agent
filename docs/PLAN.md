@@ -306,6 +306,8 @@ Exact versions are pinned at Phase 0 from the current docs.
 
 Every tenant table carries `workspace_id` with row-level security forced on. The app connects as a role that cannot bypass it.
 
+Foreign keys between tenant tables always include `workspace_id`. Postgres skips row-level security when it checks a foreign key, so a plain key would let one shop's order point at another shop's customer. Sign-in tables live in a separate `auth` schema that the app role cannot read.
+
 ### No double refunds
 
 1. Insert the `executions` row. A second attempt fails on the unique constraint.
