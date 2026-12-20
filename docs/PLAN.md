@@ -443,7 +443,9 @@ Three treatments of Moss, each square, three colours, entering from the lower le
 | **B** | Low, wide head resting forward, steady gaze | Focus | Pale blue-grey |
 | **C** | Wide white blaze dominating a round black head | Simplest silhouette | Pink |
 
-Two variants of each gives six candidates. The chosen one is redrawn by hand as an SVG for the favicon and wordmark. Recommendation: **A**, because the mismatched ears survive at favicon size.
+Two variants of each gives six candidates. The chosen one is redrawn by hand as an SVG for the favicon and wordmark.
+
+**Chosen: A**, because the mismatched ears survive at favicon size. See [`src/app/icon.svg`](../src/app/icon.svg).
 
 ### Visual direction
 
@@ -462,7 +464,7 @@ Support and returns desks ran for decades on **three-part carbon forms**: white 
 
 Canary and pink are too pale to show up as text or thin lines on white (1.4:1 and 1.7:1). They are always filled areas with ink text and a written label.
 
-Neither colour is ever decorative. If canary is on screen, someone is needed.
+Neither colour is ever decorative. If canary is on screen, someone is needed. The logo has a canary square, so it stays out of the app: it appears on the sign-in screens, in the browser tab and on the website.
 
 Dark theme: `#101318` page, `#E8EBEF` text (15.6:1), `#9DB0FF` links (8.9:1). Canary and pink keep their meaning.
 
@@ -658,7 +660,7 @@ Each phase ends with something that works and a check that can fail.
 | **5. SaaS** | Limits screen, plans and billing in test mode, API keys, email asks, Shopify development store, docs | A new user goes from signup to activation without help |
 | **6. Hardening and launch** | Attack suite, security review, tau2-bench run, README with diagrams, case study | 0 unsafe actions. All published numbers trace to a run |
 
-**If time runs short, stop after Phase 4.** That is already a complete, demonstrable product. Phases 5 and 6 deepen it.
+**Phase 4 is the cut line.** The product is complete and can be tried by anyone at that point. Phases 5 and 6 deepen it.
 
 Every phase gets its own detailed build plan when it starts, based on what the previous one taught.
 
@@ -688,7 +690,7 @@ One-line description, demo link, 20-second recording, architecture diagram with 
 | Gate and Executor are code | Money rules must be provable |
 | Only people write to memory | Closes the poisoning route |
 | Amount limits always ask | A remembered answer must never become a raised limit |
-| Own loop over a hosted one | Control over approvals and budgets, and it is the skill on show |
+| Own loop over a hosted one | Approvals, budgets and logging need control between turns |
 | Pre-rendered 3D over WebGL | Same look everywhere, lighter page |
 | GSAP only, no anime.js | One library covers it |
 | Form colours over a dog-themed interface | Colour carries meaning; the mascot stays a guest |
