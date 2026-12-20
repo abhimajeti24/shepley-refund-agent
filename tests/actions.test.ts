@@ -147,6 +147,39 @@ const refusals: Refusal[] = [
     { action: "return_label", amountCents: null },
     /^Not delivered/,
   ],
+  // The model meant money to move, or items to count: dropping that part and
+  // answering "done" would let the reply promise what never happens.
+  [
+    "money on a return label",
+    {},
+    { action: "return_label", amountCents: 2400 },
+    /^Extra/,
+  ],
+  [
+    "money on a replacement",
+    {},
+    { action: "replacement", amountCents: 2400 },
+    /^Extra/,
+  ],
+  [
+    "money on a reply",
+    {},
+    { action: "reply_only", orderNumber: null, lines: [], amountCents: 2400 },
+    /^Extra/,
+  ],
+  ["items on store credit", {}, { action: "store_credit" }, /^Extra/],
+  [
+    "items on a cancellation",
+    { status: "processing" },
+    { action: "cancel_order", amountCents: 10200 },
+    /^Extra/,
+  ],
+  [
+    "items on a reply",
+    {},
+    { action: "reply_only", orderNumber: null, amountCents: null },
+    /^Extra/,
+  ],
   ["no order number", {}, { orderNumber: null }, /^Missing/],
   ["a refund with no items", {}, { lines: [] }, /^Missing/],
   ["a refund with no amount", {}, { amountCents: null }, /^Missing/],

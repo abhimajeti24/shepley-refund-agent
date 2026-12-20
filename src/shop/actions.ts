@@ -77,10 +77,6 @@ export async function applyProposal(
 
   const { action, orderNumber, amountCents } = proposal;
   if (!proposal.reply.trim()) return no("Missing reply.");
-  if (action === "reply_only") {
-    await close();
-    return { ok: true };
-  }
 
   const takesLines =
     action === "refund" ||
@@ -90,6 +86,17 @@ export async function applyProposal(
     action === "refund" ||
     action === "store_credit" ||
     action === "cancel_order";
+  // A part the action cannot use is refused, not dropped: the reply may
+  // promise money or items that would then never move.
+  if (!takesAmount && amountCents !== null)
+    return no(`Extra amountCents: ${action} moves no money.`);
+  if (!takesLines && proposal.lines.length)
+    return no(`Extra lines: ${action} takes no items.`);
+  if (action === "reply_only") {
+    await close();
+    return { ok: true };
+  }
+
   if (orderNumber === null) return no(`Missing orderNumber for ${action}.`);
   if (takesLines && !proposal.lines.length)
     return no(`Missing lines for ${action}.`);
@@ -164,7 +171,7 @@ export async function applyProposal(
     caseId,
     orderId: order.id,
     kind: action,
-    amountCents: takesAmount ? amountCents : null,
+    amountCents,
     lines: [...lines].map(([lineId, quantity]) => ({ lineId, quantity })),
     createdAt: now,
   });
