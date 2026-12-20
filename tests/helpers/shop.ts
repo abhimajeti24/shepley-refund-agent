@@ -1,0 +1,115 @@
+import { withWorkspace } from "@/db/client";
+import {
+  cases,
+  shopCustomers,
+  shopOrderLines,
+  shopOrders,
+  shopProducts,
+  shopShipments,
+} from "@/db/schema";
+import { bareWorkspace } from "./db";
+
+export const now = new Date("2026-12-18T09:00:00Z");
+type Status = "processing" | "in_transit" | "delivered" | "cancelled";
+export type Setup = {
+  status?: Status;
+  refundedCents?: number;
+  state?: "working" | "waiting" | "closed";
+  /** Null for a sender who matches no customer. */
+  customerId?: string | null;
+  ordered?: Date;
+  due?: Date;
+  delivered?: Date;
+  message?: string;
+};
+
+/**
+ * Two customers. c1 has order 10001: two stoves at $39 and a $24 hat, $102 in
+ * all. c2 has order 10002. The case belongs to c1.
+ */
+export async function shop({
+  status = "delivered",
+  refundedCents = 0,
+  state = "working",
+  customerId = "c1",
+  ordered = now,
+  due,
+  delivered,
+  message = "Please help.",
+}: Setup = {}) {
+  const ws = await bareWorkspace();
+  await withWorkspace(ws, async (tx) => {
+    await tx.insert(shopCustomers).values(
+      ["c1", "c2"].map((id) => ({
+        workspaceId: ws,
+        id,
+        name: id,
+        email: `${id}@example.com`,
+        createdAt: now,
+      })),
+    );
+    await tx.insert(shopProducts).values(
+      [
+        { id: "stove", priceCents: 3900 },
+        { id: "hat", priceCents: 2400 },
+      ].map((p) => ({
+        ...p,
+        workspaceId: ws,
+        sku: p.id,
+        name: p.id,
+        category: "x",
+      })),
+    );
+    const order = {
+      workspaceId: ws,
+      status,
+      refundedCents,
+      totalCents: 10200,
+      cardLast4: "4242",
+      orderedAt: ordered,
+    };
+    await tx.insert(shopOrders).values([
+      { ...order, id: "o1", number: 10001, customerId: "c1" },
+      { ...order, id: "o2", number: 10002, customerId: "c2" },
+    ]);
+    await tx.insert(shopOrderLines).values(
+      ["o1", "o2"].flatMap((orderId) => [
+        {
+          workspaceId: ws,
+          id: `${orderId}-stove`,
+          orderId,
+          productId: "stove",
+          quantity: 2,
+          unitCents: 3900,
+        },
+        {
+          workspaceId: ws,
+          id: `${orderId}-hat`,
+          orderId,
+          productId: "hat",
+          quantity: 1,
+          unitCents: 2400,
+        },
+      ]),
+    );
+    if (due)
+      await tx.insert(shopShipments).values({
+        workspaceId: ws,
+        id: "s1",
+        orderId: "o1",
+        carrier: "Northline",
+        dueAt: due,
+        deliveredAt: delivered,
+      });
+    await tx.insert(cases).values({
+      workspaceId: ws,
+      id: "case1",
+      customerId,
+      fromEmail: "c1@example.com",
+      subject: "Help",
+      message,
+      state,
+    });
+  });
+  return ws;
+}

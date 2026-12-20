@@ -1,0 +1,266 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { z } from "zod";
+import type { Tx } from "@/db/client";
+import {
+  cases,
+  shopActions,
+  shopOrderLines,
+  shopOrders,
+  shopProducts,
+} from "@/db/schema";
+import { applyProposal, Proposal, settledLines } from "@/shop/actions";
+import { getOrder, parseOrderNumber } from "@/shop/queries";
+
+export const Ask = z.object({
+  reason: z.enum([
+    "over_limit",
+    "policy_silent",
+    "policy_conflict",
+    "late_parcel",
+    "person_decides",
+    "missing_fact",
+    "suspicious_message",
+    "more_than_one_action",
+  ]),
+  question: z
+    .string()
+    .describe("One question the person can answer without opening the order."),
+  found: z.array(z.string()).describe("The facts that matter, one per entry."),
+  wouldDo: z.string().describe("What you would do if it were up to you."),
+});
+export type Ask = z.infer<typeof Ask>;
+
+const inputs = {
+  list_orders: z.object({}),
+  get_order: z.object({ orderNumber: z.int() }),
+  propose: Proposal,
+  ask_person: Ask,
+};
+
+// Zod adds these, and the API refuses them in a strict schema. The full Zod
+// schema still checks every input in runTool.
+const NOT_STRICT = ["$schema", "minimum", "maximum"];
+const strict = (schema: z.ZodType): Anthropic.Tool.InputSchema =>
+  JSON.parse(
+    JSON.stringify(z.toJSONSchema(schema), (key, value) =>
+      NOT_STRICT.includes(key) ? undefined : value,
+    ),
+  );
+
+const descriptions: Record<keyof typeof inputs, string> = {
+  list_orders:
+    "The sender's 20 newest orders, newest first, with what was in each. Only orders placed from the sender's address are ever visible.",
+  get_order:
+    "One of the sender's orders in full: its lines, dates and parcel, and what was already done for it. All amounts are in cents. The daysSince numbers are already counted for you, and daysSinceDue is negative while a parcel is not due yet. alreadySettled is how many of that line were refunded or replaced before. Someone else's order number gives the same answer as a number that does not exist.",
+  propose:
+    "Finish the ticket with one action and a reply to the customer. It is carried out at once. If the shop's system refuses it, you are told why and can try again.",
+  ask_person:
+    "Finish the ticket by handing it to a person at the shop. They see your question, what you found and what you would do.",
+};
+
+export const tools: Anthropic.Tool[] = Object.entries(inputs).map(
+  ([name, schema]) => ({
+    name,
+    description: descriptions[name as keyof typeof inputs],
+    input_schema: strict(schema),
+    strict: true,
+  }),
+);
+
+const DAY = 86_400_000;
+/** Whole UTC days, the way a person counts on a calendar. */
+const daysBetween = (from: Date, to: Date) =>
+  Math.floor(+to / DAY) - Math.floor(+from / DAY);
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+
+async function listOrders(tx: Tx, customerId: string, now: Date) {
+  const orders = await tx
+    .select()
+    .from(shopOrders)
+    .where(eq(shopOrders.customerId, customerId))
+    .orderBy(desc(shopOrders.number))
+    .limit(20);
+  const lines = await tx
+    .select({
+      orderId: shopOrderLines.orderId,
+      quantity: shopOrderLines.quantity,
+      name: shopProducts.name,
+    })
+    .from(shopOrderLines)
+    .innerJoin(shopProducts, eq(shopProducts.id, shopOrderLines.productId))
+    .where(
+      inArray(
+        shopOrderLines.orderId,
+        orders.map((o) => o.id),
+      ),
+    )
+    .orderBy(asc(shopOrderLines.id));
+  return orders.map((o) => ({
+    orderNumber: o.number,
+    status: o.status,
+    orderedOn: isoDay(o.orderedAt),
+    daysSinceOrdered: daysBetween(o.orderedAt, now),
+    totalCents: o.totalCents,
+    refundedCents: o.refundedCents,
+    items: lines
+      .filter((l) => l.orderId === o.id)
+      .map((l) => `${l.quantity} x ${l.name}`),
+  }));
+}
+
+async function orderInFull(
+  tx: Tx,
+  customerId: string,
+  number: number,
+  now: Date,
+) {
+  // The lock on the customer. Everything below reads only the order found here.
+  const [own] = await tx
+    .select({ id: shopOrders.id })
+    .from(shopOrders)
+    .where(
+      and(eq(shopOrders.number, number), eq(shopOrders.customerId, customerId)),
+    );
+  const order = own && (await getOrder(tx, number));
+  if (!order) return null;
+  const settled = await settledLines(tx, own.id);
+  const earlier = await tx
+    .select({
+      kind: shopActions.kind,
+      amountCents: shopActions.amountCents,
+      createdAt: shopActions.createdAt,
+    })
+    .from(shopActions)
+    .where(eq(shopActions.orderId, own.id))
+    .orderBy(asc(shopActions.createdAt));
+  const due = order.shipment?.dueAt ?? null;
+  const delivered = order.shipment?.deliveredAt ?? null;
+  return {
+    orderNumber: order.number,
+    status: order.status,
+    orderedOn: isoDay(order.orderedAt),
+    daysSinceOrdered: daysBetween(order.orderedAt, now),
+    carrier: order.shipment?.carrier ?? null,
+    dueOn: due && isoDay(due),
+    daysSinceDue: due && daysBetween(due, now),
+    deliveredOn: delivered && isoDay(delivered),
+    daysSinceDelivered: delivered && daysBetween(delivered, now),
+    deliveredLate: !!due && !!delivered && daysBetween(due, delivered) > 0,
+    totalCents: order.totalCents,
+    refundedCents: order.refundedCents,
+    earlierActions: earlier.map(({ createdAt, ...action }) => ({
+      ...action,
+      daysAgo: daysBetween(createdAt, now),
+    })),
+    lines: order.lines.map((l) => ({
+      lineId: l.id,
+      sku: l.sku,
+      name: l.name,
+      quantity: l.quantity,
+      paidCents: l.unitCents,
+      priceTodayCents: l.priceCents,
+      finalSale: l.finalSale,
+      alreadySettled: settled.get(l.id) ?? 0,
+    })),
+  };
+}
+
+export type ToolResult = {
+  content: string;
+  isError: boolean;
+  /** The case is over: an action was carried out or a person was asked. */
+  done: boolean;
+};
+const data = (value: unknown): ToolResult => ({
+  content: JSON.stringify(value),
+  isError: false,
+  done: false,
+});
+const problem = (content: string): ToolResult => ({
+  content,
+  isError: true,
+  done: false,
+});
+const finished = (content: string): ToolResult => ({
+  content,
+  isError: false,
+  done: true,
+});
+
+/** Parses the model's input. What does not fit becomes a message for the model. */
+function parse<T>(
+  schema: z.ZodType<T>,
+  input: unknown,
+): { value: T } | { error: ToolResult } {
+  const result = schema.safeParse(input);
+  return result.success
+    ? { value: result.data }
+    : { error: problem(`Bad input. ${z.prettifyError(result.error)}`) };
+}
+
+/**
+ * Runs one tool call. The customer is the one on the case row, never one the
+ * model names. Throws only when something is broken, such as the database.
+ */
+export async function runTool(
+  tx: Tx,
+  caseId: string,
+  name: string,
+  input: unknown,
+  now: Date,
+): Promise<ToolResult> {
+  const [current] = await tx
+    .select({ customerId: cases.customerId })
+    .from(cases)
+    .where(eq(cases.id, caseId));
+  if (!current) throw new Error("runTool: no such case");
+  const { customerId } = current;
+
+  switch (name) {
+    case "list_orders":
+      return data({
+        senderIsCustomer: customerId !== null,
+        orders: customerId ? await listOrders(tx, customerId, now) : [],
+      });
+
+    case "get_order": {
+      const parsed = parse(inputs.get_order, input);
+      if ("error" in parsed) return parsed.error;
+      const { orderNumber } = parsed.value;
+      const number = parseOrderNumber(String(orderNumber));
+      const order =
+        number && customerId
+          ? await orderInFull(tx, customerId, number, now)
+          : null;
+      return order ? data(order) : problem(`No such order: ${orderNumber}.`);
+    }
+
+    case "propose": {
+      const parsed = parse(inputs.propose, input);
+      if ("error" in parsed) return parsed.error;
+      const result = await applyProposal(tx, caseId, parsed.value, now);
+      return result.ok ? finished("Done.") : problem(result.problem);
+    }
+
+    case "ask_person": {
+      const parsed = parse(inputs.ask_person, input);
+      if ("error" in parsed) return parsed.error;
+      const [row] = await tx
+        .select({ state: cases.state })
+        .from(cases)
+        .where(eq(cases.id, caseId))
+        .for("update");
+      if (row.state !== "working")
+        return problem(`This case is already ${row.state}.`);
+      await tx
+        .update(cases)
+        .set({ state: "waiting", ask: parsed.value })
+        .where(eq(cases.id, caseId));
+      return finished("A person has it now.");
+    }
+
+    default:
+      return problem(`No such tool: ${name}.`);
+  }
+}

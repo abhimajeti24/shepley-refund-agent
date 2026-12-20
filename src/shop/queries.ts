@@ -79,6 +79,8 @@ export async function getOrder(tx: Tx, number: number) {
       finalSale: shopProducts.finalSale,
       quantity: shopOrderLines.quantity,
       unitCents: shopOrderLines.unitCents,
+      /** Today's price, which may differ from what was paid. */
+      priceCents: shopProducts.priceCents,
     })
     .from(shopOrderLines)
     .innerJoin(
