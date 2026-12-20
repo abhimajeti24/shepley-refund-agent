@@ -1,6 +1,6 @@
 # Shepley: product plan
 
-Status: approved 20 December 2026. The [README](../README.md) says what works today.
+Status: approved 20 December 2026, last changed 21 December 2026. The [README](../README.md) says what works today.
 
 **Shepley works refund and return tickets for online shops. When the shop's policy runs out, it asks a person, then remembers the answer.**
 
@@ -245,7 +245,8 @@ The embedding model is chosen in Phase 3 by recall on an 80-question set, not by
 | Server dies mid-case | Durable runtime | Resumes at the last finished step | Nothing |
 | Payment call times out | No response | **No blind retry.** Look up by idempotency key, then decide | Only if still unknown: "We can't confirm whether this refund went through" |
 | Shop or payment API down | Three failures with backoff | Case pauses and resumes when the API recovers | Banner on Cases |
-| Model overloaded or refuses | Typed error or stop reason | Retry, then ask | "I couldn't finish this one" with notes so far |
+| Model overloaded | Typed error | Retry, then ask | "I couldn't finish this one" with notes so far |
+| Model refuses | Stop reason | Ask at once. No second model takes over, because a score would then describe two models | "I couldn't finish this one" with notes so far |
 | Agents loop | Turn cap, or the same call twice with the same input | Stop and ask | What was tried |
 | Checker and Resolver disagree | Gate rule 8 | Ask | Both positions side by side |
 | Customer text contains instructions | Intake flag, plus no tools available to it | Ask | The suspicious passage, highlighted |
@@ -284,7 +285,7 @@ flowchart LR
 | Sign-in | Better Auth: passkeys and email link, organisations | Data stays in our database | Hosted auth: fine fallback if setup drags |
 | UI | Tailwind and Radix primitives | Accessible behaviour, own look | A styled kit: would look like everyone else |
 | Email | Resend | Ask notifications | |
-| Evals | Python | `tau2-bench` is Python | |
+| Evals | TypeScript, and Python for `tau2-bench` only | The runner calls the same code the app runs. A copy in Python would test something else | Python throughout |
 
 Exact versions are pinned at Phase 0 from the current docs.
 
@@ -296,13 +297,13 @@ Exact versions are pinned at Phase 0 from the current docs.
 | `connections` | Provider credentials | Encrypted per workspace |
 | `policies`, `policy_versions`, `clauses` | Policy text | Versions never change |
 | `cases` | One row per ticket, current state | |
-| `case_events` | Every step | **Insert only.** Drives the timeline, replay and audit |
+| `case_events` | Every step, with the tokens and cost of each model turn | **Insert only.** Drives the timeline, replay and audit |
+| `shop_actions` | What was done in the sample shop | **Insert only.** Unique on case: one action each |
 | `proposals` | Exact action, reply, hash | Never edited. A change creates a new row |
 | `asks`, `decisions` | Question, rule fired, who answered | Unique on ask: first answer wins |
 | `executions` | One per proposal, provider result | Unique on proposal: the no-double-refund rule |
 | `answers`, `answer_uses` | Memory and where it was applied | |
 | `limits` | Per action, versioned | Every change logged |
-| `usage` | Tokens and cost per step | |
 
 Every tenant table carries `workspace_id` with row-level security forced on. The app connects as a role that cannot bypass it.
 
@@ -608,7 +609,7 @@ These are goals. No result exists yet.
 
 ### The comparison that matters
 
-Phase 1 builds **one agent with every tool** and scores it first. The crew is then scored on the same cases.
+Phase 1 builds **one agent that does the whole job** and scores it first. It reads the customer's orders and then either proposes one action or asks a person. Code carries the proposal out, so no model can move money here either. There is no gate yet, which makes every wrong proposal count. The crew is then scored on the same cases, and the single agent's recorded proposals can be put through the gate too, so the comparison is fair to both.
 
 If the single agent is as accurate and cheaper, that gets published, and the split is justified on permissions alone. Results pages that show only wins are not believable.
 
@@ -688,6 +689,7 @@ One-line description, demo link, 20-second recording, architecture diagram with 
 | Refund tickets over a general platform | A real user, real stakes, testable outcomes |
 | Agents split by permission | The only split with a benefit that does not depend on model quality |
 | Gate and Executor are code | Money rules must be provable |
+| The single agent proposes too | "No model can move money" holds from the first version |
 | Only people write to memory | Closes the poisoning route |
 | Amount limits always ask | A remembered answer must never become a raised limit |
 | Own loop over a hosted one | Approvals, budgets and logging need control between turns |

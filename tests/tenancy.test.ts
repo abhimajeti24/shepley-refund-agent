@@ -3,6 +3,9 @@ import pg from "pg";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { withWorkspace } from "@/db/client";
 import {
+  caseEvents,
+  cases,
+  shopActions,
   shopCustomers,
   shopOrderLines,
   shopOrders,
@@ -33,6 +36,41 @@ const order = (workspaceId: string, customerId: string) => ({
   cardLast4: "4242",
   orderedAt: new Date(),
 });
+const refund = (workspaceId: string, id: string) => ({
+  workspaceId,
+  id,
+  caseId: "case1",
+  orderId: "o1",
+  kind: "refund" as const,
+  amountCents: 100,
+  lines: [],
+});
+/** A customer with one order, one case, one event and one action. */
+const workedCase = async () => {
+  const ws = await bareWorkspace();
+  await withWorkspace(ws, async (tx) => {
+    await tx.insert(shopCustomers).values(customer(ws, "c1"));
+    await tx.insert(shopOrders).values(order(ws, "c1"));
+    await tx.insert(cases).values({
+      workspaceId: ws,
+      id: "case1",
+      customerId: "c1",
+      fromEmail: "c1@example.com",
+      subject: "Refund",
+      message: "Please.",
+      state: "working",
+    });
+    await tx.insert(caseEvents).values({
+      workspaceId: ws,
+      caseId: "case1",
+      seq: 1,
+      kind: "outcome",
+      data: {},
+    });
+    await tx.insert(shopActions).values(refund(ws, "a1"));
+  });
+  return ws;
+};
 const countCustomers = (workspaceId: string) =>
   withWorkspace(workspaceId, async (tx) => {
     const [row] = await tx.select({ n: count() }).from(shopCustomers);
@@ -154,20 +192,82 @@ test("deleting a workspace deletes its shop rows", async () => {
   expect(rows).toEqual([{ customers: 0, orders: 0, products: 0, lines: 0 }]);
 });
 
+test("deleting a workspace deletes its cases", async () => {
+  const ws = await workedCase();
+  const counts = async () =>
+    (
+      await owner.query(
+        `select (select count(*)::int from cases where workspace_id = $1) cases,
+                (select count(*)::int from case_events where workspace_id = $1) events,
+                (select count(*)::int from shop_actions where workspace_id = $1) actions`,
+        [ws],
+      )
+    ).rows;
+  expect(await counts()).toEqual([{ cases: 1, events: 1, actions: 1 }]);
+  await owner.query("delete from auth.organization where id = $1", [ws]);
+  expect(await counts()).toEqual([{ cases: 0, events: 0, actions: 0 }]);
+});
+
+test("history cannot be rewritten", async () => {
+  const ws = await workedCase();
+  const refused = (run: Parameters<typeof withWorkspace>[1]) =>
+    reason(withWorkspace(ws, run));
+  expect(
+    await Promise.all([
+      refused((tx) => tx.update(caseEvents).set({ costMicros: 1 })),
+      refused((tx) => tx.delete(caseEvents)),
+      refused((tx) => tx.update(shopActions).set({ amountCents: 1 })),
+      refused((tx) => tx.delete(shopActions)),
+      refused((tx) => tx.delete(cases)),
+    ]),
+  ).toEqual([
+    "permission denied for table case_events",
+    "permission denied for table case_events",
+    "permission denied for table shop_actions",
+    "permission denied for table shop_actions",
+    "permission denied for table cases",
+  ]);
+});
+
+test("one action per case, ever", async () => {
+  const ws = await workedCase();
+  const again = withWorkspace(ws, (tx) =>
+    tx.insert(shopActions).values(refund(ws, "a2")),
+  );
+  expect(await reason(again)).toMatch(/duplicate key.*shop_actions_case/);
+});
+
 // These read the catalogue, so a table added later fails here until it is protected.
 describe.concurrent("the database itself", () => {
   test("every public table is protected", async () => {
     const { rows } = await owner.query(`
       select c.relname, c.relrowsecurity rls, c.relforcerowsecurity forced,
-        exists(select 1 from pg_policy p where p.polrelid = c.oid) policy,
+        (select coalesce(json_agg(json_build_object('roles', p.roles::text,
+            'command', p.cmd, 'using', p.qual, 'check', p.with_check)), '[]')
+          from pg_policies p
+          where p.schemaname = 'public' and p.tablename = c.relname) policies,
         exists(select 1 from pg_attribute a
                where a.attrelid = c.oid and a.attname = 'workspace_id' and a.attnotnull) tenant
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relkind in ('r','p')`);
-    expect(rows.length).toBeGreaterThanOrEqual(5);
-    expect(
-      rows.filter((r) => !(r.rls && r.forced && r.policy && r.tenant)),
-    ).toEqual([]);
+    expect(rows.length).toBeGreaterThanOrEqual(8);
+    const sameWorkspace =
+      "(workspace_id = current_setting('app.workspace_id'::text, true))";
+    for (const { relname, ...found } of rows)
+      expect({ relname, ...found }).toEqual({
+        relname,
+        rls: true,
+        forced: true,
+        tenant: true,
+        policies: [
+          {
+            roles: "{shepley_app}",
+            command: "ALL",
+            using: sameWorkspace,
+            check: sameWorkspace,
+          },
+        ],
+      });
   });
 
   test("no view in public, since views skip the caller's row security", async () => {

@@ -114,6 +114,7 @@ describe.concurrent.each(tenant)("%s", (key, route) => {
 
   test("shop B never receives shop A's data", async () => {
     const res = await call(key, route.url(a), route.params?.(a), b.headers);
+    expect(res.status).toBe(route.missing ? 404 : 200);
     const body = await res.text();
     expect(body).not.toContain("Isolation Canary");
     expect(body).not.toContain(a.canaryId);

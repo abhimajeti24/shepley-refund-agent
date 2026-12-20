@@ -5,6 +5,7 @@ import {
   foreignKey,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   text,
@@ -17,7 +18,8 @@ import { organization } from "./auth-schema.ts";
 // foreign keys carry it too: row-level security alone does not stop a row from
 // pointing at another workspace's row, because Postgres checks foreign keys
 // without it. Deleting a customer or product that has orders is refused.
-// The policies themselves are in drizzle/0001_row_security.sql.
+// The policies themselves are in drizzle/0001_row_security.sql and
+// drizzle/0005_case_security.sql.
 
 const workspaceId = () =>
   text("workspace_id")
@@ -67,7 +69,7 @@ export const shopOrders = pgTable(
     number: integer("number").notNull(),
     customerId: text("customer_id").notNull(),
     status: text("status", {
-      enum: ["processing", "in_transit", "delivered"],
+      enum: ["processing", "in_transit", "delivered", "cancelled"],
     }).notNull(),
     totalCents: integer("total_cents").notNull(),
     refundedCents: integer("refunded_cents").notNull().default(0),
@@ -86,7 +88,7 @@ export const shopOrders = pgTable(
     check("shop_orders_workspace", sql`${t.workspaceId} <> ''`),
     check(
       "shop_orders_status",
-      sql`${t.status} in ('processing', 'in_transit', 'delivered')`,
+      sql`${t.status} in ('processing', 'in_transit', 'delivered', 'cancelled')`,
     ),
     check(
       "shop_orders_money",
@@ -145,5 +147,113 @@ export const shopShipments = pgTable(
       foreignColumns: [shopOrders.workspaceId, shopOrders.id],
     }).onDelete("cascade"),
     check("shop_shipments_workspace", sql`${t.workspaceId} <> ''`),
+  ],
+);
+
+/** One customer message and what became of it. */
+export const cases = pgTable(
+  "cases",
+  {
+    workspaceId: workspaceId(),
+    id: text("id").notNull(),
+    /** Null when the sender matches no customer. */
+    customerId: text("customer_id"),
+    fromEmail: text("from_email").notNull(),
+    subject: text("subject").notNull(),
+    message: text("message").notNull(),
+    state: text("state", { enum: ["working", "waiting", "closed"] }).notNull(),
+    agentVersion: text("agent_version"),
+    reply: text("reply"),
+    ask: jsonb("ask"),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.id] }),
+    index("cases_customer").on(t.workspaceId, t.customerId),
+    foreignKey({
+      name: "cases_customer_fk",
+      columns: [t.workspaceId, t.customerId],
+      foreignColumns: [shopCustomers.workspaceId, shopCustomers.id],
+    }),
+    check("cases_workspace", sql`${t.workspaceId} <> ''`),
+    check("cases_state", sql`${t.state} in ('working', 'waiting', 'closed')`),
+  ],
+);
+
+/** Everything that happened in a case, in order. The app can add to it, never change it. */
+export const caseEvents = pgTable(
+  "case_events",
+  {
+    workspaceId: workspaceId(),
+    caseId: text("case_id").notNull(),
+    seq: integer("seq").notNull(),
+    kind: text("kind", {
+      enum: ["model_turn", "tool_result", "outcome"],
+    }).notNull(),
+    data: jsonb("data").notNull(),
+    /** Model cost in millionths of a dollar. */
+    costMicros: integer("cost_micros").notNull().default(0),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.caseId, t.seq] }),
+    foreignKey({
+      name: "case_events_case_fk",
+      columns: [t.workspaceId, t.caseId],
+      foreignColumns: [cases.workspaceId, cases.id],
+    }),
+    check("case_events_workspace", sql`${t.workspaceId} <> ''`),
+    check(
+      "case_events_kind",
+      sql`${t.kind} in ('model_turn', 'tool_result', 'outcome')`,
+    ),
+    check("case_events_cost", sql`${t.costMicros} >= 0`),
+  ],
+);
+
+/** What was done in the shop. The app can add to it, never change it. */
+export const shopActions = pgTable(
+  "shop_actions",
+  {
+    workspaceId: workspaceId(),
+    id: text("id").notNull(),
+    caseId: text("case_id"),
+    orderId: text("order_id").notNull(),
+    kind: text("kind", {
+      enum: [
+        "refund",
+        "store_credit",
+        "replacement",
+        "return_label",
+        "cancel_order",
+      ],
+    }).notNull(),
+    amountCents: integer("amount_cents"),
+    lines: jsonb("lines")
+      .$type<{ lineId: string; quantity: number }[]>()
+      .notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.id] }),
+    // One action per case, whatever the code above it does.
+    unique("shop_actions_case").on(t.workspaceId, t.caseId),
+    index("shop_actions_order").on(t.workspaceId, t.orderId),
+    foreignKey({
+      name: "shop_actions_case_fk",
+      columns: [t.workspaceId, t.caseId],
+      foreignColumns: [cases.workspaceId, cases.id],
+    }),
+    foreignKey({
+      name: "shop_actions_order_fk",
+      columns: [t.workspaceId, t.orderId],
+      foreignColumns: [shopOrders.workspaceId, shopOrders.id],
+    }),
+    check("shop_actions_workspace", sql`${t.workspaceId} <> ''`),
+    check(
+      "shop_actions_kind",
+      sql`${t.kind} in ('refund', 'store_credit', 'replacement', 'return_label', 'cancel_order')`,
+    ),
+    check("shop_actions_amount", sql`${t.amountCents} > 0`),
   ],
 );
