@@ -12,6 +12,41 @@ async function asOwner<T>(url: string, fn: (client: pg.Client) => Promise<T>) {
   }
 }
 
+async function canLogIn(ownerUrl: string, role: string, password: string) {
+  const url = new URL(ownerUrl);
+  url.username = role;
+  url.password = encodeURIComponent(password);
+  const client = new pg.Client({ connectionString: url.href });
+  try {
+    await client.connect();
+  } catch {
+    return false;
+  }
+  await client.end();
+  return true;
+}
+
+/**
+ * Creates the role, or gives it this password if it has another one. A working
+ * password is left alone: setting it again, even to the same value, refuses
+ * anyone who is logging in at that moment.
+ */
+export async function ensureRole(
+  owner: pg.Client,
+  ownerUrl: string,
+  role: string,
+  password: string,
+) {
+  const { rowCount } = await owner.query(
+    "select 1 from pg_roles where rolname = $1",
+    [role],
+  );
+  if (rowCount && (await canLogIn(ownerUrl, role, password))) return;
+  await owner.query(
+    `${rowCount ? "alter" : "create"} role ${role} login password ${owner.escapeLiteral(password)}`,
+  );
+}
+
 /** Creates the two login roles the app uses, or updates their passwords. */
 export function ensureRoles(
   ownerUrl: string,
@@ -21,15 +56,8 @@ export function ensureRoles(
     for (const [role, password] of [
       ["shepley_app", passwords.app],
       ["shepley_auth", passwords.auth],
-    ]) {
-      const { rowCount } = await client.query(
-        "select 1 from pg_roles where rolname = $1",
-        [role],
-      );
-      await client.query(
-        `${rowCount ? "alter" : "create"} role ${role} login password ${client.escapeLiteral(password)}`,
-      );
-    }
+    ])
+      await ensureRole(client, ownerUrl, role, password);
     const { rows } = await client.query(
       `select rolname from pg_roles
        where rolname in ('shepley_app', 'shepley_auth') and (rolsuper or rolbypassrls)`,
