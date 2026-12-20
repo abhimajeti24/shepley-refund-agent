@@ -52,11 +52,17 @@ export async function askForLink(page: Page, email: string) {
   ).toBeFocused();
 }
 
+/** Opens the mailed link and presses its button, as a person would. */
+export async function followLink(page: Page, url: string) {
+  await page.goto(url);
+  await page.getByRole("button", { name: "Sign in to Shepley" }).click();
+}
+
 /** Signs in from scratch. Ends on the welcome screen, since a new person has no workspace. */
 export async function signInAsNewPerson(page: Page, email = newEmail()) {
   await page.goto("/sign-in");
   await askForLink(page, email);
-  await page.goto(await linkFor(email));
+  await followLink(page, await linkFor(email));
   await expect(page).toHaveURL(/\/welcome$/);
   return email;
 }

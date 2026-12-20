@@ -28,19 +28,28 @@ export const auth = betterAuth({
     customRules: { "/sign-in/magic-link": { window: 60, max: 3 } },
   },
   telemetry: { enabled: false },
+  // Its own messages include whole queries, with session tokens and emails.
+  logger: {
+    log: (_level, message, ...details) =>
+      logError("sign-in", details.find((d) => d instanceof Error) ?? message),
+  },
+  // Hands unexpected errors to the route, which logs them the same way.
+  onAPIError: { throw: true },
   // The library turns these off when NODE_ENV is "test", which would leave them untested.
   advanced: { disableOriginCheck: false, disableCSRFCheck: false },
   plugins: [
     magicLink({
       expiresIn: LINK_MINUTES * 60,
       storeToken: "hashed",
+      // Mail scanners open every link, and opening this one would use it up. So
+      // the mail leads to a page whose button does it.
       sendMagicLink: ({ email, url }) =>
         sendMail({
           to: email,
           subject: `Your ${product.name} sign-in link`,
           text: [
             `Open this link to sign in to ${product.name}:`,
-            url,
+            `${env.BETTER_AUTH_URL}/sign-in/link${new URL(url).search}`,
             `It works once, for ${LINK_MINUTES} minutes.`,
             "If you did not ask for it, you can ignore this email.",
           ].join("\n\n"),
@@ -50,7 +59,9 @@ export const auth = betterAuth({
       ac,
       roles: workspaceRoles,
       creatorRole: "admin",
-      organizationLimit: 5,
+      // There is no way to switch workspaces yet. A unique index on the member
+      // table holds this too, for two requests at the same moment.
+      organizationLimit: 1,
       organizationHooks: {
         beforeCreateOrganization: async ({ organization }) => {
           const name = organization.name?.trim() ?? "";

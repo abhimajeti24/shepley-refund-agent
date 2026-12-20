@@ -29,7 +29,7 @@
 
 ## Run it
 
-You need Node 22.12 or newer, [pnpm](https://pnpm.io) and a Postgres 18 database. A free one from [Neon](https://neon.com) is enough.
+You need Node 22 (22.12 or newer), [pnpm](https://pnpm.io) and a Postgres 18 database. A free one from [Neon](https://neon.com) is enough.
 
 ```bash
 pnpm install

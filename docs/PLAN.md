@@ -1,6 +1,6 @@
 # Shepley: product plan
 
-Status: approved 20 December 2026. Nothing has been built yet.
+Status: approved 20 December 2026. The [README](../README.md) says what works today.
 
 **Shepley works refund and return tickets for online shops. When the shop's policy runs out, it asks a person, then remembers the answer.**
 

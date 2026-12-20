@@ -18,7 +18,6 @@ import {
 import { owner } from "./helpers/db";
 
 afterEach(() => {
-  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.resetModules();
 });
@@ -69,6 +68,13 @@ describe("email links", () => {
     expect(mail.text).toMatch(/10 minutes/);
   });
 
+  // Mail scanners open every link. If that signed in, it would use the link up.
+  test("the mailed link opens a page, and opening it does not sign in", async () => {
+    const url = new URL(await requestLink(newEmail()));
+    expect(url.origin).toBe(env.BETTER_AUTH_URL);
+    expect(url.pathname).toBe("/sign-in/link");
+  });
+
   test("the token is not stored readable", async () => {
     const token = new URL(await requestLink(newEmail())).searchParams.get(
       "token",
@@ -92,19 +98,23 @@ describe("email links", () => {
     expect(again.headers.getSetCookie().join()).not.toMatch(/session_token=\w/);
   });
 
+  // Ages the stored link. Moving the clock instead would make Better Auth's
+  // clean-up delete the links other test files are using.
   test("a link still works after 9 minutes but not after 11", async () => {
-    const [early, late] = [
-      await requestLink(newEmail()),
-      await requestLink(newEmail()),
-    ];
-    const now = Date.now();
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(now + 9 * 60_000);
-    expect((await openLink(early)).headers.get("location")).toMatch(/\/shop$/);
-    vi.setSystemTime(now + 11 * 60_000);
-    expect((await openLink(late)).headers.get("location")).toMatch(
-      /\/sign-in\?error=INVALID_TOKEN$/,
-    );
+    const after = async (minutes: number) => {
+      const email = newEmail();
+      const url = await requestLink(email);
+      const aged = await owner.query(
+        `update auth.verification
+         set expires_at = expires_at - make_interval(mins => $2)
+         where value like '%' || $1 || '%'`,
+        [email, minutes],
+      );
+      expect(aged.rowCount).toBe(1);
+      return (await openLink(url)).headers.get("location");
+    };
+    expect(await after(9)).toMatch(/\/shop$/);
+    expect(await after(11)).toMatch(/\/sign-in\?error=INVALID_TOKEN$/);
   });
 
   test("a link cannot send people to another site", async () => {
@@ -189,6 +199,28 @@ describe.concurrent("workspaces and roles", () => {
     expect((await (await create("  Tarn & Field ")).json()).name).toBe(
       "Tarn & Field",
     );
+  });
+
+  test("asking twice at once still makes one workspace", async () => {
+    const email = newEmail();
+    const headers = await signIn(email);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const answers = await Promise.all(
+      [1, 2, 3].map(() =>
+        post(
+          "/organization/create",
+          { name: "Tarn", slug: randomUUID() },
+          headers,
+        ),
+      ),
+    );
+    expect(answers.filter((res) => res.ok)).toHaveLength(1);
+    const { rows } = await owner.query(
+      `select count(*)::int n from auth.member m
+       join auth."user" u on u.id = m.user_id where u.email = $1`,
+      [email],
+    );
+    expect(rows[0].n).toBe(1);
   });
 
   test("a viewer cannot do an approver's work, and a role change applies at once", async () => {

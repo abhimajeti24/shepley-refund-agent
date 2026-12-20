@@ -9,6 +9,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 // Column names follow Better Auth 1.7.31. After changing its plugins, compare with
@@ -108,7 +109,8 @@ export const member = auth.table(
   },
   (t) => [
     unique("member_once").on(t.organizationId, t.userId),
-    index("member_user_id_idx").on(t.userId),
+    // One workspace per person, until there is a way to switch between them.
+    uniqueIndex("member_one_workspace").on(t.userId),
     check("member_role", sql`${t.role} in ('viewer', 'approver', 'admin')`),
   ],
 );

@@ -18,6 +18,19 @@ test("refuses file mail in production", () =>
     /MAIL_TRANSPORT/,
   ));
 
+test("refuses an http address in production", () => {
+  const live = {
+    ...ok,
+    VERCEL_ENV: "production",
+    MAIL_TRANSPORT: "resend",
+    RESEND_API_KEY: "re_test",
+    MAIL_FROM: "hello@example.com",
+  };
+  expect(() => loadEnv(live)).toThrow(/BETTER_AUTH_URL/);
+  const https = { ...live, BETTER_AUTH_URL: "https://shepley.example" };
+  expect(loadEnv(https).BETTER_AUTH_URL).toBe("https://shepley.example");
+});
+
 test("file mail needs a file", () =>
   expect(() => loadEnv({ ...ok, MAIL_FILE: undefined })).toThrow(/MAIL_FILE/));
 

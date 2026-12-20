@@ -1,6 +1,7 @@
 import { asc, desc, eq, sql } from "drizzle-orm";
 import { member } from "@/db/auth-schema";
 import { authDb } from "@/db/client";
+import { dropData } from "@/lib/log";
 import { hasRole, type Role } from "./roles";
 import { auth } from "./server";
 
@@ -26,7 +27,7 @@ export async function requireMember(
   headers: Headers,
   min: Role = "viewer",
 ): Promise<Member> {
-  const current = await auth.api.getSession({ headers });
+  const current = await auth.api.getSession({ headers }).catch(dropData);
   if (!current) throw new AuthError("signed_out");
   const preferred = current.session.activeOrganizationId ?? "";
   const [row] = await authDb
@@ -37,7 +38,8 @@ export async function requireMember(
       desc(sql`${member.organizationId} = ${preferred}`),
       asc(member.createdAt),
     )
-    .limit(1);
+    .limit(1)
+    .catch(dropData);
   if (!row) throw new AuthError("no_workspace");
   if (!hasRole(row.role, min)) throw new AuthError("forbidden");
   return { userId: current.user.id, ...row };

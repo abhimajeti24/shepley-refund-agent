@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { organization } from "@/db/auth-schema";
 import { authDb } from "@/db/client";
+import { dropData } from "@/lib/log";
 import { AuthError, type Member, requireMember } from "./guard";
 import { auth } from "./server";
 
@@ -17,9 +18,12 @@ const lookup = cache(async (): Promise<Member | AuthError> => {
   }
 });
 
-export const currentUser = cache(
-  async () => (await auth.api.getSession({ headers: await headers() }))?.user,
-);
+export const currentUser = cache(async () => {
+  const session = await auth.api
+    .getSession({ headers: await headers() })
+    .catch(dropData);
+  return session?.user;
+});
 
 /** The member looking at a page. Anyone else is sent to the screen that helps them. */
 export async function pageMember(path: string): Promise<Member> {
@@ -38,6 +42,7 @@ export const currentWorkspace = cache(async () => {
   const [row] = await authDb
     .select({ name: organization.name })
     .from(organization)
-    .where(eq(organization.id, found.workspaceId));
+    .where(eq(organization.id, found.workspaceId))
+    .catch(dropData);
   return row ?? null;
 });

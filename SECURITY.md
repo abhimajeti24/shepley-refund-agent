@@ -18,6 +18,8 @@ The latest version of the `main` branch and the site it is deployed to. There ar
 |---|---|
 | One workspace cannot read or change another's data | `tests/tenancy.test.ts`, `tests/route-isolation.test.ts` |
 | A sign-in link works once, for ten minutes, and only its hash is stored | `tests/auth.test.ts` |
+| A mail scanner that opens the link does not use it up or sign in | `e2e/first-run.spec.ts` |
+| Errors in the logs say why, without session tokens, emails or customer details | `tests/failures.test.ts` |
 | Requests that change something are refused when they come from another site | `tests/auth.test.ts` |
 | Scripts without the page's nonce do not run | `tests/proxy.test.ts`, `e2e/first-run.spec.ts` |
 | No secret is committed | Gitleaks scans the full history on every change |

@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { auth } from "@/auth/server";
+import { GET, POST } from "@/app/api/auth/[...all]/route";
 import { env } from "@/lib/env";
 
 export const newEmail = (name = "person") =>
@@ -14,7 +14,7 @@ export function post(path: string, body: unknown, headers = new Headers()) {
   h.set("content-type", "application/json");
   h.set("origin", env.BETTER_AUTH_URL);
   if (!h.has("x-forwarded-for")) h.set("x-forwarded-for", newAddress());
-  return auth.handler(
+  return POST(
     new Request(`${env.BETTER_AUTH_URL}/api/auth${path}`, {
       method: "POST",
       headers: h,
@@ -47,10 +47,17 @@ export async function requestLink(email: string): Promise<string> {
   return url;
 }
 
+/** Does what the button on the link's page does. */
 export const openLink = (url: string) =>
-  auth.handler(
-    new Request(url, { headers: { "x-forwarded-for": newAddress() } }),
+  GET(
+    new Request(
+      `${env.BETTER_AUTH_URL}/api/auth/magic-link/verify${new URL(url).search}`,
+      { headers: { "x-forwarded-for": newAddress() } },
+    ),
   );
+
+export const getSession = (headers: Headers) =>
+  GET(new Request(`${env.BETTER_AUTH_URL}/api/auth/get-session`, { headers }));
 
 export async function signIn(email: string): Promise<Headers> {
   const res = await openLink(await requestLink(email));

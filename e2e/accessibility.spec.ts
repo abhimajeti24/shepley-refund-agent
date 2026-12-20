@@ -2,6 +2,7 @@ import {
   ACCOUNT,
   askForLink,
   expect,
+  linkFor,
   newEmail,
   signInAsNewPerson,
   test,
@@ -11,8 +12,11 @@ import { inspect } from "./inspect";
 test("signed-out screens and welcome", async ({ page }) => {
   await page.goto("/sign-in?error=INVALID_TOKEN");
   await inspect(page, "sign-in with a message");
-  await askForLink(page, newEmail());
+  const email = newEmail();
+  await askForLink(page, email);
   await inspect(page, "link sent");
+  await page.goto(await linkFor(email));
+  await inspect(page, "the mailed link");
   await signInAsNewPerson(page);
   await inspect(page, "welcome");
 });

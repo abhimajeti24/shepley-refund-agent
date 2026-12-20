@@ -4,6 +4,7 @@ import {
   ACCOUNT,
   askForLink,
   expect,
+  followLink,
   linkFor,
   nameWorkspace,
   newEmail,
@@ -17,7 +18,7 @@ test("a new person reaches a full shop", async ({ page }) => {
   const email = newEmail();
   await askForLink(page, email);
   await expect(page.getByText(email)).toBeVisible();
-  await page.goto(await linkFor(email));
+  await followLink(page, await linkFor(email));
   await nameWorkspace(page);
   await expect(page.getByRole("heading", { name: "Orders" })).toBeVisible();
   await expect(page.getByRole("row")).toHaveCount(51); // 50 orders and the column names
@@ -56,11 +57,11 @@ test("a used link explains itself and offers a new one", async ({
   await page.goto("/sign-in");
   await askForLink(page, email);
   const link = await linkFor(email);
-  await page.goto(link);
+  await followLink(page, link);
   await expect(page).toHaveURL(/\/welcome$/);
 
   const other = await browser.newPage();
-  await other.goto(link);
+  await followLink(other, link);
   await expect(
     other.getByText(
       "This link has expired or was already used. Send a new one.",
@@ -68,6 +69,51 @@ test("a used link explains itself and offers a new one", async ({
   ).toBeVisible();
   await expect(other.getByRole("button", { name: "Send link" })).toBeVisible();
   await other.close();
+});
+
+test("a mail scanner that opens the link does not use it up", async ({
+  page,
+  browser,
+}) => {
+  const email = newEmail();
+  await page.goto("/sign-in");
+  await askForLink(page, email);
+  const link = await linkFor(email);
+  // Some scanners only fetch the address, others load it in a real browser.
+  const scanner = await browser.newPage();
+  await scanner.request.get(link);
+  await scanner.goto(link, { waitUntil: "networkidle" });
+  await scanner.close();
+
+  await page.goto(link);
+  await page.getByRole("button", { name: "Sign in to Shepley" }).dblclick();
+  await expect(page).toHaveURL(/\/welcome$/);
+});
+
+test("a workspace whose confirmation got lost is opened, not made twice", async ({
+  page,
+}) => {
+  await signInAsNewPerson(page);
+  await page.route("**/api/auth/organization/create", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await nameWorkspace(page);
+  await expect(page.getByRole("row")).toHaveCount(51);
+});
+
+test("a workspace that could not be made says so, and can be tried again", async ({
+  page,
+}) => {
+  await signInAsNewPerson(page);
+  await page.route("**/api/auth/organization/create", (route) => route.abort());
+  await page.getByLabel("Workspace name").fill("Tarn & Field");
+  await page.getByRole("button", { name: "Create workspace" }).click();
+  await expect(
+    page.getByText("The workspace wasn't created. Try again."),
+  ).toBeVisible();
+  await page.unroute("**/api/auth/organization/create");
+  await nameWorkspace(page);
 });
 
 test("too many requests says to wait, and keeps the address", async ({
@@ -138,6 +184,9 @@ test("the whole first run works by keyboard alone", async ({ page }) => {
     page.getByRole("heading", { name: "Check your email" }),
   ).toBeFocused();
   await page.goto(await linkFor(email));
+  await tabTo(page, page.getByRole("button", { name: "Sign in to Shepley" }));
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/welcome$/);
   await tabTo(page, page.getByLabel("Workspace name"));
   await page.keyboard.type("Keyboard shop");
   await page.keyboard.press("Enter");

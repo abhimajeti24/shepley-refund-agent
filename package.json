@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@better-auth/passkey": "1.7.31",
+    "@vercel/functions": "4.0.5",
     "better-auth": "1.7.31",
     "drizzle-orm": "0.45.4",
     "next": "16.5.3",
@@ -41,6 +42,6 @@
   },
   "packageManager": "pnpm@10.33.0",
   "engines": {
-    "node": ">=22.12"
+    "node": "^22.12"
   }
 }

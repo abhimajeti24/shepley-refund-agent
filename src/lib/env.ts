@@ -13,6 +13,16 @@ const schema = z
     VERCEL_ENV: z.string().optional(),
   })
   .superRefine((e, ctx) => {
+    // Better Auth marks the session cookie Secure only on an https address.
+    if (
+      e.VERCEL_ENV === "production" &&
+      !e.BETTER_AUTH_URL.startsWith("https://")
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["BETTER_AUTH_URL"],
+        message: "must be https in production",
+      });
     const need = (name: "MAIL_FILE" | "RESEND_API_KEY" | "MAIL_FROM") => {
       if (!e[name])
         ctx.addIssue({

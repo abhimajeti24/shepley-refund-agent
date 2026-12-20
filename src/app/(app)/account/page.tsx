@@ -6,6 +6,7 @@ import type { Role } from "@/auth/roles";
 import { auth } from "@/auth/server";
 import { SignOut } from "@/components/sign-out";
 import { day } from "@/lib/format";
+import { dropData } from "@/lib/log";
 import { Passkeys } from "./passkeys";
 
 export const metadata: Metadata = { title: "Account" };
@@ -21,7 +22,7 @@ export default async function Account() {
   const [user, workspace, passkeys] = await Promise.all([
     currentUser(),
     currentWorkspace(),
-    auth.api.listPasskeys({ headers: await headers() }),
+    auth.api.listPasskeys({ headers: await headers() }).catch(dropData),
   ]);
   return (
     <div className="max-w-xl">

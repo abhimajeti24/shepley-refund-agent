@@ -21,6 +21,9 @@ export function WelcomeForm() {
     );
     // Creating it also fills the shop. If that part failed, the orders page offers it again.
     if (!failure) return window.location.assign("/shop");
+    // A try in another tab, or one whose answer got lost, may have worked.
+    const mine = await authClient.organization.list().catch(() => null);
+    if (mine?.data?.length) return window.location.assign("/shop");
     setBusy(false);
     setProblem(
       failure.status === 400

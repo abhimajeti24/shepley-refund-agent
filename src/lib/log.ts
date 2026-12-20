@@ -1,9 +1,27 @@
 /**
- * Logs why something failed, without the data involved. Drizzle's own message
- * repeats every query parameter, which can include customer details.
+ * Why something failed, without the data involved. The innermost error says
+ * why. The ones around it, like Drizzle's, repeat every query parameter, which
+ * can include customer details and session tokens.
  */
+function reason(error: unknown): string {
+  let e = error;
+  while (e instanceof Error && e.cause instanceof Error) e = e.cause;
+  if (!(e instanceof Error)) return String(e).split("\n")[0].slice(0, 300);
+  // A refused connection has a code and an empty message.
+  const text = e.message || String((e as { code?: string }).code ?? e.name);
+  return text.split("\n")[0].slice(0, 300);
+}
+
 export function logError(where: string, error: unknown) {
-  const e = error instanceof Error ? error : new Error(String(error));
-  const reason = e.cause instanceof Error ? e.cause.message : e.message;
-  console.error(`${where}: ${reason.split("\n")[0].slice(0, 300)}`);
+  console.error(`${where}: ${reason(error)}`);
+}
+
+/**
+ * For `.catch()`: passes a failure on with its reason alone. Next.js prints
+ * whatever a page throws, causes included.
+ */
+export function dropData(error: unknown): never {
+  throw error instanceof Error && error.cause
+    ? new Error(reason(error))
+    : error;
 }
