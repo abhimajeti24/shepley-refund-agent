@@ -11,6 +11,7 @@
     "format": "biome check --write .",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "eval": "tsx evals/cli.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --experimental-strip-types --no-warnings scripts/db-migrate.ts"
   },
@@ -38,6 +39,7 @@
     "@types/react-dom": "^19",
     "drizzle-kit": "0.31.11",
     "tailwindcss": "4.3.3",
+    "tsx": "4.23.16",
     "typescript": "^5",
     "vitest": "5.1.2"
   },

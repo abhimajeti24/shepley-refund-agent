@@ -4,16 +4,21 @@ import { passwordOf, withDatabase } from "../src/db/url.ts";
 
 const need = (name: string) => process.env[name] as string;
 
-/** Builds a fresh test database. vitest.config.ts already points every URL at it. */
-export default async function setup() {
+/** Builds the database that pointAtTestDatabase named. `fresh` drops the old one first. */
+export async function buildDatabase({ fresh }: { fresh: boolean }) {
   const ownerUrl = need("DATABASE_URL_OWNER");
   const server = new pg.Client({
     connectionString: withDatabase(ownerUrl, "postgres"),
   });
   await server.connect();
-  const name = server.escapeIdentifier(new URL(ownerUrl).pathname.slice(1));
-  await server.query(`drop database if exists ${name} with (force)`);
-  await server.query(`create database ${name}`);
+  const database = new URL(ownerUrl).pathname.slice(1);
+  const name = server.escapeIdentifier(database);
+  if (fresh) await server.query(`drop database if exists ${name} with (force)`);
+  const { rowCount } = await server.query(
+    "select from pg_database where datname = $1",
+    [database],
+  );
+  if (!rowCount) await server.query(`create database ${name}`);
   // Roles belong to the whole server, so test runs side by side take turns here.
   await server.query("select pg_advisory_lock(10482)");
   await ensureRoles(ownerUrl, {
@@ -23,3 +28,6 @@ export default async function setup() {
   await server.end();
   await runMigrations(ownerUrl);
 }
+
+/** vitest.config.ts already points every URL at the test database. */
+export default () => buildDatabase({ fresh: true });
