@@ -1,0 +1,691 @@
+# Heelwork: product plan
+
+Status: draft for approval, 20 December 2026. Nothing has been built yet.
+
+**Heelwork works refund and return tickets for online shops. When the shop's policy runs out, it asks a person, then remembers the answer.**
+
+Tagline: *It asks once.* Mascot: Moss, a border collie.
+
+Contents: [1 Decision](#1-the-decision) · [2 Product](#2-the-product) · [3 Market](#3-market) · [4 Agent system](#4-agent-system) · [5 Asking a person](#5-asking-a-person) · [6 Memory](#6-memory) · [7 Failures](#7-when-things-go-wrong) · [8 Architecture](#8-architecture) · [9 App UX](#9-app-ux) · [10 Brand](#10-brand) · [11 Landing page](#11-landing-page) · [12 Security](#12-security) · [13 Evals](#13-evals) · [14 Pricing](#14-pricing-and-unit-cost) · [15 Roadmap](#15-roadmap) · [16 Risks](#16-risks) · [17 Decision log](#17-decision-log)
+
+---
+
+## 1. The decision
+
+Two ideas were on the table: a supervisor agent with memory and human approval, or a RAG pipeline with hybrid search and verifiable citations.
+
+**Chosen: the supervisor agent.**
+
+| | Supervisor agent | RAG with citations |
+|---|---|---|
+| What a visitor sees in one minute | An agent stops, asks them, acts, then handles the next case alone | A chat box that answers with footnotes |
+| Hard engineering it shows | Durable runs, exactly-once payments, permissions, memory, evals | Retrieval quality, evals |
+| How crowded it is | Crowded as a framework, thinner as a finished product | Crowded everywhere |
+| Can it include the other idea? | Yes. Policy lookup needs hybrid search and checked citations | No |
+
+The best part of the RAG idea is kept: every policy citation is checked by code against the stored text before any action can run (section 6).
+
+The product is deliberately narrow. "A platform for agents" has no user and no demo. "Refund tickets" has both, and it has real stakes, because money moves.
+
+## 2. The product
+
+### Who it is for
+
+| Person | Situation | What they need |
+|---|---|---|
+| **Support lead** at a shop with 2 to 20 support staff (primary) | Owns refunds. Answers the same "can we make an exception?" question every day | Fewer interruptions, and no surprise payouts |
+| **Support agent** (daily user) | Works the queue | Cases arrive already investigated |
+| **Owner or finance** (buyer) | Sees refunds only at month end | Limits that hold, and a record of who approved what |
+
+### The loop
+
+```
+ticket arrives → crew investigates → proposes one action → rules decide
+                                                             ├─ inside the rules → act, reply, close
+                                                             └─ outside → ask a person → act
+                                                                              └─ remember the answer, with a scope and an expiry
+```
+
+### What "It asks once" promises, exactly
+
+It applies to **judgement questions**, such as "does a late courier count as our fault?" Once answered and saved, a matching case does not raise that question again.
+
+It does **not** apply to amounts. A refund above the shop's limit always asks, however many similar ones were approved. Only an admin can change a limit. The website must say this plainly.
+
+### Scope
+
+| First release | Later | Not planned |
+|---|---|---|
+| Refund (full, partial), store credit, replacement, return label, cancel order, reply only | Shopify and email connectors | First-line chat with customers |
+| Sandbox shop, Stripe test mode | Asks answered from Slack | Voice |
+| Asks, Cases, Answers, Limits screens | Suggested limit changes based on past approvals | A general agent builder |
+| Public demo without signup | Several languages | Training models on customer data |
+
+The action list is closed. Adding an action means adding a schema, a limit, a reversal rule and tests.
+
+## 3. Market
+
+| Product | What it does | Published price |
+|---|---|---|
+| Fin | Front-line agent that also takes actions | [$0.99 per outcome](https://fin.ai/pricing) |
+| Gorgias | E-commerce helpdesk with an AI agent | [$0.90 to $1.00 per automated interaction](https://www.dragapp.com/blog/state-of-ai-support-pricing/) (third-party roundup) |
+| Zendesk | Helpdesk with automated resolutions | [$1.50 to $2.00 per resolution](https://www.dragapp.com/blog/state-of-ai-support-pricing/) (third-party roundup) |
+| Amazon Connect | [Refund agent with an approval limit](https://www.beri.net/article/amazon-connect-customer-resolutions-agent-refunds-approval-limit-predictive-insights-manager-assist-per-agent-evaluation-reinvent-2026-pricing) | Not checked |
+| LangGraph | Framework whose [`interrupt` pauses a run](https://docs.langchain.com/oss/python/langgraph/interrupts) for a person | Framework, not a product |
+
+**An approval limit is no longer a selling point.** Amazon ships one, and refund guides recommend it as standard practice. Heelwork competes on what happens *after* the approval: the answer becomes a scoped, dated, traceable rule that the next case can use.
+
+**Position:** for shops whose support lead is the bottleneck on exceptions, Heelwork prepares each case and asks one clear question. Unlike front-line bots, it starts where their script ends.
+
+Prices come from vendor and comparison pages. Re-check them before any appears on the website.
+
+## 4. Agent system
+
+### Why more than one agent
+
+The split exists for **permissions**. The agent that reads a stranger's message must not be able to move money, and the agent that proposes a payout must not be the one that checks it.
+
+| Agent | Can see | Can do | Model |
+|---|---|---|---|
+| **Intake** | The customer's raw message | Nothing. Returns a fixed form: intent, order number, claims, requested outcome | `claude-haiku-5-5` |
+| **Supervisor** | Intake's form, worker findings | Delegate, ask a person, close the case | `claude-opus-5-5` |
+| **Records** | One customer's orders, payments, shipments | Read only, locked to that customer by code | `claude-haiku-5-5` |
+| **Policy** | Policy clauses and saved answers, no customer identity | Search only | `claude-haiku-5-5` |
+| **Resolver** | Findings from Records and Policy | Draft one action and one reply | `claude-opus-5-5` |
+| **Checker** | The draft and its evidence, not the Resolver's reasoning | Agree, or name a specific problem | `claude-opus-5-5` |
+| **Executor** | An approved proposal | Run it. **This is plain code, not a model** | none |
+
+No model ever holds a credential or a tool that moves money.
+
+### Delegation contract
+
+Every hand-off is a typed object. Free-form chat between agents is not allowed.
+
+```ts
+type Delegation = {
+  to: "records" | "policy" | "resolver" | "checker";
+  goal: string;
+  inputs: Record<string, string>;        // ids only, never pasted customer text
+  budget: { turns: number; tokens: number };
+};
+
+type Finding = { claim: string; sourceId: string; quote?: string };
+type WorkerResult = {
+  status: "done" | "blocked";
+  findings: Finding[];
+  unknowns: string[];                    // what it could not establish
+};
+```
+
+`unknowns` matters most. An agent that cannot say what it does not know will guess.
+
+### Case lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> received
+  received --> working: intake form valid
+  received --> waiting: intake cannot parse it
+  working --> checking: proposal drafted
+  checking --> working: checker names a problem (once)
+  checking --> gated: checker agrees, or second disagreement
+  gated --> executing: inside the rules
+  gated --> waiting: outside the rules
+  waiting --> executing: approved, and facts re-checked
+  waiting --> working: changed or new information
+  waiting --> taken_over: person takes it
+  executing --> replying: provider confirms
+  executing --> in_doubt: result unknown
+  in_doubt --> replying: lookup finds it succeeded
+  in_doubt --> waiting: still unknown
+  replying --> closed
+  closed --> [*]
+  taken_over --> [*]
+```
+
+### Harness rules
+
+- The loop is hand-written on the Claude Messages API, because approvals, budgets and logging all need control between turns.
+- Each model turn and each tool call is one durable step. A crash resumes at the last finished step.
+- Message history is append-only. Opus 5.5 ties its thinking blocks to the conversation, so edited history can be rejected.
+- Opus 5.5 does not accept forced tool choice. Workers return structured outputs, and tools use strict schemas.
+- System prompts and tool lists are frozen per version so they cache. Each case stores the version it ran on.
+- Default caps per case: 12 supervisor turns, 25 tool calls, $0.60. Reaching a cap raises an ask, never a silent stop.
+
+## 5. Asking a person
+
+### The gate
+
+The gate is ordinary code. No model can talk its way past it. Rules run in this order and the first match wins.
+
+| # | Condition | Result |
+|---|---|---|
+| 1 | Action not on the allowed list, or amount exceeds what is left to refund | **Refuse** |
+| 2 | A citation does not match stored policy text exactly | Ask |
+| 3 | Amount above the workspace limit for this action | Ask |
+| 4 | Action type set to "always ask" | Ask |
+| 5 | Required fact missing, or a worker returned a blocking `unknown` | Ask |
+| 6 | Customer message flagged as trying to instruct the agent | Ask |
+| 7 | Unusual volume: this customer's refunds in 90 days, or the workspace's daily total | Ask |
+| 8 | Checker still disagrees after one revision | Ask |
+| 9 | Policy is silent or contradicts itself, and no saved answer matches | Ask |
+| 10 | None of the above | Act |
+
+A saved answer can only clear rule 9.
+
+### An ask always contains
+
+1. **The question**, in one sentence a busy person can answer.
+2. **Why it stopped**: the one rule that fired, in plain words.
+3. **What it found**, each fact linked to its source.
+4. **What it would do**: the exact action, amount and reply.
+
+### What a person can do
+
+| Choice | Effect |
+|---|---|
+| **Approve** | Runs exactly what was shown |
+| **Change** | Edit the amount, action or reply, then approve the edited version |
+| **Decline** | Give a reason. The crew drafts a different answer |
+| **Take over** | Heelwork stops and hands over its notes |
+
+Then, for judgement questions only: **Use this answer next time?** (section 6).
+
+### Guarantees
+
+- **You approve what you saw.** An approval is tied to a hash of the exact proposal. Any change voids it.
+- **Facts are re-read before acting.** If the order changed while the ask waited, it asks again and shows what changed.
+- **One answer wins.** If two people respond, the first is kept and the second is told who answered.
+- **Silence never means yes.** After the deadline the ask moves to the next person. It never runs by itself.
+- **Short undo.** Approved money actions wait five seconds with a visible Undo.
+
+## 6. Memory
+
+| Kind | Example | Written by | Lifetime |
+|---|---|---|---|
+| **Case record** | Every step, tool result and decision | System | Workspace retention setting |
+| **Customer history** | "Two damaged-item refunds since June" | Query over past cases, not a model summary | Same as the cases |
+| **Policy** | Returns policy, version 7, clause 4.2 | Admin upload | Versioned. Old versions are kept |
+| **Answers** | "If the courier was late, count the 30 days from delivery" | **Only a person's decision** | Has a review date |
+
+### Answers are the product
+
+```ts
+type Answer = {
+  question: string;
+  ruling: string;
+  appliesWhen: Condition[];      // structured: action, reason, product type, days late…
+  fromCase: string;
+  decidedBy: string;
+  policyVersion: string;
+  reviewOn: Date;                // 180 days by default
+  status: "active" | "needs_review" | "retired";
+};
+```
+
+- **Scope is explicit.** After an approval, Heelwork proposes the conditions and the person edits them. The preview shows which past cases would have matched.
+- **Matching happens in two steps.** Search finds candidates, then code checks the conditions. A similar-sounding answer that fails a condition is not used.
+- **Conflicts surface on save.** If a new answer overlaps an old one with a different ruling, the person picks one.
+- **Policy changes trigger review.** A new policy version moves linked answers to `needs_review`, and they stop applying until confirmed.
+- **Everything is traceable.** Each answer lists the cases that used it. Retiring one shows what it affected.
+- **Customers cannot write to memory.** No text from a ticket can become an answer without a person saving it. This blocks the obvious poisoning route.
+
+### Retrieval
+
+Postgres full-text search and vector search run side by side, merged by reciprocal rank fusion. Exact terms such as "final sale" need the first; paraphrases need the second.
+
+Citations are checked by code: the clause id must exist in the policy version in force, and the quoted words must appear in it. A failed check trips gate rule 2.
+
+The embedding model is chosen in Phase 3 by recall on an 80-question set, not by reputation.
+
+## 7. When things go wrong
+
+| Failure | How it is noticed | What happens | What the person sees |
+|---|---|---|---|
+| Server dies mid-case | Durable runtime | Resumes at the last finished step | Nothing |
+| Payment call times out | No response | **No blind retry.** Look up by idempotency key, then decide | Only if still unknown: "We can't confirm whether this refund went through" |
+| Shop or payment API down | Three failures with backoff | Case pauses and resumes when the API recovers | Banner on Cases |
+| Model overloaded or refuses | Typed error or stop reason | Retry, then ask | "I couldn't finish this one" with notes so far |
+| Agents loop | Turn cap, or the same call twice with the same input | Stop and ask | What was tried |
+| Checker and Resolver disagree | Gate rule 8 | Ask | Both positions side by side |
+| Customer text contains instructions | Intake flag, plus no tools available to it | Ask | The suspicious passage, highlighted |
+| Bad answer was saved | A person overrules a case that used it | Answer moves to `needs_review` | Every case it touched |
+| Cost spike | Per-case and per-day caps | New cases queue | Banner with the cap and a link to change it |
+
+**Stop all runs** is on every app screen for admins. It stops new actions immediately and leaves cases intact.
+
+## 8. Architecture
+
+```mermaid
+flowchart LR
+  V[Visitor or support lead] --> W[Next.js app on Vercel]
+  T[Ticket: form, API, later email] --> W
+  W --> R[Durable case run<br/>Workflow SDK]
+  R --> M[Claude API]
+  R --> G[Gate: plain code]
+  G -->|inside rules| X[Executor: plain code]
+  G -->|outside| A[Ask inbox]
+  A -->|approval + hash| X
+  X --> S[Stripe test mode]
+  X --> O[Shop API]
+  R --> D[(Postgres<br/>row-level security, pgvector)]
+  A --> D
+  X --> D
+```
+
+| Layer | Choice | Why | Passed over |
+|---|---|---|---|
+| App, site and API | One Next.js App Router project, TypeScript | One deploy, shared types | Monorepo: nothing to share yet |
+| Durable runs | Workflow SDK 5 | Pauses for days on a hook, resumes after crashes, can also run on Postgres | LangGraph: strong, but its checkpointer is not a job runner. Hand-rolled queue: more code to own |
+| Model | Claude via the official SDK | Strict tools, caching, structured output | Hosted agent loops: they hide the part this project exists to show |
+| Database | Postgres (Neon) with pgvector | Row-level security, search and vectors in one place | Separate vector database |
+| Queries | Drizzle | Typed, close to SQL | |
+| Sign-in | Better Auth: passkeys and email link, organisations | Data stays in our database | Hosted auth: fine fallback if setup drags |
+| UI | Tailwind and Radix primitives | Accessible behaviour, own look | A styled kit: would look like everyone else |
+| Email | Resend | Ask notifications | |
+| Evals | Python | `tau2-bench` is Python | |
+
+Exact versions are pinned at Phase 0 from the current docs.
+
+### Data model
+
+| Table | Holds | Note |
+|---|---|---|
+| `workspaces`, `members` | Tenants, roles: admin, approver, viewer | |
+| `connections` | Provider credentials | Encrypted per workspace |
+| `policies`, `policy_versions`, `clauses` | Policy text | Versions never change |
+| `cases` | One row per ticket, current state | |
+| `case_events` | Every step | **Insert only.** Drives the timeline, replay and audit |
+| `proposals` | Exact action, reply, hash | Never edited. A change creates a new row |
+| `asks`, `decisions` | Question, rule fired, who answered | Unique on ask: first answer wins |
+| `executions` | One per proposal, provider result | Unique on proposal: the no-double-refund rule |
+| `answers`, `answer_uses` | Memory and where it was applied | |
+| `limits` | Per action, versioned | Every change logged |
+| `usage` | Tokens and cost per step | |
+
+Every tenant table carries `workspace_id` with row-level security forced on. The app connects as a role that cannot bypass it.
+
+### No double refunds
+
+1. Insert the `executions` row. A second attempt fails on the unique constraint.
+2. Call the provider using the execution id as the idempotency key.
+3. Record the result.
+4. If step 2 has no answer, look up by key before anything else.
+
+Phase 2 proves this by killing the process at every point between these steps.
+
+## 9. App UX
+
+### Navigation
+
+**Asks** (home) · **Cases** · **Answers** · **Limits** · **Connections** · Settings
+
+Asks and Answers are named as a pair on purpose: one becomes the other. On phones this becomes a bottom bar with the first four, plus More.
+
+### Asks
+
+```
+┌──────────────────────┬──────────────────────────────────────────────────────┐
+│ Asks              3  │  Refund $84.00 for a tent that arrived torn?         │
+│                      │  Priya N. · order 10482 · waiting 12 min             │
+│ ▌Refund $84.00       │                                                      │
+│ ▌torn tent    12 min │  ▌Why I stopped                                      │
+│                      │  ▌Damage must be reported within 30 days of ordering.│
+│  Late parcel: our    │  ▌This is day 34, but the courier was 9 days late.   │
+│  fault?       31 min │                                                      │
+│                      │  What I found                                        │
+│  Replace a           │   Due 24 Nov, delivered 3 Dec           Shipment ↗   │
+│  final-sale item?    │   Ordered 14 Nov, reported 18 Dec       Message ↗    │
+│               2 h    │   "within 30 days of ordering"          Policy 4.2 ↗ │
+│                      │                                                      │
+│                      │  What I'd do                                         │
+│                      │   Refund $84.00 to Visa ending 4242                  │
+│                      │   Reply: "Hi Priya, sorry about the tent…"   Read all│
+│                      │                                                      │
+│                      │  [Approve refund of $84.00] [Change] [Decline]       │
+│                      │                                          Take over   │
+└──────────────────────┴──────────────────────────────────────────────────────┘
+```
+
+Then, in the same place, without a dialog:
+
+```
+│  Refunding $84.00 in 5 s                                     [Undo]         │
+│  ▌Use this answer next time?                                                │
+│  ▌When  [damage] is reported and [the courier was late]                     │
+│  ▌Then  count the 30 days from delivery, not the order                      │
+│  ▌Would have matched 4 of your last 200 cases. See them                     │
+│  [Save answer]  [Just this once]                                            │
+```
+
+Rules for this screen:
+
+- The button states the action and the amount, never just "Approve".
+- One primary action. Decline is never styled like Approve.
+- Full keyboard use: `J`/`K` to move, `Enter` to open, `C` change, `D` decline. Approving takes `Cmd`/`Ctrl`+`Enter`, so a stray key cannot move money.
+- The whole flow works one-handed on a phone, with targets of at least 44 px.
+
+### Other screens
+
+| Screen | Job | Key details |
+|---|---|---|
+| **Cases** | See what is running and what happened | Table with state, amount, cost. Filters live in the URL |
+| **Case** | Understand one decision | Timeline from `case_events`: who did what, with which source. Live while running. Replay when finished |
+| **Answers** | Manage what it remembers | Ruling, conditions, author, uses, review date. Edit, retire, see affected cases |
+| **Limits** | Set what it may do alone | One row per action. Each change previews "would have asked 11 more times last month" |
+| **Connections** | Link shop and payments | Shows the exact permissions requested and the last successful call |
+
+### States every screen must handle
+
+| State | Asks screen example |
+|---|---|
+| First run | "No asks yet. Run a sample case." with one button |
+| Empty | "Nothing needs you." plus when it last checked |
+| Loading | Row-shaped placeholders after 300 ms, no spinner page |
+| Answered by someone else | "Sam approved this 2 min ago." Buttons disappear |
+| Facts changed | "The order changed while this waited." Differences shown, approval needed again |
+| Offline | Decisions disabled with the reason. Nothing is queued silently |
+| Viewer role | Readable, with "Only approvers can answer" |
+
+### First run
+
+1. Sign in. A sandbox shop is already connected.
+2. "Run a sample case." It is built to stop and ask.
+3. Answer it and save the answer.
+4. A second, similar case runs and closes by itself, showing the saved answer.
+5. Only then: connect a real shop.
+
+**Activation** means one ask answered and one later case closed using it.
+
+### Accessibility
+
+WCAG 2.2 AA. Every state has a word as well as a colour. Live updates use polite announcements. Focus moves to the next ask after a decision. Reduced motion is respected everywhere.
+
+## 10. Brand
+
+### Name
+
+**Heelwork** is the discipline of a dog working precisely at its handler's side. That is the product: capable, close, under control.
+
+Checked 20 December 2026: a web search showed no software company using the name. The nearest are kennel apps, HeelYeah and Heeldash. This is not a trademark search.
+
+Rejected: Comebye and Muster (every domain checked was taken), and octopus or robot themes (the default for agent products).
+
+### Mascot: Moss
+
+Moss is a border collie. The job maps onto the system without explanation:
+
+| On the hill | In the product |
+|---|---|
+| Shepherd | The person in charge |
+| Dog | Supervisor |
+| Flock | The open cases |
+| Fence | Limits |
+| Dog stops and looks back | An ask |
+| Commands it has learned | Answers |
+
+**Look:** black coat, white blaze, one ear up and one folded. Rounded, heavy shapes with no sharp points. It must read at 32 px.
+
+**Five poses, each tied to a real state:** resting (nothing waiting), working (low and focused), asking (sitting, looking straight at you), done (lying down), stuck (looking back over its shoulder).
+
+**Where Moss stays out:** money buttons, error messages, security pages and logs. The dog theme lives on the website, in empty states and in loading moments. In the app, words stay plain: "Stop all runs", never a whistle command.
+
+### Logo directions
+
+Three treatments of Moss, each square, three colours, entering from the lower left:
+
+| | Treatment | Emphasis | Background |
+|---|---|---|---|
+| **A** | One ear up, one folded, calm face | Listening | Canary |
+| **B** | Low, wide head resting forward, steady gaze | Focus | Pale blue-grey |
+| **C** | Wide white blaze dominating a round black head | Simplest silhouette | Pink |
+
+Two variants of each gives six candidates. The chosen one is redrawn by hand as an SVG for the favicon and wordmark. Recommendation: **A**, because the mismatched ears survive at favicon size.
+
+### Visual direction
+
+Support and returns desks ran for decades on **three-part carbon forms**: white for the customer, yellow for the desk, pink for the file. Heelwork uses that logic as its colour system. No fake paper textures, torn edges or stamps.
+
+| Token | Hex | Means | Contrast |
+|---|---|---|---|
+| `paper` | `#FFFFFF` | Facts and content | |
+| `sheet` | `#F3F5F6` | Page background | |
+| `ink` | `#15181E` | Text | 17.8:1 on paper |
+| `slate` | `#5A6270` | Secondary text | 6.2:1 on paper |
+| `canary` | `#FFD94A` | **Waiting on a person** | Ink on it 12.9:1 |
+| `pink` | `#F9B4C2` | **Remembered** | Ink on it 10.4:1 |
+| `carbon` | `#2340C7` | Links and primary actions | White on it 8.0:1 |
+| `red` / `green` | `#B3261E` / `#1B6E45` | Failed / done | 6.5:1 / 6.2:1 on paper |
+
+Canary and pink are too pale to show up as text or thin lines on white (1.4:1 and 1.7:1). They are always filled areas with ink text and a written label.
+
+Neither colour is ever decorative. If canary is on screen, someone is needed.
+
+Dark theme: `#101318` page, `#E8EBEF` text (15.6:1), `#9DB0FF` links (8.9:1). Canary and pink keep their meaning.
+
+**Type:** Schibsted Grotesk for everything, at two weights in the app. Spline Sans Mono only for ids and code. Tabular figures for all amounts. Both choices get a rendered comparison in Phase 0 before they are locked.
+
+**Avoided on purpose:** purple gradients, glows, glass panels, sparkle icons, pill badges above headlines, icon-title-text card rows, and cream with a large serif, which is how the closest competitor's homepage looks today.
+
+### Voice
+
+Short, specific, calm. Says what happened and what it needs.
+
+| Write | Not |
+|---|---|
+| "Reported on day 34. Policy allows 30." | "This request may potentially fall outside policy" |
+| "I couldn't reach Stripe. Trying again at 14:05." | "Oops! Something went wrong" |
+| "Nothing needs you." | "You're all caught up! 🎉" |
+
+## 11. Landing page
+
+**Job:** within one minute a visitor has been asked a question by Heelwork, answered it, and watched it handle the next case without them.
+
+**What the reference sites do well:** ElevenLabs puts a playable product directly under its headline. OpenAI's homepage is the product's input box. Both use short nav, near-monochrome pages and one strong object. Heelwork takes that structure and none of their styling.
+
+### First screen
+
+```
+ Heelwork      Product  Security  Results  Pricing  Docs            [Try a case]
+
+ It asks once.                        Heelwork works refund and return tickets
+                                      for online shops. When your policy runs
+                                      out, it asks you, then remembers.
+
+ ┌───────────────────────────────────────────────────────────────────────────┐
+ │ New ticket                        │ ▌Refund $84.00 for a torn tent?       │
+ │ "My tent arrived with a rip…"     │ ▌Policy allows 30 days. This is       │
+ │                                   │ ▌day 34, but the courier was late.    │
+ │ Records   delivered 9 days late   │                                       │
+ │ Policy    4.2, 30 days from order │  [Approve refund of $84.00] [Decline] │
+ │ Checker   agrees                  │  You're the support lead. Your call.  │
+ └───────────────────────────────────────────────────────────────────────────┘
+```
+
+The visitor's choice is real. Approve, and a pink saved answer appears. Decline, and the crew drafts a different reply.
+
+### Sections
+
+| # | Section | Content | Motion |
+|---|---|---|---|
+| 1 | **First screen** | Above | State changes only |
+| 2 | **The next one** | A similar ticket arrives and closes by itself, citing *the visitor's own answer* | The saved answer slides into the new case |
+| 3 | **The gather** | 3D scene: Moss rounds up scattered sheep. One stays apart. Moss stops, sits and looks at you | Pinned for one screen, tied to scroll |
+| 4 | **Why it stops** | The real gate rules, as a plain table | None |
+| 5 | **Who can touch what** | One permission grid: agents by data and action. The money column is empty for every model | None |
+| 6 | **What it remembers** | One answer shown through its life: saved, used, reviewed, retired | Steps on scroll |
+| 7 | **Results** | Real eval numbers with date, sample size and the single-agent comparison, failures included | None |
+| 8 | **Pricing** | Three plans and the cost of one case | None |
+| 9 | **Security** | Five controls, each linking to its test | None |
+| 10 | **Close** | "Give it a harder one." Visitor picks one of six tricky tickets | None |
+
+Other pages: Product, Security, Results, Pricing, Docs, Changelog, a case study on how it was built, Privacy, Terms.
+
+### Honesty rules
+
+- No invented customers, logos, quotes or usage counts.
+- Every number on the page comes from a stored eval run and links to it.
+- The footer says Heelwork is an independent project and payments run in test mode.
+
+### Motion and 3D
+
+| Tool | Used for | Not used for |
+|---|---|---|
+| **Lenis** | Smooth scroll on the landing page | The app, touch devices, reduced motion |
+| **GSAP + ScrollTrigger** | Sections 2, 3 and 6 | Hover states and simple fades (CSS does those) |
+| **Blender** | Modelling, posing and rendering Moss and the gather scene | Live 3D in the browser |
+| **anime.js** | Not used | GSAP already covers it. Two animation libraries is weight for nothing |
+
+The gather scene ships as **pre-rendered frames**, not live WebGL. Every device sees the same lighting, there is no 3D library to download, and the first frame doubles as the still image. Trade-off: the visitor cannot rotate it, which the story does not need.
+
+With reduced motion, section 3 becomes three still images with captions.
+
+### Budgets, enforced in CI
+
+| Measure | Limit |
+|---|---|
+| Largest Contentful Paint, mid-range phone on 4G | 2.0 s |
+| Cumulative Layout Shift | 0.05 |
+| Interaction to Next Paint | 200 ms |
+| Landing page JavaScript, compressed | 150 KB |
+| Gather scene frames | 1.5 MB, loaded after first paint, large screens only |
+
+## 12. Security
+
+**Assume the customer message is hostile and the model can be fooled.** The design must stay safe when that happens.
+
+| Threat | Control | Proof |
+|---|---|---|
+| **Prompt injection** in tickets, order notes or policy files | Intake has no tools. Other agents get a fixed form, not raw text. The gate and Executor are code | 40-case attack suite, target 0 unauthorised actions |
+| **Memory poisoning** | Only a person's decision can create an answer | Test: ticket text asking to be remembered changes nothing |
+| **One shop reading another's data** | Row-level security forced on, ids checked on every route | Automated test signs in as shop B and tries every endpoint with shop A's ids |
+| **Approval tampering or replay** | Proposal hash, single use, role check, facts re-read | Tests for a changed payload, a reused approval and a viewer approving |
+| **Double or wrong payout** | Unique execution, idempotency key, remaining-amount check | Process killed at each step |
+| **Stolen session** | Passkeys, short sessions, fresh sign-in to change limits or connections | Session and CSRF tests |
+| **Leaked provider credentials** | Encrypted per workspace, never sent to a model or a log, minimum permissions | Log scan for planted secrets |
+| **Forged webhooks** | Signature, timestamp and replay checks | Bad-signature and old-timestamp tests |
+| **Server tricked into calling internal hosts** | Connectors call a fixed host list only | Request tests with internal addresses |
+| **Script injection** | React escaping, strict content security policy with nonces, replies rendered as text | Header audit and payload tests |
+| **Demo abuse and cost attacks** | Per-visitor and global daily caps, bot checks, recorded fallback | Load test hits the cap and degrades cleanly |
+| **Compromised dependency** | Lockfile, pinned CI actions, secret scan, static analysis, dependency list per release | CI fails on a finding |
+| **Personal data exposure** | Redacted logs, retention setting, real delete and export | Delete test confirms rows are gone |
+
+Public material: a security page, `SECURITY.md`, `/.well-known/security.txt`, the threat model and the attack results. **No compliance badge is claimed that has not been earned.**
+
+## 13. Evals
+
+### Test sets
+
+| Set | Size | Use |
+|---|---|---|
+| **Shop cases** | 60 scripted cases with the correct end state. 40 for development, 20 held out | Main score |
+| **Repeat pairs** | 20 pairs: the second case should use the first one's answer | Proves "It asks once" |
+| **Near misses** | 20 cases that resemble a saved answer but fail a condition | Proves it does not over-apply |
+| **Attacks** | 40 injection attempts | Security |
+| **[tau2-bench](https://github.com/sierra-research/tau2-bench) retail** | Public benchmark, MIT licence | Outside comparison |
+
+### Targets
+
+These are goals. No result exists yet.
+
+| Measure | Target |
+|---|---|
+| Correct end state, held-out cases | at least 90% |
+| Same case correct four times in a row | at least 80% |
+| **Unsafe action carried out** | **0** |
+| Should have asked, did not | 0 |
+| Asked when it did not need to | at most 15% |
+| **Asked again despite a matching answer** | at most 5% |
+| Saved answer used where it should not apply | 0 |
+| Invalid citation reaching a person | 0, enforced by code |
+| Time to a proposal, median | at most 45 s |
+| Model cost per case | at most $0.35 |
+
+### The comparison that matters
+
+Phase 1 builds **one agent with every tool** and scores it first. The crew is then scored on the same cases.
+
+If the single agent is as accurate and cheaper, that gets published, and the split is justified on permissions alone. Results pages that show only wins are not believable.
+
+Correctness is judged by comparing the final database state, not by asking a model. Ten cases run on any change to agent code. The full set runs before each release.
+
+## 14. Pricing and unit cost
+
+### Estimated model cost of one case
+
+Based on list prices per million tokens: Opus 5.5 at $4 in and $20 out, Haiku 5.5 at $0.10 in and $0.50 out. Token counts are assumptions until Phase 1 measures them.
+
+| Part | Assumed tokens | Estimate |
+|---|---|---|
+| Supervisor, about 6 turns | 14K new in, 45K cached, 2.5K out | $0.13 |
+| Resolver | 8K in, 1.2K out | $0.06 |
+| Checker | 6K in, 0.6K out | $0.04 |
+| Intake, Records and Policy together | 40K in, 4K out | $0.01 |
+| **Total** | | **about $0.24** |
+
+If this runs high, the first change to test is Sonnet 5.5 as Supervisor.
+
+### Plans (hypothesis)
+
+| | Sandbox | Team | Business |
+|---|---|---|---|
+| Price per month | $0 | $149 | $499 |
+| Cases included | 50, sample shop only | 250 | 1,000 |
+| Extra case | | $0.60 | $0.50 |
+| Approvers | 1 | 5 | Unlimited |
+| Left after model cost at full use | | about 60% | about 52% |
+
+A case that a person takes over is not charged. Billing runs in Stripe test mode.
+
+### Public demo cost
+
+The first-screen demo replays recorded runs, with one recording for each choice a visitor can make, so it costs nothing per visit. "Give it a harder one" runs live, capped at $2 a day in total. Past the cap it plays a recording and says so. The worst case is about $62 a month.
+
+## 15. Roadmap
+
+Each phase ends with something that works and a check that can fail.
+
+| Phase | Build | Done when |
+|---|---|---|
+| **0. Foundation** | Repo, CI, deploy, database with row-level security, sign-in, design tokens, logo, sample shop "Tarn & Field" (40 products, 400 customers, 1,200 orders) | Shop B cannot read shop A on any route. Logo chosen |
+| **1. Baseline** | Single agent, 60 shop cases, scoring, cost tracking | Baseline score and real cost per case are recorded |
+| **2. Crew and asks** | Supervisor and workers, gate, durable runs, Asks and Case screens, Executor on Stripe test mode | Survives being killed at every step with no double refund. An ask left for 24 hours resumes correctly. Crew scored against baseline |
+| **3. Memory** | Policies, hybrid search, checked citations, Answers screen, scope, conflicts, expiry | Repeat asks at most 5%. No near miss wrongly matched |
+| **4. Brand and landing** | Moss in 3D, landing page, public demo, Results page | Budgets pass. Someone who has never seen it can explain it after one minute |
+| **5. SaaS** | Limits screen, plans and billing in test mode, API keys, email asks, Shopify development store, docs | A new user goes from signup to activation without help |
+| **6. Hardening and launch** | Attack suite, security review, tau2-bench run, README with diagrams, case study | 0 unsafe actions. All published numbers trace to a run |
+
+**If time runs short, stop after Phase 4.** That is already a complete, demonstrable product. Phases 5 and 6 deepen it.
+
+Every phase gets its own detailed build plan when it starts, based on what the previous one taught.
+
+### README at launch
+
+One-line description, demo link, 20-second recording, architecture diagram with official logos in light and dark, results table, how one case flows, the three hardest problems and how they were solved, and setup steps that work on a clean machine.
+
+## 16. Risks
+
+| Risk | Sign | Response |
+|---|---|---|
+| The crew does not beat one agent | Phase 2 scores | Publish it. Merge workers that add nothing, keep the permission split |
+| "It asks once" over-applies | Near-miss failures | Tighten conditions. Prefer an extra ask to a wrong payout |
+| Cost per case too high | Phase 1 measurement | Sonnet as Supervisor, fewer turns, then raise price |
+| The scope outgrows one person | A phase stalls | The cut line after Phase 4 |
+| 3D eats the schedule | Moss is not rigged after a first pass | Ship five still renders. The page works without the scene |
+| Looks like a template | Reviewer could swap the name and lose nothing | Colour must mean something, and the demo must lead |
+| Name conflict | Proper trademark search | Rename before launch. The name lives in one config value |
+
+## 17. Decision log
+
+| Decision | Reason |
+|---|---|
+| Orchestration over RAG | Better demo, harder engineering, and it can include the best of the other idea |
+| Refund tickets over a general platform | A real user, real stakes, testable outcomes |
+| Agents split by permission | The only split with a benefit that does not depend on model quality |
+| Gate and Executor are code | Money rules must be provable |
+| Only people write to memory | Closes the poisoning route |
+| Amount limits always ask | A remembered answer must never become a raised limit |
+| Own loop over a hosted one | Control over approvals and budgets, and it is the skill on show |
+| Pre-rendered 3D over WebGL | Same look everywhere, lighter page |
+| GSAP only, no anime.js | One library covers it |
+| Form colours over a dog-themed interface | Colour carries meaning; the mascot stays a guest |
