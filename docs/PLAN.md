@@ -665,6 +665,20 @@ Each phase ends with something that works and a check that can fail.
 
 Every phase gets its own detailed build plan when it starts, based on what the previous one taught.
 
+### Changes made when Phase 2 started
+
+Phase 2 is split in two. 2a builds the gate, asks, the executor and durable runs with the Phase 1 agent. 2b adds the crew, Stripe test mode and the score against the baseline. These changes to the sections above hold for 2a:
+
+| The spec says | 2a does | Why |
+|---|---|---|
+| Phase 2 is one phase | Split: 2a (gate, asks, executor, durable runs, Asks and Case screens) and 2b (crew, Intake, Checker, Stripe test mode, score against baseline) | 2a needs no API key and no Stripe account, and every later part builds on it |
+| Gate rules 5, 6, 8, 9 | In 2a they come from the agent's own `ask_person` reason. Intake (6), workers' unknowns (5) and the Checker (8) arrive in 2b, saved answers (9) in Phase 3 | Those inputs do not exist yet. The rule order and names stay |
+| Rule 2: citation matches policy text | In 2a, every clause the proposal names must exist in the policy | Quotes arrive with policy search in Phase 3 |
+| Rule 7: unusual volume | Ask when this customer already had 3 money actions in 90 days, or the workspace has carried out $500 in money actions today | The spec names the rule but no numbers. Stored per workspace in `limits`, so a shop can change them |
+| Decline: "the crew drafts a different answer" | The agent continues the same conversation, with the person's reason as the next message | One agent in 2a |
+| Ask deadline moves it to the next person | No deadline in 2a: it waits, and is never carried out by silence | Routing to people needs email asks (Phase 5) |
+| "Run a sample case" | Plays back recorded model answers through the real gate, asks and executor, and the screen says so | The live site has no model key in 2a. Recorded from a real run after Phase 1 Task 7; until then scripted, and labelled as scripted |
+
 ### README at launch
 
 One-line description, demo link, 20-second recording, architecture diagram with official logos in light and dark, results table, how one case flows, the three hardest problems and how they were solved, and setup steps that work on a clean machine.

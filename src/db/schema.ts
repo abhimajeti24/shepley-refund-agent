@@ -161,7 +161,16 @@ export const cases = pgTable(
     fromEmail: text("from_email").notNull(),
     subject: text("subject").notNull(),
     message: text("message").notNull(),
-    state: text("state", { enum: ["working", "waiting", "closed"] }).notNull(),
+    state: text("state", {
+      enum: [
+        "working",
+        "waiting",
+        "executing",
+        "in_doubt",
+        "closed",
+        "taken_over",
+      ],
+    }).notNull(),
     agentVersion: text("agent_version"),
     reply: text("reply"),
     ask: jsonb("ask"),
@@ -176,7 +185,10 @@ export const cases = pgTable(
       foreignColumns: [shopCustomers.workspaceId, shopCustomers.id],
     }),
     check("cases_workspace", sql`${t.workspaceId} <> ''`),
-    check("cases_state", sql`${t.state} in ('working', 'waiting', 'closed')`),
+    check(
+      "cases_state",
+      sql`${t.state} in ('working', 'waiting', 'executing', 'in_doubt', 'closed', 'taken_over')`,
+    ),
   ],
 );
 
@@ -211,6 +223,181 @@ export const caseEvents = pgTable(
   ],
 );
 
+const actions = [
+  "refund",
+  "store_credit",
+  "replacement",
+  "return_label",
+  "cancel_order",
+  "reply_only",
+] as const;
+
+/** What someone wants done in a case. Never edited: a change is a new row. */
+export const proposals = pgTable(
+  "proposals",
+  {
+    workspaceId: workspaceId(),
+    id: text("id").notNull(),
+    caseId: text("case_id").notNull(),
+    action: text("action", { enum: actions }).notNull(),
+    orderNumber: integer("order_number"),
+    lines: jsonb("lines")
+      .$type<{ lineId: string; quantity: number }[]>()
+      .notNull(),
+    amountCents: integer("amount_cents"),
+    clauses: jsonb("clauses").$type<string[]>().notNull(),
+    reply: text("reply").notNull(),
+    /** SHA-256 of what would be done, so an approval binds to exactly this. */
+    hash: text("hash").notNull(),
+    /** "agent", or the id of the person who wrote it. */
+    author: text("author").notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.id] }),
+    foreignKey({
+      name: "proposals_case_fk",
+      columns: [t.workspaceId, t.caseId],
+      foreignColumns: [cases.workspaceId, cases.id],
+    }),
+    check("proposals_workspace", sql`${t.workspaceId} <> ''`),
+    check(
+      "proposals_action",
+      sql`${t.action} in ('refund', 'store_credit', 'replacement', 'return_label', 'cancel_order', 'reply_only')`,
+    ),
+    check("proposals_amount", sql`${t.amountCents} > 0`),
+  ],
+);
+
+/** A question put to a person. Never edited. */
+export const asks = pgTable(
+  "asks",
+  {
+    workspaceId: workspaceId(),
+    id: text("id").notNull(),
+    caseId: text("case_id").notNull(),
+    /** Null when the agent asked before proposing anything. */
+    proposalId: text("proposal_id"),
+    /** A gate rule, or the agent's own reason for asking. */
+    rule: text("rule").notNull(),
+    question: text("question").notNull(),
+    found: jsonb("found").$type<string[]>().notNull(),
+    wouldDo: text("would_do").notNull(),
+    /** The order as it stood when asked, to notice if it changed. */
+    facts: jsonb("facts"),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.id] }),
+    index("asks_case").on(t.workspaceId, t.caseId),
+    foreignKey({
+      name: "asks_case_fk",
+      columns: [t.workspaceId, t.caseId],
+      foreignColumns: [cases.workspaceId, cases.id],
+    }),
+    foreignKey({
+      name: "asks_proposal_fk",
+      columns: [t.workspaceId, t.proposalId],
+      foreignColumns: [proposals.workspaceId, proposals.id],
+    }),
+    check("asks_workspace", sql`${t.workspaceId} <> ''`),
+  ],
+);
+
+/** The answer to an ask. The first answer wins; the key refuses a second. */
+export const decisions = pgTable(
+  "decisions",
+  {
+    workspaceId: workspaceId(),
+    askId: text("ask_id").notNull(),
+    choice: text("choice", {
+      enum: ["approve", "change", "decline", "take_over"],
+    }).notNull(),
+    proposalId: text("proposal_id"),
+    proposalHash: text("proposal_hash"),
+    reason: text("reason"),
+    userId: text("user_id").notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.askId] }),
+    foreignKey({
+      name: "decisions_ask_fk",
+      columns: [t.workspaceId, t.askId],
+      foreignColumns: [asks.workspaceId, asks.id],
+    }),
+    foreignKey({
+      name: "decisions_proposal_fk",
+      columns: [t.workspaceId, t.proposalId],
+      foreignColumns: [proposals.workspaceId, proposals.id],
+    }),
+    check("decisions_workspace", sql`${t.workspaceId} <> ''`),
+    check(
+      "decisions_choice",
+      sql`${t.choice} in ('approve', 'change', 'decline', 'take_over')`,
+    ),
+  ],
+);
+
+/** Carrying out one proposal. One row per proposal, so it happens at most once. */
+export const executions = pgTable(
+  "executions",
+  {
+    workspaceId: workspaceId(),
+    id: text("id").notNull(),
+    proposalId: text("proposal_id").notNull(),
+    state: text("state", {
+      enum: ["pending", "done", "in_doubt", "undone", "refused"],
+    }).notNull(),
+    providerRef: text("provider_ref"),
+    createdAt: at("created_at").notNull().defaultNow(),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.id] }),
+    unique("executions_proposal").on(t.workspaceId, t.proposalId),
+    foreignKey({
+      name: "executions_proposal_fk",
+      columns: [t.workspaceId, t.proposalId],
+      foreignColumns: [proposals.workspaceId, proposals.id],
+    }),
+    check("executions_workspace", sql`${t.workspaceId} <> ''`),
+    check(
+      "executions_state",
+      sql`${t.state} in ('pending', 'done', 'in_doubt', 'undone', 'refused')`,
+    ),
+  ],
+);
+
+/** What the agent may do alone. Never edited: the latest version wins. */
+export const limits = pgTable(
+  "limits",
+  {
+    workspaceId: workspaceId(),
+    version: integer("version").notNull(),
+    values: jsonb("values").notNull(),
+    author: text("author").notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.version] }),
+    check("limits_workspace", sql`${t.workspaceId} <> ''`),
+    check("limits_version", sql`${t.version} > 0`),
+  ],
+);
+
+/** One row per workspace. */
+export const workspaceSettings = pgTable(
+  "workspace_settings",
+  {
+    workspaceId: workspaceId().primaryKey(),
+    paused: boolean("paused").notNull().default(false),
+    pausedBy: text("paused_by"),
+    updatedAt: at("updated_at").notNull().defaultNow(),
+  },
+  (t) => [check("workspace_settings_workspace", sql`${t.workspaceId} <> ''`)],
+);
+
 /** What was done in the shop. The app can add to it, never change it. */
 export const shopActions = pgTable(
   "shop_actions",
@@ -232,12 +419,20 @@ export const shopActions = pgTable(
     lines: jsonb("lines")
       .$type<{ lineId: string; quantity: number }[]>()
       .notNull(),
+    executionId: text("execution_id"),
     createdAt: at("created_at").notNull().defaultNow(),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.id] }),
     // One action per case, whatever the code above it does.
     unique("shop_actions_case").on(t.workspaceId, t.caseId),
+    // One action per execution, so a retried step cannot act twice.
+    unique("shop_actions_execution").on(t.workspaceId, t.executionId),
+    foreignKey({
+      name: "shop_actions_execution_fk",
+      columns: [t.workspaceId, t.executionId],
+      foreignColumns: [executions.workspaceId, executions.id],
+    }),
     index("shop_actions_order").on(t.workspaceId, t.orderId),
     foreignKey({
       name: "shop_actions_case_fk",
