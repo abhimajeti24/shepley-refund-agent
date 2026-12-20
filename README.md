@@ -33,10 +33,8 @@ This order is the kind that stops a refund queue. The tent came nine days late, 
 ## What it will do
 
 ```mermaid
-flowchart LR
-  T[Ticket arrives] --> W[Agents look up the<br>order and the policy]
-  W --> P[Propose one action]
-  P --> G{Inside the<br>shop's rules?}
+flowchart TD
+  P[Agents read the ticket, the order and the policy, then propose one action] --> G{Inside the shop's rules?}
   G -- yes --> X[Act, reply, close]
   G -- no --> A[Ask a person]
   A --> X
