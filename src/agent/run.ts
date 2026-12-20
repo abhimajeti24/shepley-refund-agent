@@ -3,7 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { type Tx, withWorkspace } from "@/db/client";
 import { cases } from "@/db/schema";
 import { addEvent, type EventKind, readCase } from "./cases";
-import { costMicros, type ModelId } from "./cost";
+import { costMicros, type ModelId, worstTurnMicros } from "./cost";
 import { agentVersion, firstMessage, systemPrompt } from "./prompt";
 import { runTool, tools } from "./tools";
 
@@ -116,10 +116,21 @@ export async function runCase(opts: {
   ];
   const asked = new Set<string>();
   let reminded = false;
+  // An upper bound on the next prompt's size, so the cap is checked against
+  // what the next turn could cost, not what was spent so far.
+  // ponytail: one token per character bounds new text from above; the API's
+  // token count replaces the guess after every turn.
+  const chars = (value: unknown) => JSON.stringify(value).length;
+  let promptTokens = chars({ systemPrompt, tools, messages });
+  const say = (content: Anthropic.MessageParam["content"]) => {
+    messages.push({ role: "user", content });
+    promptTokens += chars(content);
+  };
 
   while (true) {
     if (result.turns >= MAX_TURNS) return giveUp("turn_cap");
-    if (result.costMicros >= MAX_COST_MICROS) return giveUp("cost_cap");
+    const worst = worstTurnMicros(model, promptTokens, MAX_TOKENS);
+    if (result.costMicros + worst > MAX_COST_MICROS) return giveUp("cost_cap");
     signal.throwIfAborted();
 
     const answer = await client.messages.create(
@@ -141,6 +152,12 @@ export async function runCase(opts: {
     result.turns++;
     result.costMicros += cost;
     const { content, stop_reason: stopReason, usage } = answer;
+    // The whole conversation so far, its thinking included, goes into the next prompt.
+    promptTokens =
+      usage.input_tokens +
+      (usage.cache_creation_input_tokens ?? 0) +
+      (usage.cache_read_input_tokens ?? 0) +
+      usage.output_tokens;
     await withWorkspace(workspaceId, (tx) =>
       record(tx, "model_turn", { content, stopReason, usage }, cost),
     );
@@ -157,7 +174,7 @@ export async function runCase(opts: {
     if (!calls.length) {
       if (reminded) return giveUp("no_decision");
       reminded = true;
-      messages.push({ role: "user", content: REMINDER });
+      say(REMINDER);
       continue;
     }
 
@@ -190,6 +207,6 @@ export async function runCase(opts: {
         is_error: tool.isError,
       });
     }
-    messages.push({ role: "user", content: answers });
+    say(answers);
   }
 }

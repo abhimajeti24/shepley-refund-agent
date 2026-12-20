@@ -301,6 +301,24 @@ describe.concurrent("giving up hands the case to a person", () => {
     );
   });
 
+  test("before a turn that could take the case past its cap", async () => {
+    // 100,000 prompt tokens is $0.40 a turn: a second one would end at $0.80.
+    const big = { input_tokens: 100_000, output_tokens: 0 };
+    const ws = await shop();
+    const result = await run(
+      ws,
+      scripted(
+        ...[1, 2, 3].map((n) =>
+          message([toolUse("get_order", { orderNumber: n })], "tool_use", {
+            usage: big,
+          }),
+        ),
+      ),
+    );
+    expect(result).toMatchObject({ gaveUp: "cost_cap", turns: 1 });
+    expect(result.costMicros).toBeLessThanOrEqual(600_000);
+  });
+
   test("with what was found so far", async () => {
     const ws = await shop();
     await run(

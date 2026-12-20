@@ -47,6 +47,7 @@ const options: EvalOptions = {
   parallel: above0("parallel", values.parallel),
   run:
     values.resume ?? new Date().toISOString().slice(0, 19).replaceAll(":", "-"),
+  resume: values.resume !== undefined,
   save: values.save,
 };
 

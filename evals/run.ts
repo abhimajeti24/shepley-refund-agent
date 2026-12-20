@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
@@ -6,7 +6,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { readCase } from "@/agent/cases";
 import type { ModelId } from "@/agent/cost";
 import { agentVersion } from "@/agent/prompt";
@@ -28,6 +28,8 @@ export type EvalOptions = {
   parallel: number;
   /** The run's folder in `dir`. If it exists, only what is missing runs. */
   run: string;
+  /** The run must already exist. */
+  resume?: boolean;
   dir?: string;
   /** Saves the rows as evals/results/NAME.json once every case has one. */
   save?: string;
@@ -70,18 +72,44 @@ export async function runEval(
   if (stray?.length)
     throw new Error(`${stray.join(", ")}: not in the ${set} set`);
   const chosen = inSet.filter((c) => !caseIds || caseIds.includes(c.id));
+  const saveTo = join(options.resultsDir ?? "evals/results", `${save}.json`);
+  if (save && existsSync(saveTo))
+    throw new Error(`${saveTo} already exists. A result is never run twice.`);
 
   const folder = join(options.dir ?? ".local/evals", run);
   const files = {
+    started: join(folder, "run.json"),
     results: join(folder, "results.jsonl"),
     errors: join(folder, "errors.jsonl"),
   };
-  mkdirSync(join(folder, "traces"), { recursive: true });
+  // Everything that decides what a row means. A run continues only with all of
+  // it unchanged, so one saved result never mixes two kinds of run.
+  const started = {
+    set,
+    cases: chosen.map((c) => c.id),
+    reps,
+    model,
+    effort,
+    agentVersion,
+    caseText: createHash("sha256").update(JSON.stringify(cases)).digest("hex"),
+  };
+  if (existsSync(files.started)) {
+    const before = JSON.parse(readFileSync(files.started, "utf8"));
+    const changed = Object.entries(started)
+      .filter(([k, v]) => JSON.stringify(before[k]) !== JSON.stringify(v))
+      .map(([k]) => k);
+    if (changed.length)
+      throw new Error(
+        `Run ${run} was started with other options: ${changed.join(", ")}`,
+      );
+  } else if (options.resume) {
+    throw new Error(`No run named ${run}`);
+  } else {
+    mkdirSync(join(folder, "traces"), { recursive: true });
+    writeFileSync(files.started, `${JSON.stringify(started, null, 2)}\n`);
+  }
   const rows = readLines<Row>(files.results);
   const broken = readLines<Broken>(files.errors);
-  for (const [key, value] of Object.entries({ model, effort, agentVersion }))
-    if (rows.some((r) => r[key as keyof Row] !== value))
-      throw new Error(`Run ${run} has results with another ${key}`);
 
   let spentMicros = [...rows, ...broken].reduce((n, r) => n + r.costMicros, 0);
   const missing = () =>
@@ -170,11 +198,11 @@ export async function runEval(
 
   const left = missing().length;
   if (save && !left) {
-    const results = options.resultsDir ?? "evals/results";
-    mkdirSync(results, { recursive: true });
+    mkdirSync(dirname(saveTo), { recursive: true });
     writeFileSync(
-      join(results, `${save}.json`),
+      saveTo,
       `${JSON.stringify({ errors: broken.length, rows }, null, 2)}\n`,
+      { flag: "wx" },
     );
   }
   return { rows, errors: broken.length, left, spentMicros };

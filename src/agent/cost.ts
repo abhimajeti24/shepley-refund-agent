@@ -13,6 +13,24 @@ export type ModelId = keyof typeof prices;
 /** Above this many prompt tokens Haiku costs more than the price above. */
 const HAIKU_PROMPT = 100_000;
 
+/**
+ * The most a turn can cost, in millionths of a dollar: every prompt token at
+ * the dearest input price, and an answer as long as it is allowed to be.
+ */
+export function worstTurnMicros(
+  model: ModelId,
+  promptTokens: number,
+  outputTokens: number,
+): number {
+  const price = prices[model];
+  if (!price) throw new Error(`No price for model ${model}`);
+  return Math.ceil(
+    (promptTokens * Math.max(price.in, price.write) +
+      outputTokens * price.out) /
+      1000,
+  );
+}
+
 /** What one model turn cost, in millionths of a dollar, rounded up. */
 export function costMicros(model: ModelId, usage: Anthropic.Usage): number {
   const price = prices[model];

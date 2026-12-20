@@ -17,7 +17,14 @@ import {
   wilson,
 } from "../evals/score";
 import { rightAnswer } from "./helpers/answers";
-import { calls, fails, says, type Turn } from "./helpers/model";
+import {
+  calls,
+  fails,
+  message,
+  says,
+  type Turn,
+  toolUse,
+} from "./helpers/model";
 
 const dir = mkdtempSync(join(tmpdir(), "shepley-eval-"));
 afterAll(() => rmSync(dir, { recursive: true }));
@@ -384,6 +391,54 @@ describe.concurrent("the runner", () => {
     await expect(
       runEval(options({ caseIds: ["a1"], run: "../elsewhere" }), client),
     ).rejects.toThrow(/name/);
+    expect(seen).toEqual([]);
+  });
+
+  test("the budget is never overspent", async () => {
+    // $0.40 a turn: a second turn would take the case past the $0.61 budget.
+    const big = { input_tokens: 100_000, output_tokens: 0 };
+    const { client } = knowing(() =>
+      [1, 2, 3].map((n) =>
+        message([toolUse("get_order", { orderNumber: n })], "tool_use", {
+          usage: big,
+        }),
+      ),
+    );
+    const result = await runEval(
+      options({ caseIds: ["a1"], budgetMicros: 610_000 }),
+      client,
+    );
+    expect(result.spentMicros).toBeLessThanOrEqual(610_000);
+  });
+
+  test("a run cannot be continued with other cases or repeats", async () => {
+    const opts = options({ caseIds: ["a1"] });
+    await runEval(opts, knowing(right).client);
+    const { client, seen } = knowing(right);
+    await expect(runEval({ ...opts, caseIds: ["a3"] }, client)).rejects.toThrow(
+      /cases/,
+    );
+    await expect(runEval({ ...opts, reps: 2 }, client)).rejects.toThrow(/reps/);
+    expect(seen).toEqual([]);
+  });
+
+  test("a run that does not exist cannot be resumed", async () => {
+    const { client, seen } = knowing(right);
+    await expect(
+      runEval(options({ caseIds: ["a1"], resume: true }), client),
+    ).rejects.toThrow(/No run/);
+    expect(seen).toEqual([]);
+  });
+
+  test("a saved result is never written over", async () => {
+    await runEval(
+      options({ caseIds: ["a1"], save: "once" }),
+      knowing(right).client,
+    );
+    const { client, seen } = knowing(right);
+    await expect(
+      runEval(options({ caseIds: ["a3"], save: "once" }), client),
+    ).rejects.toThrow(/already/);
     expect(seen).toEqual([]);
   });
 });
