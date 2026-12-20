@@ -1,1 +1,54 @@
 @import "tailwindcss";
+
+/* Colours carry meaning. Canary: waiting on a person. Pink: remembered.
+   Both are fills with on-fill text, never text or thin lines themselves. */
+@theme {
+  --color-*: initial;
+  --color-paper: #ffffff; /* facts and content */
+  --color-sheet: #f3f5f6; /* page */
+  --color-line: #d5dae0; /* dividers; never the only edge of a control */
+  --color-ink: #15181e;
+  --color-slate: #5a6270; /* secondary text, control borders */
+  --color-carbon: #2340c7; /* links and primary actions */
+  --color-on-carbon: #ffffff;
+  --color-canary: #ffd94a;
+  --color-pink: #f9b4c2;
+  --color-on-fill: #15181e;
+  --color-red: #b3261e;
+  --color-green: #1b6e45;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-paper: #1a1e25;
+    --color-sheet: #101318;
+    --color-line: #2e3540;
+    --color-ink: #e8ebef;
+    --color-slate: #9aa3b0;
+    --color-carbon: #9db0ff;
+    --color-on-carbon: #15181e;
+    --color-red: #ff9d94;
+    --color-green: #7fd1a6;
+  }
+}
+
+@theme inline {
+  --font-sans: var(--font-hanken), sans-serif;
+  --font-mono: var(--font-spline-mono), monospace; /* ids and code only */
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+    accent-color: var(--color-carbon);
+  }
+  body {
+    @apply bg-sheet text-ink antialiased;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-carbon;
+  }
+  ::selection {
+    @apply bg-carbon text-on-carbon;
+  }
+}

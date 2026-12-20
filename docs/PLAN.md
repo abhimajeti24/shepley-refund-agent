@@ -466,7 +466,7 @@ Neither colour is ever decorative. If canary is on screen, someone is needed.
 
 Dark theme: `#101318` page, `#E8EBEF` text (15.6:1), `#9DB0FF` links (8.9:1). Canary and pink keep their meaning.
 
-**Type:** Schibsted Grotesk for everything, at two weights in the app. Spline Sans Mono only for ids and code. Tabular figures for all amounts. Both choices get a rendered comparison in Phase 0 before they are locked.
+**Type:** Hanken Grotesk for everything, at two weights in the app. Spline Sans Mono only for ids and code. Tabular figures for all amounts. Schibsted Grotesk was the first choice, but a rendered comparison showed its tabular figures also widen the full stop and comma ("$84 . 00"), which is wrong for a product about amounts.
 
 **Avoided on purpose:** purple gradients, glows, glass panels, sparkle icons, pill badges above headlines, icon-title-text card rows, and cream with a large serif, which is how the closest competitor's homepage looks today.
 
