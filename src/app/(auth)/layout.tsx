@@ -1,10 +1,11 @@
+import { Wordmark } from "@/components/wordmark";
 import { product } from "@/lib/product";
 
 export default function AuthLayout({ children }: LayoutProps<"/">) {
   return (
     <div className="flex min-h-dvh flex-col lg:grid lg:grid-cols-2">
       <div className="px-5 pt-8 pb-10 sm:px-10 lg:flex lg:flex-col lg:justify-between lg:p-14">
-        <p className="text-xl font-semibold">{product.name}</p>
+        <Wordmark />
         <div className="mt-8 max-w-md lg:mt-0">
           <p className="text-4xl font-semibold tracking-tight lg:text-6xl">
             {product.tagline}
