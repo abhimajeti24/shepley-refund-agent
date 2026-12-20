@@ -1,6 +1,6 @@
 # Heelwork: product plan
 
-Status: draft for approval, 20 December 2026. Nothing has been built yet.
+Status: approved 20 December 2026, product name under review. Nothing has been built yet.
 
 **Heelwork works refund and return tickets for online shops. When the shop's policy runs out, it asks a person, then remembers the answer.**
 
@@ -276,6 +276,7 @@ flowchart LR
 | Layer | Choice | Why | Passed over |
 |---|---|---|---|
 | App, site and API | One Next.js App Router project, TypeScript | One deploy, shared types | Monorepo: nothing to share yet |
+| Packages | pnpm, version pinned in `packageManager`, frozen lockfile in CI | Strict dependency resolution, fast installs | npm, yarn |
 | Durable runs | Workflow SDK 5 | Pauses for days on a hook, resumes after crashes, can also run on Postgres | LangGraph: strong, but its checkpointer is not a job runner. Hand-rolled queue: more code to own |
 | Model | Claude via the official SDK | Strict tools, caching, structured output | Hosted agent loops: they hide the part this project exists to show |
 | Database | Postgres (Neon) with pgvector | Row-level security, search and vectors in one place | Separate vector database |
