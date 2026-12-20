@@ -5,8 +5,10 @@ import { magicLink, organization } from "better-auth/plugins";
 import * as schema from "@/db/auth-schema";
 import { authDb } from "@/db/client";
 import { env } from "@/lib/env";
+import { logError } from "@/lib/log";
 import { sendMail } from "@/lib/mail";
 import { product } from "@/lib/product";
+import { seedSampleShop } from "@/shop/seed";
 import { ac, workspaceRoles } from "./roles";
 
 const LINK_MINUTES = 10;
@@ -48,6 +50,14 @@ export const auth = betterAuth({
       roles: workspaceRoles,
       creatorRole: "admin",
       organizationLimit: 5,
+      organizationHooks: {
+        // The workspace already exists here. If the shop cannot be filled, the
+        // welcome screen offers to try again, so this must not fail the request.
+        afterCreateOrganization: ({ organization }) =>
+          seedSampleShop(organization.id).catch((e) =>
+            logError("sample shop", e),
+          ),
+      },
     }),
     passkey({
       rpID: new URL(env.BETTER_AUTH_URL).hostname,
