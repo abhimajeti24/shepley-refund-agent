@@ -1,8 +1,8 @@
-# Heelwork: product plan
+# Shepley: product plan
 
-Status: approved 20 December 2026, product name under review. Nothing has been built yet.
+Status: approved 20 December 2026. Nothing has been built yet.
 
-**Heelwork works refund and return tickets for online shops. When the shop's policy runs out, it asks a person, then remembers the answer.**
+**Shepley works refund and return tickets for online shops. When the shop's policy runs out, it asks a person, then remembers the answer.**
 
 Tagline: *It asks once.* Mascot: Moss, a border collie.
 
@@ -73,9 +73,9 @@ The action list is closed. Adding an action means adding a schema, a limit, a re
 | Amazon Connect | [Refund agent with an approval limit](https://www.beri.net/article/amazon-connect-customer-resolutions-agent-refunds-approval-limit-predictive-insights-manager-assist-per-agent-evaluation-reinvent-2026-pricing) | Not checked |
 | LangGraph | Framework whose [`interrupt` pauses a run](https://docs.langchain.com/oss/python/langgraph/interrupts) for a person | Framework, not a product |
 
-**An approval limit is no longer a selling point.** Amazon ships one, and refund guides recommend it as standard practice. Heelwork competes on what happens *after* the approval: the answer becomes a scoped, dated, traceable rule that the next case can use.
+**An approval limit is no longer a selling point.** Amazon ships one, and refund guides recommend it as standard practice. Shepley competes on what happens *after* the approval: the answer becomes a scoped, dated, traceable rule that the next case can use.
 
-**Position:** for shops whose support lead is the bottleneck on exceptions, Heelwork prepares each case and asks one clear question. Unlike front-line bots, it starts where their script ends.
+**Position:** for shops whose support lead is the bottleneck on exceptions, Shepley prepares each case and asks one clear question. Unlike front-line bots, it starts where their script ends.
 
 Prices come from vendor and comparison pages. Re-check them before any appears on the website.
 
@@ -187,7 +187,7 @@ A saved answer can only clear rule 9.
 | **Approve** | Runs exactly what was shown |
 | **Change** | Edit the amount, action or reply, then approve the edited version |
 | **Decline** | Give a reason. The crew drafts a different answer |
-| **Take over** | Heelwork stops and hands over its notes |
+| **Take over** | Shepley stops and hands over its notes |
 
 Then, for judgement questions only: **Use this answer next time?** (section 6).
 
@@ -223,7 +223,7 @@ type Answer = {
 };
 ```
 
-- **Scope is explicit.** After an approval, Heelwork proposes the conditions and the person edits them. The preview shows which past cases would have matched.
+- **Scope is explicit.** After an approval, Shepley proposes the conditions and the person edits them. The preview shows which past cases would have matched.
 - **Matching happens in two steps.** Search finds candidates, then code checks the conditions. A similar-sounding answer that fails a condition is not used.
 - **Conflicts surface on save.** If a new answer overlaps an old one with a different ruling, the person picks one.
 - **Policy changes trigger review.** A new policy version moves linked answers to `needs_review`, and they stop applying until confirmed.
@@ -406,11 +406,11 @@ WCAG 2.2 AA. Every state has a word as well as a colour. Live updates use polite
 
 ### Name
 
-**Heelwork** is the discipline of a dog working precisely at its handler's side. That is the product: capable, close, under control.
+**Shepley** (SHEP-lee). It carries "shep", the shepherd and the sheepdog, in a soft two-syllable word that is easy to say and spell.
 
-Checked 20 December 2026: a web search showed no software company using the name. The nearest are kennel apps, HeelYeah and Heeldash. This is not a trademark search.
+Checked 20 December 2026: a quick web search showed no AI product using the name. Shepley is also a surname, and this is not a trademark search.
 
-Rejected: Comebye and Muster (every domain checked was taken), and octopus or robot themes (the default for agent products).
+Rejected: Heelwork (harder to say), Dogear (used by other apps), Comebye and Muster (every domain checked was taken), and octopus or robot themes (the default for agent products).
 
 ### Mascot: Moss
 
@@ -445,7 +445,7 @@ Two variants of each gives six candidates. The chosen one is redrawn by hand as 
 
 ### Visual direction
 
-Support and returns desks ran for decades on **three-part carbon forms**: white for the customer, yellow for the desk, pink for the file. Heelwork uses that logic as its colour system. No fake paper textures, torn edges or stamps.
+Support and returns desks ran for decades on **three-part carbon forms**: white for the customer, yellow for the desk, pink for the file. Shepley uses that logic as its colour system. No fake paper textures, torn edges or stamps.
 
 | Token | Hex | Means | Contrast |
 |---|---|---|---|
@@ -480,16 +480,16 @@ Short, specific, calm. Says what happened and what it needs.
 
 ## 11. Landing page
 
-**Job:** within one minute a visitor has been asked a question by Heelwork, answered it, and watched it handle the next case without them.
+**Job:** within one minute a visitor has been asked a question by Shepley, answered it, and watched it handle the next case without them.
 
-**What the reference sites do well:** ElevenLabs puts a playable product directly under its headline. OpenAI's homepage is the product's input box. Both use short nav, near-monochrome pages and one strong object. Heelwork takes that structure and none of their styling.
+**What the reference sites do well:** ElevenLabs puts a playable product directly under its headline. OpenAI's homepage is the product's input box. Both use short nav, near-monochrome pages and one strong object. Shepley takes that structure and none of their styling.
 
 ### First screen
 
 ```
- Heelwork      Product  Security  Results  Pricing  Docs            [Try a case]
+ Shepley       Product  Security  Results  Pricing  Docs            [Try a case]
 
- It asks once.                        Heelwork works refund and return tickets
+ It asks once.                        Shepley works refund and return tickets
                                       for online shops. When your policy runs
                                       out, it asks you, then remembers.
 
@@ -526,7 +526,7 @@ Other pages: Product, Security, Results, Pricing, Docs, Changelog, a case study 
 
 - No invented customers, logos, quotes or usage counts.
 - Every number on the page comes from a stored eval run and links to it.
-- The footer says Heelwork is an independent project and payments run in test mode.
+- The footer says Shepley is an independent project and payments run in test mode.
 
 ### Motion and 3D
 
