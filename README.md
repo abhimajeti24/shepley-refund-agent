@@ -32,19 +32,7 @@ This order is the kind that stops a refund queue. The tent came nine days late, 
 
 ## What it will do
 
-```mermaid
-flowchart TD
-  P[Agents read the ticket, the order and the policy, then propose one action] --> G{Inside the shop's rules?}
-  G -- yes --> X[Act, reply, close]
-  G -- no --> A[Ask a person]
-  A --> X
-  A --> R[Remember the answer]
-  R -. next case like it .-> G
-  classDef ask fill:#FFD94A,stroke:#15181E,color:#15181E
-  classDef mem fill:#F9B4C2,stroke:#15181E,color:#15181E
-  class A ask
-  class R mem
-```
+<img src="docs/images/flow.svg" alt="How a case will run. Agents read the ticket, the order and the policy, then propose one action. If it is inside the shop's rules, it is carried out. If not, a person is asked. Once they decide, it is carried out and the answer is remembered for the next case like it." width="100%">
 
 Three rules hold in every version:
 
@@ -91,10 +79,7 @@ Three rules hold in every version:
 
 ## What it is built with
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/stack-dark.png">
-  <img src="docs/images/stack.png" alt="Stack diagram. The browser reaches Next.js on Vercel over HTTPS. Next.js queries Neon Postgres through Drizzle. Better Auth handles sign-in with its own database role and sends links through Resend. GitHub Actions runs TypeScript, Biome, Vitest, Playwright and Gitleaks on every change." width="100%">
-</picture>
+<img src="docs/images/stack-dark.png" alt="Stack diagram. The browser reaches Next.js on Vercel over HTTPS. Next.js queries Neon Postgres through Drizzle. Better Auth handles sign-in with its own database role and sends links through Resend. GitHub Actions runs TypeScript, Biome, Vitest, Playwright and Gitleaks on every change." width="100%">
 
 ## Where it is going
 
