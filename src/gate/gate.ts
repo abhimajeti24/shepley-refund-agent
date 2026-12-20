@@ -1,0 +1,161 @@
+import { and, eq, gte, inArray, sql } from "drizzle-orm";
+import type { Tx } from "@/db/client";
+import {
+  cases,
+  proposals,
+  shopActions,
+  shopOrderLines,
+  shopOrders,
+} from "@/db/schema";
+import { checkProposal, type Proposal } from "@/shop/actions";
+import { policyText } from "@/shop/policy";
+import { type Action, currentLimits } from "./limits";
+
+export type Rule =
+  | "refused"
+  | "citation"
+  | "over_limit"
+  | "always_ask"
+  | "volume";
+export type GateResult =
+  | { result: "act" }
+  | { result: "ask"; rule: Rule; why: string }
+  | { result: "refuse"; rule: "refused"; why: string };
+
+/** Every clause number in the policy, like "4.1". */
+const clauses = new Set(policyText.match(/^\d+\.\d+(?= )/gm));
+const moneyActions = [
+  "refund",
+  "store_credit",
+  "replacement",
+  "cancel_order",
+] as const;
+const movesMoney = (a: Action): a is (typeof moneyActions)[number] =>
+  (moneyActions as readonly string[]).includes(a);
+const words: Record<Action, string> = {
+  refund: "refunds",
+  store_credit: "store credit",
+  replacement: "replacements",
+  return_label: "return labels",
+  cancel_order: "cancellations",
+  reply_only: "replies",
+};
+const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+const ask = (rule: Rule, why: string): GateResult => ({
+  result: "ask",
+  rule,
+  why,
+});
+const day = 86_400_000;
+
+/**
+ * Decides in code what the agent may do alone. Rules in order, first match
+ * wins: the shop refuses it, it cites what the policy does not say, it is above
+ * the limit, the shop always wants to be asked, or this is unusual volume.
+ */
+export async function gate(
+  tx: Tx,
+  caseId: string,
+  proposalId: string,
+  now: Date,
+): Promise<GateResult> {
+  const [p] = await tx
+    .select()
+    .from(proposals)
+    .where(and(eq(proposals.id, proposalId), eq(proposals.caseId, caseId)));
+  if (!p) throw new Error(`gate: no proposal ${proposalId} in ${caseId}`);
+  const proposal: Proposal = p;
+
+  // 1. Impossible: nobody can approve it.
+  const checked = await checkProposal(tx, caseId, proposal);
+  if (!checked.ok)
+    return { result: "refuse", rule: "refused", why: checked.problem };
+  if (p.action === "reply_only") return { result: "act" };
+
+  // 2. Every clause it rests on must be in the policy.
+  const unknown = p.clauses.filter((c) => !clauses.has(c));
+  if (!p.clauses.length) return ask("citation", "It cites no policy clause.");
+  if (unknown.length)
+    return ask("citation", `The policy has no clause ${unknown.join(" or ")}.`);
+
+  // 3. Above the limit. A replacement counts what was paid for the items.
+  const limits = await currentLimits(tx);
+  const { maxCents, alwaysAsk } = limits[p.action];
+  const value =
+    p.action === "replacement"
+      ? await paidFor(tx, p.lines)
+      : (p.amountCents ?? 0);
+  if (maxCents !== null && value > maxCents)
+    return ask(
+      "over_limit",
+      `${dollars(value)} is above the ${dollars(maxCents)} limit for ${words[p.action]}.`,
+    );
+
+  // 4. The shop wants to see every one of these.
+  if (alwaysAsk)
+    return ask("always_ask", `The shop asks to see all ${words[p.action]}.`);
+
+  // 7. Unusual volume, for actions that move money or goods.
+  if (movesMoney(p.action)) {
+    const { customerActions90d, workspaceDailyCents } = limits.volume;
+    const [{ customerId }] = await tx
+      .select({ customerId: cases.customerId })
+      .from(cases)
+      .where(eq(cases.id, caseId));
+    const [{ count }] = await tx
+      .select({ count: sql<number>`count(*)::int` })
+      .from(shopActions)
+      .innerJoin(
+        shopOrders,
+        and(
+          eq(shopOrders.workspaceId, shopActions.workspaceId),
+          eq(shopOrders.id, shopActions.orderId),
+        ),
+      )
+      .where(
+        and(
+          eq(shopOrders.customerId, customerId ?? ""),
+          inArray(shopActions.kind, [...moneyActions]),
+          gte(shopActions.createdAt, new Date(now.getTime() - 90 * day)),
+        ),
+      );
+    if (count >= customerActions90d)
+      return ask(
+        "volume",
+        `This customer already had ${count} money actions in 90 days.`,
+      );
+    // ponytail: "today" is the UTC day; a shop's own time zone when shops have one.
+    const today = new Date(now);
+    today.setUTCHours(0, 0, 0, 0);
+    const [{ total }] = await tx
+      .select({
+        total: sql<number>`coalesce(sum(${shopActions.amountCents}), 0)::int`,
+      })
+      .from(shopActions)
+      .where(gte(shopActions.createdAt, today));
+    if (total >= workspaceDailyCents)
+      return ask(
+        "volume",
+        `${dollars(total)} has already gone out today, past the ${dollars(workspaceDailyCents)} a day the shop expects.`,
+      );
+  }
+  return { result: "act" };
+}
+
+/** What the customer paid for these lines. */
+async function paidFor(tx: Tx, lines: Proposal["lines"]): Promise<number> {
+  const rows = await tx
+    .select({ id: shopOrderLines.id, unitCents: shopOrderLines.unitCents })
+    .from(shopOrderLines)
+    .where(
+      inArray(
+        shopOrderLines.id,
+        lines.map((l) => l.lineId),
+      ),
+    );
+  return lines.reduce(
+    (sum, l) =>
+      sum + (rows.find((r) => r.id === l.lineId)?.unitCents ?? 0) * l.quantity,
+    0,
+  );
+}
