@@ -46,3 +46,5 @@ export function loadEnv(source: Record<string, string | undefined>): Env {
   );
   throw new Error(`Environment is not valid.\n${problems.join("\n")}`);
 }
+
+export const env = loadEnv(process.env);
