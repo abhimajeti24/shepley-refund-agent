@@ -46,7 +46,7 @@ const inputs = {
 // Zod adds these, and the API refuses them in a strict schema. The full Zod
 // schema still checks every input in runTool.
 const NOT_STRICT = ["$schema", "minimum", "maximum"];
-const strict = (schema: z.ZodType): Anthropic.Tool.InputSchema =>
+export const strict = (schema: z.ZodType): Anthropic.Tool.InputSchema =>
   JSON.parse(
     JSON.stringify(z.toJSONSchema(schema), (key, value) =>
       NOT_STRICT.includes(key) ? undefined : value,

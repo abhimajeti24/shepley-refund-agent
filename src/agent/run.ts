@@ -47,7 +47,7 @@ const REMINDER = "Finish with propose or ask_person.";
 const CACHE = { type: "ephemeral" } as const;
 
 /** Reasons to stop that make the answer unusable, even if it holds a tool call. */
-const unusable: Partial<Record<Anthropic.StopReason, GaveUp>> = {
+export const unusable: Partial<Record<Anthropic.StopReason, GaveUp>> = {
   max_tokens: "cut_off",
   model_context_window_exceeded: "cut_off",
   refusal: "refused",

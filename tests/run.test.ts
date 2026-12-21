@@ -458,7 +458,9 @@ describe("who can start the agent", () => {
     });
     const outside = Object.entries(files).filter(
       ([path]) =>
-        !path.startsWith("../src/agent/") && !path.startsWith("../src/flows/"),
+        !["../src/agent/", "../src/crew/", "../src/flows/"].some((inside) =>
+          path.startsWith(inside),
+        ),
     );
     expect(outside.length).toBeGreaterThan(40);
     expect(

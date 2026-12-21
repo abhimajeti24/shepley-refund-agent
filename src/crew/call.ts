@@ -1,0 +1,96 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import type { z } from "zod";
+import { costMicros } from "@/agent/cost";
+import { type GaveUp, type ModelClient, unusable } from "@/agent/run";
+import { strict } from "@/agent/tools";
+import { type Journal, RecordMismatch } from "./journal";
+import { crewModels, EFFORT, MAX_TOKENS, type Role } from "./models";
+
+/** A model_turn as the crew records it. */
+export type CrewTurn = {
+  role: Role;
+  model: string;
+  content: Anthropic.ContentBlock[];
+  stopReason: Anthropic.StopReason | null;
+  usage: Anthropic.Usage;
+};
+
+const CACHE = { type: "ephemeral" } as const;
+
+/**
+ * One call for one role, answered in JSON that fits `schema`. An answer that
+ * does not fit is asked for once more, with the same request.
+ * Throws when something broke, such as the API, or another model answered.
+ */
+export async function callRole<T>(
+  j: Journal,
+  c: {
+    client: ModelClient;
+    role: Role;
+    system: string;
+    user: string;
+    schema: z.ZodType<T>;
+    signal: AbortSignal;
+  },
+): Promise<{ value: T } | { gaveUp: GaveUp }> {
+  const model = crewModels[c.role];
+  const request: Anthropic.MessageCreateParamsNonStreaming = {
+    model,
+    max_tokens: MAX_TOKENS,
+    system: [{ type: "text", text: c.system, cache_control: CACHE }],
+    output_config: {
+      effort: EFFORT,
+      format: { type: "json_schema", schema: strict(c.schema) },
+    },
+    messages: [{ role: "user", content: c.user }],
+  };
+  const call = async () => {
+    c.signal.throwIfAborted();
+    const answer = await c.client.messages.create(request, {
+      signal: c.signal,
+    });
+    const { content, stop_reason: stopReason, usage } = answer;
+    const data: CrewTurn = {
+      role: c.role,
+      model: answer.model,
+      content,
+      stopReason,
+      usage,
+    };
+    return { data, costMicros: costMicros(model, usage) };
+  };
+
+  for (let tries = 0; tries < 2; tries++) {
+    let turn: CrewTurn;
+    try {
+      turn = await j.next("model_turn", call);
+    } catch (e) {
+      if (e instanceof RecordMismatch) return { gaveUp: "no_decision" };
+      throw e;
+    }
+    // Recorded for another role: the crew's code changed while the case was open.
+    if (turn.role !== c.role) return { gaveUp: "no_decision" };
+    if (turn.model !== model)
+      throw new Error(`Asked ${model}, but ${turn.model} answered`);
+    const stop = turn.stopReason && unusable[turn.stopReason];
+    if (stop) return { gaveUp: stop };
+    const value = parse(turn.content, c.schema);
+    if (value) return value;
+  }
+  return { gaveUp: "no_decision" };
+}
+
+function parse<T>(
+  content: Anthropic.ContentBlock[],
+  schema: z.ZodType<T>,
+): { value: T } | null {
+  const text = content
+    .flatMap((block) => (block.type === "text" ? [block.text] : []))
+    .join("");
+  try {
+    const parsed = schema.safeParse(JSON.parse(text));
+    return parsed.success ? { value: parsed.data } : null;
+  } catch {
+    return null;
+  }
+}
