@@ -8,7 +8,7 @@ import {
   shopOrders,
   shopShipments,
 } from "@/db/schema";
-import { checkProposal, type Proposal } from "@/shop/actions";
+import { type CaseState, checkProposal, type Proposal } from "@/shop/actions";
 import { policyText } from "@/shop/policy";
 import { type Action, currentLimits } from "./limits";
 
@@ -60,6 +60,8 @@ export async function gate(
   caseId: string,
   proposalId: string,
   now: Date,
+  /** The state the case must be in: waiting while its question is put again. */
+  expected: CaseState = "working",
 ): Promise<GateResult> {
   const [p] = await tx
     .select()
@@ -69,7 +71,7 @@ export async function gate(
   const proposal: Proposal = p;
 
   // 1. Impossible: nobody can approve it.
-  const checked = await checkProposal(tx, caseId, proposal);
+  const checked = await checkProposal(tx, caseId, proposal, expected);
   if (!checked.ok)
     return { result: "refuse", rule: "refused", why: checked.problem };
   if (p.action === "reply_only") return { result: "act" };

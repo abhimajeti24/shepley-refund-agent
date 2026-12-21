@@ -1,12 +1,12 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { resumeHook, start } from "workflow/api";
 import { HookNotFoundError } from "workflow/errors";
 import { openCase } from "@/agent/cases";
-import { type Choice, decide } from "@/asks/asks";
+import { type Choice, decide, undoDecision } from "@/asks/asks";
 import { AuthError, type Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
-import { cases, decisions, proposals } from "@/db/schema";
+import { cases, proposals } from "@/db/schema";
 import { placeOrder } from "@/shop/scenario";
 import { setStopped } from "@/shop/stop";
 import { caseFlow } from "./case";
@@ -62,47 +62,17 @@ export async function answerAsk(member: Member, askId: string, c: Choice) {
   return result;
 }
 
-/** How long after an approval Undo can still work: the window, and time for the run to reach it. */
-const UNDO_MS = 7_000;
-
 /**
- * Stops what a person approved for this ask, inside its five-second window. The window opens
- * when the run reaches it, a moment after the decision, so a quick click waits
- * for it. Ages come from the database clock, which the decision was stamped by.
+ * Stops what a person approved on this ask, if it has not started to go out.
+ * The record decides; the wake only lets the run hear it before its five
+ * seconds are up.
  */
-export async function undo(
-  member: Member,
-  askId: string,
-): Promise<"undone" | "too_late" | "not_found"> {
-  const [approved] = await withWorkspace(member.workspaceId, (tx) =>
-    tx
-      .select({
-        proposalId: decisions.proposalId,
-        ageMs:
-          sql<number>`extract(epoch from now() - ${decisions.createdAt}) * 1000`.mapWith(
-            Number,
-          ),
-      })
-      .from(decisions)
-      .where(
-        and(
-          eq(decisions.askId, askId),
-          inArray(decisions.choice, ["approve", "change"]),
-        ),
-      ),
+export async function undo(member: Member, askId: string) {
+  const result = await withWorkspace(member.workspaceId, (tx) =>
+    undoDecision(tx, member, askId),
   );
-  if (!approved?.proposalId) return "not_found";
-  const gives = Date.now() + UNDO_MS - approved.ageMs;
-  for (;;) {
-    try {
-      await resumeHook(`undo:${approved.proposalId}`, {});
-      return "undone";
-    } catch (e) {
-      if (!HookNotFoundError.is(e)) throw e;
-      if (Date.now() > gives) return "too_late";
-      await new Promise((done) => setTimeout(done, 200));
-    }
-  }
+  if (result === "undone") await wake(`undo:${askId}`);
+  return result;
 }
 
 /**

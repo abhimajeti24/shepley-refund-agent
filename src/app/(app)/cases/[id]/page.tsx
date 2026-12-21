@@ -32,6 +32,7 @@ const askedAbout: Record<string, string> = {
   citation: "the policy it cited doesn't fit",
   volume: "more money out than the shop expects",
   late_parcel: "the parcel was late",
+  facts_changed: "the order changed while it waited",
   undone: "it was stopped before it went out",
   unable: "the shop couldn't carry it out",
   broken: "it couldn't finish",

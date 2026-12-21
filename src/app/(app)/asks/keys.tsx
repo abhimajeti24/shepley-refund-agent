@@ -205,7 +205,7 @@ function Countdown({
       result === "undone"
         ? `Stopped. ${going.stopped}`
         : result === "too_late"
-          ? "Too late to undo. It already went out."
+          ? "Too late to undo: it is already being carried out."
           : "That can't be undone from here.",
     );
   }

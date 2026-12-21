@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { Choice, DecideResult } from "@/asks/asks";
 import { Button } from "@/components/button";
-import { dollars } from "@/lib/format";
+import { dollars, verbs } from "@/lib/format";
 import { decideAction, runSampleAction } from "./actions";
 import { type Going, useDesk } from "./keys";
 
@@ -151,7 +151,8 @@ export function Decide({
     if (r === "not_found")
       return setProblem("This ask is gone. Someone may have answered it.");
     if (r.ok) return true;
-    if (r.why === "answered") setProblem("Someone answered this first.");
+    if (r.why === "answered")
+      setProblem(`${r.by} ${verbs[r.choice]} this first.`);
     if (r.why === "stale")
       setProblem("This changed since you opened it. Look again, then decide.");
     if (r.why === "facts_changed") setChanges(r.changes);

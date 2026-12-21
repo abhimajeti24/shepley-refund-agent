@@ -2,7 +2,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { waitForHook, waitForSleep } from "@workflow/vitest";
 import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
-import { getRun, type Run, resumeHook, start } from "workflow/api";
+import { getRun, type Run, start } from "workflow/api";
 import { getWorld } from "workflow/runtime";
 import type { Choice } from "@/asks/asks";
 import { withWorkspace } from "@/db/client";
@@ -16,7 +16,7 @@ import {
   shopOrders,
 } from "@/db/schema";
 import { caseFlow } from "@/flows/case";
-import { answerAsk, stopAll } from "@/flows/start";
+import { answerAsk, stopAll, undo } from "@/flows/start";
 import { shop } from "../helpers/shop";
 
 let ids = 0;
@@ -79,14 +79,33 @@ async function letItGo(run: Run<unknown>) {
   const sleep = await waitForSleep(run);
   await getRun(run.runId).wakeUp({ correlationIds: [sleep] });
 }
-/** The ask the run now waits on. */
-async function asked(run: Run<unknown>): Promise<string> {
+/** The ask the run now waits on, once stored: its wake is registered first. */
+async function asked(run: Run<unknown>, ws: string): Promise<string> {
   const hook = await waitForHook(run);
   expect(hook.token).toMatch(/^ask:/);
-  return hook.token.slice("ask:".length);
+  const id = hook.token.slice("ask:".length);
+  for (let tries = 0; tries < 300; tries++) {
+    const [stored] = await withWorkspace(ws, (tx) =>
+      tx.select({ id: asks.id }).from(asks).where(eq(asks.id, id)),
+    );
+    if (stored) return id;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  throw new Error(`ask ${id} was never stored`);
 }
 const answer = (ws: string, askId: string, c: Choice, userId = "u1") =>
   answerAsk({ userId, workspaceId: ws, role: "approver" }, askId, c);
+const approve = async (ws: string, askId: string) => {
+  const [a] = await withWorkspace(ws, (tx) =>
+    tx.select().from(asks).where(eq(asks.id, askId)),
+  );
+  return answer(ws, askId, {
+    choice: "approve",
+    proposalHash: await hashOf(ws, a.proposalId),
+  });
+};
+const stopIt = (ws: string, askId: string) =>
+  undo({ userId: "u1", workspaceId: ws, role: "approver" }, askId);
 
 const look = (ws: string) =>
   withWorkspace(ws, async (tx) => {
@@ -151,7 +170,7 @@ describe.concurrent("a case as a durable run", () => {
       refundLimit: 1000,
     });
     const run = await begin(ws);
-    const askId = await asked(run);
+    const askId = await asked(run, ws);
     expect(await look(ws)).toMatchObject({
       state: "waiting",
       asks: [{ id: askId, rule: "over_limit" }],
@@ -179,7 +198,7 @@ describe.concurrent("a case as a durable run", () => {
       { refundLimit: 1000 },
     );
     const run = await begin(ws);
-    const askId = await asked(run);
+    const askId = await asked(run, ws);
     expect(
       await answer(ws, askId, {
         choice: "decline",
@@ -200,7 +219,7 @@ describe.concurrent("a case as a durable run", () => {
       refundLimit: 1000,
     });
     const run = await begin(ws);
-    const askId = await asked(run);
+    const askId = await asked(run, ws);
     expect(await answer(ws, askId, { choice: "take_over" })).toEqual({
       ok: true,
     });
@@ -213,16 +232,100 @@ describe.concurrent("a case as a durable run", () => {
   });
 
   test("undo within five seconds: nothing is carried out", async () => {
-    const ws = await replayed([turn("propose", refundHat)]);
+    const ws = await replayed([turn("propose", refundHat)], {
+      refundLimit: 1000,
+    });
     const run = await begin(ws);
-    const undo = await waitForHook(run);
-    expect(undo.token).toMatch(/^undo:prop_/);
-    await resumeHook(undo.token, {});
-    const askId = await asked(run);
+    const askId = await asked(run, ws);
+    expect(await approve(ws, askId)).toEqual({ ok: true });
+    await waitForSleep(run);
+    expect(await stopIt(ws, askId)).toBe("undone");
+    const again = await asked(run, ws);
     expect(await look(ws)).toMatchObject({
       state: "waiting",
-      asks: [{ id: askId, rule: "undone" }],
+      asks: [{ id: askId }, { id: again, rule: "undone" }],
       actions: [],
+      executions: [],
+    });
+  });
+
+  test("undo after it went out is too late", async () => {
+    const ws = await replayed([turn("propose", refundHat)], {
+      refundLimit: 1000,
+    });
+    const run = await begin(ws);
+    const askId = await asked(run, ws);
+    await approve(ws, askId);
+    await letItGo(run);
+    expect(await run.returnValue).toBe("closed");
+    expect(await stopIt(ws, askId)).toBe("too_late");
+    expect((await look(ws)).refunded).toBe(2400);
+  });
+
+  test("undo while runs are stopped: nothing goes out, even after resume", async () => {
+    const ws = await replayed([turn("propose", refundHat)], {
+      refundLimit: 1000,
+    });
+    const admin = { userId: "a1", workspaceId: ws, role: "admin" } as const;
+    const run = await begin(ws);
+    const askId = await asked(run, ws);
+    await stopAll(admin, true);
+    await approve(ws, askId);
+    await letItGo(run);
+    const [a] = (await look(ws)).asks;
+    await waitForHook(run, { token: `resume:${a.proposalId}` });
+    expect(await stopIt(ws, askId)).toBe("undone");
+    await stopAll(admin, false);
+    const again = await asked(run, ws);
+    expect(await look(ws)).toMatchObject({
+      state: "waiting",
+      refunded: 0,
+      asks: [{ id: askId }, { id: again, rule: "undone" }],
+      actions: [],
+      executions: [],
+    });
+  });
+
+  test("the ask's wake is registered before anyone can see the ask", async () => {
+    const ws = await replayed([turn("propose", refundHat)], {
+      refundLimit: 1000,
+    });
+    const run = await begin(ws);
+    const askId = await asked(run, ws);
+    const world = await getWorld();
+    const hook = await world.hooks.getByToken(`ask:${askId}`);
+    const { data: steps } = await world.steps.list({
+      runId: run.runId,
+      resolveData: "none",
+    });
+    const opened = steps.find((st) => st.stepName.endsWith("//openAskStep"));
+    // A person sees the ask once that step commits it, so the wake must exist first.
+    expect(hook.createdAt.getTime()).toBeLessThan(
+      (opened?.createdAt ?? new Date(0)).getTime(),
+    );
+  });
+
+  test("a step that keeps failing: a person gets the case", async () => {
+    const ws = await replayed([turn("propose", refundHat)]);
+    await withWorkspace(ws, (tx) =>
+      tx.insert(limits).values({
+        workspaceId: ws,
+        version: 1,
+        values: { refund: null },
+        author: "test",
+      }),
+    );
+    const run = await begin(ws);
+    const askId = await asked(run, ws);
+    expect(await look(ws)).toMatchObject({
+      state: "waiting",
+      asks: [
+        {
+          id: askId,
+          rule: "broken",
+          proposalId: expect.stringMatching(/^prop_/),
+        },
+      ],
       executions: [],
     });
   });
@@ -232,7 +335,7 @@ describe.concurrent("a case as a durable run", () => {
       refundLimit: 1000,
     });
     const run = await begin(ws);
-    const askId = await asked(run);
+    const askId = await asked(run, ws);
     // Nothing is timed while a person decides: the ask waits as long as it takes.
     await expect(waitForSleep(run, { timeout: 1500 })).rejects.toThrow();
     const [p] = (await look(ws)).asks;
@@ -249,21 +352,28 @@ describe.concurrent("a case as a durable run", () => {
       refundLimit: 1000,
     });
     const run = await begin(ws);
-    const askId = await asked(run);
+    const askId = await asked(run, ws);
     const [p] = (await look(ws)).asks;
-    await withWorkspace(ws, (tx) =>
-      tx
+    await withWorkspace(ws, async (tx) => {
+      await tx
         .update(shopOrders)
         .set({ refundedCents: 500 })
-        .where(eq(shopOrders.id, "o1")),
-    );
+        .where(eq(shopOrders.id, "o1"));
+      // The limit went up meanwhile: inside it now, but a person still decides.
+      await tx.insert(limits).values({
+        workspaceId: ws,
+        version: 2,
+        values: { refund: { maxCents: 100_000, alwaysAsk: false } },
+        author: "test",
+      });
+    });
     expect(
       await answer(ws, askId, {
         choice: "approve",
         proposalHash: await hashOf(ws, p.proposalId),
       }),
     ).toMatchObject({ ok: false, why: "facts_changed" });
-    const again = await asked(run);
+    const again = await asked(run, ws);
     expect(again).not.toBe(askId);
     const after = await look(ws);
     expect(after.asks).toHaveLength(2);
@@ -271,6 +381,10 @@ describe.concurrent("a case as a durable run", () => {
       id: again,
       proposalId: p.proposalId,
       facts: { refundedCents: 500 },
+      found: expect.arrayContaining([
+        "The order changed while this waited:",
+        "$5.00 more was refunded.",
+      ]),
     });
     expect(after).toMatchObject({ state: "waiting", executions: [] });
   });
@@ -280,7 +394,7 @@ describe.concurrent("a case as a durable run", () => {
       refundLimit: 1000,
     });
     const run = await begin(ws);
-    const askId = await asked(run);
+    const askId = await asked(run, ws);
     const [p] = (await look(ws)).asks;
     const proposalHash = await hashOf(ws, p.proposalId);
     const results = await Promise.all(
@@ -323,7 +437,7 @@ describe.concurrent("a case as a durable run", () => {
   test("the model fails every time: a person gets the case", async () => {
     const ws = await replayed([]);
     const run = await begin(ws);
-    const askId = await asked(run);
+    const askId = await asked(run, ws);
     expect(await look(ws)).toMatchObject({
       state: "waiting",
       asks: [
@@ -339,7 +453,7 @@ describe.concurrent("a case as a durable run", () => {
   test("with no recording and no model key, a person gets the case", async () => {
     const ws = await shop();
     const run = await begin(ws);
-    const askId = await asked(run);
+    const askId = await asked(run, ws);
     expect((await look(ws)).asks).toMatchObject([
       { id: askId, rule: "model_unavailable" },
     ]);

@@ -7,6 +7,7 @@ import { Choice, type DecideResult } from "@/asks/asks";
 import { AuthError, requireMember } from "@/auth/guard";
 import { answerAsk, startSampleCase, undo } from "@/flows/start";
 import { logError } from "@/lib/log";
+import { nameOf } from "./screen";
 
 /**
  * A person answers an ask. The session decides the workspace and the role;
@@ -34,6 +35,9 @@ export async function decideAction(
   try {
     const result = await answerAsk(member, id.data, choice.data);
     refresh();
+    // Who answered first, by name rather than by id.
+    if (typeof result === "object" && !result.ok && result.why === "answered")
+      return { ...result, by: await nameOf(result.by, member) };
     return result;
   } catch (e) {
     logError("decide", e);
@@ -48,7 +52,7 @@ export async function decideAction(
 /** Undo inside the five seconds after an approval. Only for this workspace's own asks. */
 export async function undoAction(
   askId: string,
-): Promise<"undone" | "too_late" | "not_found" | "forbidden"> {
+): Promise<Awaited<ReturnType<typeof undo>> | "forbidden"> {
   let member: Awaited<ReturnType<typeof requireMember>>;
   try {
     member = await requireMember(await headers(), "approver");

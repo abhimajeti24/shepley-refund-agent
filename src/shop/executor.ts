@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { wasUndone } from "@/asks/asks";
 import { withWorkspace } from "@/db/client";
 import { cases, executions, proposals, workspaceSettings } from "@/db/schema";
 import { examine, type StoredProposal } from "./actions";
 import { type Provider, sampleShopProvider } from "./provider";
 
-type Outcome = "done" | "in_doubt" | "refused" | "paused";
+type Outcome = "done" | "in_doubt" | "refused" | "paused" | "undone";
 type State = (typeof executions.$inferSelect)["state"];
 const outcome = (state: State): Outcome =>
   state === "done" || state === "in_doubt" ? state : "refused";
@@ -15,13 +16,15 @@ const outcome = (state: State): Outcome =>
  * it, act, record. If the process dies after the provider acted but before the
  * record, the next attempt asks the provider before acting again. When even
  * the provider cannot say, the case is in doubt and a person must look.
- * While an admin has stopped all runs it carries out nothing and says so.
+ * While an admin has stopped all runs it carries out nothing and says so, and
+ * nothing a person approved on askId and then undid ever goes out.
  * Throws when the action surely did not happen, so the caller may try again.
  */
 export async function execute(
   workspaceId: string,
   proposalId: string,
   provider: Provider = sampleShopProvider,
+  askId: string | null = null,
 ): Promise<Outcome> {
   const claim = await withWorkspace(workspaceId, async (tx) => {
     const [p] = await tx
@@ -40,6 +43,7 @@ export async function execute(
       .from(executions)
       .where(eq(executions.proposalId, proposalId));
     if (mine && mine.state !== "pending") return outcome(mine.state);
+    if (askId && (await wasUndone(tx, p.caseId, askId))) return "undone";
     const [settings] = await tx
       .select({ paused: workspaceSettings.paused })
       .from(workspaceSettings);

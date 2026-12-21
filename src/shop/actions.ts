@@ -61,7 +61,7 @@ export type StoredProposal = Proposal & {
   hash: string;
 };
 type Order = typeof shopOrders.$inferSelect;
-type CaseState = (typeof cases.$inferSelect)["state"];
+export type CaseState = (typeof cases.$inferSelect)["state"];
 /** What carrying it out needs, once it is known to be possible. */
 export type Checked =
   | { ok: true; order: Order | null; lines: Map<string, number> }

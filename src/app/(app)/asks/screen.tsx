@@ -6,7 +6,7 @@ import type { Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
 import { user } from "@/db/auth-schema";
 import { authDb } from "@/db/client";
-import { day, daysLate } from "@/lib/format";
+import { day, daysLate, verbs } from "@/lib/format";
 import { dropData } from "@/lib/log";
 import { Decide, RunSample, type Shown } from "./ask-detail";
 import { Heading, LastChecked } from "./keys";
@@ -85,6 +85,7 @@ const gateRules = new Set([
   "always_ask",
   "volume",
   "late_parcel",
+  "facts_changed",
 ]);
 const reasonWords: Record<string, string> = {
   undone: "You stopped this before it went out.",
@@ -113,13 +114,6 @@ function reasons(ask: AskDetail["ask"]) {
     found: fromGate ? [] : ask.found,
   };
 }
-
-const verbs = {
-  approve: "approved",
-  change: "changed and approved",
-  decline: "declined",
-  take_over: "took over",
-};
 
 export async function nameOf(userId: string, member: Member) {
   if (userId === member.userId) return "You";
@@ -245,6 +239,7 @@ export async function AskView({
       </section>
 
       <Decide
+        key={ask.id}
         askId={ask.id}
         next={next}
         proposal={shown}

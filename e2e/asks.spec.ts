@@ -79,6 +79,34 @@ test("undo within five seconds", async ({ page }) => {
   await expect(page.getByText("Refunded")).toHaveCount(0);
 });
 
+test("a half-made change stays with its own ask", async ({ page, browser }) => {
+  // On a wide /asks the longest-waiting ask sits beside the list, as an h2.
+  const beside = (p: Page, order: number) =>
+    p.getByRole("heading", {
+      level: 2,
+      name: `Refund $84.00 on order ${order}?`,
+    });
+  const owner = await withAsks(page, 2);
+  await expect(beside(page, 11201)).toBeVisible();
+  await page.getByRole("button", { name: "Change" }).click();
+  await page.getByLabel("Amount").fill("50.00");
+  await expect(
+    page.getByRole("button", { name: "Approve refund of $50.00" }),
+  ).toBeVisible();
+
+  const other = await colleague(browser, owner, "approver");
+  await other.goto("/asks");
+  await expect(beside(other, 11201)).toBeVisible();
+  await approve(other).click();
+  await expect(other.getByText(/^Refunding \$84\.00 in \d s$/)).toBeVisible();
+
+  // The other ask takes this one's place, as it was asked, not as edited here.
+  await expect(beside(page, 11202)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByLabel("Amount")).toHaveCount(0);
+  await expect(approve(page)).toBeVisible();
+  await other.context().close();
+});
+
 test("a viewer sees the ask and no buttons", async ({ page, browser }) => {
   const owner = await withAsks(page);
   const viewer = await colleague(browser, owner, "viewer");

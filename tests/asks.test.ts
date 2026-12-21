@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
-import { type Choice, decide, openAsk } from "@/asks/asks";
+import { type Choice, decide, openAsk, undoDecision } from "@/asks/asks";
 import { askDetail, everAsked, openAsks } from "@/asks/queries";
 import { AuthError, type Member } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
@@ -10,6 +10,7 @@ import {
   decisions,
   executions,
   proposals,
+  shopActions,
   shopOrders,
 } from "@/db/schema";
 import { type Proposal, saveProposal } from "@/shop/actions";
@@ -179,6 +180,7 @@ describe.concurrent("answering an ask", () => {
       refundedCents: 0,
       settled: {},
       deliveredOn: null,
+      storeCreditCents: 0,
     });
     expect((await stored(ws)).state).toBe("waiting");
   });
@@ -221,6 +223,7 @@ describe.concurrent("answering an ask", () => {
     expect(lost).toEqual({
       ok: false,
       why: "answered",
+      choice: "approve",
       by: one[0].userId,
       at: one[0].createdAt,
     });
@@ -255,6 +258,72 @@ describe.concurrent("answering an ask", () => {
       changes: [expect.stringMatching(/\$39\.00 more was refunded/)],
     });
     expect((await stored(ws)).decisions).toEqual([]);
+  });
+
+  test("store credit given on the order while it waited counts as a change", async () => {
+    const { ws, p, ask } = await waiting();
+    await withWorkspace(ws, (tx) =>
+      tx.insert(shopActions).values({
+        workspaceId: ws,
+        id: "act_other",
+        caseId: null,
+        orderId: "o1",
+        kind: "store_credit",
+        amountCents: 2400,
+        lines: [],
+      }),
+    );
+    const result = await answer(ws, approver(ws), ask.id, {
+      choice: "approve",
+      proposalHash: p.hash,
+    });
+    expect(result).toEqual({
+      ok: false,
+      why: "facts_changed",
+      changes: [expect.stringMatching(/\$24\.00 in store credit was given/)],
+    });
+  });
+
+  test("undo before it is carried out: the executor carries out nothing", async () => {
+    const { ws, p, ask } = await waiting();
+    await answer(ws, approver(ws), ask.id, {
+      choice: "approve",
+      proposalHash: p.hash,
+    });
+    expect(
+      await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), ask.id)),
+    ).toBe("undone");
+    expect(await execute(ws, p.id, undefined, ask.id)).toBe("undone");
+    expect(
+      await withWorkspace(ws, (tx) => tx.select().from(executions)),
+    ).toEqual([]);
+    expect((await stored(ws)).state).toBe("working");
+  });
+
+  test("undo once it is being carried out is too late, whatever the clock says", async () => {
+    const { ws, p, ask } = await waiting();
+    await answer(ws, approver(ws), ask.id, {
+      choice: "approve",
+      proposalHash: p.hash,
+    });
+    expect(await execute(ws, p.id, undefined, ask.id)).toBe("done");
+    expect(
+      await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), ask.id)),
+    ).toBe("too_late");
+  });
+
+  test("undo of a decline, or of nothing, is not found", async () => {
+    const { ws, ask } = await waiting();
+    expect(
+      await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), ask.id)),
+    ).toBe("not_found");
+    await answer(ws, approver(ws), ask.id, {
+      choice: "decline",
+      reason: "No.",
+    });
+    expect(
+      await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), ask.id)),
+    ).toBe("not_found");
   });
 
   test("a change is a new proposal and the original is untouched", async () => {

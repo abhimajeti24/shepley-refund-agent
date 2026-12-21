@@ -210,7 +210,7 @@ export const caseEvents = pgTable(
     caseId: text("case_id").notNull(),
     seq: integer("seq").notNull(),
     kind: text("kind", {
-      enum: ["model_turn", "tool_result", "outcome", "decision"],
+      enum: ["model_turn", "tool_result", "outcome", "decision", "undo"],
     }).notNull(),
     data: jsonb("data").notNull(),
     /** Model cost in millionths of a dollar. */
@@ -227,7 +227,7 @@ export const caseEvents = pgTable(
     check("case_events_workspace", sql`${t.workspaceId} <> ''`),
     check(
       "case_events_kind",
-      sql`${t.kind} in ('model_turn', 'tool_result', 'outcome', 'decision')`,
+      sql`${t.kind} in ('model_turn', 'tool_result', 'outcome', 'decision', 'undo')`,
     ),
     check("case_events_cost", sql`${t.costMicros} >= 0`),
   ],

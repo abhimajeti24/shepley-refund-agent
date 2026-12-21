@@ -3,10 +3,10 @@ import { and, count, eq } from "drizzle-orm";
 import { createHook, getStepMetadata, sleep } from "workflow";
 import { type ModelClient, replayClient, runCase } from "@/agent/run";
 import type { Ask } from "@/agent/tools";
-import { openAsk } from "@/asks/asks";
+import { changedSince, openAsk } from "@/asks/asks";
 import { withWorkspace } from "@/db/client";
-import { caseEvents, cases, decisions, proposals } from "@/db/schema";
-import { gate } from "@/gate/gate";
+import { asks, caseEvents, cases, decisions, proposals } from "@/db/schema";
+import { type GateResult, gate } from "@/gate/gate";
 import type { Proposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { stopped } from "@/shop/stop";
@@ -24,7 +24,14 @@ type Question = {
   found: string[];
   wouldDo: string;
 };
-type Next = { proposalId: string } | { ask: Question };
+/** What the run does next. */
+type Next =
+  | { work: true }
+  | { proposalId: string }
+  | { ask: Question }
+  | { execute: string; askId: string | null }
+  | { broken: string | null };
+type End = "closed" | "taken_over" | "in_doubt";
 
 /**
  * One case from its ticket to its end. Each step is durable: a crash resumes
@@ -34,81 +41,114 @@ type Next = { proposalId: string } | { ask: Question };
 export async function caseFlow(
   workspaceId: string,
   caseId: string,
-): Promise<"closed" | "taken_over" | "in_doubt"> {
+): Promise<End> {
   "use workflow";
-  let next = await work(workspaceId, caseId);
+  let next: Next = { work: true };
+  let failures = 0;
   while (true) {
-    let proposalId: string;
-    if ("ask" in next) {
-      const askId = await openAskStep(workspaceId, caseId, next.ask);
-      const answered = createHook<Record<string, never>>({
-        token: `ask:${askId}`,
-      });
-      await answered;
-      answered.dispose();
-      const decided = await decisionStep(workspaceId, askId);
-      if (!decided) {
-        // Woken without an answer: the order changed under the question.
-        next = await askAgainStep(workspaceId, caseId, next.ask);
-        continue;
-      }
-      if (decided.choice === "take_over") return "taken_over";
-      if (decided.choice === "decline") {
-        next = await work(workspaceId, caseId);
-        continue;
-      }
-      // Approved or changed: a person's word passes over the gate's rules.
-      // The executor still refuses what cannot be done.
-      proposalId = decided.proposalId as string;
-    } else {
-      const question = await gateStep(workspaceId, caseId, next.proposalId);
-      if (question) {
-        next = { ask: question };
-        continue;
-      }
-      proposalId = next.proposalId;
+    try {
+      const after = await pass(workspaceId, caseId, next);
+      if (typeof after === "string") return after;
+      next = after;
+      failures = 0;
+    } catch {
+      // A step out of retries: a person gets the case, with the proposal in
+      // play. If even that fails, wait a minute before each new try.
+      if (++failures > 1) await sleep("1m");
+      next = { broken: inPlay(next) };
     }
-
-    const undo = createHook<Record<string, never>>({
-      token: `undo:${proposalId}`,
-    });
-    const undone = await Promise.race([
-      sleep(UNDO).then(() => false),
-      undo.then(() => true),
-    ]);
-    undo.dispose();
-    if (undone) {
-      next = { ask: await aboutStep(workspaceId, proposalId, "undone") };
-      continue;
-    }
-    let outcome = await executeStep(workspaceId, proposalId);
-    while (outcome === "paused") {
-      // An admin stopped all runs: the case waits as it is until they resume.
-      // The hook is registered before looking again, so a resume between the
-      // two is not missed.
-      const resumed = createHook<Record<string, never>>({
-        token: `resume:${proposalId}`,
-      });
-      await resumed.getConflict();
-      if (await stoppedStep(workspaceId)) await resumed;
-      resumed.dispose();
-      outcome = await executeStep(workspaceId, proposalId);
-    }
-    if (outcome === "refused") {
-      next = { ask: await aboutStep(workspaceId, proposalId, "unable") };
-      continue;
-    }
-    return outcome === "done" ? "closed" : "in_doubt";
   }
 }
 
-/** The agent's turn. If it keeps failing, a person gets the case. */
-async function work(workspaceId: string, caseId: string): Promise<Next> {
-  try {
-    return await agentStep(workspaceId, caseId);
-  } catch {
-    return { ask: await brokenStep(workspaceId, caseId) };
+function inPlay(next: Next): string | null {
+  if ("proposalId" in next) return next.proposalId;
+  if ("ask" in next) return next.ask.proposalId;
+  if ("execute" in next) return next.execute;
+  if ("broken" in next) return next.broken;
+  return null;
+}
+
+async function pass(
+  workspaceId: string,
+  caseId: string,
+  next: Next,
+): Promise<Next | End> {
+  if ("work" in next) return agentStep(workspaceId, caseId);
+  if ("broken" in next)
+    return { ask: await brokenStep(workspaceId, caseId, next.broken) };
+  if ("ask" in next) return putToPerson(workspaceId, caseId, next.ask);
+  if ("proposalId" in next) {
+    const question = await gateStep(workspaceId, caseId, next.proposalId);
+    return question
+      ? { ask: question }
+      : { execute: next.proposalId, askId: null };
   }
+  return carryOut(workspaceId, next.execute, next.askId);
+}
+
+/** Opens the ask and waits for a person's answer. */
+async function putToPerson(
+  workspaceId: string,
+  caseId: string,
+  question: Question,
+): Promise<Next | End> {
+  // The run names the ask, so its wake is registered before anyone can see it.
+  const askId = `ask_${crypto.randomUUID()}`;
+  const answered = createHook<Record<string, never>>({
+    token: `ask:${askId}`,
+  });
+  await answered.getConflict();
+  await openAskStep(workspaceId, caseId, askId, question);
+  await answered;
+  answered.dispose();
+  const decided = await decisionStep(workspaceId, askId);
+  // Woken without an answer: the order changed under the question.
+  if (!decided)
+    return { ask: await askAgainStep(workspaceId, caseId, askId, question) };
+  if (decided.choice === "take_over") return "taken_over";
+  if (decided.choice === "decline") return { work: true };
+  // Approved or changed: a person's word passes over the gate's rules.
+  // The executor still refuses what cannot be done.
+  return { execute: decided.proposalId as string, askId };
+}
+
+/** Waits out the undo window, then carries the proposal out. */
+async function carryOut(
+  workspaceId: string,
+  proposalId: string,
+  askId: string | null,
+): Promise<Next | End> {
+  // ponytail: the agent's own actions wait the five seconds too, though only
+  // a person's approval can be undone; an admin can still stop all runs.
+  const undo = createHook<Record<string, never>>({
+    token: `undo:${askId ?? proposalId}`,
+  });
+  const undone = await Promise.race([
+    sleep(UNDO).then(() => false),
+    undo.then(() => true),
+  ]);
+  undo.dispose();
+  // The wake is only quick news: the executor reads the undo from the record.
+  let outcome = undone
+    ? "undone"
+    : await executeStep(workspaceId, proposalId, askId);
+  while (outcome === "paused") {
+    // An admin stopped all runs: the case waits as it is until they resume.
+    // The hook is registered before looking again, so a resume between the
+    // two is not missed.
+    const resumed = createHook<Record<string, never>>({
+      token: `resume:${proposalId}`,
+    });
+    await resumed.getConflict();
+    if (await stoppedStep(workspaceId)) await resumed;
+    resumed.dispose();
+    outcome = await executeStep(workspaceId, proposalId, askId);
+  }
+  if (outcome === "undone")
+    return { ask: await aboutStep(workspaceId, proposalId, "undone") };
+  if (outcome === "refused")
+    return { ask: await aboutStep(workspaceId, proposalId, "unable") };
+  return outcome === "done" ? "closed" : "in_doubt";
 }
 
 async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
@@ -170,27 +210,31 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
 async function brokenStep(
   workspaceId: string,
   caseId: string,
+  proposalId: string | null,
 ): Promise<Question> {
   "use step";
-  const notes = await withWorkspace(workspaceId, (tx) =>
-    tx
+  return withWorkspace(workspaceId, async (tx) => {
+    const notes = await tx
       .select({ data: caseEvents.data })
       .from(caseEvents)
       .where(
         and(eq(caseEvents.caseId, caseId), eq(caseEvents.kind, "tool_result")),
       )
-      .orderBy(caseEvents.seq),
-  );
-  return {
-    proposalId: null,
-    rule: "broken",
-    question: "I couldn't finish this one. What should happen?",
-    found: notes.map(({ data }) => {
-      const { name, content } = data as { name: string; content: string };
-      return `${name}: ${content}`.slice(0, 500);
-    }),
-    wouldDo: "",
-  };
+      .orderBy(caseEvents.seq);
+    const [p] = proposalId
+      ? await tx.select().from(proposals).where(eq(proposals.id, proposalId))
+      : [];
+    return {
+      proposalId,
+      rule: "broken",
+      question: "I couldn't finish this one. What should happen?",
+      found: notes.map(({ data }) => {
+        const { name, content } = data as { name: string; content: string };
+        return `${name}: ${content}`.slice(0, 500);
+      }),
+      wouldDo: p ? inWords(p) : "",
+    };
+  });
 }
 
 async function gateStep(
@@ -206,17 +250,26 @@ async function gateStep(
       .select()
       .from(proposals)
       .where(eq(proposals.id, proposalId));
-    return {
-      proposalId,
-      rule: verdict.rule,
-      question:
-        verdict.result === "refuse"
-          ? "The shop would refuse this. What should happen?"
-          : `${act(p)}?`,
-      found: [verdict.why],
-      wouldDo: inWords(p),
-    };
+    return questionFor(p, verdict, []);
   });
+}
+
+/** The gate's verdict on a proposal as a question for a person. */
+function questionFor(
+  p: Proposal & { id: string },
+  verdict: GateResult,
+  found: string[],
+): Question {
+  return {
+    proposalId: p.id,
+    rule: verdict.result === "act" ? "facts_changed" : verdict.rule,
+    question:
+      verdict.result === "refuse"
+        ? "The shop would refuse this. What should happen?"
+        : `${act(p)}?`,
+    found: verdict.result === "act" ? found : [...found, verdict.why],
+    wouldDo: inWords(p),
+  };
 }
 
 /** A question about a proposal that was stopped or could not be carried out. */
@@ -244,15 +297,13 @@ async function aboutStep(
 async function openAskStep(
   workspaceId: string,
   caseId: string,
+  askId: string,
   question: Question,
-): Promise<string> {
+) {
   "use step";
-  // ponytail: a retry after the commit opens a second ask; the run waits on
-  // the newer one and decide refuses the older. A step key would stop it.
-  const { id } = await withWorkspace(workspaceId, (tx) =>
-    openAsk(tx, { caseId, ...question }),
+  await withWorkspace(workspaceId, (tx) =>
+    openAsk(tx, { id: askId, caseId, ...question }),
   );
-  return id;
 }
 
 async function decisionStep(workspaceId: string, askId: string) {
@@ -266,26 +317,44 @@ async function decisionStep(workspaceId: string, askId: string) {
   return found ?? null;
 }
 
-/** The order changed: check the proposal again, or put the question again. */
+/**
+ * The order changed under the question: put it again, with what changed and
+ * the gate's fresh look. A person was asked, so it never acts on its own now.
+ */
 async function askAgainStep(
   workspaceId: string,
   caseId: string,
+  askId: string,
   question: Question,
-): Promise<Next> {
+): Promise<Question> {
   "use step";
-  if (!question.proposalId) return { ask: question };
-  await withWorkspace(workspaceId, (tx) =>
-    tx
-      .update(cases)
-      .set({ state: "working" })
-      .where(and(eq(cases.id, caseId), eq(cases.state, "waiting"))),
-  );
-  return { proposalId: question.proposalId };
+  const { proposalId } = question;
+  if (!proposalId) return question;
+  return withWorkspace(workspaceId, async (tx) => {
+    const [p] = await tx
+      .select()
+      .from(proposals)
+      .where(eq(proposals.id, proposalId));
+    const [{ facts }] = await tx
+      .select({ facts: asks.facts })
+      .from(asks)
+      .where(eq(asks.id, askId));
+    const changes = await changedSince(tx, facts, p.orderNumber);
+    const verdict = await gate(tx, caseId, proposalId, new Date(), "waiting");
+    return questionFor(p, verdict, [
+      "The order changed while this waited:",
+      ...changes,
+    ]);
+  });
 }
 
-async function executeStep(workspaceId: string, proposalId: string) {
+async function executeStep(
+  workspaceId: string,
+  proposalId: string,
+  askId: string | null,
+) {
   "use step";
-  const outcome = await execute(workspaceId, proposalId);
+  const outcome = await execute(workspaceId, proposalId, undefined, askId);
   const [c] = await withWorkspace(workspaceId, (tx) =>
     tx
       .select({ replay: cases.replay })

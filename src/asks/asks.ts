@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, isNotNull, max, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, max, sql, sum } from "drizzle-orm";
 import { z } from "zod";
 import { addEvent } from "@/agent/cases";
 import type { Member } from "@/auth/guard";
@@ -10,7 +10,9 @@ import {
   caseEvents,
   cases,
   decisions,
+  executions,
   proposals,
+  shopActions,
   shopOrders,
   shopShipments,
 } from "@/db/schema";
@@ -28,6 +30,7 @@ export type Facts = {
   refundedCents: number;
   settled: Record<string, number>;
   deliveredOn: string | null;
+  storeCreditCents: number;
 };
 
 export async function factsOf(tx: Tx, orderNumber: number): Promise<Facts> {
@@ -45,18 +48,36 @@ export async function factsOf(tx: Tx, orderNumber: number): Promise<Facts> {
         isNotNull(shopShipments.deliveredAt),
       ),
     );
+  const [credit] = await tx
+    .select({ cents: sum(shopActions.amountCents).mapWith(Number) })
+    .from(shopActions)
+    .where(
+      and(
+        eq(shopActions.orderId, order.id),
+        eq(shopActions.kind, "store_credit"),
+      ),
+    );
   return {
     status: order.status,
     refundedCents: order.refundedCents,
     settled: Object.fromEntries(await settledLines(tx, order.id)),
     deliveredOn: shipped?.at?.toISOString().slice(0, 10) ?? null,
+    storeCreditCents: credit?.cents ?? 0,
   };
 }
 
-/** Puts a question to a person and parks the case until they answer. */
+/**
+ * Puts a question to a person and parks the case until they answer. A durable
+ * run names the ask itself, so a retried step finds it already there and
+ * leaves the case as it is now.
+ */
 export async function openAsk(
   tx: Tx,
-  a: {
+  {
+    id = `ask_${randomUUID()}`,
+    ...a
+  }: {
+    id?: string;
     caseId: string;
     proposalId: string | null;
     rule: string;
@@ -75,17 +96,21 @@ export async function openAsk(
     proposal?.orderNumber != null
       ? await factsOf(tx, proposal.orderNumber)
       : null;
-  const id = `ask_${randomUUID()}`;
-  await tx.insert(asks).values({
-    workspaceId: sql`current_setting('app.workspace_id', true)`,
-    id,
-    ...a,
-    facts,
-  });
-  await tx
-    .update(cases)
-    .set({ state: "waiting" })
-    .where(eq(cases.id, a.caseId));
+  const made = await tx
+    .insert(asks)
+    .values({
+      workspaceId: sql`current_setting('app.workspace_id', true)`,
+      id,
+      ...a,
+      facts,
+    })
+    .onConflictDoNothing()
+    .returning({ id: asks.id });
+  if (made.length)
+    await tx
+      .update(cases)
+      .set({ state: "waiting" })
+      .where(eq(cases.id, a.caseId));
   return { id };
 }
 
@@ -103,7 +128,13 @@ export type Choice = z.infer<typeof Choice>;
 
 export type DecideResult =
   | { ok: true }
-  | { ok: false; why: "answered"; by: string; at: Date }
+  | {
+      ok: false;
+      why: "answered";
+      choice: Choice["choice"];
+      by: string;
+      at: Date;
+    }
   | { ok: false; why: "stale"; proposalHash: string }
   | { ok: false; why: "facts_changed"; changes: string[] }
   | { ok: false; why: "refused"; problem: string };
@@ -115,7 +146,16 @@ const refused = (problem: string) => ({
 });
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
-/** What changed between two looks at an order, in words. */
+/** What changed on the proposal's order since the ask stored its facts, in words. */
+export async function changedSince(
+  tx: Tx,
+  facts: unknown,
+  orderNumber: number | null,
+): Promise<string[]> {
+  if (!facts || orderNumber == null) return [];
+  return differences(facts as Facts, await factsOf(tx, orderNumber));
+}
+
 function differences(before: Facts, now: Facts): string[] {
   const changes: string[] = [];
   if (now.status !== before.status)
@@ -133,6 +173,10 @@ function differences(before: Facts, now: Facts): string[] {
     const n = (now.settled[line] ?? 0) - (before.settled[line] ?? 0);
     if (n) changes.push(`${n} more of ${line} was refunded or replaced.`);
   }
+  // Asks stored before store credit was a fact have none to compare.
+  const credit =
+    now.storeCreditCents - (before.storeCreditCents ?? now.storeCreditCents);
+  if (credit > 0) changes.push(`${dollars(credit)} in store credit was given.`);
   if (now.deliveredOn !== before.deliveredOn)
     changes.push(
       `The delivery date went from ${before.deliveredOn ?? "none"} to ${now.deliveredOn ?? "none"}.`,
@@ -168,6 +212,7 @@ export async function decide(
     return {
       ok: false,
       why: "answered",
+      choice: earlier.choice,
       by: earlier.userId,
       at: earlier.createdAt,
     };
@@ -193,13 +238,12 @@ export async function decide(
     const seen = c.choice === "approve" ? c.proposalHash : c.seenHash;
     if (original && seen !== original.hash)
       return { ok: false, why: "stale", proposalHash: original.hash };
-    if (ask.facts && original?.orderNumber != null) {
-      const changes = differences(
-        ask.facts as Facts,
-        await factsOf(tx, original.orderNumber),
-      );
-      if (changes.length) return { ok: false, why: "facts_changed", changes };
-    }
+    const changes = await changedSince(
+      tx,
+      ask.facts,
+      original?.orderNumber ?? null,
+    );
+    if (changes.length) return { ok: false, why: "facts_changed", changes };
     if (c.choice === "approve") {
       if (!original)
         return refused("Nothing was proposed, so there is nothing to approve.");
@@ -227,20 +271,93 @@ export async function decide(
     reason,
     userId: member.userId,
   });
-  // In the case's history too, so a resumed run hears the answer. The case
-  // row is locked, so nothing else numbers an event meanwhile.
-  const [{ last }] = await tx
-    .select({ last: max(caseEvents.seq) })
-    .from(caseEvents)
-    .where(eq(caseEvents.caseId, ask.caseId));
-  await addEvent(tx, ask.caseId, {
-    seq: (last ?? 0) + 1,
-    kind: "decision",
-    data: { askId, choice: c.choice, proposalId: chosen?.id ?? null, reason },
+  // In the case's history too, so a resumed run hears the answer.
+  await addLockedEvent(tx, ask.caseId, "decision", {
+    askId,
+    choice: c.choice,
+    proposalId: chosen?.id ?? null,
+    reason,
   });
   await tx
     .update(cases)
     .set({ state: c.choice === "take_over" ? "taken_over" : "working" })
     .where(eq(cases.id, ask.caseId));
   return { ok: true };
+}
+
+/** Adds an event while the case row is locked, so nothing else numbers one meanwhile. */
+async function addLockedEvent(
+  tx: Tx,
+  caseId: string,
+  kind: "decision" | "undo",
+  data: Record<string, unknown>,
+) {
+  const [{ last }] = await tx
+    .select({ last: max(caseEvents.seq) })
+    .from(caseEvents)
+    .where(eq(caseEvents.caseId, caseId));
+  await addEvent(tx, caseId, { seq: (last ?? 0) + 1, kind, data });
+}
+
+/** Whether a person stopped what they approved on this ask. */
+export async function wasUndone(tx: Tx, caseId: string, askId: string) {
+  const [found] = await tx
+    .select({ seq: caseEvents.seq })
+    .from(caseEvents)
+    .where(
+      and(
+        eq(caseEvents.caseId, caseId),
+        eq(caseEvents.kind, "undo"),
+        sql`${caseEvents.data}->>'askId' = ${askId}`,
+      ),
+    )
+    .limit(1);
+  return Boolean(found);
+}
+
+/**
+ * Stops what a person approved on an ask, unless it has started to go out.
+ * The executor claims an action under the same case lock, so either the undo
+ * lands first and nothing goes out, or the claim does and it is too late.
+ */
+export async function undoDecision(
+  tx: Tx,
+  member: Member,
+  askId: string,
+): Promise<"undone" | "too_late" | "not_found" | "forbidden"> {
+  if (!hasRole(member.role, "approver")) return "forbidden";
+  const [approved] = await tx
+    .select({ proposalId: decisions.proposalId, caseId: asks.caseId })
+    .from(decisions)
+    .innerJoin(
+      asks,
+      and(
+        eq(asks.workspaceId, decisions.workspaceId),
+        eq(asks.id, decisions.askId),
+      ),
+    )
+    .where(
+      and(
+        eq(decisions.askId, askId),
+        inArray(decisions.choice, ["approve", "change"]),
+      ),
+    );
+  if (!approved?.proposalId) return "not_found";
+  await tx
+    .select({ id: cases.id })
+    .from(cases)
+    .where(eq(cases.id, approved.caseId))
+    .for("update");
+  if (await wasUndone(tx, approved.caseId, askId)) return "undone";
+  const [claimed] = await tx
+    .select({ id: executions.id })
+    .from(executions)
+    .where(eq(executions.proposalId, approved.proposalId))
+    .limit(1);
+  if (claimed) return "too_late";
+  await addLockedEvent(tx, approved.caseId, "undo", {
+    askId,
+    userId: member.userId,
+  });
+  return "undone";
 }
