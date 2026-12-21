@@ -35,18 +35,19 @@ export function razorpayProvider(
       .select({ paymentRef: shopOrders.paymentRef })
       .from(shopOrders)
       .where(eq(shopOrders.number, p.orderNumber ?? -1));
-    if (!order?.paymentRef)
-      throw new Error("The order has no Razorpay payment");
-    return order.paymentRef;
+    return order?.paymentRef ?? null;
   };
+  // Only these move money at Razorpay; the rest is the shop's bookkeeping.
+  const moves = (p: StoredProposal) =>
+    (p.action === "refund" || p.action === "cancel_order") &&
+    p.amountCents !== null;
 
   return {
     async apply(tx, key, p) {
-      const moves =
-        (p.action === "refund" || p.action === "cancel_order") &&
-        p.amountCents !== null;
-      if (!moves) return recordInShop(tx, key, p);
-      const res = await call(`/payments/${await paymentOf(tx, p)}/refund`, {
+      if (!moves(p)) return recordInShop(tx, key, p);
+      const payment = await paymentOf(tx, p);
+      if (!payment) throw new Error("The order has no Razorpay payment");
+      const res = await call(`/payments/${payment}/refund`, {
         method: "POST",
         idempotency: key,
         // Exactly these fields, so a retry sends the same bytes.
@@ -78,10 +79,13 @@ export function razorpayProvider(
         .where(eq(executions.id, key));
       if (!row) return null;
       const p: StoredProposal = row.p;
-      const res = await call(
-        `/payments/${await paymentOf(tx, p)}/refunds?count=100`,
-        { method: "GET" },
-      );
+      // Razorpay cannot have acted without a refund to make and a payment to take it from.
+      if (!moves(p)) return null;
+      const payment = await paymentOf(tx, p);
+      if (!payment) return null;
+      const res = await call(`/payments/${payment}/refunds?count=100`, {
+        method: "GET",
+      });
       if (!res.ok)
         throw new Error(
           `Razorpay lookup failed: ${res.status} ${await res.text()}`,
