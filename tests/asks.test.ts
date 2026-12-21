@@ -1,7 +1,17 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
+import { type Choice, decide, openAsk } from "@/asks/asks";
+import type { Member } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
-import { asks, decisions, executions, proposals } from "@/db/schema";
+import {
+  asks,
+  cases,
+  decisions,
+  executions,
+  proposals,
+  shopOrders,
+} from "@/db/schema";
+import { type Proposal, saveProposal } from "@/shop/actions";
 import { shop } from "./helpers/shop";
 
 /** Drizzle wraps database errors, so the Postgres message sits on `cause`. */
@@ -113,5 +123,228 @@ describe.concurrent("the tables keep their promises", () => {
       }),
     );
     expect(await reason(again)).toMatch(/duplicate key.*executions_proposal/);
+  });
+});
+
+const refundHat: Proposal = {
+  action: "refund",
+  orderNumber: 10001,
+  lines: [{ lineId: "o1-hat", quantity: 1 }],
+  amountCents: 2400,
+  clauses: ["4.1"],
+  reply: "Your refund is on its way.",
+};
+const approver = (workspaceId: string, userId = "u1"): Member => ({
+  userId,
+  workspaceId,
+  role: "approver",
+});
+/** case1 with the agent's refund waiting on a person. */
+const waiting = async () => {
+  const ws = await shop();
+  const { p, ask } = await withWorkspace(ws, async (tx) => {
+    const p = await saveProposal(tx, "case1", refundHat, "agent");
+    const ask = await openAsk(tx, {
+      caseId: "case1",
+      proposalId: p.id,
+      rule: "over_limit",
+      question: "Refund the hat?",
+      found: ["Arrived torn"],
+      wouldDo: "Refund $24.00",
+    });
+    return { p, ask };
+  });
+  return { ws, p, ask };
+};
+const answer = (ws: string, m: Member, askId: string, c: Choice) =>
+  withWorkspace(ws, (tx) => decide(tx, m, askId, c));
+const stored = (ws: string) =>
+  withWorkspace(ws, async (tx) => ({
+    decisions: await tx.select().from(decisions),
+    proposals: await tx.select().from(proposals),
+    state: (await tx.select({ state: cases.state }).from(cases))[0].state,
+  }));
+
+describe.concurrent("answering an ask", () => {
+  test("opening an ask parks the case and notes the order as it stands", async () => {
+    const { ws, ask } = await waiting();
+    const [row] = await withWorkspace(ws, (tx) =>
+      tx.select().from(asks).where(eq(asks.id, ask.id)),
+    );
+    expect(row.facts).toEqual({
+      status: "delivered",
+      refundedCents: 0,
+      settled: {},
+      deliveredOn: null,
+    });
+    expect((await stored(ws)).state).toBe("waiting");
+  });
+
+  test("approving stores one decision", async () => {
+    const { ws, p, ask } = await waiting();
+    expect(
+      await answer(ws, approver(ws), ask.id, {
+        choice: "approve",
+        proposalHash: p.hash,
+      }),
+    ).toEqual({ ok: true });
+    const after = await stored(ws);
+    expect(after.decisions).toMatchObject([
+      {
+        askId: ask.id,
+        choice: "approve",
+        proposalId: p.id,
+        proposalHash: p.hash,
+        userId: "u1",
+      },
+    ]);
+    expect(after.state).toBe("working");
+  });
+
+  test("two approvals at once: one wins, the other learns who", async () => {
+    const { ws, p, ask } = await waiting();
+    const results = await Promise.all(
+      ["u1", "u2"].map((u) =>
+        answer(ws, approver(ws, u), ask.id, {
+          choice: "approve",
+          proposalHash: p.hash,
+        }),
+      ),
+    );
+    expect(results).toContainEqual({ ok: true });
+    const lost = results.find((r) => typeof r === "object" && !r.ok);
+    const { decisions: one } = await stored(ws);
+    expect(one).toHaveLength(1);
+    expect(lost).toEqual({
+      ok: false,
+      why: "answered",
+      by: one[0].userId,
+      at: one[0].createdAt,
+    });
+  });
+
+  test("an approval for an old version is stale", async () => {
+    const { ws, p, ask } = await waiting();
+    expect(
+      await answer(ws, approver(ws), ask.id, {
+        choice: "approve",
+        proposalHash: "an older version",
+      }),
+    ).toEqual({ ok: false, why: "stale", proposalHash: p.hash });
+    expect((await stored(ws)).decisions).toEqual([]);
+  });
+
+  test("the order changed while it waited", async () => {
+    const { ws, p, ask } = await waiting();
+    await withWorkspace(ws, (tx) =>
+      tx
+        .update(shopOrders)
+        .set({ refundedCents: 3900 })
+        .where(eq(shopOrders.id, "o1")),
+    );
+    const result = await answer(ws, approver(ws), ask.id, {
+      choice: "approve",
+      proposalHash: p.hash,
+    });
+    expect(result).toEqual({
+      ok: false,
+      why: "facts_changed",
+      changes: [expect.stringMatching(/\$39\.00 more was refunded/)],
+    });
+    expect((await stored(ws)).decisions).toEqual([]);
+  });
+
+  test("a change is a new proposal and the original is untouched", async () => {
+    const { ws, p, ask } = await waiting();
+    const edited = { ...refundHat, amountCents: 2000, reply: "Here is $20." };
+    expect(
+      await answer(ws, approver(ws), ask.id, {
+        choice: "change",
+        proposal: edited,
+        seenHash: p.hash,
+      }),
+    ).toEqual({ ok: true });
+    const after = await stored(ws);
+    expect(after.proposals).toHaveLength(2);
+    const original = after.proposals.find((r) => r.id === p.id);
+    const made = after.proposals.find((r) => r.id !== p.id);
+    expect(original).toMatchObject({ amountCents: 2400, hash: p.hash });
+    expect(made).toMatchObject({ amountCents: 2000, author: "u1" });
+    expect(after.decisions).toMatchObject([
+      { choice: "change", proposalId: made?.id, proposalHash: made?.hash },
+    ]);
+  });
+
+  test("a change that is impossible, or no change at all, is refused", async () => {
+    const { ws, p, ask } = await waiting();
+    for (const [proposal, problem] of [
+      [{ ...refundHat, amountCents: 99_999 }, /^Amount/],
+      [refundHat, /same/],
+    ] as const)
+      expect(
+        await answer(ws, approver(ws), ask.id, {
+          choice: "change",
+          proposal,
+          seenHash: p.hash,
+        }),
+      ).toEqual({
+        ok: false,
+        why: "refused",
+        problem: expect.stringMatching(problem),
+      });
+    const after = await stored(ws);
+    expect(after.decisions).toEqual([]);
+    expect(after.proposals).toHaveLength(1);
+    expect(after.state).toBe("waiting");
+  });
+
+  test("a viewer cannot answer", async () => {
+    const { ws, p, ask } = await waiting();
+    expect(
+      await answer(ws, { ...approver(ws), role: "viewer" }, ask.id, {
+        choice: "approve",
+        proposalHash: p.hash,
+      }),
+    ).toBe("forbidden");
+    expect((await stored(ws)).decisions).toEqual([]);
+  });
+
+  test("another workspace's ask is not found", async () => {
+    const [{ p, ask }, other] = await Promise.all([waiting(), shop()]);
+    expect(
+      await answer(other, approver(other), ask.id, {
+        choice: "approve",
+        proposalHash: p.hash,
+      }),
+    ).toBe("not_found");
+  });
+
+  test("decline needs a reason", async () => {
+    const { ws, ask } = await waiting();
+    expect(
+      await answer(ws, approver(ws), ask.id, {
+        choice: "decline",
+        reason: "  ",
+      }),
+    ).toMatchObject({ ok: false, why: "refused" });
+    expect(
+      await answer(ws, approver(ws), ask.id, {
+        choice: "decline",
+        reason: "The tear is from wear.",
+      }),
+    ).toEqual({ ok: true });
+    const after = await stored(ws);
+    expect(after.decisions).toMatchObject([
+      { choice: "decline", reason: "The tear is from wear." },
+    ]);
+    expect(after.state).toBe("working");
+  });
+
+  test("taking over ends the agent's part", async () => {
+    const { ws, ask } = await waiting();
+    expect(
+      await answer(ws, approver(ws), ask.id, { choice: "take_over" }),
+    ).toEqual({ ok: true });
+    expect((await stored(ws)).state).toBe("taken_over");
   });
 });

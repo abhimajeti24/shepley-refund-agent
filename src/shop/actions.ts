@@ -61,6 +61,7 @@ export type StoredProposal = Proposal & {
   hash: string;
 };
 type Order = typeof shopOrders.$inferSelect;
+type CaseState = (typeof cases.$inferSelect)["state"];
 /** What carrying it out needs, once it is known to be possible. */
 export type Checked =
   | { ok: true; order: Order | null; lines: Map<string, number> }
@@ -74,8 +75,10 @@ export async function checkProposal(
   tx: Tx,
   caseId: string,
   proposal: Proposal,
+  /** The state the case must be in: waiting while a person decides. */
+  expected: CaseState = "working",
 ): Promise<Result> {
-  const checked = await examine(tx, caseId, proposal);
+  const checked = await examine(tx, caseId, proposal, expected);
   return checked.ok ? { ok: true } : checked;
 }
 
@@ -87,6 +90,7 @@ export async function examine(
   tx: Tx,
   caseId: string,
   proposal: Proposal,
+  expected: CaseState = "working",
 ): Promise<Checked> {
   const [found] = await tx
     .select({ state: cases.state, customerId: cases.customerId })
@@ -94,7 +98,7 @@ export async function examine(
     .where(eq(cases.id, caseId))
     .for("update");
   if (!found) throw new Error("checkProposal: no such case");
-  if (found.state !== "working")
+  if (found.state !== expected)
     return no(`This case is already ${found.state}.`);
 
   const { action, orderNumber, amountCents } = proposal;
