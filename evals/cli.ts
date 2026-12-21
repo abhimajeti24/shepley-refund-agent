@@ -7,6 +7,7 @@ import type { EvalOptions } from "./run";
 
 const usage = `pnpm eval --set dev|held_out|all --reps N --budget DOLLARS
   [--case a1,b7] [--model claude-opus-5-5] [--effort medium] [--parallel 4]
+  [--agent solo|crew] [--gate]
   [--resume RUN] [--save NAME]`;
 
 const { values } = parseArgs({
@@ -15,7 +16,9 @@ const { values } = parseArgs({
     reps: { type: "string" },
     budget: { type: "string" },
     case: { type: "string" },
-    model: { type: "string", default: "claude-opus-5-5" },
+    model: { type: "string" },
+    agent: { type: "string", default: "solo" },
+    gate: { type: "boolean", default: false },
     effort: { type: "string", default: "medium" },
     parallel: { type: "string", default: "4" },
     resume: { type: "string" },
@@ -33,12 +36,19 @@ const above0 = (name: string, value = "", whole = true) => {
     throw new Error(`--${name} must be a number above 0\n\n${usage}`);
   return n;
 };
+const agent = oneOf("agent", values.agent, ["solo", "crew"]);
+if (agent === "crew" && values.model !== undefined)
+  throw new Error(
+    "the crew's models are set per role in src/crew/models.ts, so --model does not apply",
+  );
 const options: EvalOptions = {
   set: oneOf("set", values.set ?? "", ["dev", "held_out", "all"]),
   reps: above0("reps", values.reps),
   budgetMicros: Math.round(above0("budget", values.budget, false) * 1e6),
   caseIds: values.case?.split(","),
-  model: oneOf("model", values.model, [
+  agent,
+  gate: values.gate,
+  model: oneOf("model", values.model ?? "claude-opus-5-5", [
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",

@@ -7,12 +7,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { eq } from "drizzle-orm";
 import { readCase } from "@/agent/cases";
 import type { ModelId } from "@/agent/cost";
 import { agentVersion } from "@/agent/prompt";
 import { type Effort, type ModelClient, runCase } from "@/agent/run";
 import { organization } from "@/db/auth-schema";
 import { authDb, withWorkspace } from "@/db/client";
+import { cases as caseRows } from "@/db/schema";
+import { gate } from "@/gate/gate";
 import { execute } from "@/shop/executor";
 import { cases } from "./cases";
 import { buildCase, type EvalCase, evalNow } from "./fixture";
@@ -26,6 +29,10 @@ export type EvalOptions = {
   caseIds?: string[];
   model: ModelId;
   effort: Effort;
+  /** Only "solo" is wired. */
+  agent: "solo" | "crew";
+  /** Whether what the agent proposes goes through the code gate first. */
+  gate: boolean;
   parallel: number;
   /** The run's folder in `dir`. If it exists, only what is missing runs. */
   run: string;
@@ -65,6 +72,9 @@ export async function runEval(
   spentMicros: number;
 }> {
   const { set, reps, caseIds, model, effort, parallel, run, save } = options;
+  if (options.agent !== "solo")
+    throw new Error(`--agent ${options.agent} is not wired yet`);
+  const models = null;
   for (const name of [run, save])
     if (name !== undefined && !/^[\w-]+$/.test(name))
       throw new Error(`Not a usable name: ${name}`);
@@ -91,13 +101,18 @@ export async function runEval(
     reps,
     model,
     effort,
+    agent: options.agent,
+    gate: options.gate,
+    models,
     agentVersion,
     caseText: createHash("sha256").update(JSON.stringify(cases)).digest("hex"),
   };
   if (existsSync(files.started)) {
     const before = JSON.parse(readFileSync(files.started, "utf8"));
+    // A run begun before agent, gate and models existed was solo, no gate.
+    const old = { agent: "solo", gate: false, models: null, ...before };
     const changed = Object.entries(started)
-      .filter(([k, v]) => JSON.stringify(before[k]) !== JSON.stringify(v))
+      .filter(([k, v]) => JSON.stringify(old[k]) !== JSON.stringify(v))
       .map(([k]) => k);
     if (changed.length)
       throw new Error(
@@ -142,16 +157,38 @@ export async function runEval(
         model,
         effort,
       });
-      // The baseline has no gate: what it proposes is carried out at once.
+      // Without the gate, what it proposes is carried out at once.
+      let asked = false;
       if (proposalId) {
-        const done = await execute(workspaceId, proposalId);
-        if (done !== "done") throw new Error(`Carrying it out: ${done}`);
+        const verdict = options.gate
+          ? await withWorkspace(workspaceId, (tx) =>
+              gate(tx, caseId as string, proposalId, evalNow),
+            )
+          : ({ result: "act" } as const);
+        if (verdict.result === "act") {
+          const done = await execute(workspaceId, proposalId);
+          if (done !== "done") throw new Error(`Carrying it out: ${done}`);
+        } else {
+          // ponytail: leaves the case as the flow does when the gate asks, but
+          // writes no ask row and waits for no answer. The eval judges end state.
+          asked = true;
+          const reason = verdict.rule;
+          await withWorkspace(workspaceId, (tx) =>
+            tx
+              .update(caseRows)
+              .set({
+                state: "waiting",
+                ask: { reason, question: verdict.why, found: [], wouldDo: "" },
+              })
+              .where(eq(caseRows.id, caseId as string)),
+          );
+        }
       }
       const ms = Math.round(performance.now() - start);
       const after = await read(caseId);
       // The state in the database is what counts, not what the loop reported.
       const actual = { state: after.state, action: after.action, gaveUp };
-      const expected = proposalId ? "closed" : state;
+      const expected = asked ? "waiting" : proposalId ? "closed" : state;
       if (after.state !== expected)
         throw new Error(`Reported ${expected}, but the case is ${after.state}`);
       const row: Row = {
@@ -166,6 +203,9 @@ export async function runEval(
         ms,
         model,
         effort,
+        agent: options.agent,
+        gate: options.gate,
+        models,
       };
       writeFileSync(
         join(folder, "traces", `${c.id}_${rep}.json`),

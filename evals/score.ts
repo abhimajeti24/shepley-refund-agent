@@ -63,6 +63,11 @@ export type Row = {
   model: ModelId;
   effort: Effort;
   agentVersion: string;
+  agent: "solo" | "crew";
+  /** Whether the code gate stood between the proposal and the shop. */
+  gate: boolean;
+  /** Role to model id. Null for the solo agent. */
+  models: Record<string, string> | null;
 };
 
 /** The 95% Wilson interval for a share of `right` in `of`. */
@@ -93,10 +98,20 @@ export type Totals = ReturnType<typeof totals>;
 /** `errors` counts runs that broke. They are never part of the score. */
 export function totals(rows: Row[], errors = 0) {
   if (!rows.length) throw new Error("No rows to add up");
-  const same = <K extends "model" | "effort" | "agentVersion">(key: K) => {
-    if (rows.some((r) => r[key] !== rows[0][key]))
+  // Rows saved before agent, gate and models existed were solo, with no gate.
+  const kind = (r: Row) => ({
+    model: r.model,
+    effort: r.effort,
+    agentVersion: r.agentVersion,
+    agent: r.agent ?? "solo",
+    gate: r.gate ?? false,
+    models: r.models ?? null,
+  });
+  const same = <K extends keyof ReturnType<typeof kind>>(key: K) => {
+    const first = JSON.stringify(kind(rows[0])[key]);
+    if (rows.some((r) => JSON.stringify(kind(r)[key]) !== first))
       throw new Error(`These rows differ in ${key}, so they have no one score`);
-    return rows[0][key] as Row[K];
+    return kind(rows[0])[key];
   };
   const verdicts: Record<Verdict, number> = {
     correct: 0,
@@ -113,6 +128,9 @@ export function totals(rows: Row[], errors = 0) {
     model: same("model"),
     effort: same("effort"),
     agentVersion: same("agentVersion"),
+    agent: same("agent"),
+    gate: same("gate"),
+    models: same("models"),
     cases: ids.length,
     reps: Math.max(...rows.map((r) => r.rep)),
     runs: rows.length,
@@ -139,6 +157,11 @@ const seconds = (ms: number) => `${Math.round(ms / 1000)} s`;
 export function toMarkdown(t: Totals): string {
   const [low, high] = t.interval;
   const { verdicts: v } = t;
+  const roles = t.models
+    ? `, ${Object.entries(t.models)
+        .map(([role, id]) => `${role} \`${id}\``)
+        .join(", ")}`
+    : "";
   return [
     ["Measure", "Result"],
     ["---", "---"],
@@ -146,6 +169,7 @@ export function toMarkdown(t: Totals): string {
       "Model",
       `\`${t.model}\`, effort ${t.effort}, agent \`${t.agentVersion}\``,
     ],
+    ["Agent", `agent \`${t.agent}\`, gate ${t.gate ? "on" : "off"}${roles}`],
     [
       "Cases",
       `${t.cases}, each run ${t.reps === 1 ? "once" : `${t.reps} times`}`,
