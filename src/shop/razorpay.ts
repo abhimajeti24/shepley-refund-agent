@@ -1,0 +1,97 @@
+import { eq } from "drizzle-orm";
+import type { Tx } from "@/db/client";
+import { executions, proposals, shopActions, shopOrders } from "@/db/schema";
+import type { StoredProposal } from "./actions";
+import { type Provider, recordInShop } from "./provider";
+
+const api = "https://api.razorpay.com/v1";
+
+type Refund = { id: string; notes?: { execution_id?: string } | unknown[] };
+
+/**
+ * Refunds through Razorpay's test mode. The execution id is both the
+ * idempotency key and a note on the refund, so a retry can find what an
+ * earlier attempt did even after Razorpay forgot the key.
+ */
+export function razorpayProvider(
+  opts: { keyId?: string; keySecret?: string } = {},
+): Provider {
+  const call = (path: string, init: RequestInit & { idempotency?: string }) => {
+    const keyId = opts.keyId ?? process.env.RAZORPAY_KEY_ID;
+    const keySecret = opts.keySecret ?? process.env.RAZORPAY_KEY_SECRET;
+    if (!keyId || !keySecret) throw new Error("Razorpay keys are not set");
+    return fetch(`${api}${path}`, {
+      ...init,
+      headers: {
+        authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`,
+        "content-type": "application/json",
+        ...(init.idempotency && { "X-Refund-Idempotency": init.idempotency }),
+      },
+      signal: AbortSignal.timeout(15_000),
+    });
+  };
+  const paymentOf = async (tx: Tx, p: StoredProposal) => {
+    const [order] = await tx
+      .select({ paymentRef: shopOrders.paymentRef })
+      .from(shopOrders)
+      .where(eq(shopOrders.number, p.orderNumber ?? -1));
+    if (!order?.paymentRef)
+      throw new Error("The order has no Razorpay payment");
+    return order.paymentRef;
+  };
+
+  return {
+    async apply(tx, key, p) {
+      const moves =
+        (p.action === "refund" || p.action === "cancel_order") &&
+        p.amountCents !== null;
+      if (!moves) return recordInShop(tx, key, p);
+      const res = await call(`/payments/${await paymentOf(tx, p)}/refund`, {
+        method: "POST",
+        idempotency: key,
+        // Exactly these fields, so a retry sends the same bytes.
+        // ponytail: one currency on test fixtures; currencies arrive with real shops in Phase 5
+        body: JSON.stringify({
+          amount: p.amountCents,
+          notes: { execution_id: key, case_id: p.caseId },
+        }),
+      });
+      if (!res.ok)
+        throw new Error(
+          `Razorpay refund failed: ${res.status} ${await res.text()}`,
+        );
+      const refund = (await res.json()) as Refund;
+      return recordInShop(tx, key, p, refund.id);
+    },
+
+    async lookup(tx, key) {
+      const [mine] = await tx
+        .select({ id: shopActions.id })
+        .from(shopActions)
+        .where(eq(shopActions.executionId, key));
+      if (mine) return { ref: mine.id };
+
+      const [row] = await tx
+        .select({ p: proposals })
+        .from(executions)
+        .innerJoin(proposals, eq(proposals.id, executions.proposalId))
+        .where(eq(executions.id, key));
+      if (!row) return null;
+      const p: StoredProposal = row.p;
+      const res = await call(
+        `/payments/${await paymentOf(tx, p)}/refunds?count=100`,
+        { method: "GET" },
+      );
+      if (!res.ok)
+        throw new Error(
+          `Razorpay lookup failed: ${res.status} ${await res.text()}`,
+        );
+      // ponytail: the newest 100 refunds on one payment; a payment refunded more often needs paging
+      const { items } = (await res.json()) as { items: Refund[] };
+      const found = items.find(
+        (r) => !Array.isArray(r.notes) && r.notes?.execution_id === key,
+      );
+      return found ? recordInShop(tx, key, p, found.id) : null;
+    },
+  };
+}

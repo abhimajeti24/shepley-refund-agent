@@ -10,6 +10,7 @@
     "check": "biome ci . && next typegen && tsc --noEmit",
     "format": "biome check --write .",
     "test": "vitest run && vitest run -c vitest.flow.config.ts",
+    "test:razorpay": "vitest run -c vitest.razorpay.config.ts",
     "test:e2e": "playwright test",
     "eval": "tsx evals/cli.ts",
     "db:generate": "drizzle-kit generate",

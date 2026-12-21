@@ -74,6 +74,8 @@ export const shopOrders = pgTable(
     totalCents: integer("total_cents").notNull(),
     refundedCents: integer("refunded_cents").notNull().default(0),
     cardLast4: text("card_last4").notNull(),
+    /** The Razorpay payment the order was paid with; null for sample orders. */
+    paymentRef: text("payment_ref"),
     orderedAt: at("ordered_at").notNull(),
   },
   (t) => [
