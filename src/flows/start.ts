@@ -1,9 +1,15 @@
+import { eq } from "drizzle-orm";
 import { resumeHook, start } from "workflow/api";
 import { HookNotFoundError } from "workflow/errors";
+import { openCase } from "@/agent/cases";
 import { type Choice, decide } from "@/asks/asks";
-import type { Member } from "@/auth/guard";
+import { AuthError, type Member } from "@/auth/guard";
+import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
+import { cases } from "@/db/schema";
+import { placeOrder } from "@/shop/scenario";
 import { caseFlow } from "./case";
+import { type SampleName, samples, sampleTurns } from "./samples";
 
 /** Starts a case's durable run. */
 export async function startCase(
@@ -12,6 +18,30 @@ export async function startCase(
 ): Promise<{ runId: string }> {
   const run = await start(caseFlow, [workspaceId, caseId]);
   return { runId: run.runId };
+}
+
+/**
+ * Opens a sample case in this shop and starts its run. Its turns are played
+ * back, so it needs no key and spends nothing.
+ */
+export async function startSampleCase(
+  member: Member,
+  which: SampleName,
+): Promise<{ caseId: string }> {
+  if (!hasRole(member.role, "approver")) throw new AuthError("forbidden");
+  const caseId = await withWorkspace(member.workspaceId, async (tx) => {
+    const placed = await placeOrder(tx, samples[which].scene);
+    const id = await openCase(tx, samples[which].ticket(placed));
+    await tx
+      .update(cases)
+      .set({
+        replay: { turns: sampleTurns(which, placed), source: "scripted" },
+      })
+      .where(eq(cases.id, id));
+    return id;
+  });
+  await startCase(member.workspaceId, caseId);
+  return { caseId };
 }
 
 /**

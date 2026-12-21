@@ -168,6 +168,33 @@ describe.concurrent("the gate", () => {
     if (result.result !== "act") expect(result.why).toMatch(/\w/);
   });
 
+  /** The hat, ordered this many days before the case, late by this many. */
+  const lateParcel = async (orderedDaysAgo: number, lateDays: number) => {
+    const ordered = new Date(Date.now() - orderedDaysAgo * day);
+    const due = new Date(ordered.getTime() + 10 * day);
+    const ws = await shop({
+      ordered,
+      due,
+      delivered: new Date(due.getTime() + lateDays * day),
+    });
+    return withWorkspace(ws, async (tx) => {
+      const { id } = await saveProposal(tx, "case1", refundHat, "agent");
+      return gate(tx, "case1", id, now);
+    });
+  };
+
+  test("damage reported after 30 days, with the courier late, asks", async () => {
+    expect(await lateParcel(34, 9)).toEqual({
+      result: "ask",
+      rule: "late_parcel",
+      why: "Damage must be reported within 30 days of ordering. This is day 34, but the courier was 9 days late.",
+    });
+  });
+
+  test("damage reported within 30 days acts, even with the courier late", async () => {
+    expect(await lateParcel(25, 9)).toEqual({ result: "act" });
+  });
+
   test("with no limits saved, the policy's own limits hold", async () => {
     const ws = await shop();
     const found = await withWorkspace(ws, currentLimits);

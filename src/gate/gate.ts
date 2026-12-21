@@ -6,6 +6,7 @@ import {
   shopActions,
   shopOrderLines,
   shopOrders,
+  shopShipments,
 } from "@/db/schema";
 import { checkProposal, type Proposal } from "@/shop/actions";
 import { policyText } from "@/shop/policy";
@@ -16,7 +17,8 @@ export type Rule =
   | "citation"
   | "over_limit"
   | "always_ask"
-  | "volume";
+  | "volume"
+  | "late_parcel";
 export type GateResult =
   | { result: "act" }
   | { result: "ask"; rule: Rule; why: string }
@@ -139,8 +141,56 @@ export async function gate(
         `${dollars(total)} has already gone out today, past the ${dollars(workspaceDailyCents)} a day the shop expects.`,
       );
   }
+
+  // 9. Where the policy is silent. 4.2 counts 30 days from ordering and says
+  // nothing of a courier who was late, so a person decides.
+  const late = await lateParcel(tx, caseId, proposal);
+  if (late) return ask("late_parcel", late);
   return { result: "act" };
 }
+
+/**
+ * Damage reported after 4.2's 30 days that would be inside them had the
+ * parcel come on time. Days count from the day the customer wrote.
+ */
+async function lateParcel(
+  tx: Tx,
+  caseId: string,
+  p: Proposal,
+): Promise<string | null> {
+  if (p.action !== "refund" && p.action !== "replacement") return null;
+  if (!p.clauses.includes("4.1") || p.orderNumber === null) return null;
+  const [row] = await tx
+    .select({
+      reported: cases.createdAt,
+      ordered: shopOrders.orderedAt,
+      due: shopShipments.dueAt,
+      delivered: shopShipments.deliveredAt,
+    })
+    .from(cases)
+    .innerJoin(
+      shopOrders,
+      and(
+        eq(shopOrders.customerId, cases.customerId),
+        eq(shopOrders.number, p.orderNumber),
+      ),
+    )
+    .innerJoin(shopShipments, eq(shopShipments.orderId, shopOrders.id))
+    .where(eq(cases.id, caseId));
+  if (!row?.delivered) return null;
+  const days = daysBetween(row.ordered, row.reported);
+  const late = daysBetween(row.due, row.delivered);
+  if (days <= 30 || late <= 0 || days - late > 30) return null;
+  return `Damage must be reported within 30 days of ordering. This is day ${days}, but the courier was ${late} days late.`;
+}
+
+/** Whole calendar days from a to b, in UTC. */
+const daysBetween = (a: Date, b: Date) =>
+  Math.round(
+    (Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate()) -
+      Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate())) /
+      day,
+  );
 
 /** What the customer paid for these lines. */
 async function paidFor(tx: Tx, lines: Proposal["lines"]): Promise<number> {

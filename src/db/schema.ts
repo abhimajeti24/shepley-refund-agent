@@ -179,7 +179,11 @@ export const cases = pgTable(
      * sample cases and tests. flaky: the first try at carrying out the
      * proposal loses its answer after the shop acted.
      */
-    replay: jsonb("replay").$type<{ turns: unknown[]; flaky?: boolean }>(),
+    replay: jsonb("replay").$type<{
+      turns: unknown[];
+      flaky?: boolean;
+      source?: "scripted" | "recorded";
+    }>(),
     createdAt: at("created_at").notNull().defaultNow(),
   },
   (t) => [

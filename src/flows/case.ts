@@ -199,7 +199,7 @@ async function gateStep(
       question:
         verdict.result === "refuse"
           ? "The shop would refuse this. What should happen?"
-          : "Can this go ahead?",
+          : `${act(p)}?`,
       found: [verdict.why],
       wouldDo: inWords(p),
     };
@@ -288,10 +288,10 @@ async function executeStep(workspaceId: string, proposalId: string) {
 }
 
 const dollars = (cents: number | null) => `$${((cents ?? 0) / 100).toFixed(2)}`;
-/** What a proposal would do, for the person deciding. */
-function inWords(p: Proposal): string {
+/** What a proposal would do to the order, like "Refund $84.00 on order 10482". */
+function act(p: Proposal): string {
   const order = `order ${p.orderNumber}`;
-  const what = {
+  return {
     refund: `Refund ${dollars(p.amountCents)} on ${order}`,
     store_credit: `Give ${dollars(p.amountCents)} in store credit`,
     replacement: `Send a replacement for ${order}`,
@@ -299,5 +299,7 @@ function inWords(p: Proposal): string {
     cancel_order: `Cancel ${order} and refund ${dollars(p.amountCents)}`,
     reply_only: "Reply without changing anything",
   }[p.action];
-  return `${what}, and reply: "${p.reply}"`;
 }
+
+/** What a proposal would do, for the person deciding. */
+const inWords = (p: Proposal) => `${act(p)}, and reply: "${p.reply}"`;
