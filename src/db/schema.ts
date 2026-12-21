@@ -174,6 +174,12 @@ export const cases = pgTable(
     agentVersion: text("agent_version"),
     reply: text("reply"),
     ask: jsonb("ask"),
+    /**
+     * Recorded model answers to play back instead of calling the model, for
+     * sample cases and tests. flaky: the first try at carrying out the
+     * proposal loses its answer after the shop acted.
+     */
+    replay: jsonb("replay").$type<{ turns: unknown[]; flaky?: boolean }>(),
     createdAt: at("created_at").notNull().defaultNow(),
   },
   (t) => [
@@ -200,7 +206,7 @@ export const caseEvents = pgTable(
     caseId: text("case_id").notNull(),
     seq: integer("seq").notNull(),
     kind: text("kind", {
-      enum: ["model_turn", "tool_result", "outcome"],
+      enum: ["model_turn", "tool_result", "outcome", "decision"],
     }).notNull(),
     data: jsonb("data").notNull(),
     /** Model cost in millionths of a dollar. */
@@ -217,7 +223,7 @@ export const caseEvents = pgTable(
     check("case_events_workspace", sql`${t.workspaceId} <> ''`),
     check(
       "case_events_kind",
-      sql`${t.kind} in ('model_turn', 'tool_result', 'outcome')`,
+      sql`${t.kind} in ('model_turn', 'tool_result', 'outcome', 'decision')`,
     ),
     check("case_events_cost", sql`${t.costMicros} >= 0`),
   ],

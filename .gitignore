@@ -43,3 +43,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+/.swc
+
+# durable runs: test bundles, local run data, generated routes
+/.workflow-vitest
+/.workflow-data
+/src/app/.well-known/workflow

@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import { pointAtTestDatabase } from "./tests/test-env.ts";
 
 // Two test runs at once need different names: TEST_DATABASE=shepley_test_b pnpm test
@@ -13,6 +13,8 @@ export default defineConfig({
   },
   test: {
     include: ["tests/**/*.test.ts"],
+    // Durable runs need the workflow plugin: vitest.flow.config.ts runs them.
+    exclude: [...configDefaults.exclude, "tests/flows/**"],
     globalSetup: "tests/global-setup.ts",
     testTimeout: 20_000,
     hookTimeout: 20_000,

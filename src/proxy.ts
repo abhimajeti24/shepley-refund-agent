@@ -31,4 +31,7 @@ export function proxy(request: NextRequest) {
   return response;
 }
 
-export const config = { matcher: "/((?!_next/static|_next/image).*)" };
+// Durable runs talk to themselves under /.well-known/workflow/: no session there.
+export const config = {
+  matcher: "/((?!_next/static|_next/image|.well-known/workflow/).*)",
+};

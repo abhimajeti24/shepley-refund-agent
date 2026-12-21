@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { afterEach, expect, test, vi } from "vitest";
 import { proxy } from "@/proxy";
-import nextConfig from "../next.config";
+import { nextConfig } from "../next.config";
 
 afterEach(() => vi.unstubAllEnvs());
 

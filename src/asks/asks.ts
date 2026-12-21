@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, max, sql } from "drizzle-orm";
 import { z } from "zod";
+import { addEvent } from "@/agent/cases";
 import type { Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
 import type { Tx } from "@/db/client";
 import {
   asks,
+  caseEvents,
   cases,
   decisions,
   proposals,
@@ -171,6 +173,16 @@ export async function decide(
     };
   if (found.state !== "waiting")
     return refused(`This case is already ${found.state}.`);
+  const [newest] = await tx
+    .select({ id: asks.id })
+    .from(asks)
+    .where(eq(asks.caseId, ask.caseId))
+    .orderBy(desc(asks.createdAt))
+    .limit(1);
+  if (newest.id !== askId)
+    return refused(
+      "This question was put again, with newer facts. Answer that one.",
+    );
 
   const [original] = ask.proposalId
     ? await tx.select().from(proposals).where(eq(proposals.id, ask.proposalId))
@@ -214,6 +226,17 @@ export async function decide(
     proposalHash: chosen?.hash ?? null,
     reason,
     userId: member.userId,
+  });
+  // In the case's history too, so a resumed run hears the answer. The case
+  // row is locked, so nothing else numbers an event meanwhile.
+  const [{ last }] = await tx
+    .select({ last: max(caseEvents.seq) })
+    .from(caseEvents)
+    .where(eq(caseEvents.caseId, ask.caseId));
+  await addEvent(tx, ask.caseId, {
+    seq: (last ?? 0) + 1,
+    kind: "decision",
+    data: { askId, choice: c.choice, proposalId: chosen?.id ?? null, reason },
   });
   await tx
     .update(cases)

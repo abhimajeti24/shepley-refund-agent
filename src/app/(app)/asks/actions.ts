@@ -3,15 +3,14 @@
 import { refresh } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
-import { Choice, type DecideResult, decide } from "@/asks/asks";
+import { Choice, type DecideResult } from "@/asks/asks";
 import { AuthError, requireMember } from "@/auth/guard";
-import { withWorkspace } from "@/db/client";
+import { answerAsk } from "@/flows/start";
 import { logError } from "@/lib/log";
 
 /**
  * A person answers an ask. The session decides the workspace and the role;
- * what the browser sends is read as untrusted. The case's run is woken in
- * Task 5.
+ * what the browser sends is read as untrusted. Then the case's run wakes.
  */
 export async function decideAction(
   askId: string,
@@ -33,9 +32,7 @@ export async function decideAction(
       problem: "That answer could not be read.",
     };
   try {
-    const result = await withWorkspace(member.workspaceId, (tx) =>
-      decide(tx, member, id.data, choice.data),
-    );
+    const result = await answerAsk(member, id.data, choice.data);
     refresh();
     return result;
   } catch (e) {
@@ -43,7 +40,7 @@ export async function decideAction(
     return {
       ok: false,
       why: "refused",
-      problem: "That did not save. Try again.",
+      problem: "Something went wrong. Try again.",
     };
   }
 }

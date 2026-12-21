@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
+import { withWorkflow } from "workflow/next";
 
-const nextConfig: NextConfig = {
+/** Before durable runs wrap it, which makes it a function. */
+export const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Otherwise "next dev" writes an AGENTS.md into the project.
   agentRules: false,
@@ -33,4 +35,4 @@ const nextConfig: NextConfig = {
   ],
 };
 
-export default nextConfig;
+export default withWorkflow(nextConfig);

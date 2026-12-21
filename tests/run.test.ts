@@ -400,19 +400,18 @@ describe.concurrent("a broken run is an error, not an answer", () => {
     expect(await read(ws)).toMatchObject(stillWorking);
   });
 
-  test("a case that already ran cannot run again", async () => {
-    const [finished, broken] = await Promise.all([shop(), shop()]);
-    await run(finished, scripted(calls("ask_person", ask)));
-    await expect(
-      run(broken, scripted(order(10001), fails(new Error("overloaded")))),
-    ).rejects.toThrow();
-    for (const ws of [finished, broken]) {
-      const before = await read(ws);
-      const model = scripted(calls("propose", refundHat));
-      await expect(run(ws, model)).rejects.toThrow(/already/);
-      expect(model.requests).toEqual([]);
-      expect(await read(ws)).toEqual(before);
-    }
+  test("a finished case gives its outcome again without asking the model", async () => {
+    const ws = await shop();
+    await run(ws, scripted(calls("ask_person", ask)));
+    const before = await read(ws);
+    const model = scripted(calls("propose", refundHat));
+    expect(await run(ws, model)).toMatchObject({
+      state: "waiting",
+      gaveUp: null,
+      proposalId: null,
+    });
+    expect(model.requests).toEqual([]);
+    expect(await read(ws)).toEqual(before);
   });
 
   test("two runs at once leave one action at most", async () => {
@@ -451,19 +450,20 @@ test("a run has 180 seconds", async () => {
 });
 
 describe("who can start the agent", () => {
-  test("nothing in the app imports it, until there is a gate", () => {
+  test("only the durable run starts it, so the gate always comes after", () => {
     const files = import.meta.glob<string>("../src/**/*.{ts,tsx}", {
       query: "?raw",
       import: "default",
       eager: true,
     });
     const outside = Object.entries(files).filter(
-      ([path]) => !path.startsWith("../src/agent/"),
+      ([path]) =>
+        !path.startsWith("../src/agent/") && !path.startsWith("../src/flows/"),
     );
     expect(outside.length).toBeGreaterThan(40);
     expect(
       outside
-        .filter(([, text]) => /agent\/|@anthropic-ai/.test(text))
+        .filter(([, text]) => /agent\/(run|tools)|@anthropic-ai/.test(text))
         .map(([path]) => path),
     ).toEqual([]);
   });

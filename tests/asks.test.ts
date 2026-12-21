@@ -347,4 +347,25 @@ describe.concurrent("answering an ask", () => {
     ).toEqual({ ok: true });
     expect((await stored(ws)).state).toBe("taken_over");
   });
+
+  test("a question that was put again is answered only in its newer form", async () => {
+    const { ws, p, ask } = await waiting();
+    const again = await withWorkspace(ws, (tx) =>
+      openAsk(tx, {
+        caseId: "case1",
+        proposalId: p.id,
+        rule: "over_limit",
+        question: "Refund the hat?",
+        found: [],
+        wouldDo: "Refund $24.00",
+      }),
+    );
+    const no = { choice: "decline", reason: "Not this time." } as const;
+    expect(await answer(ws, approver(ws), ask.id, no)).toEqual({
+      ok: false,
+      why: "refused",
+      problem: expect.stringMatching(/newer/),
+    });
+    expect(await answer(ws, approver(ws), again.id, no)).toEqual({ ok: true });
+  });
 });
