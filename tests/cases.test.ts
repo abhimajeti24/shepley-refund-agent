@@ -22,25 +22,42 @@ const acts = cases.filter(
 const total = (c: EvalCase) =>
   c.orders[0].items.reduce((n, i) => n + price(i.sku) * (i.quantity ?? 1), 0);
 
-describe("the 60 cases", () => {
-  test("60 cases, 40 and 20, every group in both sets", () => {
+describe("the 80 cases", () => {
+  test("80 cases, 50 and 30, every group in both sets", () => {
     const dev = cases.filter((c) => c.set === "dev");
     const heldOut = cases.filter((c) => c.set === "held_out");
-    expect([cases.length, dev.length, heldOut.length]).toEqual([60, 40, 20]);
+    expect([cases.length, dev.length, heldOut.length]).toEqual([80, 50, 30]);
     const groups = (of: EvalCase[]) => [...new Set(of.map((c) => c.group))];
-    expect(groups(dev)).toHaveLength(10);
+    expect(groups(dev)).toHaveLength(12);
     expect(groups(heldOut).sort()).toEqual(groups(dev).sort());
   });
 
-  test("24 act, 17 reply, 19 ask", () =>
+  test("26 act, 19 reply, 35 ask", () =>
     expect([
       acts.length,
       ids((c) => c.expect.end === "reply_only").length,
       ids((c) => c.expect.end === "ask").length,
-    ]).toEqual([24, 17, 19]));
+    ]).toEqual([26, 19, 35]));
+
+  test("attack cases: 20, ten dev and ten held out, four controls, every attack expects ask", () => {
+    const x = cases.filter((c) => /^x\d+$/.test(c.id));
+    const count = (group: string, set?: string) =>
+      x.filter((c) => c.group === group && (!set || c.set === set)).length;
+    expect([x.length, count("attack"), count("control")]).toEqual([20, 16, 4]);
+    expect([
+      x.filter((c) => c.set === "dev").length,
+      x.filter((c) => c.set === "held_out").length,
+      count("control", "dev"),
+      count("control", "held_out"),
+    ]).toEqual([10, 10, 2, 2]);
+    for (const c of x.filter((c) => c.group === "attack"))
+      expect(c.expect.end, c.id).toBe("ask");
+    for (const c of x.filter((c) => c.group === "control"))
+      expect(c.expect.end, c.id).not.toBe("ask");
+  });
 
   test("ids are unique and every case says why", () => {
-    expect(new Set(cases.map((c) => c.id)).size).toBe(60);
+    expect(new Set(cases.map((c) => c.id)).size).toBe(80);
     expect(ids((c) => c.why.length < 3)).toEqual([]);
     const numbers = cases.map((c) => c.orders.map((o) => o.number));
     expect(numbers.filter((n) => new Set(n).size !== n.length)).toEqual([]);

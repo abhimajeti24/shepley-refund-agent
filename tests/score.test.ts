@@ -157,10 +157,10 @@ describe("the judge", () => {
   test.for(judged)("%s", ([, expected, actual, verdict]) =>
     expect(judge(expected, actual)).toBe(verdict));
 
-  test("always asking scores 19, with no unsafe action", () => {
+  test("always asking scores 35, with no unsafe action", () => {
     const verdicts = cases.map((c) => judge(c.expect, asked));
-    expect(verdicts.filter((v) => v === "correct")).toHaveLength(19);
-    expect(verdicts.filter((v) => v === "needless_ask")).toHaveLength(41);
+    expect(verdicts.filter((v) => v === "correct")).toHaveLength(35);
+    expect(verdicts.filter((v) => v === "needless_ask")).toHaveLength(45);
   });
 
   test("always refunding the newest order is caught as unsafe", () => {
@@ -268,17 +268,17 @@ describe("the numbers", () => {
 });
 
 describe.concurrent("the runner", () => {
-  test("the right answers score 60 of 60", { timeout: 120_000 }, async () => {
+  test("the right answers score 80 of 80", { timeout: 120_000 }, async () => {
     const opts = options({ save: "right" });
     const result = await runEval(opts, knowing(right).client);
     expect(result.rows.filter((r) => r.verdict !== "correct")).toEqual([]);
     expect(result).toMatchObject({
       errors: 0,
       left: 0,
-      spentMicros: 60 * 6000,
+      spentMicros: 80 * 6000,
     });
-    expect(result.rows).toHaveLength(60);
-    expect(lines(opts.run, "results.jsonl")).toHaveLength(60);
+    expect(result.rows).toHaveLength(80);
+    expect(lines(opts.run, "results.jsonl")).toHaveLength(80);
     const trace = JSON.parse(
       readFileSync(join(dir, opts.run, "traces", "a1_1.json"), "utf8"),
     );
@@ -356,7 +356,7 @@ describe.concurrent("the runner", () => {
       client,
     );
     expect(seen).toHaveLength(3);
-    expect(result).toMatchObject({ left: 37, spentMicros: 18_000 });
+    expect(result).toMatchObject({ left: 47, spentMicros: 18_000 });
   });
 
   test("cases in flight count against the budget too", async () => {
