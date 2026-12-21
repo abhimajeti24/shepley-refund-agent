@@ -365,6 +365,10 @@ describe.concurrent("the runner", () => {
     const { client } = knowing((c) => [
       async (...args) => {
         most = Math.max(most, ++now);
+        // Wait for a second call, so the peak does not hang on how fast the
+        // database lets the next case start.
+        for (let waited = 0; now < 2 && waited < 3_000; waited += 50)
+          await new Promise((done) => setTimeout(done, 50));
         await new Promise((done) => setTimeout(done, 300));
         now--;
         return right(c)[0](...args);
