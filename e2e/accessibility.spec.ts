@@ -26,6 +26,7 @@ test.describe("signed in", () => {
   // The heading proves it is the right screen, and not an accessible error page.
   for (const [path, heading] of [
     ["/asks", "Asks"],
+    ["/cases", "Cases"],
     ["/shop", "Orders"],
     ["/shop?find=torn", "Orders"],
     ["/shop/10482", "Order 10482"],

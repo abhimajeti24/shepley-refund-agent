@@ -6,8 +6,9 @@ import { type Choice, decide } from "@/asks/asks";
 import { AuthError, type Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
-import { cases, decisions } from "@/db/schema";
+import { cases, decisions, proposals } from "@/db/schema";
 import { placeOrder } from "@/shop/scenario";
+import { setStopped } from "@/shop/stop";
 import { caseFlow } from "./case";
 import { type SampleName, samples, sampleTurns } from "./samples";
 
@@ -102,6 +103,25 @@ export async function undo(
       await new Promise((done) => setTimeout(done, 200));
     }
   }
+}
+
+/**
+ * Stops or resumes all runs. On resume, every run held at its action is woken.
+ * Admins only.
+ */
+export async function stopAll(member: Member, stop: boolean) {
+  const held = await withWorkspace(member.workspaceId, async (tx) => {
+    await setStopped(tx, member, stop);
+    if (stop) return [];
+    // ponytail: wakes every proposal of a working case; only runs held at
+    // their action hold a resume hook, the rest find none.
+    return tx
+      .select({ id: proposals.id })
+      .from(proposals)
+      .innerJoin(cases, eq(cases.id, proposals.caseId))
+      .where(eq(cases.state, "working"));
+  });
+  for (const { id } of held) await wake(`resume:${id}`);
 }
 
 /** A run that already moved on has nothing to wake. */

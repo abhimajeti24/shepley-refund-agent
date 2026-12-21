@@ -5,7 +5,7 @@ import { cases, executions, proposals, workspaceSettings } from "@/db/schema";
 import { examine, type StoredProposal } from "./actions";
 import { type Provider, sampleShopProvider } from "./provider";
 
-type Outcome = "done" | "in_doubt" | "refused";
+type Outcome = "done" | "in_doubt" | "refused" | "paused";
 type State = (typeof executions.$inferSelect)["state"];
 const outcome = (state: State): Outcome =>
   state === "done" || state === "in_doubt" ? state : "refused";
@@ -15,6 +15,7 @@ const outcome = (state: State): Outcome =>
  * it, act, record. If the process dies after the provider acted but before the
  * record, the next attempt asks the provider before acting again. When even
  * the provider cannot say, the case is in doubt and a person must look.
+ * While an admin has stopped all runs it carries out nothing and says so.
  * Throws when the action surely did not happen, so the caller may try again.
  */
 export async function execute(
@@ -42,7 +43,7 @@ export async function execute(
     const [settings] = await tx
       .select({ paused: workspaceSettings.paused })
       .from(workspaceSettings);
-    if (settings?.paused) return "refused";
+    if (settings?.paused) return "paused";
     if (mine) return { p, id: mine.id, fresh: false };
 
     // Only one proposal per case is ever carried out.

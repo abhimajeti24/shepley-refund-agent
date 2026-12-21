@@ -35,6 +35,12 @@ export async function pageMember(path: string): Promise<Member> {
   notFound();
 }
 
+/** The member, or null. The page itself does the sending away. */
+export const currentMember = cache(async () => {
+  const found = await lookup();
+  return found instanceof AuthError ? null : found;
+});
+
 /** The workspace's name, or null. The page itself does the sending away. */
 export const currentWorkspace = cache(async () => {
   const found = await lookup();

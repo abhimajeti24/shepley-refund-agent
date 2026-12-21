@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { currentWorkspace } from "@/auth/page";
+import { StopAll } from "@/components/stop-all";
 import { product } from "@/lib/product";
 import { NavLink } from "./nav-link";
 
@@ -14,7 +15,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
         Skip to content
       </a>
       <header className="border-b border-line bg-paper">
-        <div className="mx-auto flex max-w-5xl items-center gap-x-6 px-4 sm:px-6">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-6 px-4 sm:px-6">
           <Link href="/asks" className="py-4 text-xl leading-6 font-semibold">
             {product.name}
           </Link>
@@ -23,9 +24,11 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
           </p>
           <nav aria-label="Main" className="ml-auto flex gap-x-5">
             <NavLink href="/asks">Asks</NavLink>
+            <NavLink href="/cases">Cases</NavLink>
             <NavLink href="/shop">Orders</NavLink>
             <NavLink href="/account">Account</NavLink>
           </nav>
+          <StopAll />
         </div>
       </header>
       <main

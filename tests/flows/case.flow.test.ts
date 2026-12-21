@@ -16,7 +16,7 @@ import {
   shopOrders,
 } from "@/db/schema";
 import { caseFlow } from "@/flows/case";
-import { answerAsk } from "@/flows/start";
+import { answerAsk, stopAll } from "@/flows/start";
 import { shop } from "../helpers/shop";
 
 let ids = 0;
@@ -107,6 +107,31 @@ const look = (ws: string) =>
   });
 
 describe.concurrent("a case as a durable run", () => {
+  test("stopped: an approved refund waits, then goes out on resume", async () => {
+    const ws = await replayed([turn("propose", refundHat)]);
+    const admin = { userId: "a1", workspaceId: ws, role: "admin" } as const;
+    await stopAll(admin, true);
+    const run = await begin(ws);
+    await letItGo(run);
+    const [p] = await withWorkspace(ws, (tx) =>
+      tx.select({ id: proposals.id }).from(proposals),
+    );
+    await waitForHook(run, { token: `resume:${p.id}` });
+    expect(await look(ws)).toMatchObject({
+      state: "working",
+      refunded: 0,
+      asks: [],
+      actions: [],
+      executions: [],
+    });
+    await stopAll(admin, false);
+    expect(await run.returnValue).toBe("closed");
+    expect(await look(ws)).toMatchObject({
+      refunded: 2400,
+      actions: [{ kind: "refund" }],
+    });
+  });
+
   test("inside the rules: acts without asking", async () => {
     const ws = await replayed([turn("propose", refundHat)]);
     const run = await begin(ws);

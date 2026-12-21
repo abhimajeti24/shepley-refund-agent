@@ -121,7 +121,7 @@ const verbs = {
   take_over: "took over",
 };
 
-async function nameOf(userId: string, member: Member) {
+export async function nameOf(userId: string, member: Member) {
   if (userId === member.userId) return "You";
   const [row] = await authDb
     .select({ name: user.name, email: user.email })

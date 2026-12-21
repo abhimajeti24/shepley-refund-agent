@@ -1,6 +1,12 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { test as base, expect, type Page } from "@playwright/test";
+import {
+  type Browser,
+  test as base,
+  expect,
+  type Page,
+} from "@playwright/test";
+import pg from "pg";
 
 export { expect };
 
@@ -71,4 +77,39 @@ export async function nameWorkspace(page: Page, name = "Tarn & Field") {
   await page.getByLabel("Workspace name").fill(name);
   await page.getByRole("button", { name: "Create workspace" }).click();
   await expect(page).toHaveURL(/\/asks$/, { timeout: 30_000 });
+}
+
+/** A new shop on the Asks screen, with this many sample asks waiting. */
+export async function withAsks(page: Page, count = 1) {
+  const email = await signInAsNewPerson(page);
+  await nameWorkspace(page);
+  for (let i = 0; i < count; i++) {
+    await page.getByRole("button", { name: "Run a sample case" }).click();
+    await expect(
+      page.getByRole("navigation", { name: "Asks" }).getByRole("link"),
+    ).toHaveCount(i + 1, { timeout: 30_000 });
+  }
+  return email;
+}
+
+/** Someone else, signed in from their own address, added to `owner`'s shop. */
+export async function colleague(browser: Browser, owner: string, role: string) {
+  const context = await browser.newContext({
+    extraHTTPHeaders: { "x-forwarded-for": `10.9.${randomInt(256)}.7` },
+  });
+  const page = await context.newPage();
+  const email = await signInAsNewPerson(page);
+  const db = new pg.Client({
+    connectionString: process.env.DATABASE_URL_OWNER,
+  });
+  await db.connect();
+  await db.query(
+    `insert into auth.member (id, organization_id, user_id, role, created_at)
+     select 'm_' || u.id, m.organization_id, u.id, $3, now()
+     from auth."user" u, auth.member m join auth."user" o on o.id = m.user_id
+     where u.email = $1 and o.email = $2`,
+    [email, owner, role],
+  );
+  await db.end();
+  return page;
 }

@@ -1,7 +1,12 @@
-import { randomInt } from "node:crypto";
-import type { Browser, Page } from "@playwright/test";
-import pg from "pg";
-import { expect, nameWorkspace, signInAsNewPerson, test } from "./fixtures";
+import type { Page } from "@playwright/test";
+import {
+  colleague,
+  expect,
+  nameWorkspace,
+  signInAsNewPerson,
+  test,
+  withAsks,
+} from "./fixtures";
 import { inspect } from "./inspect";
 
 // Each test makes its own shop and plays sample cases through it.
@@ -12,39 +17,6 @@ const asks = (page: Page) =>
   page.getByRole("navigation", { name: "Asks" }).getByRole("link");
 const approve = (page: Page) =>
   page.getByRole("button", { name: "Approve refund of $84.00" });
-
-/** A new shop on the Asks screen, with this many sample asks waiting. */
-async function withAsks(page: Page, count = 1) {
-  const email = await signInAsNewPerson(page);
-  await nameWorkspace(page);
-  for (let i = 0; i < count; i++) {
-    await page.getByRole("button", { name: "Run a sample case" }).click();
-    await expect(asks(page)).toHaveCount(i + 1, { timeout: 30_000 });
-  }
-  return email;
-}
-
-/** Someone else, signed in from their own address, added to `owner`'s shop. */
-async function colleague(browser: Browser, owner: string, role: string) {
-  const context = await browser.newContext({
-    extraHTTPHeaders: { "x-forwarded-for": `10.9.${randomInt(256)}.7` },
-  });
-  const page = await context.newPage();
-  const email = await signInAsNewPerson(page);
-  const db = new pg.Client({
-    connectionString: process.env.DATABASE_URL_OWNER,
-  });
-  await db.connect();
-  await db.query(
-    `insert into auth.member (id, organization_id, user_id, role, created_at)
-     select 'm_' || u.id, m.organization_id, u.id, $3, now()
-     from auth."user" u, auth.member m join auth."user" o on o.id = m.user_id
-     where u.email = $1 and o.email = $2`,
-    [email, owner, role],
-  );
-  await db.end();
-  return page;
-}
 
 test("answer the sample ask with the keyboard", async ({ page }) => {
   await withAsks(page, 2);

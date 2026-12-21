@@ -9,6 +9,7 @@ import { caseEvents, cases, decisions, proposals } from "@/db/schema";
 import { gate } from "@/gate/gate";
 import type { Proposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
+import { stopped } from "@/shop/stop";
 
 const MODEL = "claude-opus-5-5";
 const EFFORT = "medium";
@@ -80,7 +81,19 @@ export async function caseFlow(
       next = { ask: await aboutStep(workspaceId, proposalId, "undone") };
       continue;
     }
-    const outcome = await executeStep(workspaceId, proposalId);
+    let outcome = await executeStep(workspaceId, proposalId);
+    while (outcome === "paused") {
+      // An admin stopped all runs: the case waits as it is until they resume.
+      // The hook is registered before looking again, so a resume between the
+      // two is not missed.
+      const resumed = createHook<Record<string, never>>({
+        token: `resume:${proposalId}`,
+      });
+      await resumed.getConflict();
+      if (await stoppedStep(workspaceId)) await resumed;
+      resumed.dispose();
+      outcome = await executeStep(workspaceId, proposalId);
+    }
     if (outcome === "refused") {
       next = { ask: await aboutStep(workspaceId, proposalId, "unable") };
       continue;
@@ -285,6 +298,11 @@ async function executeStep(workspaceId: string, proposalId: string) {
   if (c.replay?.flaky && getStepMetadata().attempt === 1)
     throw new Error("The connection dropped after the shop acted.");
   return outcome;
+}
+
+async function stoppedStep(workspaceId: string) {
+  "use step";
+  return withWorkspace(workspaceId, stopped);
 }
 
 const dollars = (cents: number | null) => `$${((cents ?? 0) / 100).toFixed(2)}`;

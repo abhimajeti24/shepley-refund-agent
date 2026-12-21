@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { type Choice, decide, openAsk } from "@/asks/asks";
 import { askDetail, everAsked, openAsks } from "@/asks/queries";
-import type { Member } from "@/auth/guard";
+import { AuthError, type Member } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
 import {
   asks,
@@ -13,6 +13,8 @@ import {
   shopOrders,
 } from "@/db/schema";
 import { type Proposal, saveProposal } from "@/shop/actions";
+import { execute } from "@/shop/executor";
+import { setStopped, stopped } from "@/shop/stop";
 import { shop } from "./helpers/shop";
 
 /** Drizzle wraps database errors, so the Postgres message sits on `cause`. */
@@ -297,6 +299,40 @@ describe.concurrent("answering an ask", () => {
     expect(after.decisions).toEqual([]);
     expect(after.proposals).toHaveLength(1);
     expect(after.state).toBe("waiting");
+  });
+
+  test("stopped: an approval is stored but nothing is carried out until resumed", async () => {
+    const { ws, p, ask } = await waiting();
+    const admin: Member = { userId: "a1", workspaceId: ws, role: "admin" };
+    await withWorkspace(ws, (tx) => setStopped(tx, admin, true));
+    expect(await withWorkspace(ws, stopped)).toBe(true);
+    expect(
+      await answer(ws, approver(ws), ask.id, {
+        choice: "approve",
+        proposalHash: p.hash,
+      }),
+    ).toEqual({ ok: true });
+    expect(await execute(ws, p.id)).toBe("paused");
+    const held = await stored(ws);
+    expect(held.decisions).toHaveLength(1);
+    expect(held.state).toBe("working");
+    expect(
+      await withWorkspace(ws, (tx) => tx.select().from(executions)),
+    ).toEqual([]);
+
+    await withWorkspace(ws, (tx) => setStopped(tx, admin, false));
+    expect(await withWorkspace(ws, stopped)).toBe(false);
+    expect(await execute(ws, p.id)).toBe("done");
+    expect((await stored(ws)).state).toBe("closed");
+  });
+
+  test("only an admin can stop runs", async () => {
+    const { ws } = await waiting();
+    const refused = withWorkspace(ws, (tx) =>
+      setStopped(tx, approver(ws), true),
+    );
+    await expect(refused).rejects.toBeInstanceOf(AuthError);
+    expect(await withWorkspace(ws, stopped)).toBe(false);
   });
 
   test("a viewer cannot answer", async () => {

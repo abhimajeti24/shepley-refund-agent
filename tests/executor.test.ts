@@ -144,12 +144,12 @@ describe.concurrent("carrying out a proposal", () => {
     expect(after.case.state).toBe("in_doubt");
   });
 
-  test("a paused workspace carries out nothing", async () => {
+  test("a paused workspace carries out nothing, and says it is paused", async () => {
     const { ws, id } = await proposed();
     await withWorkspace(ws, (tx) =>
       tx.insert(workspaceSettings).values({ workspaceId: ws, paused: true }),
     );
-    expect(await execute(ws, id)).toBe("refused");
+    expect(await execute(ws, id)).toBe("paused");
     const after = await look(ws);
     expect(after.refunded).toBe(0);
     expect(after.actions).toEqual([]);
