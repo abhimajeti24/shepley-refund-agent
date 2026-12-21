@@ -1,3 +1,6 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
+import { Ask, strict } from "@/agent/tools";
 import { limits, policyText } from "@/shop/policy";
 import type { Role } from "./models";
 
@@ -102,3 +105,41 @@ Check that:
 
 Agree, with problem null, or disagree with one specific problem the Resolver can fix. Do not list several, and do not rewrite the draft.`,
 };
+
+const supervisorInputs = {
+  records: z.object({
+    goal: z.string().describe("What you need to know from the orders."),
+    orderNumbers: z.array(z.int()).describe("The orders to read."),
+  }),
+  policy: z.object({
+    goal: z.string().describe("What you need the policy to settle."),
+  }),
+  draft: z.object({
+    goal: z
+      .string()
+      .describe(
+        "What the Resolver should do. If the last draft was refused, say why.",
+      ),
+  }),
+  ask_person: Ask,
+};
+
+const supervisorDescriptions: Record<keyof typeof supervisorInputs, string> = {
+  records:
+    "Reads the customer's orders and reports what they show, in findings and unknowns. Only the customer's own orders can be read: another number is reported as missing.",
+  policy:
+    "Finds the policy clauses that apply, quoted word for word, from the form and what records found. Reports where the policy is silent or two clauses disagree.",
+  draft:
+    "Has the Resolver write one action with a reply, from the findings so far. The draft is checked by the shop's system and by the Checker, and you are told the result. An accepted draft ends the case.",
+  ask_person:
+    "Finish the ticket by handing it to a person at the shop. They see your question, what you found and what you would do.",
+};
+
+export const supervisorTools: Anthropic.Tool[] = Object.entries(
+  supervisorInputs,
+).map(([name, schema]) => ({
+  name,
+  description: supervisorDescriptions[name as keyof typeof supervisorInputs],
+  input_schema: strict(schema),
+  strict: true,
+}));

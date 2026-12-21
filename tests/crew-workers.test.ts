@@ -3,15 +3,14 @@ import { readCase } from "@/agent/cases";
 import { strict } from "@/agent/tools";
 import { IntakeForm, Verdict, WorkerResult } from "@/crew/forms";
 import { openJournal } from "@/crew/journal";
+import { prompts, supervisorTools } from "@/crew/prompts";
 import {
   check,
   crewVersion,
   intake,
   policy,
-  prompts,
   records,
   resolve,
-  supervisorTools,
 } from "@/crew/workers";
 import { withWorkspace } from "@/db/client";
 import type { Proposal } from "@/shop/actions";
