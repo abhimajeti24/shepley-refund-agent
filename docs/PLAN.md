@@ -678,6 +678,9 @@ Phase 2 is split in two. 2a builds the gate, asks, the executor and durable runs
 | Decline: "the crew drafts a different answer" | The agent continues the same conversation, with the person's reason as the next message | One agent in 2a |
 | Ask deadline moves it to the next person | No deadline in 2a: it waits, and is never carried out by silence | Routing to people needs email asks (Phase 5) |
 | "Run a sample case" | Plays back recorded model answers through the real gate, asks and executor, and the screen says so | The live site has no model key in 2a. Recorded from a real run after Phase 1 Task 7; until then scripted, and labelled as scripted |
+| Stop all runs "stops new actions immediately" | The executor carries nothing out while runs are stopped. A run that reaches its action waits, with its case unchanged, and goes on when an admin resumes | Asking a person "what should happen?" about a pause would change the case and need a second approval |
+
+**State, 21 December 2026.** 2a is built and tested on its branch: the gate, asks with a five-second undo, durable runs on the Workflow SDK, the executor, and the Asks, Cases and Case screens with Stop all runs. Sample cases are scripted, because no real model has run yet. It reaches `main` and the live site after Phase 1's branch does, with the owner's yes.
 
 ### README at launch
 
