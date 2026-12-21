@@ -20,10 +20,10 @@ export function WelcomeForm() {
       authClient.organization.create({ name, slug: crypto.randomUUID() }),
     );
     // Creating it also fills the shop. If that part failed, the orders page offers it again.
-    if (!failure) return window.location.assign("/shop");
+    if (!failure) return window.location.assign("/asks");
     // A try in another tab, or one whose answer got lost, may have worked.
     const mine = await authClient.organization.list().catch(() => null);
-    if (mine?.data?.length) return window.location.assign("/shop");
+    if (mine?.data?.length) return window.location.assign("/asks");
     setBusy(false);
     setProblem(
       failure.status === 400

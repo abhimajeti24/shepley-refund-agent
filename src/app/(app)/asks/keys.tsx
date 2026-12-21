@@ -1,0 +1,262 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { Button } from "@/components/button";
+import { undoAction } from "./actions";
+
+/** What waits five seconds after an approval, in words. */
+export type Going = { askId: string; doing: string; stopped: string };
+type Desk = {
+  online: boolean;
+  checked: number;
+  /** After a decision: say so, offer Undo if something is going out, then move on. */
+  decided: (said: string, next: string | null, going?: Going) => void;
+  /** True once after a person opened an ask or decided one: its heading takes focus. */
+  claimFocus: () => boolean;
+};
+const DeskContext = createContext<Desk | null>(null);
+
+export function useDesk(): Desk {
+  const desk = useContext(DeskContext);
+  if (!desk) throw new Error("useDesk needs a Desk around it");
+  return desk;
+}
+
+const watchOnline = (change: () => void) => {
+  addEventListener("online", change);
+  addEventListener("offline", change);
+  return () => {
+    removeEventListener("online", change);
+    removeEventListener("offline", change);
+  };
+};
+
+const shown = (el: Element | null): el is HTMLElement =>
+  el instanceof HTMLElement && el.checkVisibility();
+const typing = (el: EventTarget | null) =>
+  el instanceof HTMLElement &&
+  Boolean(el.closest("input, textarea, select, [contenteditable]"));
+
+/**
+ * The Asks screen's own keys, announcements, Undo and polling. Stays mounted
+ * while a person moves from ask to ask, so Undo outlives the page it began on.
+ */
+export function Desk({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const online = useSyncExternalStore(
+    watchOnline,
+    () => navigator.onLine,
+    () => true,
+  );
+  const [said, setSaid] = useState({ text: "", extra: "" });
+  const [going, setGoing] = useState<(Going & { until: number }) | null>(null);
+  const [checked, setChecked] = useState(() => Date.now());
+  const wantsFocus = useRef(false);
+
+  // Runs ask in the background, so look again every few seconds.
+  // ponytail: polling; a stream from the runs is the upgrade if this gets busy.
+  useEffect(() => {
+    const look = setInterval(() => {
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+      router.refresh();
+      setChecked(Date.now());
+    }, 3_000);
+    return () => clearInterval(look);
+  }, [router]);
+
+  useEffect(() => {
+    const open = (e: MouseEvent) => {
+      if ((e.target as Element).closest?.("[data-ask-link]"))
+        wantsFocus.current = true;
+    };
+    const press = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        const approve = document.querySelector('[data-key="approve"]');
+        if (!shown(approve)) return;
+        e.preventDefault();
+        approve.click();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+      const key = e.key.toLowerCase();
+      if (key === "c" || key === "d") {
+        const button = document.querySelector(
+          `[data-key="${key === "c" ? "change" : "decline"}"]`,
+        );
+        if (!shown(button)) return;
+        e.preventDefault();
+        button.click();
+      }
+      if (key === "j" || key === "k") {
+        const links = [
+          ...document.querySelectorAll<HTMLElement>("[data-ask-link]"),
+        ].filter(shown);
+        if (!links.length) return;
+        const at = links.findIndex(
+          (l) =>
+            l === document.activeElement ||
+            (!links.includes(document.activeElement as HTMLElement) &&
+              (l.hasAttribute("aria-current") || l.hasAttribute("data-open"))),
+        );
+        const to =
+          key === "j"
+            ? Math.min(at + 1, links.length - 1)
+            : Math.max(at - 1, 0);
+        e.preventDefault();
+        links[to].focus();
+      }
+    };
+    document.addEventListener("click", open);
+    document.addEventListener("keydown", press);
+    return () => {
+      document.removeEventListener("click", open);
+      document.removeEventListener("keydown", press);
+    };
+  }, []);
+
+  const decided = useCallback(
+    (text: string, next: string | null, g?: Going) => {
+      setSaid({
+        text,
+        extra: g ? ` ${g.doing} in 5 seconds. Undo is open until then.` : "",
+      });
+      setGoing(g ? { ...g, until: Date.now() + 5_000 } : null);
+      wantsFocus.current = true;
+      router.push(next ? `/asks/${next}` : "/asks");
+    },
+    [router],
+  );
+  const claimFocus = useCallback(() => {
+    const yes = wantsFocus.current;
+    wantsFocus.current = false;
+    return yes;
+  }, []);
+  const desk = useMemo(
+    () => ({ online, checked, decided, claimFocus }),
+    [online, checked, decided, claimFocus],
+  );
+
+  return (
+    <DeskContext.Provider value={desk}>
+      {/* The status line stays mounted, so screen readers hear what lands in it. */}
+      <div className={!online || said.text || going ? "mb-5" : ""}>
+        {!online && (
+          <p className="mb-3 rounded-sm border border-slate bg-paper px-4 py-3">
+            You&rsquo;re offline. Decisions are off until you&rsquo;re back, and
+            nothing is saved meanwhile.
+          </p>
+        )}
+        <output className="block empty:hidden">
+          {said.text}
+          {said.extra && <span className="sr-only">{said.extra}</span>}
+        </output>
+        {going && (
+          <Countdown
+            going={going}
+            onEnd={() => setGoing(null)}
+            onUndone={(text) => {
+              setGoing(null);
+              setSaid({ text, extra: "" });
+            }}
+          />
+        )}
+      </div>
+      {children}
+    </DeskContext.Provider>
+  );
+}
+
+function Countdown({
+  going,
+  onEnd,
+  onUndone,
+}: {
+  going: Going & { until: number };
+  onEnd: () => void;
+  onUndone: (said: string) => void;
+}) {
+  const [left, setLeft] = useState(5);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const tick = setInterval(() => {
+      const s = Math.ceil((going.until - Date.now()) / 1_000);
+      if (s <= 0) onEnd();
+      else setLeft(s);
+    }, 200);
+    return () => clearInterval(tick);
+  }, [going.until, onEnd]);
+
+  async function undo() {
+    if (busy) return;
+    setBusy(true);
+    const result = await undoAction(going.askId);
+    onUndone(
+      result === "undone"
+        ? `Stopped. ${going.stopped}`
+        : result === "too_late"
+          ? "Too late to undo. It already went out."
+          : "That can't be undone from here.",
+    );
+  }
+
+  return (
+    <div className="mt-2 flex items-center justify-between gap-x-4 rounded-sm border border-slate bg-paper py-1 pr-1 pl-4">
+      <span className="tabular-nums">
+        {going.doing} in {left} s
+      </span>
+      <Button onClick={undo} busy={busy}>
+        Undo
+      </Button>
+    </div>
+  );
+}
+
+/** A heading that takes focus when a person arrives here by opening or deciding. */
+export function Heading({
+  level,
+  className = "",
+  children,
+}: {
+  level: 1 | 2;
+  className?: string;
+  children: ReactNode;
+}) {
+  const { claimFocus } = useDesk();
+  const self = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (claimFocus()) self.current?.focus();
+  }, [claimFocus]);
+  const Tag = level === 1 ? "h1" : "h2";
+  return (
+    <Tag
+      ref={self}
+      tabIndex={-1}
+      className={`text-2xl font-semibold text-balance focus:outline-none ${className}`}
+    >
+      {children}
+    </Tag>
+  );
+}
+
+/** "Checked just now", from the last time the screen looked. */
+export function LastChecked() {
+  const { checked } = useDesk();
+  const [now, setNow] = useState(checked);
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(tick);
+  }, []);
+  const min = Math.floor((Math.max(now, checked) - checked) / 60_000);
+  return <>Checked {min < 1 ? "just now" : `${min} min ago`}.</>;
+}

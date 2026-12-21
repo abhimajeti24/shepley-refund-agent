@@ -70,5 +70,5 @@ export async function signInAsNewPerson(page: Page, email = newEmail()) {
 export async function nameWorkspace(page: Page, name = "Tarn & Field") {
   await page.getByLabel("Workspace name").fill(name);
   await page.getByRole("button", { name: "Create workspace" }).click();
-  await expect(page).toHaveURL(/\/shop$/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/asks$/, { timeout: 30_000 });
 }

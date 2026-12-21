@@ -5,7 +5,7 @@ import { headers } from "next/headers";
 import { z } from "zod";
 import { Choice, type DecideResult } from "@/asks/asks";
 import { AuthError, requireMember } from "@/auth/guard";
-import { answerAsk } from "@/flows/start";
+import { answerAsk, startSampleCase, undo } from "@/flows/start";
 import { logError } from "@/lib/log";
 
 /**
@@ -42,5 +42,45 @@ export async function decideAction(
       why: "refused",
       problem: "Something went wrong. Try again.",
     };
+  }
+}
+
+/** Undo inside the five seconds after an approval. Only for this workspace's own asks. */
+export async function undoAction(
+  askId: string,
+): Promise<"undone" | "too_late" | "not_found" | "forbidden"> {
+  let member: Awaited<ReturnType<typeof requireMember>>;
+  try {
+    member = await requireMember(await headers(), "approver");
+  } catch (e) {
+    if (e instanceof AuthError) return "forbidden";
+    throw e;
+  }
+  const id = z
+    .string()
+    .regex(/^[\w-]{1,80}$/)
+    .safeParse(askId);
+  if (!id.success) return "not_found";
+  const result = await undo(member, id.data);
+  refresh();
+  return result;
+}
+
+/** Starts the sample case that stops and asks. */
+export async function runSampleAction(): Promise<string | null> {
+  let member: Awaited<ReturnType<typeof requireMember>>;
+  try {
+    member = await requireMember(await headers(), "approver");
+  } catch (e) {
+    if (e instanceof AuthError) return "Only approvers can run a sample case.";
+    throw e;
+  }
+  try {
+    await startSampleCase(member, "asks");
+    refresh();
+    return null;
+  } catch (e) {
+    logError("sample", e);
+    return "The sample case didn't start. Try again.";
   }
 }

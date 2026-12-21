@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { type Choice, decide, openAsk } from "@/asks/asks";
+import { askDetail, everAsked, openAsks } from "@/asks/queries";
 import type { Member } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
 import {
@@ -367,5 +368,55 @@ describe.concurrent("answering an ask", () => {
       problem: expect.stringMatching(/newer/),
     });
     expect(await answer(ws, approver(ws), again.id, no)).toEqual({ ok: true });
+  });
+});
+
+describe.concurrent("the asks screen", () => {
+  test("lists only questions still waiting on a person, in their newest form", async () => {
+    const { ws, p, ask } = await waiting();
+    const listed = () => withWorkspace(ws, (tx) => openAsks(tx));
+    expect(await withWorkspace(ws, (tx) => everAsked(tx))).toBe(true);
+    expect(await listed()).toMatchObject([
+      { id: ask.id, question: "Refund the hat?", customer: expect.any(String) },
+    ]);
+    const again = await withWorkspace(ws, (tx) =>
+      openAsk(tx, {
+        caseId: "case1",
+        proposalId: p.id,
+        rule: "over_limit",
+        question: "Refund the hat, now?",
+        found: [],
+        wouldDo: "Refund $24.00",
+      }),
+    );
+    expect((await listed()).map((a) => a.id)).toEqual([again.id]);
+    await answer(ws, approver(ws), again.id, {
+      choice: "approve",
+      proposalHash: p.hash,
+    });
+    expect(await listed()).toEqual([]);
+  });
+
+  test("an ask knows whether it was put again", async () => {
+    const { ws, p, ask } = await waiting();
+    const newer = async () =>
+      (await withWorkspace(ws, (tx) => askDetail(tx, ask.id)))?.newer;
+    expect(await newer()).toBeNull();
+    const again = await withWorkspace(ws, (tx) =>
+      openAsk(tx, {
+        caseId: "case1",
+        proposalId: p.id,
+        rule: "over_limit",
+        question: "Refund the hat, now?",
+        found: [],
+        wouldDo: "Refund $24.00",
+      }),
+    );
+    expect(await newer()).toBe(again.id);
+  });
+
+  test("a shop that was never asked anything says so", async () => {
+    const ws = await shop();
+    expect(await withWorkspace(ws, (tx) => everAsked(tx))).toBe(false);
   });
 });

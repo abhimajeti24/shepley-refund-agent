@@ -9,6 +9,6 @@ export const metadata: Metadata = { title: "Sign in" };
 export default async function SignIn({ searchParams }: PageProps<"/sign-in">) {
   const query = await searchParams;
   const next = safeReturnPath([query.next].flat()[0]);
-  if (await currentUser()) redirect(next as "/shop");
+  if (await currentUser()) redirect(next as "/asks");
   return <SignInForm next={next} linkFailed={query.error !== undefined} />;
 }

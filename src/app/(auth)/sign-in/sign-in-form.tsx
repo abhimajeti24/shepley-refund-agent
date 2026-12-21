@@ -5,6 +5,7 @@ import { attempt } from "@/auth/attempt";
 import { authClient } from "@/auth/client";
 import { Button } from "@/components/button";
 import { TextField } from "@/components/text-field";
+import { HOME } from "@/lib/return-path";
 
 const RESEND_AFTER = 60;
 
@@ -32,7 +33,7 @@ export function SignInForm({
     if (busy) return;
     setBusy("link");
     setProblem("");
-    const query = next === "/shop" ? "" : `?next=${encodeURIComponent(next)}`;
+    const query = next === HOME ? "" : `?next=${encodeURIComponent(next)}`;
     const failure = await attempt(() =>
       authClient.signIn.magicLink({
         email,

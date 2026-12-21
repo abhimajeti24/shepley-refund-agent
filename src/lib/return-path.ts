@@ -1,4 +1,4 @@
-const HOME = "/shop";
+export const HOME = "/asks";
 
 /**
  * Where to go after signing in. The value comes from the address bar, so it must

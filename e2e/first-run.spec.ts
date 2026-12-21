@@ -20,6 +20,8 @@ test("a new person reaches a full shop", async ({ page }) => {
   await expect(page.getByText(email)).toBeVisible();
   await followLink(page, await linkFor(email));
   await nameWorkspace(page);
+  await expect(page.getByText("No asks yet.")).toBeVisible();
+  await page.getByRole("link", { name: "Orders" }).click();
   await expect(page.getByRole("heading", { name: "Orders" })).toBeVisible();
   await expect(page.getByRole("row")).toHaveCount(51); // 50 orders and the column names
   await page.goto("/shop/10482");
@@ -32,7 +34,13 @@ test("a new person reaches a full shop", async ({ page }) => {
 
 test("signed in without a workspace goes to welcome", async ({ page }) => {
   await signInAsNewPerson(page);
-  for (const path of ["/shop", "/shop/10482", "/account", "/sign-in"]) {
+  for (const path of [
+    "/asks",
+    "/shop",
+    "/shop/10482",
+    "/account",
+    "/sign-in",
+  ]) {
     await page.goto(path);
     await expect(page).toHaveURL(/\/welcome$/);
   }
@@ -99,6 +107,7 @@ test("a workspace whose confirmation got lost is opened, not made twice", async 
     await route.abort();
   });
   await nameWorkspace(page);
+  await page.goto("/shop");
   await expect(page.getByRole("row")).toHaveCount(51);
 });
 
@@ -190,8 +199,9 @@ test("the whole first run works by keyboard alone", async ({ page }) => {
   await tabTo(page, page.getByLabel("Workspace name"));
   await page.keyboard.type("Keyboard shop");
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/shop$/, { timeout: 30_000 });
+  await expect(page).toHaveURL(/\/asks$/, { timeout: 30_000 });
 
+  await page.goto("/shop");
   await page.getByRole("row").nth(1).waitFor();
   await tabTo(page, page.getByRole("link", { name: "Skip to content" }));
   await page.keyboard.press("Enter");
@@ -217,7 +227,7 @@ test("a shop that was never filled can be filled", async ({ page }) => {
     await owner.query(`delete from ${table} where ${mine}`, [email]);
   await owner.end();
 
-  await page.reload();
+  await page.goto("/shop");
   await expect(page.getByText("No orders yet")).toBeVisible();
   await page.getByRole("button", { name: "Add the sample orders" }).click();
   await expect(page.getByRole("row")).toHaveCount(51, { timeout: 30_000 });

@@ -15,13 +15,14 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       </a>
       <header className="border-b border-line bg-paper">
         <div className="mx-auto flex max-w-5xl items-center gap-x-6 px-4 sm:px-6">
-          <Link href="/shop" className="py-4 text-xl leading-6 font-semibold">
+          <Link href="/asks" className="py-4 text-xl leading-6 font-semibold">
             {product.name}
           </Link>
           <p className="hidden min-w-0 flex-1 truncate text-slate sm:block">
             {workspace?.name}
           </p>
           <nav aria-label="Main" className="ml-auto flex gap-x-5">
+            <NavLink href="/asks">Asks</NavLink>
             <NavLink href="/shop">Orders</NavLink>
             <NavLink href="/account">Account</NavLink>
           </nav>

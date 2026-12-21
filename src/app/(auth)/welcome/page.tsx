@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: "Name your workspace" };
 export default async function Welcome() {
   const user = await currentUser();
   if (!user) redirect("/sign-in?next=%2Fwelcome");
-  if (await currentWorkspace()) redirect("/shop");
+  if (await currentWorkspace()) redirect("/asks");
   return (
     <>
       <WelcomeForm />
