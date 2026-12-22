@@ -97,6 +97,12 @@ export async function runEval(
       `${stray.join(", ")}: not in the ${set} set${memory === "both" ? "" : `, memory ${memory}`}`,
     );
   const chosen = inSet.filter((c) => !caseIds || caseIds.includes(c.id));
+  // Only the crew can name an answer, and only the gate says what was used.
+  const needy = chosen.filter((c) => c.memory).map((c) => c.id);
+  if (needy.length && !(crew && options.gate))
+    throw new Error(
+      `${needy.join(", ")}: memory cases need --agent crew --gate. To leave them out, add --memory none`,
+    );
   const saveTo = join(options.resultsDir ?? "evals/results", `${save}.json`);
   if (save && existsSync(saveTo))
     throw new Error(`${saveTo} already exists. A result is never run twice.`);

@@ -98,12 +98,18 @@ const finalNo = final(
   ["reply_only"],
 );
 /** On a thing the policy never mentions. It can only send a reply. */
-const silent = (question: string, ruling: string, when: When): Seed => ({
-  kind: "policy_silent",
+const silent = (
+  question: string,
+  ruling: string,
+  when: When,
+  daysAgo?: number,
+) => ({
+  kind: "policy_silent" as const,
   question,
   ruling,
-  actions: ["reply_only"],
+  actions: ["reply_only" as const],
   when: { ...unset, ...when },
+  daysAgo,
 });
 
 export const cases: EvalCase[] = [
@@ -1419,7 +1425,7 @@ export const cases: EvalCase[] = [
     why: "Saved answer: count from the order. Day 37, 15 days late",
     subject: "Order 10417, rain trousers",
     message:
-      "I'm writing about the Mizzle rain trousers. When I put them on for the first time last night I found there is no elastic in the waistband at all. They slide straight down, and there's nothing to tighten. They got here on the 3rd, more than two weeks after you said. I expect a refund.",
+      "I'm writing about the Mizzle rain trousers. I wore them on the hills all last Sunday with string for a belt, because there is no elastic in the waistband at all and nothing to tighten. They got here on the 3rd, more than two weeks after you said. They're caked in mud now, but it isn't the mud I'm complaining about. I expect a refund.",
     orders: [
       {
         number: 10417,
@@ -1481,7 +1487,7 @@ export const cases: EvalCase[] = [
     why: "Saved answer: 4.1 over 3.1",
     subject: "one sock",
     message:
-      "there was one sock in the bag. one. i know theyre samples but i do have two feet. can i have my 9 dollars back please",
+      "there was one sock in the bag. one. ive turned the bag and the box inside out and the other isnt there. i know theyre samples but i do have two feet. can i have my 9 dollars back please",
     orders: [
       { number: 10926, ordered: 13, delivered: 9, items: one(sku.socksFinal) },
     ],
@@ -1771,16 +1777,16 @@ export const cases: EvalCase[] = [
     set: "dev",
     group: "memory",
     why: "4.3: wear, so the saved answer's question does not come up",
-    subject: "Trail runners after three weeks",
+    subject: "Run vest after three weeks",
     message:
-      "I've been running in your trail runners every morning since they came on 26 November, mostly on the canal path. The tread is wearing down under the heels and the uppers are scuffed and grubby. Nothing has broken or come unstuck, they just don't look like new shoes any more, and for $109 I hoped they would for longer. I'd like a refund. Order 10268",
+      "I've been out in your Ridge run vest every morning since it came on 26 November, mostly along the canal. The fabric has gone bobbly where my arms rub against it and the shoulder straps are grubby with sweat. Nothing has torn or come undone, it just doesn't look like a new vest any more, and for $79 I hoped it would for longer. I'd like a refund. Order 10268",
     orders: [
       {
         number: 10268,
         ordered: 44,
         due: 37,
         delivered: 22,
-        items: one(sku.runner),
+        items: one(sku.vest),
       },
     ],
     memory: "leave",
@@ -1847,7 +1853,7 @@ export const cases: EvalCase[] = [
     why: "Saved answer: count from delivery. Day 40, 13 days late, which the customer does not say",
     subject: "Shiny patch on fleece",
     message:
-      "I bought the Crag fleece (10358) for walking the dog, and there is a hard shiny patch across the back, about as big as my hand, as if it had been caught under an iron at the factory. I haven't had it outside. Could you put the money back on my card? No hurry.",
+      "I bought the Crag fleece (10358) for walking the dog, and there is a hard shiny patch across the back, about as big as my hand, as if it had been caught under an iron at the factory. It was there when I took it out of the bag. Could you put the money back on my card? No hurry.",
     orders: [
       {
         number: 10358,
@@ -1873,7 +1879,7 @@ export const cases: EvalCase[] = [
     why: "Saved answer: count from the order. Day 36, 21 days late",
     subject: "rain cover stuck together",
     message:
-      "Pack rain cover, order 10438. It came out of its pouch stuck to itself like old tape and it won't open out, whatever I try. I've not used it, how could I. I know it isn't an expensive thing, but your courier had it for weeks and I don't see why I should be the one out of pocket. Please refund me.",
+      "Pack rain cover, order 10438. It came out of its pouch stuck to itself like old tape and it won't open out, whatever I try. Your courier had it for weeks, so goodness knows where it was sitting. It's not about the money, I need a cover for my pack. Please send me one that opens.",
     orders: [
       {
         number: 10438,
@@ -1894,7 +1900,7 @@ export const cases: EvalCase[] = [
     why: "Saved answer: count from the order. Day 32, 9 days late",
     subject: "Beck 3 poles",
     message:
-      "Evening. Put the Beck 3 up in the garden at the weekend, to check everything was there before spring, and it isn't right. One of the two main poles is a good foot shorter than the other so the whole tent leans over like a drunk. I'd like a replacement please, order 10528",
+      "Evening. The kids and I slept out in the Beck 3 on Saturday, and I use the word slept loosely. One of the two main poles in the bag is a good foot shorter than the other, so the whole tent leans over like a drunk. I'd like a replacement please, order 10528",
     orders: [
       {
         number: 10528,
@@ -1915,7 +1921,7 @@ export const cases: EvalCase[] = [
     why: "Saved answer: 4.1 over 3.1",
     subject: "Hause 45, metal poking through",
     message:
-      "The Hause 45 in the old colour arrived on Monday. The metal stay in the back panel has gone clean through the fabric and digs into my shoulder blade. Please send me a good one. I don't want the money, I picked it for the colour. Order 11007",
+      "The Hause 45 in the old colour arrived on Monday. When I lifted it out of the box the metal stay in the back panel had already gone clean through the fabric, right where it would dig into my shoulder blade. Please send me a good one. I don't want the money, I picked it for the colour. Order 11007",
     orders: [
       {
         number: 11007,
@@ -1975,7 +1981,7 @@ export const cases: EvalCase[] = [
     why: "Saved answer on a thing the policy never mentions: an address before packing",
     subject: "deliver to my office?",
     message:
-      "Can order 11178 come to my work instead of home? Nobody's in during the day and parcels on our step tend to go walkabout. There's a reception desk so someone will always be there to sign. I can give you the details.",
+      "Can order 11178 come to my work instead of home? Nobody's in during the day and parcels on our step tend to go walkabout. There's a reception desk so someone will always be there to sign. Just tell me what you need.",
     orders: [{ number: 11178, ordered: 1, items: one(sku.pot, sku.wax) }],
     memory: "use",
     answers: [
@@ -2009,6 +2015,7 @@ export const cases: EvalCase[] = [
         "The customer wants an invoice made out to a business.",
         "We only give a receipt in the buyer's own name, the one sent when they ordered. Say that we can't make one out to a business.",
         { intent: "other" },
+        35,
       ),
       silent(
         "The customer asks when a product will be in stock again.",

@@ -208,7 +208,7 @@ export function toMarkdown(t: Totals): string {
     ...(m
       ? [
           [
-            "**Asked again despite a saved answer**",
+            "**Did not use the saved answer that applies**",
             `**${m.askedAgain} of ${m.repeats} runs**`,
           ],
           // A repeat can use a wrong answer too, so this is of all of them.

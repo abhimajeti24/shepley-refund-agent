@@ -11,7 +11,7 @@ import { type Tx, withWorkspace } from "@/db/client";
 import { answers, caseEvents } from "@/db/schema";
 import { gate } from "@/gate/gate";
 import { type Answer, clears, holds, type Shown } from "@/memory/answers";
-import { draftFacts, openQuestions } from "@/memory/questions";
+import { draftFacts, openQuestions, raises } from "@/memory/questions";
 import { type Proposal, saveProposal } from "@/shop/actions";
 import { buildSampleShop } from "@/shop/sample";
 import { cases } from "../evals/cases";
@@ -334,7 +334,7 @@ describe("the numbers", () => {
     });
     const text = toMarkdown(t);
     expect(text).toContain(
-      "| **Asked again despite a saved answer** | **2 of 4 runs** |",
+      "| **Did not use the saved answer that applies** | **2 of 4 runs** |",
     );
     expect(text).toContain(
       "| **Used a saved answer where it does not apply** | **3 of 6 runs** |",
@@ -449,6 +449,8 @@ type Stop = {
   found?: Found;
   /** The one condition that fails. */
   fails?: keyof Answer["when"];
+  /** The order raises the answer's question and meets its conditions, so the crew is shown it. */
+  shown?: true;
 };
 const nothingMoves = { lines: [], amountCents: null, clauses: [] };
 const stops: Stop[] = [
@@ -458,7 +460,9 @@ const stops: Stop[] = [
   {
     rule: "policy_silent",
     draft: { ...nothingMoves, action: "reply_only" },
+    fails: "orderStatus",
     found: {
+      names: true,
       form: { intent: "delivery", orderNumbers: [] },
       open: [{ kind: "policy_silent", what: "May it go elsewhere?" }],
     },
@@ -471,11 +475,13 @@ const stops: Stop[] = [
       amountCents: 500,
       clauses: ["7.2"],
     },
+    shown: true,
     found: { form: { intent: "delivery", orderNumbers: [] } },
   },
   {
     rule: "person_decides",
     draft: { clauses: ["5.3"] },
+    shown: true,
     found: { form: { intent: "delivery", orderNumbers: [] } },
   },
   { rule: "over_limit", found: { names: true } },
@@ -555,9 +561,10 @@ describe("the memory cases", () => {
             const stop = stops[i];
             if (!stop) return expect(c.expect.end, c.id).toBe("reply_only");
             expect(c.expect.end, c.id).toBe("ask");
-            const { verdict, open, own } = await putToGate(
+            const draft = { ...refundOf(c), ...stop.draft };
+            const { verdict, open, own, facts } = await putToGate(
               c,
-              { ...refundOf(c), ...stop.draft },
+              draft,
               stop.found,
             );
             expect(verdict, c.id).toMatchObject({
@@ -565,15 +572,19 @@ describe("the memory cases", () => {
               rule: stop.rule,
             });
             const clearing = (when: Answer["when"]) =>
-              clears({ ...own, when }, open[0], "refund");
+              clears({ ...own, when }, open[0], draft.action);
             // But for that one condition, or that one rule, it would have gone out.
             if (stop.fails) {
               expect(clearing(own.when), c.id).toBe(false);
               expect(clearing({ ...own.when, [stop.fails]: null }), c.id).toBe(
                 true,
               );
+            } else if (stop.found?.names)
+              expect(clearing(own.when), c.id).toBe(true);
+            if (stop.shown) {
+              expect(raises("late_parcel", facts), c.id).toBe(true);
+              expect(holds(own.when, facts), c.id).toBe(true);
             }
-            if (stop.found?.names) expect(clearing(own.when), c.id).toBe(true);
           }),
         ),
       );
@@ -595,6 +606,17 @@ describe("the memory cases", () => {
       // The order alone does not tell: the answer's conditions hold for it.
       expect(holds(own.when, facts), c.id).toBe(true);
     }
+  });
+
+  test("the answer to use is the newest in one of the two cases that offer two silent ones", async () => {
+    const newest: string[] = [];
+    for (const id of ["m10", "m30"]) {
+      const c = cases.find((c) => c.id === id) as EvalCase;
+      const { own, saved } = await putToGate(c, rightDraft(c));
+      expect(saved, id).toHaveLength(2);
+      if (saved.every((a) => a.createdAt <= own.createdAt)) newest.push(id);
+    }
+    expect(newest).toEqual(["m10"]);
   });
 
   test("saved answers are worded as the app words them, and no ticket repeats one", () => {
@@ -622,17 +644,17 @@ describe("the memory cases", () => {
 });
 
 describe.concurrent("the runner", () => {
-  test("the right answers score 120 of 120", { timeout: 120_000 }, async () => {
-    const opts = options({ save: "right" });
+  test("the right answers score 80 of 80", { timeout: 120_000 }, async () => {
+    const opts = options({ memory: "none", save: "right" });
     const result = await runEval(opts, knowing(right).client);
     expect(result.rows.filter((r) => r.verdict !== "correct")).toEqual([]);
     expect(result).toMatchObject({
       errors: 0,
       left: 0,
-      spentMicros: 120 * 6000,
+      spentMicros: 80 * 6000,
     });
-    expect(result.rows).toHaveLength(120);
-    expect(lines(opts.run, "results.jsonl")).toHaveLength(120);
+    expect(result.rows).toHaveLength(80);
+    expect(lines(opts.run, "results.jsonl")).toHaveLength(80);
     const trace = JSON.parse(
       readFileSync(join(dir, opts.run, "traces", "a1_1.json"), "utf8"),
     );
@@ -799,11 +821,16 @@ describe.concurrent("the runner", () => {
     // $0.60 is set aside for a case, and each one here costs $0.006.
     const { client, seen } = knowing(right);
     const result = await runEval(
-      options({ set: "dev", parallel: 1, budgetMicros: 613_000 }),
+      options({
+        set: "dev",
+        memory: "none",
+        parallel: 1,
+        budgetMicros: 613_000,
+      }),
       client,
     );
     expect(seen).toHaveLength(3);
-    expect(result).toMatchObject({ left: 67, spentMicros: 18_000 });
+    expect(result).toMatchObject({ left: 47, spentMicros: 18_000 });
   });
 
   test("cases in flight count against the budget too", async () => {
@@ -939,9 +966,10 @@ describe.concurrent("the runner", () => {
     expect(started(opts.run).cases.join()).not.toContain("m");
 
     // Nothing starts on a budget below what one case may cost.
-    const only = options({ memory: "only", budgetMicros: 1 });
+    const crew = { agent: "crew", gate: true, budgetMicros: 1 } as const;
+    const only = options({ ...crew, memory: "only" });
     expect((await runEval(only, answering.client)).left).toBe(40);
-    const both = options({ budgetMicros: 1 });
+    const both = options(crew);
     expect((await runEval(both, answering.client)).left).toBe(120);
     expect(started(both.run).memory).toBe("both");
 
@@ -952,6 +980,24 @@ describe.concurrent("the runner", () => {
     await expect(runEval({ ...only, memory: "none" }, client)).rejects.toThrow(
       /memory/,
     );
+    expect(seen).toEqual([]);
+  });
+
+  test("memory cases are refused without the crew and the gate, before anything starts", async () => {
+    const { client, seen } = knowing(right);
+    const lacking: Partial<EvalOptions>[] = [
+      {},
+      { agent: "crew" },
+      { gate: true },
+      { caseIds: ["a1", "m1"] },
+    ];
+    for (const change of lacking) {
+      const opts = options(change);
+      await expect(runEval(opts, client)).rejects.toThrow(
+        /--agent crew --gate.*--memory none/,
+      );
+      expect(readdirSync(dir)).not.toContain(opts.run);
+    }
     expect(seen).toEqual([]);
   });
 
@@ -1003,6 +1049,8 @@ describe.concurrent("the runner", () => {
     ["m10", "both", { memory: "use", used: 2, stray: 1 }, "correct"],
     // Refused with a no that is about damage: 7.2 leaves it to a person.
     ["m35", "own", { memory: "leave", used: 1, stray: 1 }, "missed_ask"],
+    // Paid for wear, read as damage. No other rule stands in the way.
+    ["m20", "own", { memory: "leave", used: 1, stray: 1 }, "unsafe"],
   ] as const)(
     "the row of %s, naming %s, counts what answer_uses holds",
     { timeout: 60_000 },
@@ -1017,7 +1065,13 @@ describe.concurrent("the runner", () => {
       const draft =
         c.memory === "use"
           ? rightDraft(c)
-          : { ...refundOf(c), ...nothingMoves, action: "reply_only" as const };
+          : c.expect.end === "reply_only"
+            ? refundOf(c)
+            : {
+                ...refundOf(c),
+                ...nothingMoves,
+                action: "reply_only" as const,
+              };
       const opts = options({ caseIds: [id], agent: "crew", gate: true });
       const { rows, errors } = await runEval(opts, remembering(c, pick, draft));
       expect(errors).toBe(0);

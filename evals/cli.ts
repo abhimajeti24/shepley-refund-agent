@@ -8,6 +8,7 @@ import type { EvalOptions } from "./run";
 const usage = `pnpm eval --set dev|held_out|all --reps N --budget DOLLARS
   [--case a1,b7] [--model claude-opus-5-5] [--effort medium] [--parallel 4]
   [--agent solo|crew] [--gate] [--memory only|none]
+  Memory cases (m1 to m40) need --agent crew --gate.
   [--resume RUN] [--save NAME]`;
 
 const { values } = parseArgs({
