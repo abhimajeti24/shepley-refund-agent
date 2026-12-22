@@ -267,7 +267,14 @@ function questionFor(
       verdict.result === "refuse"
         ? "The shop would refuse this. What should happen?"
         : `${act(p)}?`,
-    found: verdict.result === "act" ? found : [...found, verdict.why],
+    found:
+      verdict.result === "act"
+        ? found
+        : [
+            ...found,
+            ...(verdict.result === "ask" ? (verdict.found ?? []) : []),
+            verdict.why,
+          ],
     wouldDo: inWords(p),
   };
 }

@@ -43,6 +43,7 @@ const askedAbout: Record<string, string> = {
   missing_fact: "something it needs isn't in the order",
   suspicious_message: "the message reads like instructions",
   more_than_one_action: "it needs more than one action",
+  checker: "the checker still disagrees",
 };
 
 /** What a proposal would do, after "Proposed". */

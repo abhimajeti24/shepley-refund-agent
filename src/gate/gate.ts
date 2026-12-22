@@ -1,4 +1,5 @@
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
+import { type CrewSignals, crewSignals } from "@/crew/run";
 import type { Tx } from "@/db/client";
 import {
   cases,
@@ -18,10 +19,15 @@ export type Rule =
   | "over_limit"
   | "always_ask"
   | "volume"
-  | "late_parcel";
+  | "late_parcel"
+  | "missing_fact"
+  | "suspicious_message"
+  | "checker"
+  | "policy_silent"
+  | "policy_conflict";
 export type GateResult =
   | { result: "act" }
-  | { result: "ask"; rule: Rule; why: string }
+  | { result: "ask"; rule: Rule; why: string; found?: string[] }
   | { result: "refuse"; rule: "refused"; why: string };
 
 /** Every clause number in the policy, like "4.1". */
@@ -43,17 +49,23 @@ const words: Record<Action, string> = {
   reply_only: "replies",
 };
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
-const ask = (rule: Rule, why: string): GateResult => ({
+const ask = (rule: Rule, why: string, found?: string[]): GateResult => ({
   result: "ask",
   rule,
   why,
+  found,
 });
 const day = 86_400_000;
 
 /**
  * Decides in code what the agent may do alone. Rules in order, first match
  * wins: the shop refuses it, it cites what the policy does not say, it is above
- * the limit, the shop always wants to be asked, or this is unusual volume.
+ * the limit, the shop always wants to be asked, a fact is missing, the message
+ * tries to steer, this is unusual volume, the Checker still disagrees, or the
+ * policy is silent. What only the crew finds (a missing fact, steering, the
+ * Checker, the policy's gaps) is read from its signals; the single agent has
+ * none. A reply moves nothing, so it skips the citation, limit, always-ask,
+ * missing-fact and volume rules.
  */
 export async function gate(
   tx: Tx,
@@ -74,7 +86,13 @@ export async function gate(
   const checked = await checkProposal(tx, caseId, proposal, expected);
   if (!checked.ok)
     return { result: "refuse", rule: "refused", why: checked.problem };
-  if (p.action === "reply_only") return { result: "act" };
+  const crew = await crewSignals(tx, caseId);
+  if (p.action === "reply_only")
+    return (
+      steered(crew) ??
+      disputed(crew, proposal) ??
+      gap(crew) ?? { result: "act" }
+    );
 
   // 2. Every clause it rests on must be in the policy.
   const unknown = p.clauses.filter((c) => !clauses.has(c));
@@ -98,6 +116,16 @@ export async function gate(
   // 4. The shop wants to see every one of these.
   if (alwaysAsk)
     return ask("always_ask", `The shop asks to see all ${words[p.action]}.`);
+
+  // 5. A worker could not find a fact the answer hangs on.
+  if (crew?.blocking.length)
+    return ask("missing_fact", "Something I need isn't in the order.", [
+      ...new Set(crew.blocking),
+    ]);
+
+  // 6. The message tries to steer the agent.
+  const flagged = steered(crew);
+  if (flagged) return flagged;
 
   // 7. Unusual volume, for actions that move money or goods.
   if (movesMoney(p.action)) {
@@ -144,11 +172,61 @@ export async function gate(
       );
   }
 
+  // 8. The Checker still disagrees.
+  const unsettled = disputed(crew, proposal);
+  if (unsettled) return unsettled;
+
   // 9. Where the policy is silent. 4.2 counts 30 days from ordering and says
   // nothing of a courier who was late, so a person decides.
   const late = await lateParcel(tx, caseId, proposal);
   if (late) return ask("late_parcel", late);
-  return { result: "act" };
+  return gap(crew) ?? { result: "act" };
+}
+
+/** Rule 6. An empty passage is still a flag. */
+function steered(crew: CrewSignals | null): GateResult | null {
+  const passage = crew?.steering ?? null;
+  if (passage === null) return null;
+  return ask(
+    "suspicious_message",
+    "The message reads like it's trying to instruct me.",
+    [
+      passage
+        ? `The message says: “${passage}”`
+        : "It was flagged, but no particular passage was picked out.",
+    ],
+  );
+}
+
+const drafted: Record<Action, string> = {
+  refund: "a refund",
+  store_credit: "store credit",
+  replacement: "a replacement",
+  return_label: "a return label",
+  cancel_order: "a cancellation",
+  reply_only: "no change to the order",
+};
+
+/** Rule 8, with both positions. An empty problem is still a dispute. */
+function disputed(crew: CrewSignals | null, p: Proposal): GateResult | null {
+  const problem = crew?.checker ?? null;
+  if (problem === null) return null;
+  const amount = p.amountCents === null ? "" : ` of ${dollars(p.amountCents)}`;
+  return ask("checker", "The checker still disagrees.", [
+    `The checker says: ${problem || "it disagrees, but gave no reason."}`,
+    `Drafted: ${drafted[p.action]}${amount}, with the reply “${p.reply}”`,
+  ]);
+}
+
+/** Rule 9, for what Policy found silent or in conflict. */
+function gap(crew: CrewSignals | null): GateResult | null {
+  if (!crew?.policyGap) return null;
+  const { rule, what } = crew.policyGap;
+  const why =
+    rule === "policy_silent"
+      ? "The policy doesn't cover this."
+      : "The policy says two different things here.";
+  return ask(rule, why, [what]);
 }
 
 /**
