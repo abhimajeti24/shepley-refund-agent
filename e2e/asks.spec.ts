@@ -16,7 +16,7 @@ const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 const asks = (page: Page) =>
   page.getByRole("navigation", { name: "Asks" }).getByRole("link");
 const approve = (page: Page) =>
-  page.getByRole("button", { name: "Approve refund of $84.00" });
+  page.getByRole("button", { name: "Approve refund of $95.00" });
 
 test("answer the sample ask with the keyboard", async ({ page }) => {
   await withAsks(page, 2);
@@ -27,12 +27,12 @@ test("answer the sample ask with the keyboard", async ({ page }) => {
   await page.keyboard.press("k");
   await expect(first).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(heading(page)).toHaveText("Refund $84.00 on order 11201?");
+  await expect(heading(page)).toHaveText("Refund $95.00 on order 11201?");
   await expect(heading(page)).toBeFocused();
 
   await page.keyboard.press("Control+Enter");
-  await expect(page.getByText(/^Refunding \$84\.00 in \d s$/)).toBeVisible();
-  await expect(heading(page)).toHaveText("Refund $84.00 on order 11202?");
+  await expect(page.getByText(/^Refunding \$95\.00 in \d s$/)).toBeVisible();
+  await expect(heading(page)).toHaveText("Refund $95.00 on order 11202?");
   await expect(heading(page)).toBeFocused();
 
   await page.keyboard.press("d");
@@ -68,7 +68,7 @@ test("the approve button names the action and amount", async ({ page }) => {
 test("undo within five seconds", async ({ page }) => {
   await withAsks(page);
   await approve(page).click();
-  await expect(page.getByText(/^Refunding \$84\.00 in \d s$/)).toBeVisible();
+  await expect(page.getByText(/^Refunding \$95\.00 in \d s$/)).toBeVisible();
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByText("Stopped. Nothing was refunded.")).toBeVisible();
   await expect(asks(page).first()).toHaveAccessibleName(
@@ -84,7 +84,7 @@ test("a half-made change stays with its own ask", async ({ page, browser }) => {
   const beside = (p: Page, order: number) =>
     p.getByRole("heading", {
       level: 2,
-      name: `Refund $84.00 on order ${order}?`,
+      name: `Refund $95.00 on order ${order}?`,
     });
   const owner = await withAsks(page, 2);
   await expect(beside(page, 11201)).toBeVisible();
@@ -98,7 +98,7 @@ test("a half-made change stays with its own ask", async ({ page, browser }) => {
   await other.goto("/asks");
   await expect(beside(other, 11201)).toBeVisible();
   await approve(other).click();
-  await expect(other.getByText(/^Refunding \$84\.00 in \d s$/)).toBeVisible();
+  await expect(other.getByText(/^Refunding \$95\.00 in \d s$/)).toBeVisible();
 
   // The other ask takes this one's place, as it was asked, not as edited here.
   await expect(beside(page, 11202)).toBeVisible({ timeout: 15_000 });
@@ -112,7 +112,7 @@ test("a viewer sees the ask and no buttons", async ({ page, browser }) => {
   const viewer = await colleague(browser, owner, "viewer");
   await viewer.goto("/asks");
   await asks(viewer).first().click();
-  await expect(heading(viewer)).toHaveText("Refund $84.00 on order 11201?");
+  await expect(heading(viewer)).toHaveText("Refund $95.00 on order 11201?");
   await expect(viewer.getByText("Only approvers can answer.")).toBeVisible();
   await expect(viewer.getByRole("main").getByRole("button")).toHaveCount(0);
   await inspect(viewer, "an ask, as a viewer");

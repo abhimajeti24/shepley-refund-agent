@@ -1,6 +1,6 @@
 {
-  "crewVersion": "crew-0579281e",
-  "recordedOn": "2026-12-22",
+  "crewVersion": "crew-2e35e699",
+  "recordedOn": null,
   "turns": [
     {
       "model": "claude-haiku-5-5",
@@ -207,7 +207,9 @@
           "id": "toolu_01Ttoh9V4sE5zJgZhsbYqNRn",
           "name": "draft",
           "input": {
-            "goal": "Refund the full price ($18) of the rain cover on order {{orderNumber}} under clause 4.1; item does not come back. Reply to customer confirming."
+            "goal": "Refund the full price ($18) of the rain cover on order {{orderNumber}} under clause 4.1; item does not come back. Reply to customer confirming.",
+            "open": null,
+            "answers": []
           },
           "caller": {
             "type": "direct"

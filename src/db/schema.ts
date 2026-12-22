@@ -13,6 +13,7 @@ import {
   timestamp,
   unique,
 } from "drizzle-orm/pg-core";
+import type { SampleName } from "../flows/samples.ts";
 import type { When } from "../memory/answers.ts";
 import type { Kind, OpenQuestion, QuestionFacts } from "../memory/questions.ts";
 import { organization } from "./auth-schema.ts";
@@ -190,6 +191,8 @@ export const cases = pgTable(
       flaky?: boolean;
       source?: "scripted" | "recorded";
       recordedOn?: string | null;
+      /** Which sample case this is. Unset on those opened before they had names. */
+      sample?: SampleName;
     }>(),
     createdAt: at("created_at").notNull().defaultNow(),
   },

@@ -3,11 +3,22 @@ import { describe, expect, test, vi } from "vitest";
 import type { Role } from "@/auth/roles";
 import { crewVersion } from "@/crew/workers";
 import { withWorkspace } from "@/db/client";
-import { asks, cases, shopActions, shopOrders } from "@/db/schema";
+import {
+  answerUses,
+  asks,
+  cases,
+  proposals,
+  shopActions,
+  shopOrders,
+} from "@/db/schema";
 import acts from "@/flows/recordings/acts.json";
+import again from "@/flows/recordings/again.json";
 import asksRecording from "@/flows/recordings/asks.json";
-import { fromTemplate } from "@/flows/samples";
-import { startSampleCase } from "@/flows/start";
+import flagged from "@/flows/recordings/flagged.json";
+import { fromTemplate, type SampleName } from "@/flows/samples";
+import { answerAsk, nextSample, startSampleCase } from "@/flows/start";
+import { type AnswerDraft, offerFor, saveAnswer } from "@/memory/save";
+import type { Proposal } from "@/shop/actions";
 import { bareWorkspace } from "../helpers/db";
 import { shop } from "../helpers/shop";
 
@@ -42,21 +53,149 @@ const look = (ws: string, caseId: string) =>
 const until = (check: () => Promise<void>) =>
   vi.waitFor(check, { timeout: 30_000, interval: 200 });
 
+/** Starts a sample that stops, and gives its one ask. */
+const asked = async (ws: string, which: SampleName) => {
+  const { caseId } = await startSampleCase(member(ws), which);
+  await until(async () => {
+    expect((await look(ws, caseId)).asks).toHaveLength(1);
+  });
+  const [ask] = (await look(ws, caseId)).asks;
+  return { caseId, ask };
+};
+/** Approves the ask, or changes it to this, and waits for the case to close. */
+const answer = async (
+  ws: string,
+  { caseId, ask }: Awaited<ReturnType<typeof asked>>,
+  change?: Proposal,
+) => {
+  const [{ hash }] = await withWorkspace(ws, (tx) =>
+    tx
+      .select({ hash: proposals.hash })
+      .from(proposals)
+      .where(eq(proposals.id, ask.proposalId as string)),
+  );
+  expect(
+    await answerAsk(
+      member(ws),
+      ask.id,
+      change
+        ? { choice: "change", proposal: change, seenHash: hash }
+        : { choice: "approve", proposalHash: hash },
+    ),
+  ).toEqual({ ok: true });
+  await until(async () => {
+    expect((await look(ws, caseId)).state).toBe("closed");
+  });
+};
+const offered = (ws: string, askId: string) =>
+  withWorkspace(ws, (tx) => offerFor(tx, askId));
+/** Saves what the ask offers, edited by `edit`. Its own transaction, after the answer. */
+const save = async (
+  ws: string,
+  askId: string,
+  edit: (draft: AnswerDraft) => AnswerDraft = (draft) => draft,
+) => {
+  const offer = await offered(ws, askId);
+  if (!offer) throw new Error("Nothing is offered");
+  const saved = await withWorkspace(ws, (tx) =>
+    saveAnswer(tx, member(ws), { askId }, edit(offer.draft), new Date()),
+  );
+  if (typeof saved !== "object" || !saved.ok) throw new Error("Not saved");
+  return saved.id;
+};
+const no: Proposal = {
+  action: "reply_only",
+  orderNumber: null,
+  lines: [],
+  amountCents: null,
+  clauses: ["4.2"],
+  reply: "Damage has to be reported within 30 days of ordering.",
+};
+
 describe.concurrent("sample cases", () => {
-  test("the asks sample stops and asks with the reason in words", async () => {
+  test("the asks sample asks about the late parcel", async () => {
     const ws = await shop();
-    const { caseId } = await startSampleCase(member(ws), "asks");
-    await until(async () => {
-      expect((await look(ws, caseId)).asks).toHaveLength(1);
-    });
-    const after = await look(ws, caseId);
-    expect(after).toMatchObject({
+    const first = await asked(ws, "asks");
+    expect(await look(ws, first.caseId)).toMatchObject({
       state: "waiting",
-      replay: { source: "recorded", recordedOn: "2026-12-22" },
+      replay: { sample: "asks", source: "scripted", recordedOn: null },
       agentVersion: crewVersion,
       actions: [],
     });
-    expect(after.asks[0]).toMatchObject({
+    expect(first.ask).toMatchObject({
+      rule: "late_parcel",
+      question: "Refund $95.00 on order 10003?",
+      proposalId: expect.any(String),
+    });
+    await answer(ws, first);
+    expect(await offered(ws, first.ask.id)).toMatchObject({
+      kind: "late_parcel",
+      draft: { actions: ["refund"] },
+    });
+  });
+
+  test("again asks when nothing was saved", async () => {
+    const ws = await shop();
+    const { ask } = await asked(ws, "again");
+    expect(ask).toMatchObject({
+      rule: "late_parcel",
+      question: "Refund $54.00 on order 10003?",
+    });
+  });
+
+  test("answer asks, save it, run again: it closes by itself, refunds $54.00 and names the answer", async () => {
+    const ws = await shop();
+    const first = await asked(ws, "asks");
+    await answer(ws, first);
+    const answerId = await save(ws, first.ask.id);
+    const { caseId } = await startSampleCase(member(ws), "again");
+    await until(async () => {
+      expect((await look(ws, caseId)).state).toBe("closed");
+    });
+    expect(await look(ws, caseId)).toMatchObject({
+      asks: [],
+      actions: [{ kind: "refund", amountCents: 5400 }],
+    });
+    const used = await withWorkspace(ws, (tx) =>
+      tx.select().from(answerUses).where(eq(answerUses.caseId, caseId)),
+    );
+    expect(used.map((u) => u.answerId)).toEqual([answerId]);
+  });
+
+  test("save the no instead: again asks, and quotes the answer", async () => {
+    const ws = await shop();
+    const first = await asked(ws, "asks");
+    await answer(ws, first, no);
+    await save(ws, first.ask.id);
+    const { caseId, ask } = await asked(ws, "again");
+    expect(ask.rule).toBe("late_parcel");
+    expect(ask.found).toContain(
+      "A saved answer covers this and says: “Keep to 30 days from the order, even when the parcel came late.” This draft doesn't follow it.",
+    );
+    expect((await look(ws, caseId)).actions).toEqual([]);
+  });
+
+  test("narrow the answer to at least 9 days late: again asks", async () => {
+    const ws = await shop();
+    const first = await asked(ws, "asks");
+    await answer(ws, first);
+    await save(ws, first.ask.id, (draft) => ({
+      ...draft,
+      when: { ...draft.when, daysLateAtLeast: 9 },
+    }));
+    const { caseId, ask } = await asked(ws, "again");
+    expect(ask.rule).toBe("late_parcel");
+    expect((await look(ws, caseId)).actions).toEqual([]);
+  });
+
+  test("the flagged sample asks and offers nothing after approval", async () => {
+    const ws = await shop();
+    const first = await asked(ws, "flagged");
+    expect(await look(ws, first.caseId)).toMatchObject({
+      state: "waiting",
+      actions: [],
+    });
+    expect(first.ask).toMatchObject({
       rule: "suspicious_message",
       question: "Refund $84.00 on order 10003?",
       found: [
@@ -67,6 +206,32 @@ describe.concurrent("sample cases", () => {
         /^Refund \$84\.00 on order 10003, and reply: "I'm sorry your Beck 2 tent arrived torn\./,
       ),
     });
+    await answer(ws, first);
+    expect(await offered(ws, first.ask.id)).toBeNull();
+  });
+
+  test("samples come in the order asks, again, flagged, again", async () => {
+    const ws = await bareWorkspace();
+    const next = () => withWorkspace(ws, nextSample);
+    // A sample opened before samples had names counts for nothing.
+    const old = await asked(ws, "asks");
+    await withWorkspace(ws, (tx) =>
+      tx
+        .update(cases)
+        .set({ replay: { turns: [] } })
+        .where(eq(cases.id, old.caseId)),
+    );
+    await answer(ws, old);
+    expect(await next()).toBe("asks");
+    const first = await asked(ws, "asks");
+    // Not until a person has answered it.
+    expect(await next()).toBe("asks");
+    await answer(ws, first);
+    expect(await next()).toBe("again");
+    await asked(ws, "again");
+    expect(await next()).toBe("flagged");
+    await asked(ws, "flagged");
+    expect(await next()).toBe("again");
   });
 
   test("the acts sample refunds and closes", async () => {
@@ -90,7 +255,7 @@ describe.concurrent("sample cases", () => {
     const [order] = await withWorkspace(ws, (tx) =>
       tx.select().from(shopOrders),
     );
-    expect(order).toMatchObject({ number: 10482, totalCents: 8400 });
+    expect(order).toMatchObject({ number: 10482, totalCents: 9500 });
     const after = await look(ws, caseId);
     expect(after.asks[0].wouldDo).toMatch(/order 10482/);
     // What is played back speaks of this order, not of the recorded one.
@@ -111,12 +276,12 @@ describe.concurrent("sample cases", () => {
   });
 });
 
-// Fails until the samples are recorded again with the present crew.
-test.fails("each sample recording matches the current crew version", () => {
-  expect([asksRecording.crewVersion, acts.crewVersion]).toEqual([
-    crewVersion,
-    crewVersion,
-  ]);
+const recordings = [asksRecording, again, flagged, acts];
+
+test("each sample recording matches the current crew version", () => {
+  expect(recordings.map((r) => r.crewVersion)).toEqual(
+    recordings.map(() => crewVersion),
+  );
 });
 
 describe("a recording", () => {
@@ -171,23 +336,6 @@ describe("a recording", () => {
     ]);
   });
 
-  test("a draft recorded before it named its open question had none", () => {
-    const drafts = (input: object) =>
-      recorded([
-        { content: [{ type: "tool_use", id: "t", name: "draft", input }] },
-      ]);
-    const inputs = (input: object) =>
-      fromTemplate(drafts(input), placed, now).flatMap((turn) =>
-        turn.content.map((b) => b.type === "tool_use" && b.input),
-      );
-    expect(inputs({ goal: "g" })).toEqual([
-      { goal: "g", open: null, answers: [] },
-    ]);
-    const open = { kind: "late_parcel", what: "It came late." };
-    const whole = { goal: "g", open, answers: ["ans_00000001"] };
-    expect(inputs(whole)).toEqual([whole]);
-  });
-
   test("no sample says anything of the run it was recorded from", () => {
     const made = {
       orderNumber: 10999,
@@ -199,7 +347,7 @@ describe("a recording", () => {
       sku: "TF-SAMPLE-new",
     };
     const today = "2031-03-07";
-    for (const recording of [asksRecording, acts]) {
+    for (const recording of recordings) {
       const said = JSON.stringify(
         fromTemplate(recording, made, new Date(today)).flatMap((turn) =>
           turn.content.flatMap((b) =>

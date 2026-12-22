@@ -414,7 +414,7 @@ export function Decide({
   );
 }
 
-/** Starts the sample case that stops and asks. */
+/** Starts the next sample case. */
 export function RunSample({ primary = false }: { primary?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
@@ -423,7 +423,7 @@ export function RunSample({ primary = false }: { primary?: boolean }) {
     setBusy(true);
     const problem = await runSampleAction();
     setBusy(false);
-    setNote(problem ?? "Started. It will stop and ask in a moment.");
+    setNote(problem ?? "Started. If it needs a person, it will wait here.");
     if (!problem) setTimeout(() => setNote(""), 10_000);
   }
   return (

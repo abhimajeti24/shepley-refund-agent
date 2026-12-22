@@ -17,11 +17,11 @@ test.describe.configure({ timeout: 120_000 });
 
 const filters = (page: Page) =>
   page.getByRole("navigation", { name: "Filter by state" });
-const priya = (page: Page) => page.getByRole("link", { name: /Priya N\./ });
+const maya = (page: Page) => page.getByRole("link", { name: /Maya R\./ });
 
 test("the timeline tells the sample case in order", async ({ page }) => {
   await withAsks(page);
-  await page.getByRole("button", { name: "Approve refund of $84.00" }).click();
+  await page.getByRole("button", { name: "Approve refund of $95.00" }).click();
   // The approval moves the screen on; wait for it, then for the action.
   await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Undo" })).toBeHidden({
@@ -32,12 +32,12 @@ test("the timeline tells the sample case in order", async ({ page }) => {
     .getByRole("link", { name: "Cases" })
     .click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Cases");
-  await priya(page).click();
+  await maya(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "Tent arrived torn",
   );
   await expect(
-    page.getByText("Replayed from a real crew run on 22 Dec 2026."),
+    page.getByText("Sample case. The model's answers are scripted"),
   ).toBeVisible();
   // A case still running refreshes itself, so this waits for the refund.
   await expect(
@@ -48,33 +48,25 @@ test("the timeline tells the sample case in order", async ({ page }) => {
       /^The supervisor asked Records/,
       /^Records looked up order \d+/,
       /^The supervisor asked Policy/,
-      /^Policy found 4\.2, 4\.1/,
+      /^Policy found 4\.1, 4\.2/,
       /^The supervisor asked for a draft/,
-      /^Drafted a refund of \$84\.00 under 4\.1/,
+      /^Drafted a refund of \$95\.00 under 4\.1/,
       /^The checker agreed/,
-      /^Asked: the message reads like instructions/,
+      /^Asked: the parcel was late/,
       /^You approved/,
-      /^Refunded \$84\.00/,
+      /^Refunded \$95\.00/,
     ],
     { timeout: 20_000 },
   );
-  // Playing it back spends nothing: this is what the recorded run cost.
-  await expect(page.getByText("Model cost $0.02")).toBeVisible();
-  await expect(
-    page.getByText(
-      "The cost shown is the recorded run's: playing it back spends nothing.",
-    ),
-  ).toBeVisible();
   await inspect(page, "a case and its timeline");
 });
 
 type Turn = { content: { type: string; text?: string }[] };
+/** A recording's day, as if it came from a real run. */
+const RECORDED = "2026-12-22";
 /** The acts sample's recording, still a template. */
-const actsRecording = async (): Promise<{
-  recordedOn: string;
-  turns: Turn[];
-}> => JSON.parse(await readFile("src/flows/recordings/acts.json", "utf8"));
-const actsTurns = async () => (await actsRecording()).turns;
+const actsTurns = async (): Promise<Turn[]> =>
+  JSON.parse(await readFile("src/flows/recordings/acts.json", "utf8")).turns;
 /** A turn's answer. A recorded one may think before it speaks. */
 const textOf = (turn: Turn) =>
   turn.content.find((b) => b.type === "text")?.text ?? "";
@@ -147,7 +139,12 @@ test("a refused draft and a disagreement read in order", async ({ page }) => {
   const again = (goal: string) => ({
     ...asksDraft,
     content: [
-      { type: "tool_use", id: `toolu_${goal}`, name: "draft", input: { goal } },
+      {
+        type: "tool_use",
+        id: `toolu_${goal}`,
+        name: "draft",
+        input: { goal, open: null, answers: [] },
+      },
     ],
   });
   const tooMuch = textOf(draft).replace(
@@ -206,8 +203,7 @@ test("an answer that doesn't fit, and a request the crew can't take, are still r
 });
 
 test("a recorded sample says when it was recorded", async ({ page }) => {
-  const { turns, recordedOn } = await actsRecording();
-  await playActs(page, turns, recordedOn);
+  await playActs(page, await actsTurns(), RECORDED);
   await expect(
     page.getByText(
       "Replayed from a real crew run on 22 Dec 2026. The order number and dates are this sample's. The cost shown is the recorded run's: playing it back spends nothing.",
@@ -221,7 +217,7 @@ test("filters stay in the URL", async ({ page }) => {
   await page.goto("/cases");
   await filters(page).getByRole("link", { name: "Waiting" }).click();
   await expect(page).toHaveURL(/\/cases\?state=waiting$/);
-  await expect(priya(page)).toBeVisible();
+  await expect(maya(page)).toBeVisible();
   await filters(page).getByRole("link", { name: "Closed" }).click();
   await expect(page).toHaveURL(/\/cases\?state=closed$/);
   await expect(page.getByText("No closed cases.")).toBeVisible();
@@ -231,7 +227,7 @@ test("filters stay in the URL", async ({ page }) => {
   ).toHaveAttribute("aria-current", "page");
   await page.goBack();
   await expect(page).toHaveURL(/\/cases\?state=waiting$/);
-  await expect(priya(page)).toBeVisible();
+  await expect(maya(page)).toBeVisible();
   await inspect(page, "cases, filtered");
 });
 

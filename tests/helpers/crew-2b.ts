@@ -14,7 +14,7 @@ type Event = { seq: number; kind: EventKind; data: unknown };
 /**
  * A shop whose case1 was worked to a saved draft by crew-0579281e, or left
  * before its outcome with none. The events are the ones that crew wrote when it
- * played the 2b `asks` recording, less those `keep` leaves out.
+ * played its `asks` recording, now the `flagged` sample, less those `keep` leaves out.
  */
 export async function workedBy2b(keep = (_seq: number) => true): Promise<{
   ws: string;
@@ -24,7 +24,7 @@ export async function workedBy2b(keep = (_seq: number) => true): Promise<{
   const now = new Date();
   const kept = events.filter((e) => keep(e.seq));
   const proposalId = await withWorkspace(ws, async (tx) => {
-    const placed = await placeOrder(tx, samples.asks.scene, now.getTime());
+    const placed = await placeOrder(tx, samples.flagged.scene, now.getTime());
     const [order] = await tx
       .select({ customerId: shopOrders.customerId })
       .from(shopOrders)

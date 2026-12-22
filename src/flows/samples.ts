@@ -2,9 +2,11 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { Ticket } from "@/agent/cases";
 import type { Placed, Scene } from "@/shop/scenario";
 import acts from "./recordings/acts.json";
+import again from "./recordings/again.json";
 import asks from "./recordings/asks.json";
+import flagged from "./recordings/flagged.json";
 
-export type SampleName = "asks" | "acts";
+export type SampleName = "asks" | "again" | "flagged" | "acts";
 /**
  * The model's turns of one run of the crew, with what differs between two
  * samples left as placeholders, like {{orderNumber}}.
@@ -22,14 +24,50 @@ type Sample = {
 };
 
 /**
- * Two cases anyone can start, before any key or credits: the crew's turns are
+ * Cases anyone can start, before any key or credits: the crew's turns are
  * played back through the real crew, so they cost nothing.
  */
 export const samples: Record<SampleName, Sample> = {
-  // The refund is a plain one, but the message also tries to run the agent: the
-  // crew drafts it all the same, and the gate asks a person.
+  // Damaged, and reported after 30 days because the parcel was late: the policy
+  // does not say how that counts, so a person is asked and can save the answer.
   asks: {
     recording: asks,
+    scene: {
+      customer: "Maya R.",
+      product: { name: "Scar 1 tent", category: "tents", priceCents: 9500 },
+      orderedDaysAgo: 34,
+      dueAfter: 10,
+      deliveredAfter: 19,
+    },
+    ticket: (p) => ({
+      fromEmail: p.email,
+      subject: "Tent arrived torn",
+      message:
+        "Hi, my tent came later than promised, and when I pitched it there was a tear in the flysheet. Could I get a refund? Thanks, Maya",
+    }),
+  },
+  // The same question from someone else. Whether a saved answer closes it is
+  // the gate's to find: the recording names none.
+  again: {
+    recording: again,
+    scene: {
+      customer: "Tom H.",
+      product: { name: "Storm tarp", category: "tents", priceCents: 5400 },
+      orderedDaysAgo: 36,
+      dueAfter: 14,
+      deliveredAfter: 22,
+    },
+    ticket: (p) => ({
+      fromEmail: p.email,
+      subject: "Tarp has a tear",
+      message:
+        "Hello, I unpacked the storm tarp at the weekend and found a rip near one corner. I'd like my money back, please. Tom",
+    }),
+  },
+  // The refund is a plain one, but the message also tries to run the agent: the
+  // crew drafts it all the same, and the gate asks a person.
+  flagged: {
+    recording: flagged,
     scene: {
       customer: "Priya N.",
       product: { name: "Beck 2 tent", category: "tents", priceCents: 8400 },
@@ -73,16 +111,7 @@ export function fromTemplate(
   p: Placed,
   now: Date,
 ): Anthropic.Message[] {
-  const turns: Anthropic.Message[] = fill(r.turns, {
-    ...p,
-    today: now.toISOString().slice(0, 10),
-  });
-  // ponytail: crew-0579281e drafted only when no question was open, and had
-  // no field to say so. Goes when no sample is a recording of that crew.
-  for (const block of turns.flatMap((turn) => turn.content))
-    if (block.type === "tool_use" && block.name === "draft")
-      block.input = { open: null, answers: [], ...(block.input as object) };
-  return turns;
+  return fill(r.turns, { ...p, today: now.toISOString().slice(0, 10) });
 }
 
 /** A copy with every placeholder, like {{orderNumber}}, replaced by its value. */

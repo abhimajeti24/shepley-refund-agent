@@ -5,7 +5,8 @@ import { headers } from "next/headers";
 import { z } from "zod";
 import { Choice, type DecideResult } from "@/asks/asks";
 import { AuthError, requireMember } from "@/auth/guard";
-import { answerAsk, startSampleCase, undo } from "@/flows/start";
+import { withWorkspace } from "@/db/client";
+import { answerAsk, nextSample, startSampleCase, undo } from "@/flows/start";
 import { logError } from "@/lib/log";
 import { nameOf } from "./screen";
 
@@ -70,7 +71,7 @@ export async function undoAction(
   return result;
 }
 
-/** Starts the sample case that stops and asks. */
+/** Starts the next sample case. */
 export async function runSampleAction(): Promise<string | null> {
   let member: Awaited<ReturnType<typeof requireMember>>;
   try {
@@ -80,7 +81,8 @@ export async function runSampleAction(): Promise<string | null> {
     throw e;
   }
   try {
-    await startSampleCase(member, "asks");
+    const which = await withWorkspace(member.workspaceId, nextSample);
+    await startSampleCase(member, which);
     refresh();
     return null;
   } catch (e) {

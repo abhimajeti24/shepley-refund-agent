@@ -297,8 +297,8 @@ export function Nothing({
             <p className="text-lg font-semibold">No asks yet.</p>
             <p className="mt-1 max-w-prose text-slate">
               When a case needs a person, it waits here. The sample case shows
-              how: a torn tent, and a message that tries to get the refund past
-              any review.
+              how: a torn tent that came late, and a policy that doesn't say how
+              that counts.
             </p>
             {approver ? (
               <RunSample primary />

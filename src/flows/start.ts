@@ -1,12 +1,12 @@
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { resumeHook, start } from "workflow/api";
 import { HookNotFoundError } from "workflow/errors";
 import { openCase } from "@/agent/cases";
 import { type Choice, decide, undoDecision } from "@/asks/asks";
 import { AuthError, type Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
-import { withWorkspace } from "@/db/client";
-import { cases, proposals } from "@/db/schema";
+import { type Tx, withWorkspace } from "@/db/client";
+import { asks, cases, decisions, proposals } from "@/db/schema";
 import { placeOrder } from "@/shop/scenario";
 import { setStopped } from "@/shop/stop";
 import { caseFlow } from "./case";
@@ -43,6 +43,7 @@ export async function startSampleCase(
           turns: fromTemplate(recording, placed, now),
           source: recording.recordedOn === null ? "scripted" : "recorded",
           recordedOn: recording.recordedOn,
+          sample: which,
         },
       })
       .where(eq(cases.id, id));
@@ -50,6 +51,44 @@ export async function startSampleCase(
   });
   await startCase(member.workspaceId, caseId);
   return { caseId };
+}
+
+/**
+ * The sample a visitor gets next: asks until one of those has been answered,
+ * then again and flagged in turn.
+ */
+export async function nextSample(
+  tx: Tx,
+): Promise<"asks" | "again" | "flagged"> {
+  const name = sql`${cases.replay}->>'sample'`;
+  const [answered] = await tx
+    .select({ askId: decisions.askId })
+    .from(decisions)
+    .innerJoin(
+      asks,
+      and(
+        eq(asks.workspaceId, decisions.workspaceId),
+        eq(asks.id, decisions.askId),
+      ),
+    )
+    .innerJoin(
+      cases,
+      and(eq(cases.workspaceId, asks.workspaceId), eq(cases.id, asks.caseId)),
+    )
+    .where(sql`${name} = 'asks'`)
+    .limit(1);
+  if (!answered) return "asks";
+  const [started] = await tx
+    .select({
+      again: sql<number>`count(*) filter (where ${name} = 'again')`.mapWith(
+        Number,
+      ),
+      flagged: sql<number>`count(*) filter (where ${name} = 'flagged')`.mapWith(
+        Number,
+      ),
+    })
+    .from(cases);
+  return started.again <= started.flagged ? "again" : "flagged";
 }
 
 /**
