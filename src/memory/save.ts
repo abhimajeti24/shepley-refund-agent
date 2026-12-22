@@ -457,7 +457,7 @@ export async function confirmAnswer(
   if (answer.retiredAt)
     return refused("This answer was retired, so it cannot be confirmed.");
   // Confirming clears a wrong mark, so never one made while this one waited.
-  if (answer.wrongAt && !before.wrongAt)
+  if (answer.wrongAt && answer.wrongAt.getTime() !== before.wrongAt?.getTime())
     return refused(
       "This answer was just marked wrong. Look at it again before you confirm it.",
     );

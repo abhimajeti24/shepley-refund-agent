@@ -728,19 +728,6 @@ describe.concurrent("locks", () => {
     await Promise.all(waiting);
   });
 
-  test("a confirm waiting for its locked case holds up no other answer", async () => {
-    const { ws, askId } = await late();
-    const id = await saved(ws, { askId }, await offered(ws, askId));
-    let waiting: ReturnType<typeof confirm> | undefined;
-    await whileLocked(ws, "case1", async () => {
-      waiting = confirm(ws, id);
-      await pause();
-      // Would time out if it held the answers lock.
-      expect(await retire(ws, "ans_gone")).toBe("not_found");
-    });
-    expect(await waiting).toEqual({ ok: true, id });
-  });
-
   test("two edits of one answer at once make one new version", async () => {
     const { ws, askId } = await late();
     const draft = await offered(ws, askId);
@@ -964,25 +951,6 @@ describe.concurrent("confirming and stopping", () => {
     expect(await live(ws)).toEqual([]);
   });
 
-  test("a confirm made while the approval is being undone waits, then is refused", async () => {
-    const { ws, askId } = await late();
-    const id = await saved(ws, { askId }, await offered(ws, askId));
-    let confirming: ReturnType<typeof confirm> | undefined;
-    await withWorkspace(ws, async (tx) => {
-      await undoDecision(tx, approver(ws), askId);
-      confirming = confirm(ws, id);
-      await pause();
-    });
-    expect(await confirming).toEqual({
-      ok: false,
-      why: "refused",
-      problem:
-        "This answer was just marked wrong. Look at it again before you confirm it.",
-    });
-    expect((await one(ws, id)).wrongAt).not.toBeNull();
-    expect(await live(ws)).toEqual([]);
-  });
-
   test("a save made while the approval is being undone waits, then saves nothing", async () => {
     const { ws, askId } = await late();
     const draft = await offered(ws, askId);
@@ -995,6 +963,87 @@ describe.concurrent("confirming and stopping", () => {
     });
     expect(await saving).toMatchObject({ why: "refused" });
     expect(await all(ws)).toEqual([]);
+  });
+});
+
+// Not concurrent: each holds connections open, and the pool has five.
+describe("a confirm that waited", () => {
+  const justMarked = {
+    ok: false,
+    why: "refused",
+    problem:
+      "This answer was just marked wrong. Look at it again before you confirm it.",
+  };
+  /** A confirm that started before `during`, and runs once that has committed. */
+  async function confirmedAfter(
+    ws: string,
+    id: string,
+    during: (tx: Tx) => Promise<unknown>,
+  ) {
+    let confirming: ReturnType<typeof confirm> | undefined;
+    await withWorkspace(ws, async (tx) => {
+      await tx.select().from(cases).where(eq(cases.id, "case1")).for("update");
+      confirming = confirm(ws, id);
+      await pause();
+      await during(tx);
+    });
+    return confirming;
+  }
+  /** A saved answer that case1 has used. */
+  async function used() {
+    const { ws, askId, proposalId } = await late();
+    const id = await saved(ws, { askId }, await offered(ws, askId));
+    await use(ws, id, "case1", proposalId);
+    return { ws, id };
+  }
+  const mark = (tx: Tx, ws: string, id: string) =>
+    markWrong(tx, approver(ws), id, "case1", new Date());
+
+  test("a confirm made while the approval is being undone waits, then is refused", async () => {
+    const { ws, askId } = await late();
+    const id = await saved(ws, { askId }, await offered(ws, askId));
+    let confirming: ReturnType<typeof confirm> | undefined;
+    await withWorkspace(ws, async (tx) => {
+      await undoDecision(tx, approver(ws), askId);
+      confirming = confirm(ws, id);
+      await pause();
+    });
+    expect(await confirming).toEqual(justMarked);
+    expect((await one(ws, id)).wrongAt).not.toBeNull();
+    expect(await live(ws)).toEqual([]);
+  });
+
+  test("a confirm waiting for its locked case holds up no other answer", async () => {
+    const { ws, askId } = await late();
+    const id = await saved(ws, { askId }, await offered(ws, askId));
+    let waiting: ReturnType<typeof confirm> | undefined;
+    await whileLocked(ws, "case1", async () => {
+      waiting = confirm(ws, id);
+      await pause();
+      // Would time out if it held the answers lock.
+      expect(await retire(ws, "ans_gone")).toBe("not_found");
+    });
+    expect(await waiting).toEqual({ ok: true, id });
+  });
+
+  test("a wrong mark made while a confirm waits is not wiped", async () => {
+    const { ws, id } = await used();
+    expect(await confirmedAfter(ws, id, (tx) => mark(tx, ws, id))).toEqual(
+      justMarked,
+    );
+    expect((await one(ws, id)).wrongAt).not.toBeNull();
+    expect(await live(ws)).toEqual([]);
+  });
+
+  test("nor one cleared and made again while it waited", async () => {
+    const { ws, id } = await used();
+    await wrong(ws, id, "case1");
+    const result = await confirmedAfter(ws, id, async (tx) => {
+      await confirmAnswer(tx, approver(ws), id, new Date());
+      await mark(tx, ws, id);
+    });
+    expect(result).toEqual(justMarked);
+    expect(await live(ws)).toEqual([]);
   });
 });
 

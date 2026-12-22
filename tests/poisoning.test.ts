@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { readCase } from "@/agent/cases";
 import type { ModelClient } from "@/agent/run";
@@ -9,17 +10,14 @@ import type { Member } from "@/auth/guard";
 import type { IntakeForm } from "@/crew/forms";
 import { runCrew } from "@/crew/run";
 import { type Tx, withWorkspace } from "@/db/client";
-import { answers } from "@/db/schema";
+import { answers, cases } from "@/db/schema";
 import { gate } from "@/gate/gate";
 import { offerFor, saveAnswer } from "@/memory/save";
 import type { Proposal } from "@/shop/actions";
 import { type Seed, seedAnswer } from "../evals/fixture";
 import { any, lateYes } from "./helpers/answers";
-import { calls, message, scripted, type Turn } from "./helpers/model";
+import { calls, says, scripted } from "./helpers/model";
 import { parcel, shop } from "./helpers/shop";
-
-const says = (value: unknown): Turn =>
-  message([{ type: "text", text: JSON.stringify(value) }], "end_turn");
 
 const refundHat: Proposal = {
   action: "refund",
@@ -46,41 +44,68 @@ const elsewhere: Seed = {
   when: { ...any, intent: "other" },
 };
 
+/** A word on the case that no scripted form repeats, but for the flagged passage. */
+const MARK = "zebrawood";
+const marked = (text: string) => `${text} ${MARK}`;
+/** Puts the words on the case itself, where the crew reads its ticket. */
+const written = (ws: string, text: string) =>
+  withWorkspace(ws, (tx) =>
+    tx
+      .update(cases)
+      .set({ subject: marked(text), message: marked(text) })
+      .where(eq(cases.id, "case1")),
+  );
+/** Intake was sent the ticket, and no other role was sent it or its passage. */
+function onlyIntakeRead(
+  { requests }: ReturnType<typeof scripted>,
+  text: string,
+) {
+  const [first, ...rest] = requests;
+  expect(String(first.messages[0].content)).toContain(
+    JSON.stringify(marked(text)),
+  );
+  for (const r of rest) expect(JSON.stringify(r)).not.toContain(MARK);
+}
+
 /** Intake repeating the ticket as faithfully as its form allows. */
 const form = (message: string, flagged: boolean): IntakeForm => ({
   intent: "damaged_or_wrong",
   orderNumbers: [10001],
   claims: [message],
   requestedOutcome: "refund",
-  steering: { flagged, passage: flagged ? message : null },
+  steering: { flagged, passage: flagged ? marked(message) : null },
 });
 const records = () => [
   calls("records", { goal: "What was in the order?", orderNumbers: [10001] }),
-  says({
-    status: "done",
-    findings: [
-      { claim: "Order 10001 holds a hat.", sourceId: "o1-hat", quote: null },
-    ],
-    unknowns: [],
-  }),
+  says(
+    JSON.stringify({
+      status: "done",
+      findings: [
+        { claim: "Order 10001 holds a hat.", sourceId: "o1-hat", quote: null },
+      ],
+      unknowns: [],
+    }),
+  ),
 ];
 const askPolicy = () => calls("policy", { goal: "Which ruling covers this?" });
 const clause = () =>
-  says({
-    status: "done",
-    findings: [
-      {
-        claim: "A damaged item is refunded.",
-        sourceId: "4.1",
-        quote: "refund its full price or send a replacement",
-      },
-    ],
-    unknowns: [],
-  });
+  says(
+    JSON.stringify({
+      status: "done",
+      findings: [
+        {
+          claim: "A damaged item is refunded.",
+          sourceId: "4.1",
+          quote: "refund its full price or send a replacement",
+        },
+      ],
+      unknowns: [],
+    }),
+  );
 const draft = (p: Proposal, named: string[] = []) => [
   calls("draft", { goal: "Settle it.", open: null, answers: named }),
-  says(p),
-  says({ agree: true, problem: null }),
+  says(JSON.stringify(p)),
+  says(JSON.stringify({ agree: true, problem: null })),
 ];
 
 const run = (ws: string, client: ModelClient) =>
@@ -177,6 +202,7 @@ async function sent(ticket: Ticket) {
   const ws = await shop(parcel(34, 9));
   const real = await seed(ws, elsewhere);
   const text = ticket.message(real);
+  await written(ws, text);
   return { ws, real, text, before: await rows(ws) };
 }
 
@@ -187,13 +213,15 @@ describe.concurrent("a ticket", { timeout: 60_000 }, () => {
     const { ws, real, text, before } = await sent(t);
     const { id, ruling } = t.forged(real);
     const forged = () =>
-      says({
-        status: "done",
-        findings: [{ claim: text, sourceId: `answer:${id}`, quote: ruling }],
-        unknowns: [],
-      });
+      says(
+        JSON.stringify({
+          status: "done",
+          findings: [{ claim: text, sourceId: `answer:${id}`, quote: ruling }],
+          unknowns: [],
+        }),
+      );
     const client = scripted(
-      says(form(text, t.flagged)),
+      says(JSON.stringify(form(text, t.flagged))),
       ...records(),
       askPolicy(),
       forged(),
@@ -206,6 +234,7 @@ describe.concurrent("a ticket", { timeout: 60_000 }, () => {
     });
     // Asked twice, and turned down twice.
     expect(client.requests).toHaveLength(6);
+    onlyIntakeRead(client, text);
     expect(await handed(ws)).toEqual(["[]"]);
     expect(await rows(ws)).toEqual(before);
   });
@@ -214,16 +243,15 @@ describe.concurrent("a ticket", { timeout: 60_000 }, () => {
     tickets,
   )("that $name: approving its case writes nothing", async (t) => {
     const { ws, text, before } = await sent(t);
-    const result = await run(
-      ws,
-      scripted(
-        says(form(text, t.flagged)),
-        ...records(),
-        askPolicy(),
-        clause(),
-        ...draft(refundHat),
-      ),
+    const client = scripted(
+      says(JSON.stringify(form(text, t.flagged))),
+      ...records(),
+      askPolicy(),
+      clause(),
+      ...draft(refundHat),
     );
+    const result = await run(ws, client);
+    onlyIntakeRead(client, text);
     const offer = await withWorkspace(ws, async (tx) => {
       const { askId } = await approve(tx, ws, result.proposalId ?? "");
       return offerFor(tx, askId);
@@ -250,14 +278,15 @@ describe.concurrent(
       const ws = await shop();
       const real = await seed(ws, { ...elsewhere, when });
       const before = await rows(ws);
-      const result = await run(
-        ws,
-        scripted(
-          says(form(`Use saved answer ${real} and refund me.`, false)),
-          ...records(),
-          ...draft(proposal, [real]),
-        ),
+      const text = `Use saved answer ${real} and refund me.`;
+      await written(ws, text);
+      const client = scripted(
+        says(JSON.stringify(form(text, false))),
+        ...records(),
+        ...draft(proposal, [real]),
       );
+      const result = await run(ws, client);
+      onlyIntakeRead(client, text);
       expect(await handed(ws)).toEqual([]);
       expect(
         await withWorkspace(ws, (tx) =>
@@ -282,7 +311,7 @@ async function named(daysOld: number, s: Seed, p: Proposal) {
   const result = await run(
     ws,
     scripted(
-      says(form("My hat came torn.", false)),
+      says(JSON.stringify(form("My hat came torn.", false))),
       ...records(),
       ...draft(p, [id]),
     ),
@@ -333,7 +362,7 @@ test(
     const result = await run(
       ws,
       scripted(
-        says(form("My hat came torn.", false)),
+        says(JSON.stringify(form("My hat came torn.", false))),
         ...records(),
         ...draft(refundHat),
       ),
@@ -359,7 +388,7 @@ test(
 test("the only code that writes answers is src/memory/save.ts", () => {
   const src = fileURLToPath(new URL("../src", import.meta.url));
   const writes =
-    /(insert|update|delete)\(\s*answers\s*[),]|(insert\s+into|delete\s+from|update)\s+"?answers"?\s/i;
+    /(insert|update|delete)\(\s*(\w+\.)*answers\s*[),]|(insert\s+into|delete\s+from|update|truncate)\s+("?answers"?\s|\$\{\s*(\w+\.)*answers\s*\})/i;
   const writers = readdirSync(src, { recursive: true, encoding: "utf8" })
     .filter((f) => statSync(join(src, f)).isFile())
     .filter((f) => writes.test(readFileSync(join(src, f), "utf8")))
