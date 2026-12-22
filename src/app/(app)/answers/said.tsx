@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   createContext,
@@ -11,11 +12,25 @@ import {
   useState,
 } from "react";
 
-const SayContext = createContext<(text: string, path?: string) => void>(
-  () => {},
-);
+/** What to say, on which page if not this one, and the version to lead to. */
+type Say = (text: string, path?: string, newest?: string) => void;
+const SayContext = createContext<Say>(() => {});
 /** Says what came of a change, here or on the page it leads to. */
 export const useSay = () => useContext(SayContext);
+
+/** From an answer that was edited to the version made from it. */
+export const NewestVersion = ({ id }: { id: string }) => (
+  <>
+    {" "}
+    <Link
+      href={`/answers/${id}`}
+      prefetch={false}
+      className="text-carbon underline underline-offset-4 hover:no-underline"
+    >
+      Open the newest version
+    </Link>
+  </>
+);
 
 /**
  * Stays mounted between the Answers pages, because the button that made a
@@ -25,9 +40,13 @@ export const useSay = () => useContext(SayContext);
 export function Said({ children }: { children: ReactNode }) {
   const here = usePathname();
   const line = useRef<HTMLParagraphElement>(null);
-  const [said, setSaid] = useState<{ text: string; path: string } | null>(null);
-  const say = useCallback(
-    (text: string, path = location.pathname) => setSaid({ text, path }),
+  const [said, setSaid] = useState<{
+    text: string;
+    path: string;
+    newest?: string;
+  } | null>(null);
+  const say = useCallback<Say>(
+    (text, path = location.pathname, newest) => setSaid({ text, path, newest }),
     [],
   );
   const shown = said?.path === here ? said : null;
@@ -39,6 +58,7 @@ export function Said({ children }: { children: ReactNode }) {
       {shown && (
         <p ref={line} tabIndex={-1} className="mb-5 focus:outline-none">
           {shown.text}
+          {shown.newest && <NewestVersion id={shown.newest} />}
         </p>
       )}
       {children}

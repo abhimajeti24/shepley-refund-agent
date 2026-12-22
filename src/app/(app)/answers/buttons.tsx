@@ -13,13 +13,14 @@ import {
   wrongAction,
 } from "./actions";
 import { CaseLinks, OtherAnswers } from "./answer-form";
-import { useSay } from "./said";
+import { NewestVersion, useSay } from "./said";
 
 const link =
   "inline-flex min-h-11 items-center text-carbon underline underline-offset-4 hover:no-underline";
 const lost: Changed = {
   ok: false,
-  problem: "That didn't go through. Check your connection and try again.",
+  problem:
+    "No reply came back, so this may or may not have gone through. Reload the page to see.",
 };
 
 /** What an approver can do with a saved answer. Opens in place, never over it. */
@@ -65,7 +66,8 @@ export function AnswerButtons({
       return setOpen("overlap");
     }
     setOpen(null);
-    say(result.ok ? done : result.problem);
+    if (result.ok) say(done);
+    else say(result.problem, undefined, result.newest);
   }
 
   if (open === "stop")
@@ -215,7 +217,7 @@ export function WrongHere({
   stays: string;
 }) {
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState("");
+  const [failed, setFailed] = useState<Changed & { ok: false }>();
   const pressed = useRef(false);
   const said = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -239,18 +241,19 @@ export function WrongHere({
         busy={busy}
         onClick={async () => {
           setBusy(true);
-          setProblem("");
+          setFailed(undefined);
           pressed.current = true;
           const result = await wrongAction(id, caseId).catch(() => lost);
           setBusy(false);
-          if (!result.ok) setProblem(result.problem);
+          if (!result.ok) setFailed(result);
         }}
       >
         This was wrong here
       </Button>
-      {problem && (
+      {failed && (
         <p role="alert" className="w-full text-red">
-          {problem}
+          {failed.problem}
+          {failed.newest && <NewestVersion id={failed.newest} />}
         </p>
       )}
     </>

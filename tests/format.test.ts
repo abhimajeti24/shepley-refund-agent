@@ -4,6 +4,7 @@ import {
   day,
   daysLate,
   dollars,
+  leftAsIs,
   whenInWords,
 } from "@/lib/format";
 import { any, lateYes } from "./helpers/answers";
@@ -47,4 +48,22 @@ test("what a saved answer allows reads as a choice", () => {
     "Refund or replacement",
   );
   expect(actionsInWords(["reply_only"])).toBe("Reply only");
+});
+
+test("what a wrong mark leaves is true of what was done, and of what is in doubt", () => {
+  expect(leftAsIs("refund", "done")).toBe(
+    "The refund on this case is not taken back.",
+  );
+  expect(leftAsIs("store_credit", "done")).toBe(
+    "The store credit on this case is not taken back.",
+  );
+  for (const [action, noun] of [
+    ["refund", "refund"],
+    ["replacement", "replacement"],
+    ["store_credit", "store credit"],
+    ["reply_only", "reply"],
+  ] as const)
+    expect(leftAsIs(action, "in_doubt")).toBe(
+      `The ${noun} on this case may or may not have gone through. This does not change it.`,
+    );
 });

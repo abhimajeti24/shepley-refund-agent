@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { actionsInWords, day, plural, whenInWords } from "@/lib/format";
 import { type Answer, REVIEW_DAYS, type Standing } from "@/memory/answers";
+import { NewTab } from "./answer-form";
 
 export const needsReview = (s: Standing) => s !== "active" && s !== "retired";
 
@@ -38,10 +39,13 @@ export function WhyReview({
   answer: a,
   standing,
   wrongOn,
+  newTab = false,
 }: {
   answer: Answer;
   standing: Standing;
   wrongOn: string | null;
+  /** Beside a form, whose words would be lost by leaving the page. */
+  newTab?: boolean;
 }) {
   return (
     <p className="mt-3 rounded-sm bg-canary px-4 py-2.5 break-words text-on-fill">
@@ -52,9 +56,11 @@ export function WhyReview({
           Marked wrong on{" "}
           <Link
             href={`/cases/${a.wrongCase}`}
+            target={newTab ? "_blank" : undefined}
             className="underline underline-offset-4 hover:no-underline"
           >
             {wrongOn}
+            {newTab && <NewTab />}
           </Link>
           .
         </>

@@ -40,7 +40,21 @@ export default async function AnswerPage({
   if (edit && (await searchParams).edit)
     return (
       <article className={`px-4 py-5 sm:px-6 ${sheet}`}>
-        <EditAnswer id={id} offer={edit} />
+        {needsReview(standing) && (
+          <div className="mb-5">
+            <WhyReview
+              answer={answer}
+              standing={standing}
+              wrongOn={wrongOn}
+              newTab
+            />
+          </div>
+        )}
+        <EditAnswer
+          id={id}
+          offer={edit}
+          seen={{ standing, wrongAt: answer.wrongAt }}
+        />
       </article>
     );
   return (

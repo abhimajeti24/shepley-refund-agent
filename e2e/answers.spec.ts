@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import {
   colleague,
   expect,
+  inDoubt,
   nameWorkspace,
   signInAsNewPerson,
   test,
@@ -28,6 +29,9 @@ const answerBox = (page: Page) =>
 const rows = (page: Page) =>
   page.getByRole("list", { name: "What happened" }).getByRole("listitem");
 
+/** Past cases are checked only once Undo has closed. */
+const afterUndo = { timeout: 20_000 };
+
 /** Approves the ask in front, and waits for the panel. */
 async function approve(page: Page) {
   await button(page, "Approve refund of $95.00").click();
@@ -52,6 +56,11 @@ async function openAnswers(page: Page) {
     .getByRole("link", { name: "Answers" })
     .click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Answers");
+}
+/** The list as it is now, in a tab that will not hear of later changes. */
+async function openOldList(page: Page) {
+  await page.goto("/answers");
+  await expect(button(page, "Stop using")).toBeVisible();
 }
 /** A shop whose saved answer has closed a case. That case is open. */
 async function withUse(page: Page) {
@@ -82,11 +91,17 @@ test("answer, save, and the next case closes by itself and shows the answer", as
   await expect(page.getByLabel("Reported within")).toHaveValue("30");
   await expect(
     page.getByText("Matches 1 of your last 1 case.", { exact: true }),
-  ).toBeVisible();
+  ).toBeVisible(afterUndo);
   await page.getByText("See them").click();
-  await expect(
-    panel(page).getByRole("link", { name: "Tent arrived torn" }),
-  ).toBeVisible();
+  // Looking at a case leaves the form where it is.
+  const looked = page.waitForEvent("popup");
+  await panel(page)
+    .getByRole("link", { name: "Tent arrived torn (opens in a new tab)" })
+    .click();
+  await expect((await looked).getByRole("heading", { level: 1 })).toHaveText(
+    "Tent arrived torn",
+  );
+  await expect(answerBox(page)).toHaveValue(YES);
   // Conditions its own case does not meet match nothing.
   await page.getByLabel("Late by at least").fill("20");
   await expect(page.getByText("Matches 0 of your last 1 case.")).toBeVisible();
@@ -251,6 +266,151 @@ test("a wrong mark waits under needs review, and can be taken back or edited", a
   );
 });
 
+const wasEdited =
+  "Nothing was changed: this answer was edited since you opened it.";
+
+test("stopping or marking an answer from an old page says nothing changed, and leads to the one in use", async ({
+  page,
+}) => {
+  await withUse(page);
+  const old = await page.context().newPage();
+  await openOldList(old);
+  const other = await page.context().newPage();
+  await openOldList(other);
+  await main(other).getByRole("link", { name: "Edit" }).click();
+  await other.getByRole("textbox", { name: "Answer" }).fill("Refund it.");
+  await button(other, "Save answer").click();
+  await expect(other.getByRole("heading", { level: 1 })).toHaveText(
+    "Refund it.",
+  );
+
+  await button(page, "This was wrong here").click();
+  await expect(main(page).getByRole("alert")).toContainText(wasEdited);
+  await expect(main(page).getByText(/^Stopped\./)).toHaveCount(0);
+
+  await button(old, "Stop using").click();
+  await button(old, "Stop using it").click();
+  const said = main(old).getByText(wasEdited);
+  await expect(said).toBeFocused();
+  await expect(old.getByText(/^Stopped\./)).toHaveCount(0);
+  await expect(old.getByRole("heading", { name: "In use (1)" })).toBeVisible();
+  await said.getByRole("link", { name: "Open the newest version" }).click();
+  await expect(old.getByRole("heading", { level: 1 })).toHaveText("Refund it.");
+  await expect(button(old, "Stop using")).toBeVisible();
+});
+
+test("an edit is refused once the answer was marked wrong, and keeps its words", async ({
+  page,
+}) => {
+  await withUse(page);
+  const form = await page.context().newPage();
+  await openOldList(form);
+  await main(form).getByRole("link", { name: "Edit" }).click();
+  const words = form.getByRole("textbox", { name: "Answer" });
+  await words.fill("Refund it.");
+  await button(page, "This was wrong here").click();
+  await expect(main(page).getByText(/^Stopped\./)).toBeVisible();
+
+  await button(form, "Save answer").click();
+  await expect(main(form).getByRole("alert")).toHaveText(
+    "This answer was just marked wrong. Look at it again before you save your edit.",
+  );
+  await expect(main(form).getByText(/^Marked wrong on/)).toContainText(
+    "Tarp has a tear",
+  );
+  await expect(words).toHaveValue("Refund it.");
+  // Now the mark has been seen.
+  await button(form, "Save answer").click();
+  await expect(form.getByRole("heading", { level: 1 })).toHaveText(
+    "Refund it.",
+  );
+});
+
+test("replacing an answer someone else has stopped clears it away and keeps the draft", async ({
+  page,
+}) => {
+  await withAsks(page, 2);
+  await approve(page);
+  await save(page);
+  await approve(page);
+  await expect(button(page, "Replace it")).toBeVisible(afterUndo);
+  await answerBox(page).fill("Refund it.");
+  const other = await page.context().newPage();
+  await openOldList(other);
+  await button(other, "Stop using").click();
+  await button(other, "Stop using it").click();
+  await expect(other.getByText(/^Stopped\./)).toBeVisible();
+
+  await button(page, "Replace it").click();
+  await expect(panel(page).getByRole("alert")).toHaveText(
+    "The other answer is no longer in the way. Save again.",
+  );
+  await expect(button(page, "Replace it")).toHaveCount(0);
+  await expect(button(page, "Save answer")).toBeFocused();
+  await expect(answerBox(page)).toHaveValue("Refund it.");
+  await save(page);
+});
+
+test("marking an answer wrong says nothing false about a refund in doubt", async ({
+  page,
+}) => {
+  await withUse(page);
+  await inDoubt(page.url().split("/").at(-1) as string);
+  await page.reload();
+  await button(page, "This was wrong here").click();
+  await expect(main(page).getByText(/^Stopped\./)).toHaveText(
+    "Stopped. The refund on this case may or may not have gone through. This does not change it.",
+  );
+});
+
+test("past cases are checked only once Undo has closed", async ({ page }) => {
+  await withAsks(page);
+  let sent = 0;
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.headers()["next-action"]) sent++;
+  });
+  await approve(page);
+  await expect(
+    page.getByText("Your past cases are checked once Undo closes."),
+  ).toBeVisible();
+  // Far past the 400 ms, with Undo still open.
+  await page.waitForTimeout(2_500);
+  await expect(button(page, "Undo")).toBeVisible();
+  expect(sent, "only the approval").toBe(1);
+  await expect(page.getByText("Matches 1 of your last 1 case.")).toBeVisible(
+    afterUndo,
+  );
+  expect(sent, "and one check").toBe(2);
+});
+
+test("a save whose reply was lost says it cannot tell", async ({ page }) => {
+  await withAsks(page);
+  await approve(page);
+  await save(page);
+  await openAnswers(page);
+  await main(page).getByRole("link", { name: "Edit" }).click();
+  await expect(page.getByText(/^Matches/)).toBeVisible();
+  await page.getByRole("textbox", { name: "Answer" }).fill("Refund it.");
+  await page.route("**/answers/**", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fetch();
+    await route.abort();
+  });
+  await button(page, "Save answer").click();
+  const said = main(page).getByRole("alert");
+  await expect(said).toContainText(
+    "No reply came back, so this may or may not be saved.",
+  );
+  await expect(page.getByRole("textbox", { name: "Answer" })).toHaveValue(
+    "Refund it.",
+  );
+  const looked = page.waitForEvent("popup");
+  await said.getByRole("link", { name: "Answers" }).click();
+  await expect(
+    (await looked).getByRole("heading", { name: "Refund it." }),
+  ).toBeVisible();
+});
+
 test("stop using lists the cases first", async ({ page }) => {
   await withUse(page);
   await openAnswers(page);
@@ -286,7 +446,7 @@ test("a ruling with markup shows as text on the ask, the answer and the case", a
     await expect(page.locator("main b, main img")).toHaveCount(0);
   };
   await approve(page);
-  await expect(button(page, "Replace it")).toBeVisible();
+  await expect(button(page, "Replace it")).toBeVisible(afterUndo);
   await shownAsText();
   await button(page, "Just this once").click();
   await openAnswers(page);
@@ -378,12 +538,14 @@ test("no axe violations: panel, overlap, list, one answer, empty", async ({
     await expect(asks(page)).toHaveCount(count, { timeout: 30_000 });
   }
   await approve(page);
-  await expect(page.getByText(/^Matches 2 of your last 2/)).toBeVisible();
+  await expect(page.getByText(/^Matches 2 of your last 2/)).toBeVisible(
+    afterUndo,
+  );
   await page.getByText("See them").click();
   await inspect(page, "the save panel");
   await save(page);
   await approve(page);
-  await expect(button(page, "Replace it")).toBeVisible();
+  await expect(button(page, "Replace it")).toBeVisible(afterUndo);
   await inspect(page, "an overlap");
   await button(page, "Just this once").click();
 

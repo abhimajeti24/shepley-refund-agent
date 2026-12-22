@@ -14,7 +14,7 @@ import { Button } from "@/components/button";
 import { actionNames, intentWords, plural, statusWords } from "@/lib/format";
 import type { When } from "@/memory/answers";
 import type { Kind } from "@/memory/questions";
-import type { From, Offer, Settled } from "@/memory/save";
+import type { From, Offer, Seen, Settled } from "@/memory/save";
 import { useDesk } from "../asks/keys";
 import {
   type Other,
@@ -79,6 +79,7 @@ function AnswerForm({
   level,
   heading,
   off = false,
+  hold = false,
   done,
   instead,
 }: {
@@ -89,6 +90,8 @@ function AnswerForm({
   level: 1 | 2 | 3;
   heading: RefObject<HTMLHeadingElement | null>;
   off?: boolean;
+  /** Undo is open. Actions run one at a time, so a check could make it late. */
+  hold?: boolean;
   done: (id: string) => void;
   /** What to press to save nothing. */
   instead: ReactNode;
@@ -108,8 +111,9 @@ function AnswerForm({
   const [asked, setAsked] = useState(0);
   const [busy, setBusy] = useState(false);
   const [tried, setTried] = useState(false);
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState<ReactNode>(null);
   const overlap = useRef<HTMLDivElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
 
   const limits = dayLimits.filter(
     (d) => d.kind === kind || draft.when[d.key] !== null,
@@ -144,9 +148,12 @@ function AnswerForm({
   const reader = kind === "policy_silent" || kind === "policy_conflict";
 
   // As text, so the effect runs again only when what it says has changed.
-  const question = wrongDays.length ? null : JSON.stringify({ from, when });
+  const about = "askId" in from ? from : { answerId: from.answerId };
+  const question = wrongDays.length
+    ? null
+    : JSON.stringify({ from: about, when });
   useEffect(() => {
-    if (!question) return;
+    if (!question || hold) return;
     let old = false;
     const wait = setTimeout(async () => {
       const { from, when } = JSON.parse(question);
@@ -159,7 +166,7 @@ function AnswerForm({
       old = true;
       clearTimeout(wait);
     };
-  }, [question]);
+  }, [question, hold]);
   // Pressing Save again leads there again.
   useEffect(() => {
     if (asked) overlap.current?.focus();
@@ -167,7 +174,7 @@ function AnswerForm({
 
   async function save(choice?: Settled["choice"]) {
     if (busy || off) return;
-    setProblem("");
+    setProblem(null);
     setTried(true);
     const first = !ruling.trim()
       ? `${ids}-ruling`
@@ -183,14 +190,31 @@ function AnswerForm({
     ).catch(() => null);
     if (result?.ok) return done(result.id);
     setBusy(false);
-    if (result?.others?.length) {
+    if (result?.others) {
       setOthers(result.others);
-      setAsked((n) => n + 1);
-    } else
+      if (result.others.length) return setAsked((n) => n + 1);
+      // What was shown is gone, and the button that was pressed with it.
       setProblem(
-        result?.problem ??
-          "It wasn't saved. Check your connection and try again.",
+        `The other ${many ? "answers are" : "answer is"} no longer in the way. Save again.`,
       );
+      return saveButton.current?.focus();
+    }
+    setProblem(
+      result?.problem ?? (
+        <>
+          No reply came back, so this may or may not be saved. Look in{" "}
+          <Link
+            href="/answers"
+            target="_blank"
+            className="text-carbon underline underline-offset-4 hover:no-underline"
+          >
+            Answers
+            <NewTab />
+          </Link>{" "}
+          before you save again.
+        </>
+      ),
+    );
   }
 
   const H = `h${level}` as const;
@@ -356,11 +380,13 @@ function AnswerForm({
         <output className="block tabular-nums">
           {wrongDays.length
             ? "Fix the days to see what this matches."
-            : preview === "failed"
-              ? "Your past cases couldn't be checked just now."
-              : preview
-                ? `Matches ${preview.matches.length} of your last ${plural(preview.of, "case")}.`
-                : "Checking your past cases…"}
+            : hold
+              ? "Your past cases are checked once Undo closes."
+              : preview === "failed"
+                ? "Your past cases couldn't be checked just now."
+                : preview
+                  ? `Matches ${preview.matches.length} of your last ${plural(preview.of, "case")}.`
+                  : "Checking your past cases…"}
         </output>
         {!wrongDays.length &&
           preview !== "failed" &&
@@ -369,7 +395,7 @@ function AnswerForm({
               <summary className="flex min-h-11 w-fit cursor-pointer items-center text-carbon underline underline-offset-4">
                 See them
               </summary>
-              <CaseLinks cases={preview.matches} />
+              <CaseLinks cases={preview.matches} newTab />
             </details>
           )}
         <p className="text-sm text-slate">
@@ -415,7 +441,12 @@ function AnswerForm({
         </p>
       )}
       <div className="mt-5 flex flex-wrap items-center gap-3">
-        <Button type="submit" kind="primary" busy={busy || off}>
+        <Button
+          ref={saveButton}
+          type="submit"
+          kind="primary"
+          busy={busy || off}
+        >
           Save answer
         </Button>
         {instead}
@@ -455,16 +486,31 @@ function Pick({
   );
 }
 
+export const NewTab = () => (
+  <span className="sr-only"> (opens in a new tab)</span>
+);
+
 export const CaseLinks = ({
   cases,
+  newTab = false,
 }: {
   cases: { caseId: string; subject: string }[];
+  /** Beside a form, whose words would be lost by leaving the page. */
+  newTab?: boolean;
 }) => (
   <ul className="mb-2">
     {cases.map((c) => (
       <li key={c.caseId}>
-        <Link href={`/cases/${c.caseId}`} prefetch={false} className={link}>
-          <span className="min-w-0 break-words">{c.subject}</span>
+        <Link
+          href={`/cases/${c.caseId}`}
+          prefetch={false}
+          target={newTab ? "_blank" : undefined}
+          className={link}
+        >
+          <span className="min-w-0 break-words">
+            {c.subject}
+            {newTab && <NewTab />}
+          </span>
         </Link>
       </li>
     ))}
@@ -490,13 +536,16 @@ export function SavePanel({
   offer,
   next,
   level,
+  hold,
 }: {
   askId: string;
   offer: Offer;
   next: string | null;
   level: 2 | 3;
+  /** The decision is still on its way back. */
+  hold: boolean;
 }) {
-  const { online, moveOn, offers, claimFocus } = useDesk();
+  const { online, undoing, moveOn, offers, claimFocus } = useDesk();
   const heading = useRef<HTMLHeadingElement>(null);
   // The page can show the panel before the desk hears of the decision, or after.
   useEffect(() => {
@@ -511,6 +560,7 @@ export function SavePanel({
         level={level}
         heading={heading}
         off={!online}
+        hold={hold || undoing}
         done={() => moveOn(next, true)}
         instead={
           <Button onClick={() => moveOn(next, false)}>Just this once</Button>
@@ -521,14 +571,23 @@ export function SavePanel({
 }
 
 /** A new version of a saved answer. The old one keeps its words and its cases. */
-export function EditAnswer({ id, offer }: { id: string; offer: Offer }) {
+export function EditAnswer({
+  id,
+  offer,
+  seen,
+}: {
+  id: string;
+  offer: Offer;
+  /** The state it is shown in. Saving is refused in any other. */
+  seen: Seen;
+}) {
   const router = useRouter();
   const say = useSay();
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   return (
     <AnswerForm
-      from={{ answerId: id }}
+      from={{ answerId: id, seen }}
       offer={offer}
       title="Edit this answer"
       level={1}

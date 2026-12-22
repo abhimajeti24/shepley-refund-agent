@@ -20,6 +20,8 @@ export type Going = { askId: string; doing: string; stopped: string };
 type Desk = {
   online: boolean;
   checked: number;
+  /** Whether something can still be undone. */
+  undoing: boolean;
   /**
    * After a decision: say so, offer Undo if something is going out, then move
    * on. With an answer to save, it moves to the same ask, whose panel opens.
@@ -175,9 +177,10 @@ export function Desk({ children }: { children: ReactNode }) {
     if (yes) wantsFocus.current = null;
     return yes;
   }, []);
+  const undoing = going !== null;
   const desk = useMemo(
-    () => ({ online, checked, decided, moveOn, offers, claimFocus }),
-    [online, checked, decided, moveOn, offers, claimFocus],
+    () => ({ online, checked, undoing, decided, moveOn, offers, claimFocus }),
+    [online, checked, undoing, decided, moveOn, offers, claimFocus],
   );
 
   return (

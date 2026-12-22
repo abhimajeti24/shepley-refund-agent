@@ -415,7 +415,13 @@ export function Decide({
         )}
       </div>
       {offer && (
-        <SavePanel askId={askId} offer={offer} next={next} level={level} />
+        <SavePanel
+          askId={askId}
+          offer={offer}
+          next={next}
+          level={level}
+          hold={busy}
+        />
       )}
     </>
   );

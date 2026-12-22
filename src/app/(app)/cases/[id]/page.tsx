@@ -15,7 +15,7 @@ import {
   proposals,
   shopCustomers,
 } from "@/db/schema";
-import { day, dollars } from "@/lib/format";
+import { day, dollars, leftAsIs } from "@/lib/format";
 import { latestVersion, usedOn } from "@/memory/queries";
 import { WrongHere } from "../../answers/buttons";
 import { nameOf } from "../../asks/screen";
@@ -75,13 +75,6 @@ function done(p: Proposal) {
     reply_only: "Replied without changing anything",
   }[p.action];
 }
-
-/** What marking an answer wrong leaves as it is. */
-const staysDone: Partial<Record<Proposal["action"], string>> = {
-  refund: "The refund on this case is not taken back.",
-  replacement: "The replacement on this case is not taken back.",
-  reply_only: "The reply on this case is not taken back.",
-};
 
 const outcomes = {
   pending: "Carrying it out",
@@ -237,15 +230,16 @@ async function story(tx: Tx, caseId: string, member: Member) {
   const open = asked
     .filter((a) => !decided.some(({ decision }) => decision.askId === a.id))
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
-  const sent = carried.find(
-    (x) => x.state === "done" || x.state === "in_doubt",
+  // A case carries out one action at most.
+  const stays = carried.flatMap(({ p, state }) =>
+    state === "done" || state === "in_doubt" ? [leftAsIs(p.action, state)] : [],
   );
   return {
     ...found,
     entries,
     total,
     openAskId: open?.id ?? null,
-    stays: (sent && staysDone[sent.p.action]) ?? "",
+    stays: stays.join(" "),
   };
 }
 

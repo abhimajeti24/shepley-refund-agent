@@ -8,17 +8,18 @@ import { type Tx, withWorkspace } from "@/db/client";
 import { actionsInWords, day, whenInWords } from "@/lib/format";
 import { logError } from "@/lib/log";
 import type { Answer } from "@/memory/answers";
-import { answerDetail } from "@/memory/queries";
 import {
   AnswerDraft,
   confirmAnswer,
   type From,
   markWrong,
   preview,
+  type Refused,
   retireAnswer,
   type SaveResult,
   Seen,
   Settled,
+  type Source,
   saveAnswer,
 } from "@/memory/save";
 import { nameOf } from "../asks/screen";
@@ -27,8 +28,14 @@ import { nameOf } from "../asks/screen";
 export type Other = { id: string; ruling: string; covers: string; by: string };
 export type Changed =
   | { ok: true; id: string }
-  /** With the answers in the way, when that is the problem. */
-  | { ok: false; problem: string; others?: Other[] };
+  | {
+      ok: false;
+      problem: string;
+      /** The answers in the way, when that is the problem. Empty: none is now. */
+      others?: Other[];
+      /** The version in use now, when this one was edited. */
+      newest?: string;
+    };
 export type Preview = {
   of: number;
   matches: { caseId: string; subject: string }[];
@@ -36,9 +43,13 @@ export type Preview = {
 };
 
 const Id = z.string().regex(/^[\w-]{1,80}$/);
-const Source = z.union([
+const About = z.union([
   z.strictObject({ askId: Id }),
   z.strictObject({ answerId: Id }),
+]);
+const Origin = z.union([
+  z.strictObject({ askId: Id }),
+  z.strictObject({ answerId: Id, seen: Seen }),
 ]);
 const failed = (problem: string): Changed => ({ ok: false, problem });
 const unread = failed("That could not be read. Reload the page and try again.");
@@ -84,7 +95,10 @@ async function change(
       refresh();
       return result;
     }
-    if (result.why === "refused") return failed(result.problem);
+    if (result.why === "refused") {
+      if (result.changed) refresh();
+      return { ok: false, problem: result.problem, newest: result.newest };
+    }
     return {
       ok: false,
       problem: "Another answer covers some of the same cases.",
@@ -98,11 +112,11 @@ async function change(
 
 /** What the conditions would have covered. Null when that cannot be said. */
 export async function previewAction(
-  from: From,
+  from: Source,
   draft: unknown,
 ): Promise<Preview | null> {
   const member = await approver();
-  const source = Source.safeParse(from);
+  const source = About.safeParse(from);
   // Only the conditions count, so it need not wait for the words.
   const conditions = AnswerDraft.pick({ when: true }).safeParse(draft);
   if (!member || !source.success || !conditions.success) return null;
@@ -124,7 +138,7 @@ export async function saveAnswerAction(
   draft: unknown,
   settled?: unknown,
 ): Promise<Changed> {
-  const source = Source.safeParse(from);
+  const source = Origin.safeParse(from);
   const read = AnswerDraft.safeParse(draft);
   const said = Settled.optional().safeParse(settled);
   if (!source.success || !read.success || !said.success) return unread;
@@ -146,13 +160,22 @@ export async function confirmAction(id: string, seen: Seen): Promise<Changed> {
   return result;
 }
 
+/** What stopping or marking an answer came to. */
+const did = (
+  id: string,
+  done: "ok" | "forbidden" | "not_found" | Refused,
+): SaveResult | "forbidden" | "not_found" =>
+  done === "ok" ? { ok: true, id } : done;
+
 export async function retireAction(id: string): Promise<Changed> {
   const answer = Id.safeParse(id);
   if (!answer.success) return unread;
-  return change("retire answer", async (tx, member) => {
-    const done = await retireAnswer(tx, member, answer.data, new Date());
-    return done === "ok" ? { ok: true, id: answer.data } : done;
-  });
+  const result = await change("retire answer", async (tx, member) =>
+    did(answer.data, await retireAnswer(tx, member, answer.data, new Date())),
+  );
+  // Already retired: show the answers as they are now.
+  if (!result.ok) refresh();
+  return result;
 }
 
 /** A person says an answer was wrong on a case it was used on. */
@@ -163,18 +186,10 @@ export async function wrongAction(
   const answer = Id.safeParse(id);
   const on = Id.safeParse(caseId);
   if (!answer.success || !on.success) return unread;
-  return change("mark wrong", async (tx, member) => {
-    const now = new Date();
-    // Marking an old version would leave the one made from it in use.
-    const found = await answerDetail(tx, answer.data, now);
-    if (found?.standing === "retired")
-      return {
-        ok: false,
-        why: "refused",
-        problem:
-          "This answer was edited or stopped since you opened this page. Reload to see it as it is now.",
-      };
-    const done = await markWrong(tx, member, answer.data, on.data, now);
-    return done === "ok" ? { ok: true, id: answer.data } : done;
-  });
+  return change("mark wrong", async (tx, member) =>
+    did(
+      answer.data,
+      await markWrong(tx, member, answer.data, on.data, new Date()),
+    ),
+  );
 }

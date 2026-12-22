@@ -92,6 +92,22 @@ export async function withAsks(page: Page, count = 1) {
   return email;
 }
 
+/** Leaves it unknown whether a closed case's action went out. */
+export async function inDoubt(caseId: string) {
+  const db = new pg.Client({
+    connectionString: process.env.DATABASE_URL_OWNER,
+  });
+  await db.connect();
+  const { rowCount } = await db.query(
+    `update executions set state = 'in_doubt' where proposal_id in
+       (select id from proposals where case_id = $1)`,
+    [caseId],
+  );
+  await db.query("update cases set state = 'in_doubt' where id = $1", [caseId]);
+  await db.end();
+  expect(rowCount).toBe(1);
+}
+
 /** Someone else, signed in from their own address, added to `owner`'s shop. */
 export async function colleague(browser: Browser, owner: string, role: string) {
   const context = await browser.newContext({

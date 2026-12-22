@@ -29,6 +29,7 @@ import {
   standing,
   When,
 } from "./answers";
+import { latestVersion } from "./queries";
 import {
   type Coded,
   draftOrder,
@@ -51,15 +52,13 @@ export type Offer = {
   draft: AnswerDraft;
   facts: QuestionFacts;
 };
-/** A first save, or an edit. */
-export type From = { askId: string } | { answerId: string };
 /** What a person chose for the answers they were shown as overlapping. */
 export const Settled = z.object({
   ids: z.array(z.string()),
   choice: z.enum(["replace", "different"]),
 });
 export type Settled = z.infer<typeof Settled>;
-/** The state a person saw an answer in when they pressed Still right. */
+/** The state a person saw an answer in when they kept or edited it. */
 export const Seen = z.object({
   standing: z.enum([
     "active",
@@ -71,16 +70,51 @@ export const Seen = z.object({
   wrongAt: z.date().nullable(),
 });
 export type Seen = z.infer<typeof Seen>;
+/** What a draft is for: a decision to save from, or an answer to edit. */
+export type Source = { askId: string } | { answerId: string };
+/** A first save, or an edit of an answer in the state the person saw. */
+export type From = { askId: string } | { answerId: string; seen: Seen };
+export type Refused = {
+  ok: false;
+  why: "refused";
+  problem: string;
+  /** It is not in the state the person saw, so show them the one it is in. */
+  changed?: true;
+  /** The version made from it that can still be used. */
+  newest?: string;
+};
 export type SaveResult =
   | { ok: true; id: string }
   | { ok: false; why: "overlap"; with: Answer[] }
-  | { ok: false; why: "refused"; problem: string };
+  | Refused;
 
-const refused = (problem: string) => ({
-  ok: false as const,
-  why: "refused" as const,
+const refused = (problem: string): Refused => ({
+  ok: false,
+  why: "refused",
   problem,
 });
+
+/**
+ * Refuses when an answer is not in the state the person saw. Keeping it and
+ * editing it both clear a wrong mark, so never one they have not seen.
+ */
+function changedSince(
+  answer: Answer,
+  seen: Seen,
+  now: Date,
+  before: string,
+): Refused | null {
+  const sameMark = answer.wrongAt?.getTime() === seen.wrongAt?.getTime();
+  if (sameMark && standing(answer, now) === seen.standing) return null;
+  const what =
+    answer.wrongAt && !sameMark
+      ? "was just marked wrong"
+      : "changed since you opened it";
+  return {
+    ...refused(`This answer ${what}. Look at it again before you ${before}.`),
+    changed: true,
+  };
+}
 
 const unset: When = {
   daysSinceDeliveryAtMost: null,
@@ -255,7 +289,7 @@ async function colliding(
 }
 
 /** The case an answer comes from. It never changes, so no lock is needed yet. */
-async function caseOf(tx: Tx, from: From): Promise<string | undefined> {
+async function caseOf(tx: Tx, from: Source): Promise<string | undefined> {
   if ("answerId" in from)
     return (await answerById(tx, from.answerId))?.fromCase;
   const [ask] = await tx
@@ -266,7 +300,7 @@ async function caseOf(tx: Tx, from: From): Promise<string | undefined> {
 }
 
 /** What an answer is saved from: a person's decision, or the answer it edits. */
-async function sourceOf(tx: Tx, from: From, caseId: string) {
+async function sourceOf(tx: Tx, from: From, caseId: string, now: Date) {
   if ("askId" in from) {
     const offer = await offerFor(tx, from.askId);
     if (!offer) return refused("No answer can be saved from this ask.");
@@ -283,6 +317,8 @@ async function sourceOf(tx: Tx, from: From, caseId: string) {
   if (!old) return "not_found";
   if (old.retiredAt)
     return refused("This answer was retired, so it cannot be edited.");
+  const changed = changedSince(old, from.seen, now, "save your edit");
+  if (changed) return changed;
   const [ask] = await tx
     .select({ open: asks.open })
     .from(asks)
@@ -337,7 +373,7 @@ export async function saveAnswer(
   await lockCase(tx, sourceCase);
   await lockAnswers(tx);
   // Read under both locks: only this decides.
-  const source = await sourceOf(tx, from, sourceCase);
+  const source = await sourceOf(tx, from, sourceCase, now);
   if (source === "not_found" || "problem" in source) return source;
   const { kind, facts, caseId, askId, replaces } = source;
 
@@ -397,7 +433,7 @@ export async function saveAnswer(
 /** What a draft would have covered among recent cases, and what it collides with. */
 export async function preview(
   tx: Tx,
-  from: From,
+  from: Source,
   draft: AnswerDraft,
 ): Promise<{
   of: number;
@@ -474,16 +510,8 @@ export async function confirmAnswer(
   if (!answer) return "not_found";
   if (answer.retiredAt)
     return refused("This answer was retired, so it cannot be confirmed.");
-  // Confirming clears a wrong mark, so never one the person has not seen.
-  const sameMark = answer.wrongAt?.getTime() === seen.wrongAt?.getTime();
-  if (answer.wrongAt && !sameMark)
-    return refused(
-      "This answer was just marked wrong. Look at it again before you confirm it.",
-    );
-  if (!sameMark || standing(answer, now) !== seen.standing)
-    return refused(
-      "This answer changed since you opened it. Look at it again before you confirm it.",
-    );
+  const changed = changedSince(answer, seen, now, "confirm it");
+  if (changed) return changed;
   const found = await colliding(tx, answer, now, id);
   if (found.length) return { ok: false, why: "overlap", with: found };
   await tx
@@ -500,19 +528,36 @@ export async function confirmAnswer(
   return { ok: true, id };
 }
 
+/** Says that nothing was done to a retired answer, and which version is left. */
+async function alreadyRetired(tx: Tx, id: string): Promise<Refused> {
+  const newest = await latestVersion(tx, id);
+  if (!newest || newest.retiredAt)
+    return refused(
+      "Nothing was changed: this answer was already stopped, or replaced by another one.",
+    );
+  return {
+    ...refused(
+      "Nothing was changed: this answer was edited since you opened it.",
+    ),
+    newest: newest.id,
+  };
+}
+
 export async function retireAnswer(
   tx: Tx,
   member: Member,
   id: string,
   now: Date,
-): Promise<"ok" | "forbidden" | "not_found"> {
+): Promise<"ok" | "forbidden" | "not_found" | Refused> {
   if (!hasRole(member.role, "approver")) return "forbidden";
   await lockAnswers(tx);
-  if (!(await answerById(tx, id))) return "not_found";
+  const answer = await answerById(tx, id);
+  if (!answer) return "not_found";
+  if (answer.retiredAt) return alreadyRetired(tx, id);
   await tx
     .update(answers)
     .set({ retiredAt: now, retiredBy: member.userId })
-    .where(and(eq(answers.id, id), isNull(answers.retiredAt)));
+    .where(eq(answers.id, id));
   return "ok";
 }
 
@@ -523,7 +568,7 @@ export async function markWrong(
   id: string,
   caseId: string,
   now: Date,
-): Promise<"ok" | "forbidden" | "not_found"> {
+): Promise<"ok" | "forbidden" | "not_found" | Refused> {
   if (!hasRole(member.role, "approver")) return "forbidden";
   // Naming the case on the answer waits on its row, so lock it first here too.
   await lockCase(tx, caseId);
@@ -534,6 +579,8 @@ export async function markWrong(
     .where(and(eq(answerUses.answerId, id), eq(answerUses.caseId, caseId)))
     .limit(1);
   if (!used) return "not_found";
+  // Marking an old version would leave the one made from it in use.
+  if ((await answerById(tx, id))?.retiredAt) return alreadyRetired(tx, id);
   await tx
     .update(answers)
     .set({ wrongAt: now, wrongBy: member.userId, wrongCase: caseId })

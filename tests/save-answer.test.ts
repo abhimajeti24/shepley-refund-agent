@@ -27,6 +27,7 @@ import {
   retireAnswer,
   type Seen,
   type Settled,
+  type Source,
   saveAnswer,
 } from "@/memory/save";
 import { type Proposal, saveProposal } from "@/shop/actions";
@@ -163,20 +164,30 @@ async function offered(
   if (!found) throw new Error("Nothing was offered.");
   return { ...found.draft, ruling: "Yes, within reason.", ...change };
 }
+/** An edit is made from a page loaded just now, unless it says what it saw. */
 const save = (
   ws: string,
-  from: From,
+  from: Source | From,
   draft: AnswerDraft,
   settled?: Settled,
   member = approver(ws),
 ) =>
-  withWorkspace(ws, (tx) =>
-    saveAnswer(tx, member, from, draft, new Date(), settled),
+  withWorkspace(ws, async (tx) =>
+    saveAnswer(
+      tx,
+      member,
+      "answerId" in from
+        ? { seen: await look(tx, from.answerId), ...from }
+        : from,
+      draft,
+      new Date(),
+      settled,
+    ),
   );
 /** Saves and returns the new answer's id. */
 async function saved(
   ws: string,
-  from: From,
+  from: Source | From,
   draft: AnswerDraft,
   settled?: Settled,
 ) {
@@ -877,6 +888,20 @@ describe.concurrent("editing", () => {
   });
 });
 
+/** What a stop or a wrong mark finds when the answer was already retired. */
+const gone = {
+  ok: false,
+  why: "refused",
+  problem:
+    "Nothing was changed: this answer was already stopped, or replaced by another one.",
+};
+const edited = (newest: string) => ({
+  ok: false,
+  why: "refused",
+  problem: "Nothing was changed: this answer was edited since you opened it.",
+  newest,
+});
+
 describe.concurrent("confirming and stopping", () => {
   test("confirming puts a lapsed, wrong answer back in force for 180 days", async () => {
     const { ws, askId } = await late();
@@ -925,6 +950,7 @@ describe.concurrent("confirming and stopping", () => {
     expect(await confirm(ws, id, seen)).toEqual({
       ok: false,
       why: "refused",
+      changed: true,
       problem:
         "This answer was just marked wrong. Look at it again before you confirm it.",
     });
@@ -941,6 +967,7 @@ describe.concurrent("confirming and stopping", () => {
     const changed = {
       ok: false,
       why: "refused",
+      changed: true,
       problem:
         "This answer changed since you opened it. Look at it again before you confirm it.",
     };
@@ -966,11 +993,61 @@ describe.concurrent("confirming and stopping", () => {
     const id = await saved(ws, { askId }, await offered(ws, askId));
     expect(await retire(ws, id)).toBe("ok");
     const first = await one(ws, id);
-    await withWorkspace(ws, (tx) =>
-      retireAnswer(tx, approver(ws, "u2"), id, new Date()),
-    );
+    expect(
+      await withWorkspace(ws, (tx) =>
+        retireAnswer(tx, approver(ws, "u2"), id, new Date()),
+      ),
+    ).toEqual(gone);
     expect(await one(ws, id)).toEqual(first);
     expect(standing(first, new Date())).toBe("retired");
+  });
+
+  test("stopping or marking an edited answer changes nothing and names the version left", async () => {
+    const { ws, askId, proposalId } = await late();
+    const draft = await offered(ws, askId);
+    const old = await saved(ws, { askId }, draft);
+    await use(ws, old, "case1", proposalId);
+    const second = await saved(ws, { answerId: old }, draft);
+    const newest = await saved(ws, { answerId: second }, draft);
+    const before = await all(ws);
+    expect(await retire(ws, old)).toEqual(edited(newest));
+    expect(await wrong(ws, old, "case1")).toEqual(edited(newest));
+    expect(await all(ws)).toEqual(before);
+    expect(await live(ws)).toEqual([newest]);
+
+    // Once that is stopped too, there is no version left to lead to.
+    expect(await retire(ws, newest)).toBe("ok");
+    expect(await retire(ws, old)).toEqual(gone);
+    expect(await wrong(ws, old, "case1")).toEqual(gone);
+  });
+
+  test("an edit never clears a wrong mark its editor did not see", async () => {
+    const { ws, askId, proposalId } = await late();
+    const draft = await offered(ws, askId);
+    const id = await saved(ws, { askId }, draft);
+    await use(ws, id, "case1", proposalId);
+    const before = await seenNow(ws, id);
+    await wrong(ws, id, "case1");
+    const marked = await all(ws);
+    expect(await save(ws, { answerId: id, seen: before }, draft)).toEqual({
+      ok: false,
+      why: "refused",
+      changed: true,
+      problem:
+        "This answer was just marked wrong. Look at it again before you save your edit.",
+    });
+    expect(await all(ws)).toEqual(marked);
+    expect(await live(ws)).toEqual([]);
+
+    // Seen, it can be edited, and a mark made again is another one.
+    const seen = await seenNow(ws, id);
+    await confirm(ws, id);
+    await wrong(ws, id, "case1");
+    expect(await save(ws, { answerId: id, seen }, draft)).toMatchObject({
+      why: "refused",
+    });
+    const made = await saved(ws, { answerId: id }, draft);
+    expect(await live(ws)).toEqual([made]);
   });
 
   test("a wrong mark needs a case that used the answer", async () => {
@@ -1033,6 +1110,7 @@ describe("a confirm that waited", () => {
   const justMarked = {
     ok: false,
     why: "refused",
+    changed: true,
     problem:
       "This answer was just marked wrong. Look at it again before you confirm it.",
   };
@@ -1109,6 +1187,58 @@ describe("a confirm that waited", () => {
   });
 });
 
+describe("a change that waited for another", () => {
+  /** What `change` came to when it started while `during` was not committed. */
+  async function after<T>(
+    ws: string,
+    during: (tx: Tx) => Promise<unknown>,
+    change: () => Promise<T>,
+  ) {
+    let changing: Promise<T> | undefined;
+    await withWorkspace(ws, async (tx) => {
+      await during(tx);
+      changing = change();
+      await pause();
+    });
+    return changing as Promise<T>;
+  }
+  async function used() {
+    const { ws, askId, proposalId } = await late();
+    const draft = await offered(ws, askId);
+    const id = await saved(ws, { askId }, draft);
+    await use(ws, id, "case1", proposalId);
+    const edit = async (tx: Tx) => {
+      const from = { answerId: id, seen: await look(tx, id) };
+      return saveAnswer(tx, approver(ws), from, draft, new Date());
+    };
+    return { ws, id, draft, edit };
+  }
+
+  test.each([
+    ["a stop", retire],
+    ["a wrong mark", (ws: string, id: string) => wrong(ws, id, "case1")],
+  ])("%s made during an edit changes nothing", async (_, change) => {
+    const { ws, id, edit } = await used();
+    const result = await after(ws, edit, () => change(ws, id));
+    const [newest] = await live(ws);
+    expect(newest).not.toBe(id);
+    expect(result).toEqual(edited(newest));
+    expect(await one(ws, id)).toMatchObject({ wrongAt: null });
+  });
+
+  test("an edit made while the answer is being marked wrong is refused", async () => {
+    const { ws, id, draft } = await used();
+    const seen = await seenNow(ws, id);
+    const result = await after(
+      ws,
+      (tx) => markWrong(tx, approver(ws), id, "case1", new Date()),
+      () => save(ws, { answerId: id, seen }, draft),
+    );
+    expect(result).toMatchObject({ why: "refused", changed: true });
+    expect(await live(ws)).toEqual([]);
+  });
+});
+
 /** What a page showed of an answer in force. */
 const fresh: Seen = { standing: "active", wrongAt: null };
 
@@ -1127,7 +1257,7 @@ describe.concurrent("who may", () => {
     const now = new Date();
     expect(
       await withWorkspace(ws, async (tx) => [
-        await saveAnswer(tx, viewer, { answerId: id }, draft, now),
+        await saveAnswer(tx, viewer, { answerId: id, seen: fresh }, draft, now),
         await confirmAnswer(tx, viewer, id, fresh, now),
         await retireAnswer(tx, viewer, id, now),
         await markWrong(tx, viewer, id, "case1", now),
@@ -1150,7 +1280,13 @@ describe.concurrent("who may", () => {
         await preview(tx, { askId }, draft),
         await preview(tx, { answerId: id }, draft),
         await saveAnswer(tx, stranger, { askId }, draft, now),
-        await saveAnswer(tx, stranger, { answerId: id }, draft, now),
+        await saveAnswer(
+          tx,
+          stranger,
+          { answerId: id, seen: fresh },
+          draft,
+          now,
+        ),
         await confirmAnswer(tx, stranger, id, fresh, now),
         await retireAnswer(tx, stranger, id, now),
         await markWrong(tx, stranger, id, "case1", now),
@@ -1198,7 +1334,7 @@ test("the preview counts matching cases and names them, and leaves out cases fro
     });
   });
   await use(ws, id, "case1", proposalId);
-  const look = (from: From, d: AnswerDraft) =>
+  const look = (from: Source, d: AnswerDraft) =>
     withWorkspace(ws, (tx) => preview(tx, from, d));
 
   const found = await look({ answerId: id }, draft);
