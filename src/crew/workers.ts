@@ -4,6 +4,7 @@ import type { GaveUp, ModelClient } from "@/agent/run";
 import { runTool, strict } from "@/agent/tools";
 import { withWorkspace } from "@/db/client";
 import { Proposal } from "@/shop/actions";
+import { clauseText, quoteFits } from "@/shop/policy";
 import { callRole } from "./call";
 import { type Finding, IntakeForm, Verdict, WorkerResult } from "./forms";
 import type { Journal } from "./journal";
@@ -111,6 +112,25 @@ export async function records(
   });
 }
 
+/**
+ * Policy's answer with every quote checked against the policy, and a clause it
+ * did not quote given the policy's words. Null when one finding fails.
+ */
+function quoted(result: WorkerResult): WorkerResult | null {
+  const findings: Finding[] = [];
+  for (const f of result.findings) {
+    let { quote } = f;
+    if (/^\d+\.\d+$/.test(f.sourceId)) {
+      quote ??= clauseText(f.sourceId);
+      if (quote === null || !quoteFits(f.sourceId, quote)) return null;
+    } else if (quote !== null) {
+      if (f.sourceId !== "Limits" || !quoteFits("Limits", quote)) return null;
+    }
+    findings.push({ ...f, quote });
+  }
+  return { ...result, findings };
+}
+
 export function policy(
   j: Journal,
   client: ModelClient,
@@ -130,6 +150,7 @@ export function policy(
     user: `${today(a.now)}Goal: ${a.goal}\n\nThe case, as JSON:\n${json({ intent: a.intent, requestedOutcome: a.requestedOutcome, findings: a.findings })}`,
     schema: WorkerResult,
     signal,
+    settle: quoted,
   });
 }
 

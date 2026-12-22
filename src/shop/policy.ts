@@ -40,3 +40,42 @@ export const limits = {
   replacement: 15000,
   cancel_order: 20000,
 } as const;
+
+const dollars = (cents: number) => `$${cents / 100}`;
+
+/** What the crew is told of the limits, under "# Limits". */
+export const limitsText = `Above these amounts a person decides:
+- Refund: ${dollars(limits.refund)}
+- Store credit: ${dollars(limits.store_credit)}
+- Replacement: ${dollars(limits.replacement)}, counting the price paid for the items sent again
+- Cancelling an order: ${dollars(limits.cancel_order)}
+
+An amount equal to the limit is fine. Only the limit for the action itself counts: a cancellation has the cancelling limit and not the refund limit, and a return label has none, even when a refund follows later. The shop's system checks every amount, so a limit is never a gap in the policy.
+
+7.2 is for credit or compensation that no other clause deals with, such as for a parcel that came late. What another clause refuses, such as a price claim after its 14 days, stays refused and is not a case for 7.2. One refusal is not final: when a time limit was missed and the parcel came after its due date, a person decides.`;
+
+export const currentPolicy = 1;
+export const policies: Record<number, string> = { 1: policyText };
+
+/** A clause's sentence, without its number, or null when there is no such clause. */
+export function clauseText(id: string, version = currentPolicy): string | null {
+  const lines = policies[version]?.matchAll(/^(\d+\.\d+) (.*)$/gm) ?? [];
+  for (const [, number, sentence] of lines) if (number === id) return sentence;
+  return null;
+}
+
+const plain = (text: string) =>
+  text.replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
+
+/** Whether the quote is word for word in that clause, or in the limits when sourceId is "Limits". */
+export function quoteFits(sourceId: string, quote: string): boolean {
+  const source = sourceId === "Limits" ? limitsText : clauseText(sourceId);
+  const words = plain(quote)
+    .replace(/^["']+|["']+$/g, "")
+    .trim()
+    .replace(/^\d+\.\d+ /, "");
+  if (source === null || !words) return false;
+  // Whole words only: "Refund: $10" is not in "Refund: $100".
+  const escaped = words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<!\\w)${escaped}(?!\\w)`).test(plain(source));
+}

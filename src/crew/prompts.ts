@@ -1,10 +1,8 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { Ask, strict } from "@/agent/tools";
-import { limits, policyText } from "@/shop/policy";
+import { limitsText, policyText } from "@/shop/policy";
 import type { Role } from "./models";
-
-const dollars = (cents: number) => `$${cents / 100}`;
 
 // Frozen text, the same for every case, so it caches. No dates and no shop
 // data: those go in the user content.
@@ -24,15 +22,7 @@ ${policyText}
 
 # Limits
 
-Above these amounts a person decides:
-- Refund: ${dollars(limits.refund)}
-- Store credit: ${dollars(limits.store_credit)}
-- Replacement: ${dollars(limits.replacement)}, counting the price paid for the items sent again
-- Cancelling an order: ${dollars(limits.cancel_order)}
-
-An amount equal to the limit is fine. Only the limit for the action itself counts: a cancellation has the cancelling limit and not the refund limit, and a return label has none, even when a refund follows later. The shop's system checks every amount, so a limit is never a gap in the policy.
-
-7.2 is for credit or compensation that no other clause deals with, such as for a parcel that came late. What another clause refuses, such as a price claim after its 14 days, stays refused and is not a case for 7.2. One refusal is not final: when a time limit was missed and the parcel came after its due date, a person decides.
+${limitsText}
 
 ${facts}`;
 

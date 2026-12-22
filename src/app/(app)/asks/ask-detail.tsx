@@ -93,6 +93,7 @@ export function Decide({
   next,
   proposal,
   wouldDo,
+  cited,
   cardLast4,
   level,
   closed,
@@ -101,6 +102,8 @@ export function Decide({
   next: string | null;
   proposal: Shown | null;
   wouldDo: string;
+  /** The clauses the proposal rests on, each with its words. */
+  cited: string[];
   cardLast4: string | null;
   level: 2 | 3;
   /** Why nobody can answer here, if so. */
@@ -287,6 +290,13 @@ export function Decide({
               <p>{wouldDo}</p>
             )}
           </div>
+        )}
+        {cited.length > 0 && (
+          <ul className="mt-3 grid gap-1 text-sm text-slate">
+            {cited.map((c) => (
+              <li key={c}>{c}</li>
+            ))}
+          </ul>
         )}
       </section>
 

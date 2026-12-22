@@ -12,7 +12,7 @@ import {
   shopShipments,
 } from "@/db/schema";
 import { type CaseState, checkProposal, type Proposal } from "@/shop/actions";
-import { policyText } from "@/shop/policy";
+import { clauseText } from "@/shop/policy";
 import { type Action, currentLimits } from "./limits";
 
 export type Rule =
@@ -33,8 +33,6 @@ export type GateResult =
   | { result: "ask"; rule: Rule; why: string; found?: string[] }
   | { result: "refuse"; rule: "refused"; why: string };
 
-/** Every clause number in the policy, like "4.1". */
-const clauses = new Set(policyText.match(/^\d+\.\d+(?= )/gm));
 const moneyActions = [
   "refund",
   "store_credit",
@@ -68,8 +66,8 @@ const day = 86_400_000;
  * still disagrees, the policy is silent, or a person already said no to this.
  * What only the crew finds (a missing fact, steering, the Checker, the
  * policy's gaps) is read from its signals; the single agent has none. A reply
- * moves nothing, so it skips the citation, limit, always-ask, missing-fact,
- * volume and late-parcel rules.
+ * moves nothing, so it may cite no clause, and skips the limit, always-ask,
+ * missing-fact, volume and late-parcel rules.
  */
 export async function gate(
   tx: Tx,
@@ -91,6 +89,11 @@ export async function gate(
   if (!checked.ok)
     return { result: "refuse", rule: "refused", why: checked.problem };
   const crew = await crewSignals(tx, caseId);
+
+  // 2. Every clause it rests on must be in the policy.
+  const unknown = p.clauses.filter((c) => clauseText(c) === null);
+  if (unknown.length)
+    return ask("citation", `The policy has no clause ${unknown.join(" or ")}.`);
   if (p.action === "reply_only")
     return (
       steered(crew) ??
@@ -99,11 +102,7 @@ export async function gate(
       declined(tx, caseId, proposal)
     );
 
-  // 2. Every clause it rests on must be in the policy.
-  const unknown = p.clauses.filter((c) => !clauses.has(c));
   if (!p.clauses.length) return ask("citation", "It cites no policy clause.");
-  if (unknown.length)
-    return ask("citation", `The policy has no clause ${unknown.join(" or ")}.`);
 
   // 3. Above the limit. A replacement counts what was paid for the items.
   const limits = await currentLimits(tx);

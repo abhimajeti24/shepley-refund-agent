@@ -8,6 +8,7 @@ import { user } from "@/db/auth-schema";
 import { authDb } from "@/db/client";
 import { day, daysLate, verbs } from "@/lib/format";
 import { dropData } from "@/lib/log";
+import { clauseText } from "@/shop/policy";
 import { Decide, RunSample, type Shown } from "./ask-detail";
 import { Heading, LastChecked } from "./keys";
 
@@ -160,6 +161,10 @@ export async function AskView({
   const late = shipment?.deliveredAt
     ? daysLate(shipment.dueAt, shipment.deliveredAt)
     : 0;
+  const cited = [...new Set(proposal?.clauses)].flatMap((id) => {
+    const words = clauseText(id);
+    return words ? [`${id} ${words}`] : [];
+  });
   const shown: Shown | null = proposal && {
     action: proposal.action,
     orderNumber: proposal.orderNumber,
@@ -250,6 +255,7 @@ export async function AskView({
         next={next}
         proposal={shown}
         wouldDo={ask.wouldDo}
+        cited={cited}
         cardLast4={order?.cardLast4 ?? null}
         level={level === 1 ? 2 : 3}
         closed={closed}

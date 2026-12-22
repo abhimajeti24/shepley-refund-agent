@@ -19,7 +19,8 @@ const CACHE = { type: "ephemeral" } as const;
 
 /**
  * One call for one role, answered in JSON that fits `schema`. An answer that
- * does not fit is asked for once more, with the same request.
+ * does not fit, or that `settle` turns down, is asked for once more, with the
+ * same request.
  * Throws when something broke, such as the API, or another model answered.
  */
 export async function callRole<T>(
@@ -31,6 +32,8 @@ export async function callRole<T>(
     user: string;
     schema: z.ZodType<T>;
     signal: AbortSignal;
+    /** Checks and completes an answer that fits. Null turns it down. */
+    settle?: (value: T) => T | null;
   },
 ): Promise<{ value: T } | { gaveUp: GaveUp }> {
   const model = crewModels[c.role];
@@ -78,8 +81,10 @@ export async function callRole<T>(
       throw new Error(`Asked ${model}, but ${turn.model} answered`);
     const stop = turn.stopReason && unusable[turn.stopReason];
     if (stop) return { gaveUp: stop };
-    const value = parse(turn.content, c.schema);
-    if (value) return value;
+    const parsed = parse(turn.content, c.schema);
+    if (!parsed) continue;
+    const value = c.settle ? c.settle(parsed.value) : parsed.value;
+    if (value !== null) return { value };
   }
   return { gaveUp: "no_decision" };
 }

@@ -58,7 +58,7 @@ const clause = {
     {
       claim: "A damaged item is refunded.",
       sourceId: "4.1",
-      quote: "Damaged items are refunded.",
+      quote: "refund its full price or send a replacement",
     },
   ],
   unknowns: [],

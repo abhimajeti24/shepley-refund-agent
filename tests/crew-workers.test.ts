@@ -241,6 +241,63 @@ describe.concurrent("the five workers", () => {
       expect(JSON.stringify(request)).not.toContain("c1@example.com");
   });
 
+  const asked = {
+    now,
+    intent: form.intent,
+    requestedOutcome: form.requestedOutcome,
+    findings: found.findings,
+    goal: "g",
+  };
+  const says = (sourceId: string, quote: string | null) => ({
+    ...found,
+    findings: [{ claim: "It applies.", sourceId, quote }],
+  });
+
+  test("a quote that is not in its clause is asked for once more, then the round gives up", async () => {
+    const ws = await shop();
+    const client = scripted(
+      answers(says("4.2", "It must be reported within 60 days of ordering.")),
+      // An order is not the policy, so it has nothing to quote.
+      answers(says("10001", "It must be reported within 30 days of ordering.")),
+    );
+    const result = await policy(
+      await openJournal(ws, "case1"),
+      client,
+      asked,
+      signal,
+    );
+    expect(result).toEqual({ gaveUp: "no_decision" });
+    expect(client.requests).toHaveLength(2);
+    expect(client.requests[1]).toEqual(client.requests[0]);
+  });
+
+  test("a clause found without a quote gets the policy's own words", async () => {
+    const ws = await shop();
+    const client = scripted(answers(says("4.2", null)));
+    const result = await policy(
+      await openJournal(ws, "case1"),
+      client,
+      asked,
+      signal,
+    );
+    expect(result).toEqual({
+      value: says("4.2", "It must be reported within 30 days of ordering."),
+    });
+  });
+
+  test("a finding about an order needs no quote", async () => {
+    const ws = await shop();
+    const client = scripted(answers(says("10001", null)));
+    const result = await policy(
+      await openJournal(ws, "case1"),
+      client,
+      asked,
+      signal,
+    );
+    expect(result).toEqual({ value: says("10001", null) });
+    expect(client.requests).toHaveLength(1);
+  });
+
   test("Policy sees no name, email or ticket text", async () => {
     const ws = await shop({ message: "TICKET-TEXT from Pat" });
     const client = scripted(answers({ ...found, findings: [] }));
