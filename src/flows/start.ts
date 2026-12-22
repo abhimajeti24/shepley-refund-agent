@@ -10,7 +10,7 @@ import { cases, proposals } from "@/db/schema";
 import { placeOrder } from "@/shop/scenario";
 import { setStopped } from "@/shop/stop";
 import { caseFlow } from "./case";
-import { type SampleName, samples, sampleTurns } from "./samples";
+import { fromTemplate, type SampleName, samples } from "./samples";
 
 /** Starts a case's durable run. */
 export async function startCase(
@@ -31,12 +31,19 @@ export async function startSampleCase(
 ): Promise<{ caseId: string }> {
   if (!hasRole(member.role, "approver")) throw new AuthError("forbidden");
   const caseId = await withWorkspace(member.workspaceId, async (tx) => {
-    const placed = await placeOrder(tx, samples[which].scene);
-    const id = await openCase(tx, samples[which].ticket(placed));
+    const { recording, scene, ticket } = samples[which];
+    // One moment for both, so the order and the turns agree on the day.
+    const now = new Date();
+    const placed = await placeOrder(tx, scene, now.getTime());
+    const id = await openCase(tx, ticket(placed));
     await tx
       .update(cases)
       .set({
-        replay: { turns: sampleTurns(which, placed), source: "scripted" },
+        replay: {
+          turns: fromTemplate(recording, placed, now),
+          source: recording.recordedOn === null ? "scripted" : "recorded",
+          recordedOn: recording.recordedOn,
+        },
       })
       .where(eq(cases.id, id));
     return id;

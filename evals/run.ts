@@ -174,12 +174,13 @@ export async function runEval(
           // writes no ask row and waits for no answer. The eval judges end state.
           asked = true;
           const reason = verdict.rule;
+          const found = verdict.result === "ask" ? (verdict.found ?? []) : [];
           await withWorkspace(workspaceId, (tx) =>
             tx
               .update(caseRows)
               .set({
                 state: "waiting",
-                ask: { reason, question: verdict.why, found: [], wouldDo: "" },
+                ask: { reason, question: verdict.why, found, wouldDo: "" },
               })
               .where(eq(caseRows.id, caseId as string)),
           );

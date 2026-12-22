@@ -20,7 +20,15 @@ export type Scene = {
   dueAfter: number;
   deliveredAfter: number;
 };
-export type Placed = { orderNumber: number; lineId: string; email: string };
+export type Placed = {
+  orderNumber: number;
+  lineId: string;
+  email: string;
+  /** Days in UTC, as YYYY-MM-DD. */
+  orderedOn: string;
+  dueOn: string;
+  deliveredOn: string;
+};
 
 /**
  * Adds a customer, a product and a delivered order to this workspace's shop,
@@ -90,5 +98,13 @@ export async function placeOrder(
     dueAt: after(s.dueAfter),
     deliveredAt: after(s.deliveredAfter),
   });
-  return { orderNumber: next, lineId: ids.line, email };
+  const day = (date: Date) => date.toISOString().slice(0, 10);
+  return {
+    orderNumber: next,
+    lineId: ids.line,
+    email,
+    orderedOn: day(new Date(ordered)),
+    dueOn: day(after(s.dueAfter)),
+    deliveredOn: day(after(s.deliveredAfter)),
+  };
 }

@@ -4,6 +4,8 @@ import { createHook, getStepMetadata, sleep } from "workflow";
 import { type ModelClient, replayClient, runCase } from "@/agent/run";
 import type { Ask } from "@/agent/tools";
 import { changedSince, openAsk } from "@/asks/asks";
+import type { WorkerResult } from "@/crew/forms";
+import { runCrew } from "@/crew/run";
 import { withWorkspace } from "@/db/client";
 import { asks, caseEvents, cases, decisions, proposals } from "@/db/schema";
 import { type GateResult, gate } from "@/gate/gate";
@@ -11,6 +13,7 @@ import type { Proposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { stopped } from "@/shop/stop";
 
+// What the single agent runs on, for the cases it started.
 const MODEL = "claude-opus-5-5";
 const EFFORT = "medium";
 /** How long a person has to stop an action before it goes out. */
@@ -155,7 +158,11 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
   "use step";
   const found = await withWorkspace(workspaceId, async (tx) => {
     const [c] = await tx
-      .select({ replay: cases.replay, createdAt: cases.createdAt })
+      .select({
+        replay: cases.replay,
+        createdAt: cases.createdAt,
+        agentVersion: cases.agentVersion,
+      })
       .from(cases)
       .where(eq(cases.id, caseId));
     const [{ turns }] = await tx
@@ -182,15 +189,18 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
         wouldDo: "",
       },
     };
-  const run = await runCase({
+  const opts = {
     workspaceId,
     caseId,
     // The day the customer wrote, so a resumed run sends the same history.
     now: found.createdAt,
     client,
-    model: MODEL,
-    effort: EFFORT,
-  });
+  };
+  // A case the single agent started keeps it to its end: the crew cannot
+  // carry on from its history.
+  const run = found.agentVersion?.startsWith("solo-")
+    ? await runCase({ ...opts, model: MODEL, effort: EFFORT })
+    : await runCrew(opts);
   if (run.proposalId) return { proposalId: run.proposalId };
   const [c] = await withWorkspace(workspaceId, (tx) =>
     tx.select({ ask: cases.ask }).from(cases).where(eq(cases.id, caseId)),
@@ -228,13 +238,35 @@ async function brokenStep(
       proposalId,
       rule: "broken",
       question: "I couldn't finish this one. What should happen?",
-      found: notes.map(({ data }) => {
-        const { name, content } = data as { name: string; content: string };
-        return `${name}: ${content}`.slice(0, 500);
-      }),
+      found: notes.flatMap(({ data }) => noted(data as Note)),
       wouldDo: p ? inWords(p) : "",
     };
   });
+}
+
+type Note = {
+  role?: string;
+  name: string;
+  content: string;
+  isError?: boolean;
+};
+
+/** A tool result as lines a person can read. */
+function noted({ role, name, content, isError }: Note): string[] {
+  let lines = [`${name}: ${content}`];
+  // The crew's Records and Policy answer in JSON: show what they found.
+  if (
+    role === "supervisor" &&
+    !isError &&
+    (name === "records" || name === "policy")
+  ) {
+    const { findings, unknowns } = JSON.parse(content) as WorkerResult;
+    lines = [
+      ...findings.map((f) => `${name}: ${f.claim}`),
+      ...unknowns.map((u) => `${name} could not settle: ${u.what}`),
+    ];
+  }
+  return lines.map((line) => line.slice(0, 500));
 }
 
 async function gateStep(

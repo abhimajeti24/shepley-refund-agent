@@ -185,6 +185,7 @@ export const cases = pgTable(
       turns: unknown[];
       flaky?: boolean;
       source?: "scripted" | "recorded";
+      recordedOn?: string | null;
     }>(),
     createdAt: at("created_at").notNull().defaultNow(),
   },

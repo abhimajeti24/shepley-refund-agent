@@ -1,8 +1,12 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, test, vi } from "vitest";
 import type { Role } from "@/auth/roles";
+import { crewVersion } from "@/crew/workers";
 import { withWorkspace } from "@/db/client";
 import { asks, cases, shopActions, shopOrders } from "@/db/schema";
+import acts from "@/flows/recordings/acts.json";
+import asksRecording from "@/flows/recordings/asks.json";
+import { fromTemplate } from "@/flows/samples";
 import { startSampleCase } from "@/flows/start";
 import { bareWorkspace } from "../helpers/db";
 import { shop } from "../helpers/shop";
@@ -15,7 +19,11 @@ const member = (workspaceId: string, role: Role = "approver") => ({
 const look = (ws: string, caseId: string) =>
   withWorkspace(ws, async (tx) => {
     const [found] = await tx
-      .select({ state: cases.state, replay: cases.replay })
+      .select({
+        state: cases.state,
+        replay: cases.replay,
+        agentVersion: cases.agentVersion,
+      })
       .from(cases)
       .where(eq(cases.id, caseId));
     return {
@@ -44,7 +52,8 @@ describe.concurrent("sample cases", () => {
     const after = await look(ws, caseId);
     expect(after).toMatchObject({
       state: "waiting",
-      replay: { source: "scripted" },
+      replay: { source: "scripted", recordedOn: null },
+      agentVersion: crewVersion,
       actions: [],
     });
     expect(after.asks[0]).toMatchObject({
@@ -53,7 +62,9 @@ describe.concurrent("sample cases", () => {
       found: [
         "Damage must be reported within 30 days of ordering. This is day 34, but the courier was 9 days late.",
       ],
-      wouldDo: expect.stringMatching(/Refund \$84\.00.*Hi Priya/),
+      wouldDo: expect.stringMatching(
+        /Refund \$84\.00.*sorry about the torn tent/,
+      ),
     });
   });
 
@@ -79,7 +90,12 @@ describe.concurrent("sample cases", () => {
       tx.select().from(shopOrders),
     );
     expect(order).toMatchObject({ number: 10482, totalCents: 8400 });
-    expect((await look(ws, caseId)).asks[0].wouldDo).toMatch(/order 10482/);
+    const after = await look(ws, caseId);
+    expect(after.asks[0].wouldDo).toMatch(/order 10482/);
+    // What is played back speaks of this order, not of the recorded one.
+    expect(JSON.stringify(after.replay?.turns)).toContain(
+      order.orderedAt.toISOString().slice(0, 10),
+    );
   });
 
   test("a viewer cannot start one", async () => {
@@ -91,5 +107,71 @@ describe.concurrent("sample cases", () => {
       tx.select({ id: cases.id }).from(cases),
     );
     expect(made).toEqual([]);
+  });
+});
+
+test("each sample recording matches the current crew version", () => {
+  expect([asksRecording.crewVersion, acts.crewVersion]).toEqual([
+    crewVersion,
+    crewVersion,
+  ]);
+});
+
+describe("a recording", () => {
+  const placed = {
+    orderNumber: 10999,
+    lineId: "lin_new",
+    email: "sam.new@example.com",
+    orderedOn: "2026-12-01",
+    dueOn: "2026-12-05",
+    deliveredOn: "2026-12-04",
+  };
+  const now = new Date("2026-12-07T23:30:00Z");
+  const recorded = (turns: unknown[]) => ({
+    crewVersion,
+    recordedOn: null,
+    turns,
+  });
+
+  test("a template fills in the new sample's order number, line, email and dates, and changes nothing else", () => {
+    const template = recorded([
+      {
+        usage: { input_tokens: 12, output_tokens: 3 },
+        stop_sequence: null,
+        content: [
+          {
+            type: "tool_use",
+            input: { orderNumbers: ["{{orderNumber}}"], goal: "Order 10482?" },
+          },
+          {
+            type: "text",
+            text: '{"orderNumber":{{orderNumber}},"lineId":"{{lineId}}","note":"{{email}} {{orderedOn}} {{dueOn}} {{deliveredOn}} {{today}}"}',
+          },
+        ],
+      },
+    ]);
+    expect(fromTemplate(template, placed, now)).toEqual([
+      {
+        usage: { input_tokens: 12, output_tokens: 3 },
+        stop_sequence: null,
+        content: [
+          {
+            type: "tool_use",
+            input: { orderNumbers: [10999], goal: "Order 10482?" },
+          },
+          {
+            type: "text",
+            text: '{"orderNumber":10999,"lineId":"lin_new","note":"sam.new@example.com 2026-12-01 2026-12-05 2026-12-04 2026-12-07"}',
+          },
+        ],
+      },
+    ]);
+  });
+
+  test("a placeholder nobody knows never reaches a customer", () => {
+    for (const text of ["Hi {{customerName}}", "{{toString}}"])
+      expect(() => fromTemplate(recorded([{ text }]), placed, now)).toThrow(
+        /placeholder/,
+      );
   });
 });

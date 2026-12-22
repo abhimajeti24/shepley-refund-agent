@@ -165,7 +165,7 @@ async function story(tx: Tx, caseId: string, member: Member) {
     entries.push({
       at: p.createdAt,
       text:
-        p.author === "agent"
+        p.author === "agent" || p.author === "crew"
           ? `Proposed ${proposed(p)}`
           : `Changed it to ${proposed(p)}`,
     });
