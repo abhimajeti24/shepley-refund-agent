@@ -824,6 +824,28 @@ describe.concurrent("a crash", { timeout: 120_000 }, () => {
   });
 });
 
+describe.concurrent("a reply with leftovers", { timeout: 60_000 }, () => {
+  test("is saved clean, also when a rerun reads it from the journal", async () => {
+    const ws = await shop();
+    const written = { ...refundHat, reply: `${refundHat.reply}}</br>` };
+    const story = [
+      answers(form),
+      ...look(),
+      ...drafts("Refund the hat.", written),
+    ];
+    await expect(
+      run(ws, scripted(...story, fails(new Error("killed")))),
+    ).rejects.toThrow("killed");
+    const rest = scripted(agree());
+    const result = await run(ws, rest);
+    expect(rest.requests).toHaveLength(1);
+    expect((await saved(ws, result.proposalId)).reply).toBe(refundHat.reply);
+    const again = await run(ws, scripted());
+    expect(again.proposalId).toBe(result.proposalId);
+    expect((await saved(ws, again.proposalId)).reply).toBe(refundHat.reply);
+  });
+});
+
 describe.concurrent("saved answers", { timeout: 60_000 }, () => {
   const lateShop = () => shop(parcel(34, 9));
   const save = (ws: string) =>

@@ -759,6 +759,6 @@ describe("the crew's definitions", () => {
 
   // A change here is another crew, and needs its own score.
   test("the crew's version is pinned", () => {
-    expect(crewVersion).toBe("crew-e193e1ab");
+    expect(crewVersion).toBe("crew-927f7533");
   });
 });
