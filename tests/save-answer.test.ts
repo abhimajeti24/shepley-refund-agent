@@ -11,6 +11,8 @@ import {
   caseEvents,
   cases,
   limits,
+  shopOrderLines,
+  shopOrders,
   shopProducts,
 } from "@/db/schema";
 import { gate } from "@/gate/gate";
@@ -358,6 +360,86 @@ describe.concurrent("what is offered", () => {
     expect(await offer(ws, askId)).toBeNull();
   });
 
+  test("no offer: a final-sale item reported more than 30 days after the order", async () => {
+    const ws = await shop(parcel(40, 0));
+    await withWorkspace(ws, (tx) =>
+      tx.update(shopProducts).set({ finalSale: true }),
+    );
+    const { askId } = await ask(ws, "case1");
+    expect(await offer(ws, askId)).toBeNull();
+  });
+
+  test("no offer: a silent question with no intent to hold it to", async () => {
+    const { ws, askId } = await quiet({
+      draft: reply,
+      signals: { form: null, open: [{ kind: "policy_silent", what: gift }] },
+    });
+    expect(await offer(ws, askId)).toBeNull();
+  });
+
+  /** A late parcel asked about order 10001, then changed by the person. */
+  async function changedTo(proposal: Proposal, asked: Proposal = refundHat) {
+    const ws = await shop(parcel(34, 9));
+    await withWorkspace(ws, async (tx) => {
+      await tx.insert(shopOrders).values({
+        workspaceId,
+        id: "o3",
+        number: 10003,
+        customerId: "c1",
+        status: "delivered",
+        totalCents: 2400,
+        cardLast4: "4242",
+        orderedAt: new Date(),
+      });
+      await tx.insert(shopOrderLines).values({
+        workspaceId,
+        id: "o3-hat",
+        orderId: "o3",
+        productId: "hat",
+        quantity: 1,
+        unitCents: 2400,
+      });
+    });
+    const { askId, hash } = await ask(ws, "case1", {
+      draft: asked,
+      choice: null,
+    });
+    expect(
+      await withWorkspace(ws, (tx) =>
+        decide(tx, approver(ws), askId, {
+          choice: "change",
+          proposal,
+          seenHash: hash,
+        }),
+      ),
+    ).toEqual({ ok: true });
+    return offer(ws, askId);
+  }
+
+  test.each<[string, Proposal]>([
+    ["a reply naming another order", { ...reply, orderNumber: 10003 }],
+    [
+      "a refund on another order",
+      {
+        ...refundHat,
+        orderNumber: 10003,
+        lines: [{ lineId: "o3-hat", quantity: 1 }],
+      },
+    ],
+  ])("no offer: changed to %s", async (_, proposal) => {
+    expect(await changedTo(proposal)).toBeNull();
+  });
+
+  test("a changed reply naming the order asked about is offered", async () => {
+    expect(await changedTo({ ...reply, orderNumber: 10001 })).not.toBeNull();
+  });
+
+  test("a reply that left its order to the form, changed to a refund on it, is offered", async () => {
+    expect(
+      await changedTo(refundHat, { ...reply, clauses: ["4.2"] }),
+    ).toMatchObject({ draft: { actions: ["refund"] } });
+  });
+
   test("no offer: an ask an answer was already saved from", async () => {
     const { ws, askId } = await late();
     const draft = await offered(ws, askId);
@@ -542,7 +624,7 @@ describe.concurrent("answers that would collide", () => {
       ok: false,
       why: "refused",
       problem:
-        "Replace the other answer, or narrow this one so the two never cover the same case.",
+        "Replace the other answer, or give the two different product types.",
     });
     expect(await live(ws)).toEqual([old]);
   });
@@ -560,6 +642,88 @@ describe.concurrent("answers that would collide", () => {
       choice: "different",
     });
     expect((await live(ws)).sort()).toEqual([old, id].sort());
+  });
+});
+
+describe.concurrent("a choice that is neither", () => {
+  test.each([
+    ["a late parcel", two],
+    ["a silent question", twoQuiet],
+  ])("%s keeps only the old answer", async (_, both) => {
+    const { ws, a, b } = await both();
+    const old = await saved(ws, { askId: a }, await offered(ws, a));
+    const draft = await offered(ws, b);
+    for (const choice of ["keep", undefined])
+      expect(
+        await save(ws, { askId: b }, draft, { ids: [old], choice } as Settled),
+      ).toMatchObject({ ok: false, why: "overlap", with: [{ id: old }] });
+    expect(await live(ws)).toEqual([old]);
+  });
+});
+
+/** Holds a case's row, as the executor does, while `during` runs. */
+const whileLocked = (ws: string, caseId: string, during: () => Promise<void>) =>
+  withWorkspace(ws, async (tx) => {
+    await tx.select().from(cases).where(eq(cases.id, caseId)).for("update");
+    await during();
+  });
+const pause = () => new Promise((done) => setTimeout(done, 2000));
+
+describe.concurrent("locks", () => {
+  test("a save or wrong mark waiting for a locked case holds up no other answer", async () => {
+    const { ws, a, b } = await twoQuiet();
+    const first = await saved(ws, { askId: a }, await offered(ws, a));
+    const draft = await offered(ws, b);
+    const used = await ask(ws, "case4", { ...silent(), choice: null });
+    await use(ws, first, "case4", used.proposalId);
+    let waiting: Promise<unknown>[] = [];
+    await whileLocked(ws, "case2", () =>
+      whileLocked(ws, "case4", async () => {
+        waiting = [
+          save(ws, { askId: b }, draft, {
+            ids: [first],
+            choice: "different",
+          }),
+          wrong(ws, first, "case4"),
+        ];
+        await pause();
+        // Would time out if either held the answers lock.
+        expect(await retire(ws, "ans_gone")).toBe("not_found");
+      }),
+    );
+    await Promise.all(waiting);
+  });
+
+  test("two edits of one answer at once make one new version", async () => {
+    const { ws, askId } = await late();
+    const draft = await offered(ws, askId);
+    const old = await saved(ws, { askId }, draft);
+    const results = await Promise.all([
+      save(ws, { answerId: old }, { ...draft, ruling: "One." }),
+      save(ws, { answerId: old }, { ...draft, ruling: "Two." }),
+    ]);
+    expect(results).toContainEqual({
+      ok: false,
+      why: "refused",
+      problem: "This answer was retired, so it cannot be edited.",
+    });
+    expect(await all(ws)).toHaveLength(2);
+    expect(await live(ws)).toHaveLength(1);
+  });
+
+  test("a save and a confirm at once leave one answer in force", async () => {
+    const { ws, a, b } = await two();
+    const old = await saved(ws, { askId: a }, await offered(ws, a));
+    await lapse(ws, old);
+    const draft = await offered(ws, b);
+    const results = await Promise.all([
+      save(ws, { askId: b }, draft),
+      confirm(ws, old),
+    ]);
+    expect(results).toContainEqual(
+      expect.objectContaining({ ok: false, why: "overlap" }),
+    );
+    expect(await live(ws)).toHaveLength(1);
   });
 });
 
@@ -733,6 +897,19 @@ describe.concurrent("confirming and stopping", () => {
     expect(
       await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), askId)),
     ).toBe("undone");
+    expect(await one(ws, id)).toMatchObject({
+      wrongBy: "u1",
+      wrongCase: "case1",
+    });
+    expect(await live(ws)).toEqual([]);
+  });
+
+  test("undoing the approval after an edit marks the new version wrong too", async () => {
+    const { ws, askId } = await late();
+    const draft = await offered(ws, askId);
+    const old = await saved(ws, { askId }, draft);
+    const id = await saved(ws, { answerId: old }, draft);
+    await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), askId));
     expect(await one(ws, id)).toMatchObject({
       wrongBy: "u1",
       wrongCase: "case1",

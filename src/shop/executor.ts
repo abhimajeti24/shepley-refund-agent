@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { wasUndone } from "@/asks/asks";
+import { wasUndone } from "@/agent/cases";
 import { withWorkspace } from "@/db/client";
 import { cases, executions, proposals, workspaceSettings } from "@/db/schema";
 import { examine, type StoredProposal } from "./actions";

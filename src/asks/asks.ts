@@ -1,22 +1,11 @@
 import { randomUUID } from "node:crypto";
-import {
-  and,
-  desc,
-  eq,
-  inArray,
-  isNotNull,
-  isNull,
-  max,
-  sql,
-  sum,
-} from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, max, sql, sum } from "drizzle-orm";
 import { z } from "zod";
-import { addEvent } from "@/agent/cases";
+import { addEvent, wasUndone } from "@/agent/cases";
 import type { Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
 import type { Tx } from "@/db/client";
 import {
-  answers,
   asks,
   caseEvents,
   cases,
@@ -28,6 +17,7 @@ import {
   shopShipments,
 } from "@/db/schema";
 import type { OpenQuestion } from "@/memory/questions";
+import { stopAnswersFrom } from "@/memory/save";
 import {
   checkProposal,
   hashProposal,
@@ -313,22 +303,6 @@ async function addLockedEvent(
   await addEvent(tx, caseId, { seq: (last ?? 0) + 1, kind, data });
 }
 
-/** Whether a person stopped what they approved on this ask. */
-export async function wasUndone(tx: Tx, caseId: string, askId: string) {
-  const [found] = await tx
-    .select({ seq: caseEvents.seq })
-    .from(caseEvents)
-    .where(
-      and(
-        eq(caseEvents.caseId, caseId),
-        eq(caseEvents.kind, "undo"),
-        sql`${caseEvents.data}->>'askId' = ${askId}`,
-      ),
-    )
-    .limit(1);
-  return Boolean(found);
-}
-
 /**
  * Stops what a person approved on an ask, unless it has started to go out.
  * The executor claims an action under the same case lock, so either the undo
@@ -373,20 +347,6 @@ export async function undoDecision(
     askId,
     userId: member.userId,
   });
-  // What was not to be done once is not to be done again.
-  await tx
-    .update(answers)
-    .set({
-      wrongAt: new Date(),
-      wrongBy: member.userId,
-      wrongCase: approved.caseId,
-    })
-    .where(
-      and(
-        eq(answers.fromAsk, askId),
-        isNull(answers.retiredAt),
-        isNull(answers.wrongAt),
-      ),
-    );
+  await stopAnswersFrom(tx, member, askId, approved.caseId);
   return "undone";
 }

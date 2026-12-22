@@ -131,22 +131,29 @@ export async function factsFor(
   };
 }
 
-/** What a draft's conditions are checked against. A reply may leave its order to the form. */
+/** The order a draft is about. A reply may leave it to the form. */
+export function draftOrder(
+  p: Pick<Proposal, "action" | "orderNumber">,
+  crew: CrewSignals | null,
+): number | null {
+  const [named = null, ...others] = new Set(crew?.form?.orderNumbers);
+  const fromForm = p.action === "reply_only" && !others.length ? named : null;
+  return p.orderNumber ?? fromForm;
+}
+
+/** What a draft's conditions are checked against. */
 export function draftFacts(
   tx: Tx,
   caseId: string,
   p: Proposal,
   crew: CrewSignals | null,
 ): Promise<QuestionFacts> {
-  const form = crew?.form ?? null;
-  const [named = null, ...others] = new Set(form?.orderNumbers);
-  const fromForm = p.action === "reply_only" && !others.length ? named : null;
   return factsFor(
     tx,
     caseId,
-    p.orderNumber ?? fromForm,
+    draftOrder(p, crew),
     p.lines.map((l) => l.lineId),
-    form?.intent ?? null,
+    crew?.form?.intent ?? null,
   );
 }
 

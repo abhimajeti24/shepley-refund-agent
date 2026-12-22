@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import type { Tx } from "@/db/client";
 import {
   caseEvents,
@@ -57,6 +57,22 @@ export async function addEvent(
   event: { seq: number; kind: EventKind; data: unknown; costMicros?: number },
 ): Promise<void> {
   await tx.insert(caseEvents).values({ workspaceId, caseId, ...event });
+}
+
+/** Whether a person stopped what they approved on this ask. */
+export async function wasUndone(tx: Tx, caseId: string, askId: string) {
+  const [found] = await tx
+    .select({ seq: caseEvents.seq })
+    .from(caseEvents)
+    .where(
+      and(
+        eq(caseEvents.caseId, caseId),
+        eq(caseEvents.kind, "undo"),
+        sql`${caseEvents.data}->>'askId' = ${askId}`,
+      ),
+    )
+    .limit(1);
+  return Boolean(found);
 }
 
 export async function readCase(tx: Tx, caseId: string): Promise<CaseDetail> {

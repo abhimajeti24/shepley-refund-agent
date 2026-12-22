@@ -1,8 +1,10 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
-import { wasUndone } from "@/asks/asks";
+import { wasUndone } from "@/agent/cases";
 import type { Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
+import { crewSignals } from "@/crew/run";
 import type { Tx } from "@/db/client";
 import {
   answers,
@@ -27,6 +29,7 @@ import {
 } from "./answers";
 import {
   type Coded,
+  draftOrder,
   isCoded,
   type Kind,
   type OpenQuestion,
@@ -49,7 +52,11 @@ export type Offer = {
 /** A first save, or an edit. */
 export type From = { askId: string } | { answerId: string };
 /** What a person chose for the answers they were shown as overlapping. */
-export type Settled = { ids: string[]; choice: "replace" | "different" };
+export const Settled = z.object({
+  ids: z.array(z.string()),
+  choice: z.enum(["replace", "different"]),
+});
+export type Settled = z.infer<typeof Settled>;
 export type SaveResult =
   | { ok: true; id: string }
   | { ok: false; why: "overlap"; with: Answer[] }
@@ -115,12 +122,18 @@ function prefill(
 
 /** The answer a person is asked to save after approving or changing, if any. */
 export async function offerFor(tx: Tx, askId: string): Promise<Offer | null> {
+  const drafted = alias(proposals, "drafted");
   const [ask] = await tx
     .select({
       caseId: asks.caseId,
       rule: asks.rule,
       open: asks.open,
       action: proposals.action,
+      order: proposals.orderNumber,
+      drafted: {
+        action: drafted.action,
+        orderNumber: drafted.orderNumber,
+      },
     })
     .from(asks)
     .innerJoin(
@@ -136,6 +149,13 @@ export async function offerFor(tx: Tx, askId: string): Promise<Offer | null> {
       and(
         eq(proposals.workspaceId, decisions.workspaceId),
         eq(proposals.id, decisions.proposalId),
+      ),
+    )
+    .innerJoin(
+      drafted,
+      and(
+        eq(drafted.workspaceId, asks.workspaceId),
+        eq(drafted.id, asks.proposalId),
       ),
     )
     .where(eq(asks.id, askId));
@@ -155,10 +175,19 @@ export async function offerFor(tx: Tx, askId: string): Promise<Offer | null> {
     .where(eq(answers.fromAsk, askId))
     .limit(1);
   if (saved) return null;
+  // The facts are those of the order the draft was about, and of no other.
+  if (
+    ask.order !== null &&
+    ask.order !== draftOrder(ask.drafted, await crewSignals(tx, ask.caseId))
+  )
+    return null;
+  const draft = prefill(question, ask.action);
+  // Never offer what could not be saved.
+  if (problemWith(question.kind, draft, question.facts)) return null;
   return {
     kind: question.kind,
     may: mayAllow[question.kind],
-    draft: prefill(question, ask.action),
+    draft,
     facts: question.facts,
   };
 }
@@ -172,7 +201,11 @@ const lockAnswers = (tx: Tx) =>
     sql`select pg_advisory_xact_lock(hashtext('answers:' || current_setting('app.workspace_id', true)))`,
   );
 
-/** The lock undoDecision takes, so it lands wholly before or after a save. */
+/**
+ * The lock undoDecision takes, so it lands wholly before or after a save.
+ * Taken before the answers lock: a case may stay locked a while, and nothing
+ * else in the workspace should wait on it.
+ */
 const lockCase = (tx: Tx, caseId: string) =>
   tx
     .select({ id: cases.id })
@@ -196,22 +229,27 @@ async function colliding(
   return saved.filter((s) => s.id !== except && overlaps(s, a));
 }
 
+/** The case an answer comes from. It never changes, so no lock is needed yet. */
+async function caseOf(tx: Tx, from: From): Promise<string | undefined> {
+  if ("answerId" in from)
+    return (await answerById(tx, from.answerId))?.fromCase;
+  const [ask] = await tx
+    .select({ caseId: asks.caseId })
+    .from(asks)
+    .where(eq(asks.id, from.askId));
+  return ask?.caseId;
+}
+
 /** What an answer is saved from: a person's decision, or the answer it edits. */
-async function sourceOf(tx: Tx, from: From) {
+async function sourceOf(tx: Tx, from: From, caseId: string) {
   if ("askId" in from) {
-    const [ask] = await tx
-      .select({ caseId: asks.caseId })
-      .from(asks)
-      .where(eq(asks.id, from.askId));
-    if (!ask) return "not_found";
-    await lockCase(tx, ask.caseId);
     const offer = await offerFor(tx, from.askId);
     if (!offer) return refused("No answer can be saved from this ask.");
     return {
       // Nothing is offered for a kind that cannot be saved.
       kind: offer.kind as Answer["kind"],
       facts: offer.facts,
-      caseId: ask.caseId,
+      caseId,
       askId: from.askId,
       replaces: null,
     };
@@ -220,7 +258,6 @@ async function sourceOf(tx: Tx, from: From) {
   if (!old) return "not_found";
   if (old.retiredAt)
     return refused("This answer was retired, so it cannot be edited.");
-  await lockCase(tx, old.fromCase);
   const [ask] = await tx
     .select({ open: asks.open })
     .from(asks)
@@ -233,7 +270,7 @@ async function sourceOf(tx: Tx, from: From) {
   return {
     kind: old.kind,
     facts,
-    caseId: old.fromCase,
+    caseId,
     askId: old.fromAsk,
     replaces: old.id,
   };
@@ -270,8 +307,12 @@ export async function saveAnswer(
   settled?: Settled,
 ): Promise<SaveResult | "forbidden" | "not_found"> {
   if (!hasRole(member.role, "approver")) return "forbidden";
+  const sourceCase = await caseOf(tx, from);
+  if (!sourceCase) return "not_found";
+  await lockCase(tx, sourceCase);
   await lockAnswers(tx);
-  const source = await sourceOf(tx, from);
+  // Read under both locks: only this decides.
+  const source = await sourceOf(tx, from, sourceCase);
   if (source === "not_found" || "problem" in source) return source;
   const { kind, facts, caseId, askId, replaces } = source;
 
@@ -286,15 +327,21 @@ export async function saveAnswer(
   if (problem) return refused(problem);
 
   const found = await colliding(tx, { kind, when }, now, replaces);
-  const seen = new Set(settled?.ids);
-  if (found.length !== seen.size || !found.every((a) => seen.has(a.id)))
+  const said = Settled.optional().safeParse(settled);
+  const seen = new Set(said.data?.ids);
+  if (
+    !said.success ||
+    found.length !== seen.size ||
+    !found.every((a) => seen.has(a.id))
+  )
     return { ok: false, why: "overlap", with: found };
-  if (found.length && settled?.choice === "different" && isCoded(kind))
+  const choice = said.data?.choice;
+  if (found.length && choice === "different" && isCoded(kind))
     return refused(
-      "Replace the other answer, or narrow this one so the two never cover the same case.",
+      "Replace the other answer, or give the two different product types.",
     );
 
-  const retiring = settled?.choice === "replace" ? found.map((a) => a.id) : [];
+  const retiring = choice === "replace" ? found.map((a) => a.id) : [];
   if (replaces) retiring.push(replaces);
   if (retiring.length)
     await tx
@@ -435,6 +482,8 @@ export async function markWrong(
   now: Date,
 ): Promise<"ok" | "forbidden" | "not_found"> {
   if (!hasRole(member.role, "approver")) return "forbidden";
+  // Naming the case on the answer waits on its row, so lock it first here too.
+  await lockCase(tx, caseId);
   await lockAnswers(tx);
   const [used] = await tx
     .select({ id: answerUses.answerId })
@@ -447,4 +496,23 @@ export async function markWrong(
     .set({ wrongAt: now, wrongBy: member.userId, wrongCase: caseId })
     .where(and(eq(answers.id, id), isNull(answers.wrongAt)));
   return "ok";
+}
+
+/** An undone approval marks wrong the answer saved from its ask. */
+export async function stopAnswersFrom(
+  tx: Tx,
+  member: Member,
+  askId: string,
+  caseId: string,
+): Promise<void> {
+  await tx
+    .update(answers)
+    .set({ wrongAt: new Date(), wrongBy: member.userId, wrongCase: caseId })
+    .where(
+      and(
+        eq(answers.fromAsk, askId),
+        isNull(answers.retiredAt),
+        isNull(answers.wrongAt),
+      ),
+    );
 }
