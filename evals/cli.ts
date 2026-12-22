@@ -7,7 +7,7 @@ import type { EvalOptions } from "./run";
 
 const usage = `pnpm eval --set dev|held_out|all --reps N --budget DOLLARS
   [--case a1,b7] [--model claude-opus-5-5] [--effort medium] [--parallel 4]
-  [--agent solo|crew] [--gate]
+  [--agent solo|crew] [--gate] [--memory only|none]
   [--resume RUN] [--save NAME]`;
 
 const { values } = parseArgs({
@@ -19,6 +19,7 @@ const { values } = parseArgs({
     model: { type: "string" },
     agent: { type: "string", default: "solo" },
     gate: { type: "boolean", default: false },
+    memory: { type: "string" },
     effort: { type: "string" },
     parallel: { type: "string", default: "4" },
     resume: { type: "string" },
@@ -49,6 +50,10 @@ const options: EvalOptions = {
   reps: above0("reps", values.reps),
   budgetMicros: Math.round(above0("budget", values.budget, false) * 1e6),
   caseIds: values.case?.split(","),
+  memory:
+    values.memory === undefined
+      ? undefined
+      : oneOf<"only" | "none">("memory", values.memory, ["only", "none"]),
   agent,
   gate: values.gate,
   model: oneOf("model", values.model ?? "claude-opus-5-5", [

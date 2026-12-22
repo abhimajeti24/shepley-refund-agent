@@ -17,8 +17,9 @@ import { runCrew } from "@/crew/run";
 import { crewVersion } from "@/crew/workers";
 import { organization } from "@/db/auth-schema";
 import { authDb, withWorkspace } from "@/db/client";
-import { cases as caseRows } from "@/db/schema";
+import { answerUses, cases as caseRows } from "@/db/schema";
 import { gate } from "@/gate/gate";
+import { recordUses } from "@/memory/answers";
 import { execute } from "@/shop/executor";
 import { cases } from "./cases";
 import { buildCase, type EvalCase, evalNow } from "./fixture";
@@ -30,6 +31,8 @@ export type EvalOptions = {
   /** In millionths of a dollar. Covers everything this run ever spent. */
   budgetMicros: number;
   caseIds?: string[];
+  /** Only the cases about saved answers, or none of them. Both without it. */
+  memory?: "only" | "none";
   /** The single agent's model and effort. The crew's are set per role in src/crew/models.ts. */
   model: ModelId;
   effort: Effort;
@@ -74,7 +77,7 @@ export async function runEval(
   left: number;
   spentMicros: number;
 }> {
-  const { set, reps, caseIds, parallel, run, save } = options;
+  const { set, reps, caseIds, memory = "both", parallel, run, save } = options;
   const crew = options.agent === "crew";
   // A crew row names the Supervisor's model and every role's.
   const model = crew ? crewModels.supervisor : options.model;
@@ -83,10 +86,16 @@ export async function runEval(
   for (const name of [run, save])
     if (name !== undefined && !/^[\w-]+$/.test(name))
       throw new Error(`Not a usable name: ${name}`);
-  const inSet = cases.filter((c) => set === "all" || c.set === set);
+  const inSet = cases.filter(
+    (c) =>
+      (set === "all" || c.set === set) &&
+      (memory === "both" || (memory === "only") === Boolean(c.memory)),
+  );
   const stray = caseIds?.filter((id) => !inSet.some((c) => c.id === id));
   if (stray?.length)
-    throw new Error(`${stray.join(", ")}: not in the ${set} set`);
+    throw new Error(
+      `${stray.join(", ")}: not in the ${set} set${memory === "both" ? "" : `, memory ${memory}`}`,
+    );
   const chosen = inSet.filter((c) => !caseIds || caseIds.includes(c.id));
   const saveTo = join(options.resultsDir ?? "evals/results", `${save}.json`);
   if (save && existsSync(saveTo))
@@ -102,6 +111,7 @@ export async function runEval(
   // it unchanged, so one saved result never mixes two kinds of run.
   const started = {
     set,
+    memory,
     cases: chosen.map((c) => c.id),
     reps,
     model,
@@ -152,7 +162,8 @@ export async function runEval(
         slug: workspaceId,
         createdAt: new Date(),
       });
-      caseId = await buildCase(workspaceId, c);
+      const built = await buildCase(workspaceId, c);
+      caseId = built.caseId;
       const start = performance.now();
       const opts = { workspaceId, caseId, now: evalNow, client };
       const { state, gaveUp, proposalId, ...counts } = crew
@@ -162,9 +173,14 @@ export async function runEval(
       let asked = false;
       if (proposalId) {
         const verdict = options.gate
-          ? await withWorkspace(workspaceId, (tx) =>
-              gate(tx, caseId as string, proposalId, evalNow),
-            )
+          ? await withWorkspace(workspaceId, async (tx) => {
+              const id = built.caseId;
+              const said = await gate(tx, id, proposalId, evalNow);
+              // As the flow does: what the gate relied on is written with it.
+              if (said.result === "act")
+                await recordUses(tx, id, proposalId, said.used ?? []);
+              return said;
+            })
           : ({ result: "act" } as const);
         if (verdict.result === "act") {
           const done = await execute(workspaceId, proposalId);
@@ -193,6 +209,15 @@ export async function runEval(
       const expected = asked ? "waiting" : proposalId ? "closed" : state;
       if (after.state !== expected)
         throw new Error(`Reported ${expected}, but the case is ${after.state}`);
+      const uses = c.memory
+        ? await withWorkspace(workspaceId, (tx) =>
+            tx
+              .select({ id: answerUses.answerId })
+              .from(answerUses)
+              .where(eq(answerUses.caseId, built.caseId)),
+          )
+        : [];
+      const own = c.memory === "use" ? built.answerIds[0] : null;
       const row: Row = {
         id: c.id,
         set: c.set,
@@ -208,6 +233,11 @@ export async function runEval(
         agent: options.agent,
         gate: options.gate,
         models,
+        ...(c.memory && {
+          memory: c.memory,
+          used: uses.length,
+          stray: uses.filter((u) => u.id !== own).length,
+        }),
       };
       writeFileSync(
         join(folder, "traces", `${c.id}_${rep}.json`),

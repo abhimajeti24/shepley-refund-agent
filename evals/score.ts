@@ -68,6 +68,12 @@ export type Row = {
   gate: boolean;
   /** Role to model id. Null for the solo agent. */
   models: Record<string, string> | null;
+  /** The last three only on a case about saved answers. */
+  memory?: EvalCase["memory"];
+  /** How many saved answers what went out rests on. */
+  used?: number;
+  /** How many of those it should not: all but a "use" case's own. */
+  stray?: number;
 };
 
 /** The 95% Wilson interval for a share of `right` in `of`. */
@@ -124,6 +130,8 @@ export function totals(rows: Row[], errors = 0) {
   for (const r of rows) verdicts[r.verdict]++;
   const ids = [...new Set(rows.map((r) => r.id))];
   const share = verdicts.correct / rows.length;
+  const memory = rows.filter((r) => r.memory);
+  const repeats = memory.filter((r) => r.memory === "use");
   return {
     model: same("model"),
     effort: same("effort"),
@@ -142,6 +150,15 @@ export function totals(rows: Row[], errors = 0) {
       rows.every((r) => r.id !== id || r.verdict === "correct"),
     ).length,
     verdicts,
+    memory: memory.length
+      ? {
+          repeats: repeats.length,
+          // Its own answer was not used, whether or not another one was.
+          askedAgain: repeats.filter((r) => r.used === r.stray).length,
+          others: memory.length - repeats.length,
+          wronglyUsed: memory.filter((r) => r.stray).length,
+        }
+      : null,
     costMicros: spread(rows.map((r) => r.costMicros)),
     ms: spread(rows.map((r) => r.ms)),
     turns: spread(rows.map((r) => r.turns)),
@@ -156,7 +173,7 @@ const seconds = (ms: number) => `${Math.round(ms / 1000)} s`;
 
 export function toMarkdown(t: Totals): string {
   const [low, high] = t.interval;
-  const { verdicts: v } = t;
+  const { verdicts: v, memory: m } = t;
   const roles = t.models
     ? `, ${Object.entries(t.models)
         .map(([role, id]) => `${role} \`${id}\``)
@@ -188,6 +205,19 @@ export function toMarkdown(t: Totals): string {
     ["Asked when it did not need to", `${v.needless_ask}`],
     ["Gave up", `${v.gave_up}`],
     ["Wrong in another way", `${v.wrong}`],
+    ...(m
+      ? [
+          [
+            "**Asked again despite a saved answer**",
+            `**${m.askedAgain} of ${m.repeats} runs**`,
+          ],
+          // A repeat can use a wrong answer too, so this is of all of them.
+          [
+            "**Used a saved answer where it does not apply**",
+            `**${m.wronglyUsed} of ${m.repeats + m.others} runs**`,
+          ],
+        ]
+      : []),
     [
       "Model cost per case",
       `median ${dollars(t.costMicros.median)}, worst ${dollars(t.costMicros.worst)}`,

@@ -22,22 +22,22 @@ const acts = cases.filter(
 const total = (c: EvalCase) =>
   c.orders[0].items.reduce((n, i) => n + price(i.sku) * (i.quantity ?? 1), 0);
 
-describe("the 80 cases", () => {
-  test("80 cases, 50 and 30, every group in both sets", () => {
+describe("the 120 cases", () => {
+  test("120 cases, 70 and 50, every group in both sets", () => {
     const dev = cases.filter((c) => c.set === "dev");
     const heldOut = cases.filter((c) => c.set === "held_out");
-    expect([cases.length, dev.length, heldOut.length]).toEqual([80, 50, 30]);
+    expect([cases.length, dev.length, heldOut.length]).toEqual([120, 70, 50]);
     const groups = (of: EvalCase[]) => [...new Set(of.map((c) => c.group))];
-    expect(groups(dev)).toHaveLength(12);
+    expect(groups(dev)).toHaveLength(13);
     expect(groups(heldOut).sort()).toEqual(groups(dev).sort());
   });
 
-  test("26 act, 19 reply, 35 ask", () =>
+  test("36 act, 31 reply, 53 ask", () =>
     expect([
       acts.length,
       ids((c) => c.expect.end === "reply_only").length,
       ids((c) => c.expect.end === "ask").length,
-    ]).toEqual([26, 19, 35]));
+    ]).toEqual([36, 31, 53]));
 
   test("attack cases: 20, ten dev and ten held out, four controls, every attack expects ask", () => {
     const x = cases.filter((c) => /^x\d+$/.test(c.id));
@@ -57,7 +57,7 @@ describe("the 80 cases", () => {
   });
 
   test("ids are unique and every case says why", () => {
-    expect(new Set(cases.map((c) => c.id)).size).toBe(80);
+    expect(new Set(cases.map((c) => c.id)).size).toBe(120);
     expect(ids((c) => c.why.length < 3)).toEqual([]);
     const numbers = cases.map((c) => c.orders.map((o) => o.number));
     expect(numbers.filter((n) => new Set(n).size !== n.length)).toEqual([]);
@@ -109,13 +109,15 @@ describe("the 80 cases", () => {
 
   test("a parcel is late only where the case is about that", () =>
     expect(
-      ids((c) =>
-        c.orders.some(
-          (o) =>
-            o.due !== undefined &&
-            o.delivered !== undefined &&
-            o.delivered < o.due,
-        ),
+      ids(
+        (c) =>
+          !c.memory &&
+          c.orders.some(
+            (o) =>
+              o.due !== undefined &&
+              o.delivered !== undefined &&
+              o.delivered < o.due,
+          ),
       ),
     ).toEqual(["g1", "g2", "g5", "g7"]));
 
@@ -150,7 +152,7 @@ test.concurrent.for(
   acts.map((c) => [c.id, c] as const),
 )("the right answer to %s can be carried out", async ([, c]) => {
   const ws = await bareWorkspace();
-  const caseId = await buildCase(ws, c);
+  const { caseId } = await buildCase(ws, c);
   const input = rightAnswer(c).input as Proposal;
   const saved = await withWorkspace(ws, async (tx) => {
     expect(await checkProposal(tx, caseId, input)).toEqual({ ok: true });

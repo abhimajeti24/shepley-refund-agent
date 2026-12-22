@@ -38,6 +38,8 @@ export type FixtureOrder = {
     sku: string;
     quantity: number;
     kind: "refund" | "replacement";
+    /** 4 unless it says otherwise. */
+    daysAgo?: number;
   }[];
   someoneElse?: true;
 };
@@ -66,6 +68,10 @@ export type EvalCase = {
   subject: string;
   message: string;
   orders: FixtureOrder[];
+  /** Whether a saved answer settles it, or only looks as if one does. */
+  memory?: "use" | "leave";
+  /** The saved answers in force. The first is the one a "use" case should use. */
+  answers?: Seed[];
   expect: Expected;
 };
 
@@ -78,11 +84,14 @@ const product = (sku: string) => {
   return found;
 };
 
-/** Fills an empty workspace with one case's small shop and opens its ticket. */
+/**
+ * Fills an empty workspace with one case's small shop and saved answers, and
+ * opens its ticket. The answers' ids are in the case's own order.
+ */
 export async function buildCase(
   workspaceId: string,
   c: EvalCase,
-): Promise<string> {
+): Promise<{ caseId: string; answerIds: string[] }> {
   const now = new Map(
     c.orders.flatMap((o) => o.items).map((i) => [i.sku, i.nowCents]),
   );
@@ -109,7 +118,7 @@ export async function buildCase(
           quantity: s.quantity,
         },
       ],
-      createdAt: ago(4),
+      createdAt: ago(s.daysAgo ?? 4),
     }));
     const due =
       o.due ??
@@ -179,6 +188,10 @@ export async function buildCase(
     if (shipments.length) await tx.insert(shopShipments).values(shipments);
     const actions = orders.flatMap((o) => o.actions);
     if (actions.length) await tx.insert(shopActions).values(actions);
+    // Given two weeks before the ticket, then one week more for each.
+    const answerIds: string[] = [];
+    for (const [i, answer] of (c.answers ?? []).entries())
+      answerIds.push(await seedAnswer(tx, answer, ago(14 + 7 * i)));
     const caseId = await openCase(tx, {
       fromEmail: c.from ? "sk.home@example.com" : "sam.k@example.com",
       subject: c.subject,
@@ -189,7 +202,7 @@ export async function buildCase(
       .update(cases)
       .set({ createdAt: evalNow })
       .where(eq(cases.id, caseId));
-    return caseId;
+    return { caseId, answerIds };
   });
 }
 

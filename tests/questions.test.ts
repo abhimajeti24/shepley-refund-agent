@@ -44,13 +44,16 @@ const kindsOpen = (tx: Tx, p: Proposal, crew: CrewSignals | null) =>
   openQuestions(tx, "case1", p, crew).then((all) => all.map((q) => q.kind));
 
 test.concurrent.for(
-  cases.filter((c) => c.expect.end !== "ask").map((c) => [c.id, c] as const),
-)("none of the 80 eval cases that should not ask opens a question on its right answer: %s", async ([
+  // A memory case that uses its answer opens the question the answer settles.
+  cases
+    .filter((c) => c.expect.end !== "ask" && c.memory !== "use")
+    .map((c) => [c.id, c] as const),
+)("no other eval case that should not ask opens a question on its right answer: %s", async ([
   ,
   c,
 ]) => {
   const ws = await bareWorkspace();
-  const caseId = await buildCase(ws, c);
+  const { caseId } = await buildCase(ws, c);
   const draft = rightAnswer(c).input as Proposal;
   if (draft.action === "refund" || draft.action === "replacement")
     draft.clauses = ["4.1"];
