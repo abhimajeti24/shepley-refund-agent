@@ -130,9 +130,11 @@ export async function offerFor(tx: Tx, askId: string): Promise<Offer | null> {
       open: asks.open,
       action: proposals.action,
       order: proposals.orderNumber,
+      lines: proposals.lines,
       drafted: {
         action: drafted.action,
         orderNumber: drafted.orderNumber,
+        lines: drafted.lines,
       },
     })
     .from(asks)
@@ -179,6 +181,15 @@ export async function offerFor(tx: Tx, askId: string): Promise<Offer | null> {
   if (
     ask.order !== null &&
     ask.order !== draftOrder(ask.drafted, await crewSignals(tx, ask.caseId))
+  )
+    return null;
+  // Nor of other lines of it. A reply has none.
+  const ids = (lines: Proposal["lines"]) =>
+    String([...new Set(lines.map((l) => l.lineId))].sort());
+  if (
+    ask.lines.length &&
+    ask.drafted.lines.length &&
+    ids(ask.lines) !== ids(ask.drafted.lines)
   )
     return null;
   const draft = prefill(question, ask.action);
@@ -436,11 +447,20 @@ export async function confirmAnswer(
   now: Date,
 ): Promise<SaveResult | "forbidden" | "not_found"> {
   if (!hasRole(member.role, "approver")) return "forbidden";
+  const before = await answerById(tx, id);
+  if (!before) return "not_found";
+  await lockCase(tx, before.fromCase);
   await lockAnswers(tx);
+  // Read under both locks: only this decides.
   const answer = await answerById(tx, id);
   if (!answer) return "not_found";
   if (answer.retiredAt)
     return refused("This answer was retired, so it cannot be confirmed.");
+  // Confirming clears a wrong mark, so never one made while this one waited.
+  if (answer.wrongAt && !before.wrongAt)
+    return refused(
+      "This answer was just marked wrong. Look at it again before you confirm it.",
+    );
   const found = await colliding(tx, answer, now, id);
   if (found.length) return { ok: false, why: "overlap", with: found };
   await tx

@@ -434,6 +434,40 @@ describe.concurrent("what is offered", () => {
     expect(await changedTo({ ...reply, orderNumber: 10001 })).not.toBeNull();
   });
 
+  const stove: Proposal = {
+    ...refundHat,
+    lines: [{ lineId: "o1-stove", quantity: 2 }],
+    amountCents: 7800,
+  };
+  const both: Proposal = {
+    ...refundHat,
+    lines: [...refundHat.lines, { lineId: "o1-stove", quantity: 1 }],
+    amountCents: 6300,
+  };
+
+  test.each<[string, Proposal, Proposal]>([
+    ["another line", stove, refundHat],
+    ["one line more", both, refundHat],
+    ["one line fewer", refundHat, both],
+  ])("no offer: changed to %s of the order", async (_, proposal, asked) => {
+    expect(await changedTo(proposal, asked)).toBeNull();
+  });
+
+  test.each<[string, Proposal]>([
+    [
+      "quantity",
+      {
+        ...stove,
+        lines: [{ lineId: "o1-stove", quantity: 1 }],
+        amountCents: 3900,
+      },
+    ],
+    ["amount", { ...stove, amountCents: 5000 }],
+    ["action", { ...stove, action: "replacement", amountCents: null }],
+  ])("a change of %s on the same lines is offered", async (_, proposal) => {
+    expect(await changedTo(proposal, stove)).not.toBeNull();
+  });
+
   test("a reply that left its order to the form, changed to a refund on it, is offered", async () => {
     expect(
       await changedTo(refundHat, { ...reply, clauses: ["4.2"] }),
@@ -694,6 +728,19 @@ describe.concurrent("locks", () => {
     await Promise.all(waiting);
   });
 
+  test("a confirm waiting for its locked case holds up no other answer", async () => {
+    const { ws, askId } = await late();
+    const id = await saved(ws, { askId }, await offered(ws, askId));
+    let waiting: ReturnType<typeof confirm> | undefined;
+    await whileLocked(ws, "case1", async () => {
+      waiting = confirm(ws, id);
+      await pause();
+      // Would time out if it held the answers lock.
+      expect(await retire(ws, "ans_gone")).toBe("not_found");
+    });
+    expect(await waiting).toEqual({ ok: true, id });
+  });
+
   test("two edits of one answer at once make one new version", async () => {
     const { ws, askId } = await late();
     const draft = await offered(ws, askId);
@@ -914,6 +961,25 @@ describe.concurrent("confirming and stopping", () => {
       wrongBy: "u1",
       wrongCase: "case1",
     });
+    expect(await live(ws)).toEqual([]);
+  });
+
+  test("a confirm made while the approval is being undone waits, then is refused", async () => {
+    const { ws, askId } = await late();
+    const id = await saved(ws, { askId }, await offered(ws, askId));
+    let confirming: ReturnType<typeof confirm> | undefined;
+    await withWorkspace(ws, async (tx) => {
+      await undoDecision(tx, approver(ws), askId);
+      confirming = confirm(ws, id);
+      await pause();
+    });
+    expect(await confirming).toEqual({
+      ok: false,
+      why: "refused",
+      problem:
+        "This answer was just marked wrong. Look at it again before you confirm it.",
+    });
+    expect((await one(ws, id)).wrongAt).not.toBeNull();
     expect(await live(ws)).toEqual([]);
   });
 
