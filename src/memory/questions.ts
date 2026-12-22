@@ -39,7 +39,11 @@ export type QuestionFacts = {
   intent: IntakeForm["intent"] | null;
 };
 
-/** known is false when the crew reports a kind that code can check and code does not find it. */
+/**
+ * known is false when nothing may clear it: the crew reports a kind that code
+ * can check and code does not find it, or a refund or replacement is for
+ * damage that Intake did not read in the message.
+ */
 export type OpenQuestion = {
   kind: Kind;
   what: string;
@@ -175,6 +179,7 @@ export async function openQuestions(
   const add = (kind: Kind, what: string, known: boolean) => {
     if (!open.has(kind)) open.set(kind, { kind, what, facts, known });
   };
+  const reported = facts.intent === "damaged_or_wrong";
   const cites = (clause: string) => p.clauses.includes(clause);
   const settles =
     (p.action === "refund" || p.action === "replacement") && cites("4.1");
@@ -185,7 +190,7 @@ export async function openQuestions(
     add(
       "late_parcel",
       `Damage must be reported within 30 days of ordering. This is day ${facts.daysSinceOrder}, but the courier was ${facts.daysLate} days late.`,
-      true,
+      !settles || reported,
     );
   if (
     (settles && facts.finalSale) ||
@@ -193,8 +198,10 @@ export async function openQuestions(
   )
     add(
       "final_sale_damage",
-      "This final-sale item came damaged or wrong. Clause 3.1 says no refund, and clause 4.1 says refund or replace it.",
-      true,
+      reported
+        ? "This final-sale item came damaged or wrong. Clause 3.1 says no refund, and clause 4.1 says refund or replace it."
+        : "This is a final-sale item. Clause 3.1 says no refund, and clause 4.1 says refund or replace it only if it came damaged or wrong.",
+      reported,
     );
   if (cites("5.3") || cites("7.2"))
     add("person_decides", "The policy leaves this to a person.", true);

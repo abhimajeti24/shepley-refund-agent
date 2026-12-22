@@ -9,7 +9,14 @@ import { IntakeForm } from "@/crew/forms";
 import { type Note, noted } from "@/crew/noted";
 import { CANNOT_READ, crewSignals, runCrew } from "@/crew/run";
 import { type Tx, withWorkspace } from "@/db/client";
-import { asks, caseEvents, cases, decisions, proposals } from "@/db/schema";
+import {
+  asks,
+  caseEvents,
+  cases,
+  decisions,
+  executions,
+  proposals,
+} from "@/db/schema";
 import { type GateResult, gate, UNREAD, warning } from "@/gate/gate";
 import { recordUses } from "@/memory/answers";
 import { kinds, type OpenQuestion } from "@/memory/questions";
@@ -91,7 +98,7 @@ async function pass(
       ? { ask: question }
       : { execute: next.proposalId, askId: null };
   }
-  return carryOut(workspaceId, next.execute, next.askId);
+  return carryOut(workspaceId, caseId, next.execute, next.askId);
 }
 
 /** Opens the ask and waits for a person's answer. */
@@ -123,6 +130,7 @@ async function putToPerson(
 /** Waits out the undo window, then carries the proposal out. */
 async function carryOut(
   workspaceId: string,
+  caseId: string,
   proposalId: string,
   askId: string | null,
 ): Promise<Next | End> {
@@ -150,6 +158,13 @@ async function carryOut(
     await resumed.getConflict();
     if (await stoppedStep(workspaceId)) await resumed;
     resumed.dispose();
+    // It can have waited for days. What a person approved stands; what the
+    // gate let through must pass it again.
+    const question =
+      askId === null
+        ? await gateAgainStep(workspaceId, caseId, proposalId)
+        : null;
+    if (question) return { ask: question };
     outcome = await executeStep(workspaceId, proposalId, askId);
   }
   if (outcome === "undone")
@@ -255,18 +270,42 @@ async function gateStep(
   proposalId: string,
 ): Promise<Question | null> {
   "use step";
+  return withWorkspace(workspaceId, (tx) => gated(tx, caseId, proposalId));
+}
+
+/** The gate once more, for an action that was held while all runs were stopped. */
+async function gateAgainStep(
+  workspaceId: string,
+  caseId: string,
+  proposalId: string,
+): Promise<Question | null> {
+  "use step";
   return withWorkspace(workspaceId, async (tx) => {
-    const verdict = await gate(tx, caseId, proposalId, new Date());
-    if (verdict.result === "act") {
-      await recordUses(tx, caseId, proposalId, verdict.used ?? []);
-      return null;
-    }
-    const [p] = await tx
-      .select()
-      .from(proposals)
-      .where(eq(proposals.id, proposalId));
-    return questionFor(p, verdict, []);
+    // Already begun: the shop may have acted, so the executor must finish it.
+    const [begun] = await tx
+      .select({ id: executions.id })
+      .from(executions)
+      .where(eq(executions.proposalId, proposalId));
+    return begun ? null : gated(tx, caseId, proposalId);
   });
+}
+
+/** What to ask a person, or null when the gate lets it through. */
+async function gated(
+  tx: Tx,
+  caseId: string,
+  proposalId: string,
+): Promise<Question | null> {
+  const verdict = await gate(tx, caseId, proposalId, new Date());
+  if (verdict.result === "act") {
+    await recordUses(tx, caseId, proposalId, verdict.used ?? []);
+    return null;
+  }
+  const [p] = await tx
+    .select()
+    .from(proposals)
+    .where(eq(proposals.id, proposalId));
+  return questionFor(p, verdict, []);
 }
 
 /** Rule 9 says itself what is open, and after it nothing is. */
@@ -336,10 +375,8 @@ async function openAskStep(
     // The ask that says it could not read the message needs no second word of it.
     if (said[0] === UNREAD && question.question === CANNOT_READ) said = [];
     // Every question about a flagged message says so first, whatever it asks.
-    const found = [
-      ...said,
-      ...question.found.filter((line) => !said.includes(line)),
-    ];
+    // No line is said twice.
+    const found = [...new Set([...said, ...question.found])];
     await openAsk(tx, { id: askId, caseId, ...question, found });
   });
 }

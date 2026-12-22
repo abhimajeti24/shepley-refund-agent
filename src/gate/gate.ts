@@ -277,8 +277,14 @@ function disputed(crew: CrewSignals | null, p: Proposal): GateResult | null {
 }
 
 /** Why it asks about a question no answer clears. */
-function whyOpen({ kind, what, known }: OpenQuestion): string {
-  if (!known) return "I can't see that in the order, so a person decides.";
+function whyOpen({ kind, what, facts, known }: OpenQuestion): string {
+  if (!known) {
+    const inOrder =
+      kind === "late_parcel" ? raises(kind, facts) : facts.finalSale;
+    return inOrder && facts.intent !== "damaged_or_wrong"
+      ? "The message wasn't read as reporting damage, so a person decides."
+      : "I can't see that in the order, so a person decides.";
+  }
   if (kind === "policy_silent") return "The policy doesn't cover this.";
   if (kind === "policy_conflict")
     return "The policy says two different things here.";
@@ -289,9 +295,10 @@ function whyOpen({ kind, what, known }: OpenQuestion): string {
 
 /**
  * Rule 9. Every open question needs a saved answer that clears it, unless a
- * person's no on this case already settled it for a reply. For what only a
- * reader can compare, the crew must have named the answer. And every answer
- * the crew named must fit. Anything else asks.
+ * person's no on this case already settled it for a reply. For what code finds,
+ * every answer that matches must allow the action: a yes and a no together
+ * settle nothing. For what only a reader can compare, the crew must have named
+ * the answer. And every answer the crew named must fit. Anything else asks.
  */
 async function judgement(
   tx: Tx,
@@ -315,10 +322,12 @@ async function judgement(
       (a) => matches(a, q) && (isCoded(a.kind) || named.has(a.id)),
     );
     const answer = about.find((a) => clears(a, q, p.action));
-    if (answer) used.set(answer.id, { answerId: answer.id, facts: q.facts });
+    const no = about.filter((a) => !allows(a, p.action));
+    if (answer && !(isCoded(q.kind) && no.length))
+      used.set(answer.id, { answerId: answer.id, facts: q.facts });
     else {
       left.push(q);
-      for (const a of about)
+      for (const a of no)
         against.set(
           a.id,
           `A saved answer covers this and says: “${a.ruling}” This draft doesn't follow it.`,
@@ -359,13 +368,17 @@ async function judgement(
   const why = first
     ? whyOpen(first)
     : "I can't rely on the saved answer the crew used.";
-  const found = [...left.map((q) => q.what), ...against.values(), ...misused];
+  const found = new Set([
+    ...left.map((q) => q.what),
+    ...against.values(),
+    ...misused,
+  ]);
   // The reason is said once.
-  const rest = found.filter((line) => line !== why);
+  found.delete(why);
   return ask(
     first?.kind ?? "answer_misused",
     why,
-    rest.length ? rest : undefined,
+    found.size ? [...found] : undefined,
   );
 }
 

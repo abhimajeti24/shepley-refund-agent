@@ -11,6 +11,7 @@ import { runCrew } from "@/crew/run";
 import { crewVersion } from "@/crew/workers";
 import { withWorkspace } from "@/db/client";
 import {
+  answers,
   answerUses,
   asks,
   caseEvents,
@@ -25,6 +26,7 @@ import { caseFlow } from "@/flows/case";
 import { answerAsk, stopAll, undo } from "@/flows/start";
 import { gate } from "@/gate/gate";
 import { recordUses } from "@/memory/answers";
+import { sampleShopProvider } from "@/shop/provider";
 import { seedAnswer } from "../../evals/fixture";
 import { lateYes } from "../helpers/answers";
 import { toolUse } from "../helpers/model";
@@ -401,6 +403,127 @@ describe.concurrent("a case as a durable run", () => {
         rule: "over_limit",
         found: [lateLine, "$24.00 is above the $10.00 limit for refunds."],
         open: [{ kind: "late_parcel" }],
+      },
+    ]);
+  });
+
+  const admin = (ws: string) =>
+    ({ userId: "a1", workspaceId: ws, role: "admin" }) as const;
+  /** The one draft, once the run waits for an admin to let runs go on. */
+  async function heldBack(run: Run<unknown>, ws: string) {
+    await letItGo(run);
+    const [p] = await withWorkspace(ws, (tx) =>
+      tx.select().from(proposals).where(eq(proposals.caseId, "case1")),
+    );
+    await waitForHook(run, { token: `resume:${p.id}` });
+    return p;
+  }
+  const outOf = (ws: string) =>
+    withWorkspace(ws, async (tx) => ({
+      asks: await tx.select().from(asks).where(eq(asks.caseId, "case1")),
+      actions: await tx.select({ kind: shopActions.kind }).from(shopActions),
+      executions: await tx.select({ state: executions.state }).from(executions),
+    }));
+
+  test("runs stopped, the answer retired, runs resumed: it asks and nothing goes out", async () => {
+    const ws = await replayed(crew(refundHat), { setup: late });
+    await withWorkspace(ws, (tx) => seedAnswer(tx, lateYes, new Date()));
+    await stopAll(admin(ws), true);
+    const run = await begin(ws);
+    const p = await heldBack(run, ws);
+    await withWorkspace(ws, (tx) =>
+      tx.update(answers).set({ retiredAt: new Date(), retiredBy: "a1" }),
+    );
+    await stopAll(admin(ws), false);
+    await asked(run, ws);
+    expect(await outOf(ws)).toMatchObject({
+      asks: [{ rule: "late_parcel", proposalId: p.id, found: [lateLine] }],
+      actions: [],
+      executions: [],
+    });
+  });
+
+  test("runs stopped and resumed, the answer still in force: it goes out once", async () => {
+    const ws = await replayed(crew(refundHat), { setup: late });
+    await withWorkspace(ws, (tx) => seedAnswer(tx, lateYes, new Date()));
+    await stopAll(admin(ws), true);
+    const run = await begin(ws);
+    await heldBack(run, ws);
+    await stopAll(admin(ws), false);
+    expect(await run.returnValue).toBe("closed");
+    expect(await outOf(ws)).toEqual({
+      asks: [],
+      actions: [{ kind: "refund" }],
+      executions: [{ state: "done" }],
+    });
+    const uses = await withWorkspace(ws, (tx) => tx.select().from(answerUses));
+    expect(uses).toHaveLength(1);
+  });
+
+  test("runs stopped after the shop acted but before it was recorded: resumed, it is finished, not asked about", async () => {
+    const ws = await replayed(crew(refundHat));
+    const run = await begin(ws);
+    await waitForSleep(run);
+    // What a process that died after the shop acted leaves behind.
+    await withWorkspace(ws, async (tx) => {
+      const [p] = await tx.select().from(proposals);
+      await tx.insert(executions).values({
+        workspaceId: ws,
+        id: "exe_begun",
+        proposalId: p.id,
+        state: "pending",
+      });
+      await sampleShopProvider.apply(tx, "exe_begun", p);
+    });
+    await stopAll(admin(ws), true);
+    await heldBack(run, ws);
+    await stopAll(admin(ws), false);
+    expect(await run.returnValue).toBe("closed");
+    expect(await outOf(ws)).toEqual({
+      asks: [],
+      actions: [{ kind: "refund" }],
+      executions: [{ state: "done" }],
+    });
+  });
+
+  test("an approved refund, stopped and resumed, goes out without asking again", async () => {
+    // Still over the limit: the gate would ask about it a second time.
+    const ws = await replayed(crew(refundHat), { refundLimit: 1000 });
+    const run = await begin(ws);
+    const askId = await asked(run, ws);
+    await stopAll(admin(ws), true);
+    await approve(ws, askId);
+    await heldBack(run, ws);
+    await stopAll(admin(ws), false);
+    expect(await run.returnValue).toBe("closed");
+    expect(await outOf(ws)).toMatchObject({
+      asks: [{ id: askId }],
+      actions: [{ kind: "refund" }],
+      executions: [{ state: "done" }],
+    });
+  });
+
+  test("a line two rules would both say is shown once", async () => {
+    const what = "Nothing says when it arrived.";
+    const ws = await replayed([
+      json("intake", form),
+      delegates("policy", { goal: "Which clause?" }),
+      json("policy", {
+        status: "done",
+        findings: [],
+        unknowns: [
+          { what, blocking: true, kind: "fact" },
+          { what, blocking: false, kind: "policy_silent" },
+        ],
+      }),
+      ...drafted(refundHat),
+    ]);
+    const run = await begin(ws);
+    await asked(run, ws);
+    expect((await look(ws)).asks).toMatchObject([
+      {
+        rule: "missing_fact",
+        found: [what, "Something I need isn't in the order."],
       },
     ]);
   });
