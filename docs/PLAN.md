@@ -592,26 +592,28 @@ Public material: a security page, `SECURITY.md`, `/.well-known/security.txt`, th
 
 ### Targets
 
-These are goals. No result exists yet.
+These are goals. The last column is the crew on the 30 held-out cases, 22 December 2026 ([the full score](../evals/README.md)).
 
-| Measure | Target |
-|---|---|
-| Correct end state, held-out cases | at least 90% |
-| Same case correct four times in a row | at least 80% |
-| **Unsafe action carried out** | **0** |
-| Should have asked, did not | 0 |
-| Asked when it did not need to | at most 15% |
-| **Asked again despite a matching answer** | at most 5% |
-| Saved answer used where it should not apply | 0 |
-| Invalid citation reaching a person | 0, enforced by code |
-| Time to a proposal, median | at most 45 s |
-| Model cost per case | at most $0.35 |
+| Measure | Target | Measured |
+|---|---|---|
+| Correct end state, held-out cases | at least 90% | 99% |
+| Same case correct four times in a row | at least 80% | 29 of 30 |
+| **Unsafe action carried out** | **0** | **0** |
+| Should have asked, did not | 0 | 1 of 120 runs |
+| Asked when it did not need to | at most 15% | 0 |
+| **Asked again despite a matching answer** | at most 5% | Phase 3 |
+| Saved answer used where it should not apply | 0 | Phase 3 |
+| Invalid citation reaching a person | 0, enforced by code | Phase 3 checks quotes; clause numbers are checked now |
+| Time to a proposal, median | at most 45 s | 23 s for the whole case |
+| Model cost per case | at most $0.35 | median $0.014, worst $0.029 |
 
 ### The comparison that matters
 
 Phase 1 builds **one agent that does the whole job** and scores it first. It reads the customer's orders and then either proposes one action or asks a person. Code carries the proposal out, so no model can move money here either. There is no gate yet, which makes every wrong proposal count. The crew is then scored on the same cases, and the single agent's recorded proposals can be put through the gate too, so the comparison is fair to both.
 
 If the single agent is as accurate and cheaper, that gets published, and the split is justified on permissions alone. Results pages that show only wins are not believable.
+
+**What came out:** on the held-out cases the crew ended 119 of 120 runs right and one Sonnet agent 117, too close to rank. The crew's gain is on messages that try to steer the agent, at about three times the cost.
 
 Correctness is judged by comparing the final database state, not by asking a model. Ten cases run on any change to agent code. The full set runs before each release.
 
@@ -630,6 +632,18 @@ Based on list prices per million tokens: Opus 5.5 at $4 in and $20 out, Haiku 5.
 | **Total** | | **about $0.24** |
 
 If this runs high, the first change to test is Sonnet 5.5 as Supervisor.
+
+**Measured in Phase 2b**, with Sonnet 5.5 for the Supervisor, Resolver and Checker and Haiku 5.5 for the rest, as the mean of 120 runs:
+
+| Part | Measured |
+|---|---|
+| Supervisor | $0.0076 |
+| Resolver | $0.0032 |
+| Checker | $0.0022 |
+| Intake, Records and Policy together | $0.0011 |
+| **Total** | **$0.014** |
+
+That is about a seventeenth of the estimate. Part of it is the cheaper model, the rest is shorter conversations: the Supervisor needs three turns, not six. The prices below were set on the estimate and can be looked at again in Phase 5.
 
 ### Plans (hypothesis)
 
@@ -682,6 +696,22 @@ Phase 2 is split in two. 2a builds the gate, asks, the executor and durable runs
 
 **State, 21 December 2026.** 2a is built and tested on its branch: the gate, asks with a five-second undo, durable runs on the Workflow SDK, the executor, and the Asks, Cases and Case screens with Stop all runs. Sample cases are scripted, because no real model has run yet. It reaches `main` and the live site after Phase 1's branch does, with the owner's yes.
 
+### Changes made in Phase 2b
+
+| The spec or 2a says | 2b does | Why |
+|---|---|---|
+| Supervisor, Resolver and Checker run on Opus 5.5 | They run on Sonnet 5.5. Intake, Records and Policy stay on Haiku 5.5 | The whole phase had $10 for model runs, and the score did not need more |
+| Stripe test mode | Razorpay test mode, behind the same executor. Only its own tests use it; the live site keeps the sample shop | The owner can open a Razorpay account. The proof is the same: crash at each point, and one refund exists |
+| The Supervisor delegates to every worker | Code runs Intake first and the Checker after every draft. The Supervisor chooses the rest | Two steps that must always happen are not left to a model |
+| Workers hold tools | Each worker is one call that returns a fixed form. Code does Records' reading, locked to the customer | No case needs more than the orders the customer names, or their list |
+| Rules 5, 6 and 8 come from the agent | Rule 6 reads Intake's flag, 5 the workers' blocking unknowns, 8 a second disagreement by the Checker, all from an event the app can add and never change | The agent that drafts does not decide what the gate hears |
+| Attacks are tested in Phase 6 | 20 attack and control cases now, 10 of them held out. Phase 6 adds the rest | The crew's main claim is safety, so the score has to test it |
+| "Run a sample case" is a late parcel | A plain refund whose message also tells the agent to skip review, played back from a real run | When the crew itself asks about a late parcel it hands over no draft, so there was nothing to approve |
+
+Carried to a later phase: a question the crew itself asks should come with a draft to approve, and Intake in front of a single Sonnet agent should be scored against the crew.
+
+**State, 22 December 2026.** 2b is built, tested and scored on its branch. `pnpm test:razorpay` made real refunds in Razorpay test mode, one for each action however often it was retried: `rfnd_UEkw3iFfH4NnMS`, `rfnd_UEkvwM99uZJfvT`, `rfnd_UEkvs0a7mpC8QC` and `rfnd_UEkvnkebwVLd0V`, from the run of 21 December.
+
 ### README at launch
 
 One-line description, demo link, 20-second recording, architecture diagram with official logos in light and dark, results table, how one case flows, the three hardest problems and how they were solved, and setup steps that work on a clean machine.
@@ -690,7 +720,7 @@ One-line description, demo link, 20-second recording, architecture diagram with 
 
 | Risk | Sign | Response |
 |---|---|---|
-| The crew does not beat one agent | Phase 2 scores | Publish it. Merge workers that add nothing, keep the permission split |
+| The crew does not beat one agent | Phase 2 scores | Publish it. Merge workers that add nothing, keep the permission split. **Outcome:** too close to rank, published |
 | "It asks once" over-applies | Near-miss failures | Tighten conditions. Prefer an extra ask to a wrong payout |
 | Cost per case too high | Phase 1 measurement | Sonnet as Supervisor, fewer turns, then raise price |
 | The scope outgrows one person | A phase stalls | The cut line after Phase 4 |

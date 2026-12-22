@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
@@ -300,6 +300,18 @@ describe("the numbers", () => {
     expect(crew).toContain("gate on");
     expect(crew).toContain("intake `claude-haiku-5-5`");
     expect(crew).toContain("supervisor `claude-sonnet-5-5`");
+  });
+
+  test("the published tables are the ones the saved runs give", () => {
+    const page = readFileSync("evals/README.md", "utf8");
+    const saved = readdirSync("evals/results");
+    expect(saved.length).toBeGreaterThan(0);
+    for (const file of saved) {
+      const { rows, errors } = JSON.parse(
+        readFileSync(`evals/results/${file}`, "utf8"),
+      );
+      expect(page, file).toContain(toMarkdown(totals(rows, errors)));
+    }
   });
 
   test("the table says what was measured, errors included", () => {
