@@ -73,20 +73,29 @@ export function fromTemplate(
   p: Placed,
   now: Date,
 ): Anthropic.Message[] {
-  const values: Record<string, string | number> = {
+  const turns: Anthropic.Message[] = fill(r.turns, {
     ...p,
     today: now.toISOString().slice(0, 10),
-  };
+  });
+  // ponytail: crew-0579281e drafted only when no question was open, and had
+  // no field to say so. Goes when no sample is a recording of that crew.
+  for (const block of turns.flatMap((turn) => turn.content))
+    if (block.type === "tool_use" && block.name === "draft")
+      block.input = { open: null, answers: [], ...(block.input as object) };
+  return turns;
+}
+
+/** A copy with every placeholder, like {{orderNumber}}, replaced by its value. */
+export function fill<T>(
+  template: unknown,
+  values: Record<string, string | number>,
+): T {
   const value = (name: string) => {
     if (!Object.hasOwn(values, name))
       throw new Error(`Unknown placeholder in a recording: {{${name}}}`);
     return values[name];
   };
-  return JSON.parse(JSON.stringify(r.turns), (_, v) => {
-    // ponytail: crew-0579281e drafted only when no question was open, and had
-    // no field to say so. Goes when no sample is a recording of that crew.
-    if (v?.type === "tool_use" && v.name === "draft")
-      return { ...v, input: { open: null, answers: [], ...v.input } };
+  return JSON.parse(JSON.stringify(template), (_, v) => {
     if (typeof v !== "string") return v;
     // Alone it keeps its type: a tool takes the order number as a number.
     const alone = v.match(/^\{\{(\w+)\}\}$/);

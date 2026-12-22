@@ -101,6 +101,9 @@ export function crewRows() {
           turn,
           WorkerResult,
           (r) => {
+            // ponytail: checked against today's policy, which is right while
+            // there is one version. Once the policy can change (Phase 5), the
+            // record must say whether the answer was used.
             if (handed && !quoted(r, handed))
               return {
                 text: "Policy's answer didn't match its sources, so it wasn't used",

@@ -3,7 +3,7 @@ import { addEvent, type EventKind } from "@/agent/cases";
 import { type CrewTurn, parse } from "@/crew/call";
 import { withWorkspace } from "@/db/client";
 import { cases, shopOrders } from "@/db/schema";
-import { fromTemplate, samples } from "@/flows/samples";
+import { fill, samples } from "@/flows/samples";
 import { Proposal, saveProposal } from "@/shop/actions";
 import { placeOrder } from "@/shop/scenario";
 import events from "../fixtures/crew-2b-events.json";
@@ -12,16 +12,17 @@ import { shop } from "./shop";
 type Event = { seq: number; kind: EventKind; data: unknown };
 
 /**
- * A shop whose case1 was worked to a saved draft by crew-0579281e, or stopped
- * after event `last` with none. The events are the ones that crew wrote when it
- * played the 2b `asks` recording.
+ * A shop whose case1 was worked to a saved draft by crew-0579281e, or left
+ * before its outcome with none. The events are the ones that crew wrote when it
+ * played the 2b `asks` recording, less those `keep` leaves out.
  */
-export async function workedBy2b(last = events.length): Promise<{
+export async function workedBy2b(keep = (_seq: number) => true): Promise<{
   ws: string;
   proposalId: string | null;
 }> {
   const ws = await shop();
   const now = new Date();
+  const kept = events.filter((e) => keep(e.seq));
   const proposalId = await withWorkspace(ws, async (tx) => {
     const placed = await placeOrder(tx, samples.asks.scene, now.getTime());
     const [order] = await tx
@@ -38,22 +39,21 @@ export async function workedBy2b(last = events.length): Promise<{
       })
       .where(eq(cases.id, "case1"));
     const filled = (all: unknown[], id = "") =>
-      fromTemplate(
-        { crewVersion: "crew-0579281e", recordedOn: null, turns: all },
-        { ...placed, ...{ proposalId: id } },
-        now,
-      ) as unknown as Event[];
+      fill<Event[]>(all, {
+        ...placed,
+        today: now.toISOString().slice(0, 10),
+        proposalId: id,
+      });
     const drafted = filled(events)
       .map((e) => e.data as CrewTurn)
       .find((turn) => turn.role === "resolver");
     const draft = drafted && parse(drafted.content, Proposal);
     if (!draft) throw new Error("The fixture holds no draft");
     const id =
-      last < events.length
-        ? null
-        : (await saveProposal(tx, "case1", draft.value, "crew")).id;
-    for (const e of filled(events.slice(0, last), id ?? ""))
-      await addEvent(tx, "case1", e);
+      kept.at(-1)?.kind === "outcome"
+        ? (await saveProposal(tx, "case1", draft.value, "crew")).id
+        : null;
+    for (const e of filled(kept, id ?? "")) await addEvent(tx, "case1", e);
     return id;
   });
   return { ws, proposalId };

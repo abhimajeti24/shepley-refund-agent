@@ -575,9 +575,13 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
     );
   });
 
-  test("the answers a draft names are in the signals", async () => {
+  // Policy's findings name it "answer:ans_00000001".
+  test.for([
+    "ans_00000001",
+    "answer:ans_00000001",
+  ])("the answers a draft names are in the signals: %s", async (named) => {
     const ws = await shop();
-    const answered = { open: null, answers: ["ans_00000001"] };
+    const answered = { open: null, answers: [named] };
     const client = scripted(
       answers(form),
       ...drafts("Refund the hat.", refundHat, answered),
@@ -987,8 +991,24 @@ describe.concurrent("a person says no", { timeout: 60_000 }, () => {
     );
   });
 
-  test("a run recorded by crew-0579281e and then declined ends with a person, and saves no draft", async () => {
-    const { ws, proposalId } = await workedBy2b();
+  // Without its events 7 to 9 the run never asked Policy, and the first thing
+  // that differs is the old draft call, which names no open question.
+  const noPolicy = (seq: number) => seq < 7 || seq > 9;
+  test.for([
+    ["as it was", undefined],
+    ["with no Policy call", noPolicy],
+  ] as const)("a run recorded by crew-0579281e and then declined ends with a person, and saves no draft: %s", async ([
+    ,
+    keep,
+  ]) => {
+    const { ws, proposalId } = await workedBy2b(keep);
+    const drafts = (await read(ws)).events.flatMap(({ kind, data }) =>
+      kind === "model_turn"
+        ? toolUses((data as { content: unknown }).content)
+        : [],
+    );
+    expect(drafts.at(-1)).toMatchObject({ name: "draft" });
+    expect(drafts.at(-1)).not.toHaveProperty("input.open");
     const drafted = () =>
       withWorkspace(ws, (tx) =>
         tx
@@ -1015,11 +1035,19 @@ describe.concurrent("a person says no", { timeout: 60_000 }, () => {
     }
   });
 
-  // Policy had answered, a draft was asked for, the Checker had agreed.
   test.for([
-    8, 10, 13,
-  ])("a run crew-0579281e left after event %i ends with a person, and saves no draft", async (last) => {
-    const { ws } = await workedBy2b(last);
+    ["Policy had answered", (seq: number) => seq <= 8],
+    ["a draft was asked for", (seq: number) => seq <= 10],
+    ["the Checker had agreed", (seq: number) => seq <= 13],
+    [
+      "the Checker had agreed, with no Policy call",
+      (seq: number) => seq <= 13 && noPolicy(seq),
+    ],
+  ] as const)("a run crew-0579281e left once %s ends with a person, and saves no draft", async ([
+    ,
+    keep,
+  ]) => {
+    const { ws } = await workedBy2b(keep);
     const client = scripted();
     expect(await run(ws, client)).toMatchObject({
       state: "waiting",

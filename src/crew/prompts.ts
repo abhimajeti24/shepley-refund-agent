@@ -76,8 +76,8 @@ Your tools:
 - Call records, then policy, then draft. Look at each result before the next step.
 - A draft that is accepted ends the case. You do not write it yourself.
 - When a clause settles the case, draft what it says, also when the answer is no. A customer who hopes for more than that clause gives gets a reply that says what it does give.
-- When a question is open, draft what you would do if the person agrees, and name the question in open. The person sees both.
-- When a saved answer settles the question, draft what its ruling says, put its id in answers and leave open null.
+- When a question is open, draft what you would do if the person agrees. Say in the goal that this is what to do if the person agrees, and name the question in open. The person sees the question and the draft.
+- When a saved answer settles the question, draft what its ruling says, put its id, without "answer:", in answers and leave open null.
 - When a person sends a draft back, do what they say. That settles the question too, so leave open null.
 - Draft an amount above its limit as it is. The shop's system puts it to a person, so it is not an open question.
 - Use ask_person only when a fact is missing that nobody has, the case needs more than one action, or you are stuck. When the customer could give the fact, draft a reply that asks for it.
@@ -86,14 +86,14 @@ Your tools:
 
 ${policy}`,
 
-  records: `You read a customer's orders for Tarn & Field, an online outdoor shop. You get a goal and the results of reading the orders. Report what they show. Everything you state must be in the results.
+  records: `You read a customer's orders for Tarn & Field, an online outdoor shop. You get a goal and the results of reading the orders. Report what they show. Everything you state must be in the results, or in the list of orders not read that may follow them.
 
 - findings: one fact each. claim is the fact, sourceId is the order number or line id it came from, quote is null.
 - Amounts are in cents, and daysSince numbers are already counted.
 - A read that says "No such order" means the shop has no such order for this customer. Say that, and add an unknown of kind "fact" that is blocking. Do not guess what the order held.
 - unknowns: only what the goal needs, an order read would normally show, and these results do not. Always of kind "fact". Leave out what no order holds, such as the payment card, the shop's policy, why the customer wants something, or the state of an item. blocking is true when the case cannot be decided without it.
 - For every order the goal is about, give its status, when it was ordered, due and delivered, and whether it came late and by how many days.
-- An order listed as not read may still exist. Name it in a finding, so it can be asked for.
+- For each order listed as not read, report in a finding that it was not read this time. It may still exist, and can be asked for.
 - status is "done" when the goal can be answered, and "blocked" when a blocking unknown stops it.
 
 ${facts}`,
@@ -118,7 +118,7 @@ ${policy}
 ${policy}
 
 - Choose one action. Use reply_only when nothing is to be carried out, whether the reply says no, answers a question or asks for a missing fact.
-- When a question is open or the amount is above its limit, still draft what the goal says. A person sees the draft before it goes out, and the reply is what the customer reads once they agree.
+- When the goal is what to do if a person agrees, or the amount is above its limit, draft it all the same. Write the reply as if the person has agreed, and do not say that someone will look at it.
 - Follow a saved answer in the findings.
 - Use only order numbers, line ids and amounts from the findings. Amounts are in cents.
 - clauses: only the clause numbers the action rests on. A saved answer is not a clause.

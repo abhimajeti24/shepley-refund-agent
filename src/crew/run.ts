@@ -24,6 +24,7 @@ import { crewModels, EFFORT, MAX_TOKENS } from "./models";
 import { noted, SAVED_ANSWERS } from "./noted";
 import { prompts, supervisorInputs, supervisorTools } from "./prompts";
 import {
+  ANSWER,
   check,
   crewVersion,
   intake,
@@ -309,7 +310,11 @@ export async function runCrew(opts: {
     goal,
     ...rests
   }: Inputs["draft"]): Promise<Said | { ended: RoundEnd }> => {
-    latest = rests;
+    // Policy's findings name an answer by its source, so either form may come back.
+    const answers = rests.answers.map((id) =>
+      id.startsWith(ANSWER) ? id.slice(ANSWER.length) : id,
+    );
+    latest = { open: rests.open, answers };
     const { claims, requestedOutcome } = form ?? unread;
     const drafted = await value(
       resolve(
