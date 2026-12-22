@@ -1,4 +1,4 @@
-import type Anthropic from "@anthropic-ai/sdk";
+import Anthropic from "@anthropic-ai/sdk";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { readCase } from "@/agent/cases";
@@ -16,7 +16,7 @@ import { caseEvents, cases } from "@/db/schema";
 import { checkProposal, saveProposal } from "@/shop/actions";
 import type { CrewTurn } from "./call";
 import type { Finding, IntakeForm, WorkerResult } from "./forms";
-import { type Journal, openJournal, RecordMismatch } from "./journal";
+import { type Journal, openJournal, RecordMismatch, SentBack } from "./journal";
 import { crewModels, EFFORT, MAX_TOKENS } from "./models";
 import { prompts, supervisorInputs, supervisorTools } from "./prompts";
 import {
@@ -101,7 +101,8 @@ type RoundEnd = RunResult | string;
  * sends the same requests and pays only for the rest. A finished run gives
  * its outcome again, and a person's "no, because" carries the Supervisor's
  * conversation on.
- * Throws when something broke, such as the API. The case then stays working.
+ * Throws when something broke, such as the API, or the caller's signal ended
+ * it. The case then stays working.
  */
 export async function runCrew(opts: {
   workspaceId: string;
@@ -188,26 +189,15 @@ export async function runCrew(opts: {
   let disagreed = 0;
 
   /**
-   * Ends the round. If it ended here once before, a person has since sent the
-   * case back, and their answer is what the Supervisor hears next.
+   * Ends the round. If a person has sent the case back from here since, their
+   * answer is what the Supervisor hears next.
    */
   const end = async (
     finish: (tx: Tx) => Promise<Ended>,
     checker: string | null = null,
   ): Promise<RoundEnd> => {
-    if (j.endedHere()) {
-      const heard = await j.next<{ content: string }>(
-        "tool_result",
-        async () => {
-          const reason = j.declinedWith();
-          if (reason === null)
-            throw new Error("This run ended, and nobody sent it back");
-          const content = `A person at the shop answered instead: ${reason}`;
-          return { data: { role: "supervisor", content } };
-        },
-      );
-      return heard.content;
-    }
+    const answer = await j.heard();
+    if (answer !== null) return answer;
     const signals: CrewSignals = {
       steering,
       blocking: [...blocking],
@@ -280,19 +270,18 @@ export async function runCrew(opts: {
     );
     // What the shop's system said is recorded, so a rerun goes the same way
     // whatever changed in the shop since.
-    const checked = await j.next<{ problem: string | null }>(
-      "tool_result",
-      async () => {
-        const c = await withWorkspace(workspaceId, (tx) =>
-          checkProposal(tx, caseId, drafted),
-        );
-        const problem = c.ok ? null : c.problem;
-        return { data: { role: "supervisor", name: "checkProposal", problem } };
-      },
-    );
-    if (checked.problem) {
+    const checked = await j.next<Said>("tool_result", async () => {
+      const c = await withWorkspace(workspaceId, (tx) =>
+        checkProposal(tx, caseId, drafted),
+      );
+      const said: Said = c.ok
+        ? { content: "The shop's system allows this draft.", isError: false }
+        : { content: c.problem, isError: true };
+      return { data: { role: "supervisor", name: "checkProposal", ...said } };
+    });
+    if (checked.isError) {
       result.refusedProposals++;
-      return { content: checked.problem, isError: true };
+      return { content: checked.content, isError: true };
     }
     const verdict = await value(
       check(w, client, { draft: drafted, claims, findings }, signal),
@@ -419,25 +408,41 @@ export async function runCrew(opts: {
     const { flagged, passage } = form.steering;
     steering = flagged ? (passage ?? "") : null;
     const day = `Today is ${now.toISOString().slice(0, 10)}.`;
+    // First, even when a person said no before Intake was done.
+    const start = (content: string) => {
+      messages.unshift({ role: "user", content });
+      promptTokens += chars(content);
+    };
     if ("gaveUp" in r) {
-      say(`${day}\n\nIntake could not read the message.`);
+      start(`${day}\n\nIntake could not read the message.`);
       throw new Stop(r.gaveUp, "I couldn't read this message.");
     }
     const seen = { ...form, steering: { flagged } };
-    say(
+    start(
       `${day}\n\nThe form Intake filled in, as JSON:\n${JSON.stringify(seen)}`,
     );
     return round();
   };
+
+  // Our own time ran out, and that is what stopped the call.
+  const outOfTime = (e: unknown) =>
+    limit.aborted &&
+    signal.reason === limit.reason &&
+    (e === limit.reason ||
+      e instanceof Anthropic.APIUserAbortError ||
+      // The SDK lets this one through when the answer's body is cut off.
+      (e instanceof Error && e.name === "AbortError"));
 
   while (true) {
     let ended: RoundEnd;
     try {
       ended = await (form ? round() : read());
     } catch (e) {
-      if (e instanceof Stop) ended = await giveUp(e.why, e.question);
+      if (e instanceof SentBack) ended = e.answer;
+      else if (e instanceof Stop) ended = await giveUp(e.why, e.question);
       else if (e instanceof RecordMismatch)
         ended = await giveUp("no_decision", STUCK);
+      else if (outOfTime(e)) ended = await giveUp("time_cap", STUCK);
       else throw e;
     }
     if (typeof ended !== "string") return ended;

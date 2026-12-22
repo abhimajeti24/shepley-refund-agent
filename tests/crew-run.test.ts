@@ -1,3 +1,4 @@
+import Anthropic from "@anthropic-ai/sdk";
 import { eq } from "drizzle-orm";
 import { describe, expect, test, vi } from "vitest";
 import { addEvent, readCase } from "@/agent/cases";
@@ -260,6 +261,17 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
     expect(events.reduce((n, e) => n + e.costMicros, 0)).toBe(
       result.costMicros,
     );
+    // A person can read each result as "name: content".
+    const results = events.filter((e) => e.kind === "tool_result");
+    for (const { data } of results)
+      expect(data).toMatchObject({
+        name: expect.stringMatching(/./),
+        content: expect.stringMatching(/./),
+      });
+    expect(results.at(-1)?.data).toMatchObject({
+      name: "checkProposal",
+      content: "The shop's system allows this draft.",
+    });
     const signals = {
       steering: null,
       blocking: [],
@@ -667,12 +679,6 @@ describe.concurrent("a person says no", { timeout: 60_000 }, () => {
     const first = scripted(...happy());
     const { proposalId } = await run(ws, first);
     await declined(ws, proposalId, "Store credit only, please.");
-    const credit: Proposal = {
-      ...refundHat,
-      action: "store_credit",
-      lines: [],
-      reply: "Here is store credit.",
-    };
     const second = scripted(
       ...drafts("Store credit for the hat.", credit),
       agree(),
@@ -714,12 +720,6 @@ describe.concurrent("a person says no", { timeout: 60_000 }, () => {
     const ws = await shop();
     const { proposalId } = await run(ws, scripted(...happy()));
     await declined(ws, proposalId, "Store credit only, please.");
-    const credit: Proposal = {
-      ...refundHat,
-      action: "store_credit",
-      lines: [],
-      reply: "Here is store credit.",
-    };
     const again = await run(
       ws,
       scripted(...drafts("Store credit for the hat.", credit), agree()),
@@ -797,12 +797,6 @@ describe.concurrent("a person says no", { timeout: 60_000 }, () => {
       "update shop_orders set status = 'cancelled' where workspace_id = $1 and number = 10001",
       [ws],
     );
-    const credit: Proposal = {
-      ...refundHat,
-      action: "store_credit",
-      lines: [],
-      reply: "Here is store credit.",
-    };
     const second = scripted(
       ...drafts("Store credit for the hat.", credit),
       agree(),
@@ -815,6 +809,136 @@ describe.concurrent("a person says no", { timeout: 60_000 }, () => {
     expect(second.requests).toHaveLength(3);
   });
 });
+
+const credit: Proposal = {
+  ...refundHat,
+  action: "store_credit",
+  lines: [],
+  reply: "Here is store credit.",
+};
+const checkClause = () => [
+  calls("policy", { goal: "Which clause covers a torn hat?" }),
+  answers(clause),
+];
+/** What each run got before it broke, or ended when it has `ends`. A person declines after each. */
+const broken: [where: string, runs: { turns: Turn[]; ends?: true }[]][] = [
+  ["before Intake answered", [{ turns: [] }]],
+  ["in round one", [{ turns: [answers(form), ...checkClause()] }]],
+  [
+    "between the Resolver and the Checker",
+    [{ turns: [answers(form), ...drafts("Refund the hat.")] }],
+  ],
+  ["in round two", [{ turns: happy(), ends: true }, { turns: checkClause() }]],
+  [
+    "in round two, before any call",
+    [{ turns: happy(), ends: true }, { turns: [] }],
+  ],
+];
+const personSaid = (ws: string) =>
+  read(ws).then(({ events }) =>
+    events.flatMap((e) => {
+      const { name, content } = e.data as { name?: string; content?: string };
+      return name === "person" ? [content] : [];
+    }),
+  );
+
+describe.concurrent(
+  "a person says no after a broken run",
+  {
+    timeout: 120_000,
+  },
+  () => {
+    test.for(
+      broken.flatMap(([where, runs]) =>
+        [0, 1, 2].map((k) => [where, k, runs] as const),
+      ),
+    )("%s: the crew hears it, and a rerun after %i more calls pays for no recorded call", async ([
+      where,
+      k,
+      runs,
+    ]) => {
+      const setUp = async () => {
+        const ws = await shop();
+        for (const [i, { turns, ends }] of runs.entries()) {
+          const client = scripted(...turns, fails(new Error("api down")));
+          const going = run(ws, client);
+          if (ends) await going;
+          else await expect(going).rejects.toThrow("api down");
+          await declined(ws, null, `NO-${i}: only store credit.`);
+        }
+        return ws;
+      };
+      const rest = [
+        ...(where === "before Intake answered" ? [answers(form)] : []),
+        ...drafts("Store credit for the hat.", credit),
+        agree(),
+      ];
+      const [ws, crashed] = await Promise.all([setUp(), setUp()]);
+      const whole = scripted(...rest);
+      const result = await run(ws, whole);
+      expect(await saved(ws, result.proposalId)).toMatchObject(credit);
+      const reasons = runs.map((_, i) => `NO-${i}: only store credit.`);
+      // The Supervisor's next turn is told, once for each time.
+      const [next] = supervisor(whole);
+      expect(JSON.stringify(next.messages.at(-1))).toContain(reasons.at(-1));
+      for (const reason of reasons)
+        expect(JSON.stringify(next).split(reason)).toHaveLength(2);
+      expect(await personSaid(ws)).toEqual(
+        reasons.map((r) => `${DECLINED} ${r}`),
+      );
+
+      const killed = scripted(...rest.slice(0, k), fails(new Error("killed")));
+      await expect(run(crashed, killed)).rejects.toThrow("killed");
+      const last = scripted(...rest.slice(k));
+      expect(await run(crashed, last)).toEqual({
+        ...result,
+        proposalId: expect.stringMatching(/^prop_/),
+      });
+      expect([...killed.requests.slice(0, k), ...last.requests]).toEqual(
+        whole.requests,
+      );
+    });
+
+    test("the answer goes to the draft that was open", async () => {
+      const ws = await shop();
+      const first = scripted(
+        answers(form),
+        ...drafts("Refund the hat."),
+        fails(new Error("api down")),
+      );
+      await expect(run(ws, first)).rejects.toThrow("api down");
+      await declined(ws, null, "Only store credit.");
+      const second = scripted(calls("ask_person", ask));
+      await run(ws, second);
+      const { messages } = second.requests[0];
+      expect(messages.at(-1)).toEqual({
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: toolUses(messages[1].content)[0].id,
+            content: `${DECLINED} Only store credit.`,
+          },
+        ],
+      });
+    });
+
+    test("two declines after one outcome both reach the Supervisor", async () => {
+      const ws = await shop();
+      const { proposalId } = await run(ws, scripted(...happy()));
+      await declined(ws, proposalId, "No refund.");
+      await declined(ws, proposalId, "Only store credit.");
+      const killed = scripted(fails(new Error("killed")));
+      await expect(run(ws, killed)).rejects.toThrow("killed");
+      const last = JSON.stringify(killed.requests[0].messages.at(-1));
+      expect(last).toContain("No refund.");
+      expect(last).toContain("Only store credit.");
+      const rest = scripted(calls("ask_person", ask));
+      expect(await run(ws, rest)).toMatchObject({ state: "waiting", turns: 1 });
+      expect(rest.requests).toEqual(killed.requests);
+    });
+  },
+);
 
 describe.concurrent("signals", () => {
   test("a case the single agent ran has none", async () => {
@@ -835,18 +959,128 @@ describe.concurrent("signals", () => {
   });
 });
 
-test("a crew run has 180 seconds", async () => {
-  const ws = await shop();
-  const timeout = vi
-    .spyOn(AbortSignal, "timeout")
-    .mockReturnValue(AbortSignal.abort(new Error("out of time")));
-  try {
-    const client = scripted(...happy());
-    await expect(run(ws, client)).rejects.toThrow("out of time");
-    expect(timeout).toHaveBeenCalledWith(180_000);
-    expect(client.requests).toEqual([]);
+describe("180 seconds", { timeout: 60_000 }, () => {
+  /** The run's own limit, for a test to end. */
+  const limited = async (work: (limit: AbortController) => Promise<void>) => {
+    const limit = new AbortController();
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(limit.signal);
+    try {
+      await work(limit);
+      expect(timeout).toHaveBeenCalledWith(180_000);
+    } finally {
+      timeout.mockRestore();
+    }
+  };
+  /** The time runs out while the model answers, and the SDK gives up on the call. */
+  const slow =
+    (
+      stop: AbortController,
+      error: Error = new Anthropic.APIUserAbortError(),
+    ): Turn =>
+    () => {
+      stop.abort(new DOMException("out of time", "TimeoutError"));
+      throw error;
+    };
+
+  test("a run out of time before its first call makes none, and a person gets it", async () => {
+    const ws = await shop();
+    await limited(async (limit) => {
+      limit.abort(new Error("out of time"));
+      const client = scripted(...happy());
+      expect(await run(ws, client)).toMatchObject({
+        state: "waiting",
+        gaveUp: "time_cap",
+        proposalId: null,
+      });
+      expect(client.requests).toEqual([]);
+    });
+  });
+
+  test.for([
+    ["the Supervisor's turn", () => [answers(form), ...checkClause()]],
+    ["the Checker's", () => [answers(form), ...drafts("Refund the hat.")]],
+  ] as [
+    string,
+    () => Turn[],
+  ][])("out of time during %s: a person gets it, and their answer is heard, also on a rerun", async ([
+    ,
+    turns,
+  ]) => {
+    const ws = await shop();
+    const gaveUp = { state: "waiting", gaveUp: "time_cap", proposalId: null };
+    await limited(async (limit) => {
+      expect(await run(ws, scripted(...turns(), slow(limit)))).toMatchObject(
+        gaveUp,
+      );
+    });
+    expect(await read(ws)).toMatchObject({
+      state: "waiting",
+      ask: {
+        reason: "time_cap",
+        question: "I couldn't finish this one. What should happen?",
+      },
+    });
+    expect(await outcome(ws)).toMatchObject({ kind: "outcome", data: gaveUp });
+    // A rerun is quick, and stops where the first run did.
+    const none = scripted();
+    expect(await run(ws, none)).toMatchObject(gaveUp);
+    expect(none.requests).toEqual([]);
+
+    await declined(ws, null, "Only store credit.");
+    const killed = scripted(
+      ...drafts("Store credit for the hat.", credit),
+      fails(new Error("killed")),
+    );
+    await expect(run(ws, killed)).rejects.toThrow("killed");
+    expect(JSON.stringify(killed.requests[0].messages.at(-1))).toContain(
+      `${DECLINED} Only store credit.`,
+    );
+    const rest = scripted(agree());
+    const result = await run(ws, rest);
+    expect(result).toMatchObject({ state: "working", gaveUp: null });
+    expect(rest.requests).toEqual(killed.requests.slice(2));
+    expect(await saved(ws, result.proposalId)).toMatchObject(credit);
+  });
+
+  test("out of time while the answer's body arrives counts too", async () => {
+    const ws = await shop();
+    await limited(async (limit) => {
+      // What the SDK throws then.
+      const cut = new DOMException("This operation was aborted", "AbortError");
+      expect(await run(ws, scripted(slow(limit, cut)))).toMatchObject({
+        state: "waiting",
+        gaveUp: "time_cap",
+      });
+    });
+  });
+
+  test("the caller's own signal still throws, and the case stays working", async () => {
+    const ws = await shop();
+    const caller = new AbortController();
+    const client = scripted(answers(form), slow(caller));
+    await expect(
+      runCrew({
+        workspaceId: ws,
+        caseId: "case1",
+        now,
+        client,
+        signal: caller.signal,
+      }),
+    ).rejects.toThrow(Anthropic.APIUserAbortError);
     expect(await read(ws)).toMatchObject({ state: "working", action: null });
-  } finally {
-    timeout.mockRestore();
-  }
+  });
+
+  test("another error still throws, even when the time is up", async () => {
+    const ws = await shop();
+    await limited(async (limit) => {
+      const client = scripted(() => {
+        limit.abort(new Error("out of time"));
+        throw new Error("api down");
+      });
+      await expect(run(ws, client)).rejects.toThrow("api down");
+    });
+    expect(await read(ws)).toMatchObject({ state: "working", action: null });
+  });
 });

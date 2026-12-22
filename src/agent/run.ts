@@ -20,6 +20,7 @@ export type GaveUp =
   | "turn_cap"
   | "tool_cap"
   | "cost_cap"
+  | "time_cap"
   | "looped"
   | "cut_off"
   | "refused"

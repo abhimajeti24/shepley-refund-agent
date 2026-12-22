@@ -9,7 +9,10 @@ import type { GaveUp } from "@/agent/run";
 import { type Tx, withWorkspace } from "@/db/client";
 
 export type Journal = {
-  /** The next recorded model_turn or tool_result in seq order, or run it and record it. */
+  /**
+   * The next recorded model_turn or tool_result in seq order, or run it and
+   * record it. Throws SentBack when a person said no at this point.
+   */
   next<T>(
     kind: "model_turn" | "tool_result",
     run: () => Promise<{ data: T; costMicros?: number }>,
@@ -22,8 +25,12 @@ export type Journal = {
    * stopped.
    */
   spentMicros(): number;
-  /** Decline reasons recorded after the latest outcome, if the run is being sent back to work. */
-  declinedWith(): string | null;
+  /**
+   * What a person said if they sent the case back right after the last call
+   * handed out, whether the run had ended there or broke. Recorded once, as a
+   * tool_result, and handed back on a rerun.
+   */
+  heard(): Promise<string | null>;
   /**
    * The latest outcome, when no call and no decline came after it: the run is
    * already over. A person's approval or undo does not reopen it.
@@ -33,8 +40,6 @@ export type Journal = {
     gaveUp: GaveUp | null;
     proposalId: string | null;
   } | null;
-  /** Whether an outcome follows the last call handed out: the run ended here once before. */
-  endedHere(): boolean;
   /**
    * Set by a run with caps. callRole calls it before every model call, replayed
    * or not, and it throws to stop the run.
@@ -47,6 +52,13 @@ export type Journal = {
  * the code changed while the case was open.
  */
 export class RecordMismatch extends Error {}
+
+/** A person sent the case back here, so the round is over and their answer comes next. */
+export class SentBack extends Error {
+  constructor(readonly answer: string) {
+    super(answer);
+  }
+}
 
 type Event = CaseDetail["events"][number];
 type Outcome = {
@@ -98,34 +110,52 @@ export async function openJournal(
     return event.data as T;
   };
   const latestOutcome = () => events.findLastIndex((e) => e.kind === "outcome");
+  const take: Journal["next"] = async <T>(
+    kind: "model_turn" | "tool_result",
+    run: () => Promise<{ data: T; costMicros?: number }>,
+  ) => {
+    const event = recorded.shift();
+    if (event) {
+      if (event.kind !== kind)
+        throw new RecordMismatch(
+          `Event ${event.seq} is a ${event.kind}, where the code asks for a ${kind}`,
+        );
+      return hand<T>(event);
+    }
+    const { data, costMicros } = await run();
+    // Exactly what a replay would hand back.
+    return hand<T>(
+      await add(kind, JSON.parse(JSON.stringify(data)), costMicros),
+    );
+  };
+  const heard = async () => {
+    const after = events.filter((e) => e.seq > handed);
+    const call = after.findIndex(isCall);
+    const reasons = (call < 0 ? after : after.slice(0, call))
+      .filter(isDecline)
+      .map((e) => (e.data as Decision).reason);
+    if (!reasons.length) return null;
+    const { content } = await take("tool_result", async () => ({
+      data: {
+        role: "supervisor",
+        name: "person",
+        content: `A person at the shop answered instead: ${reasons.join("\n")}`,
+      },
+    }));
+    return content;
+  };
 
   return {
-    async next<T>(
-      kind: "model_turn" | "tool_result",
-      run: () => Promise<{ data: T; costMicros?: number }>,
-    ) {
-      const event = recorded.shift();
-      if (event) {
-        if (event.kind !== kind)
-          throw new RecordMismatch(
-            `Event ${event.seq} is a ${event.kind}, where the code asks for a ${kind}`,
-          );
-        return hand<T>(event);
-      }
-      const { data, costMicros } = await run();
-      // Exactly what a replay would hand back.
-      return hand<T>(
-        await add(kind, JSON.parse(JSON.stringify(data)), costMicros),
-      );
+    async next(kind, run) {
+      const answer = await heard();
+      if (answer !== null) throw new SentBack(answer);
+      return take(kind, run);
     },
+    heard,
     async record(kind, data, tx) {
       await add(kind, data, 0, tx);
     },
     spentMicros: () => spent,
-    declinedWith() {
-      const decline = events.slice(latestOutcome() + 1).findLast(isDecline);
-      return decline ? (decline.data as Decision).reason : null;
-    },
     finished() {
       const at = latestOutcome();
       if (at < 0) return null;
@@ -137,12 +167,6 @@ export async function openJournal(
         gaveUp: outcome.gaveUp,
         proposalId: outcome.proposalId ?? null,
       };
-    },
-    endedHere() {
-      const next = events.find(
-        (e) => e.seq > handed && (isCall(e) || e.kind === "outcome"),
-      );
-      return next?.kind === "outcome";
     },
   };
 }

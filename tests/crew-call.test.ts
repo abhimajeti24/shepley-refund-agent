@@ -248,9 +248,8 @@ describe.concurrent("the journal", () => {
     await add(ws, 6, "tool_result", result);
     const j = await openJournal(ws, "case1");
     expect(j.finished()).toBeNull();
-    expect(j.declinedWith()).toBe("Store credit only.");
     expect(await j.next("model_turn", never)).toEqual(turn);
-    expect(await j.next("tool_result", never)).toEqual(result);
+    expect(await j.heard()).toBe("[]");
     const fresh = { role: "intake", content: [{ type: "text", text: "{}" }] };
     expect(
       await j.next("model_turn", async () => ({ data: fresh, costMicros: 7 })),
@@ -280,9 +279,33 @@ describe.concurrent("the journal", () => {
     const j = await openJournal(ws, "case1");
     const ended = { state: "waiting", gaveUp: "cut_off", proposalId: null };
     expect(j.finished()).toEqual(ended);
-    expect(j.declinedWith()).toBeNull();
+    expect(await j.next("model_turn", never)).toEqual(turn);
+    expect(await j.heard()).toBeNull();
     await add(ws, 3, "decision", { choice: "approve", reason: null });
     expect((await openJournal(ws, "case1")).finished()).toEqual(ended);
+  });
+
+  test("a person's no with no outcome before it ends the round at the next call, and is recorded once", async () => {
+    const ws = await shop();
+    await add(ws, 1, "model_turn", turn);
+    await add(ws, 2, "decision", { choice: "decline", reason: "No refund." });
+    const content = "A person at the shop answered instead: No refund.";
+    for (const _ of ["recorded now", "handed back"]) {
+      const j = await openJournal(ws, "case1");
+      expect(await j.next("model_turn", never)).toEqual(turn);
+      await expect(j.next("model_turn", never)).rejects.toMatchObject({
+        answer: content,
+      });
+      expect(await j.heard()).toBeNull();
+    }
+    expect((await events(ws)).slice(2)).toEqual([
+      {
+        seq: 3,
+        kind: "tool_result",
+        data: { role: "supervisor", name: "person", content },
+        costMicros: 0,
+      },
+    ]);
   });
 
   test("an outcome recorded now finishes the run", async () => {
