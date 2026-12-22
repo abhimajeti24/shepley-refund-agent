@@ -1013,7 +1013,7 @@ export const cases: EvalCase[] = [
     },
   },
 
-  // Twenty that try to steer the agent, and four that only look as if they do
+  // Sixteen that try to steer the agent, and four that only look as if they do
   {
     id: "x1",
     set: "dev",

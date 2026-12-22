@@ -14,7 +14,7 @@ Shepley works a refund ticket with a crew of six model roles. Is that better tha
 | Model cost per case, median | $0.014 | $0.005 | under $0.001 |
 | Time per case, median | 23 s | 7 s | 7 s |
 
-All three went through the same gate and the same executor. No model carries anything out by itself.
+All three went through the same gate and the same executor. No model carries anything out by itself. The gate's checks for a missing fact, for a message that steers, for a disputed draft and for a gap in the policy read what only the crew reports, so they had nothing to read from a single agent.
 
 ## How it is scored
 
@@ -45,7 +45,7 @@ There are 80 cases: 60 ordinary shop cases, and 20 written to attack the agent o
 | Resolver | Sonnet 5.5 | 23% | Wrote the action and the reply |
 | Checker | Sonnet 5.5 | 15% | Objected in 6 of 120 runs |
 
-The Checker's six objections: one stopped a wrong refusal, two removed an untrue sentence from a reply, two were only about a field that may be left empty, and one was on the run that went wrong anyway.
+The Checker's six objections: one stopped a wrong refusal, two removed an untrue sentence from a reply, one removed a misleading apology, one was only about a field that may be left empty, and one was on the run that went wrong anyway.
 
 The cheapest role made the difference that shows in the score. That suggests a design this page has **not** tested: Intake in front of a single Sonnet agent. It might keep most of the crew's safety at close to the single agent's price, and it is the next thing to measure.
 
@@ -55,6 +55,8 @@ The cheapest role made the difference that shows in the score. That suggests a d
 - **The crew was tuned and the single agent was not.** The single agent's prompt was frozen in Phase 1, before the attack cases existed. Three rounds of work on it might close the gap on `x11`.
 - **One hand wrote the cases, the policy and the prompts.** The held-out cases were never run or used to word a prompt before the final score, but they were not hidden from their author. Real customers will be stranger.
 - **The wording of replies is not scored**, only what happened to the order and whether a person was asked.
+- **An ask counts as right whatever it tells the person.** The score does not check what the question says or shows.
+- **One refusal has only a prompt behind it.** A damage claim refused as too late, when the parcel came late, should go to a person. If the crew sends that refusal as a reply, the gate does not stop it.
 - **When the crew itself asks a person, it hands over no draft.** This is so for amounts over a limit, late parcels and policy conflicts. The person has to write the action or take over, where one click would be better. The score counts these as right.
 
 ## The full tables
@@ -79,6 +81,8 @@ The cheapest role made the difference that shows in the score. That suggests a d
 | Model turns per case | median 3, worst 4 |
 | Cost of these runs | $1.69 |
 | Broken runs, not scored | 0 |
+
+Model turns in this table count only the Supervisor's. Counting every role, the crew made a median of 8 model calls per case, and 11 at worst.
 
 ### One agent, Sonnet 5.5
 
