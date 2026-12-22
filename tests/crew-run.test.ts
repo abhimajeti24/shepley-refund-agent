@@ -244,6 +244,10 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
       costMicros: 5 * 3000 + 3 * 150,
       agentVersion: crewVersion,
     });
+    // The Checker is told what the customer asked for.
+    expect(String(client.requests.at(-1)?.messages[0].content)).toContain(
+      '"requestedOutcome":"refund"',
+    );
     expect(await saved(ws, result.proposalId)).toMatchObject({
       ...refundHat,
       author: "crew",

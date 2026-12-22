@@ -262,12 +262,17 @@ describe.concurrent("the five workers", () => {
       signal,
     );
     const alone = { open: null, personSaid: null };
-    await check(j, client, { now, draft, claims, findings, ...alone }, signal);
+    await check(
+      j,
+      client,
+      { now, draft, claims, requestedOutcome, findings, ...alone },
+      signal,
+    );
     const day = "Today is 2026-12-18.\n\n";
     expect(client.requests.map(userOf)).toEqual([
       `${day}Goal: g\n\nThe case, as JSON:\n${JSON.stringify({ intent: form.intent, requestedOutcome, findings, savedAnswers: [] })}`,
       `${day}Goal: g\n\nThe case, as JSON:\n${JSON.stringify({ claims, requestedOutcome, findings, problem: null })}`,
-      `${day}The draft and what it rests on, as JSON:\n${JSON.stringify({ draft, claims, findings, ...alone })}`,
+      `${day}The draft and what it rests on, as JSON:\n${JSON.stringify({ draft, claims, requestedOutcome, findings, ...alone })}`,
     ]);
     for (const request of client.requests)
       expect(JSON.stringify(request)).not.toContain("c1@example.com");
@@ -548,6 +553,7 @@ describe.concurrent("the five workers", () => {
         now,
         draft: drafted.value,
         claims: form.claims,
+        requestedOutcome: "refund",
         findings: found.findings,
         open: null,
         personSaid: null,
@@ -565,6 +571,48 @@ describe.concurrent("the five workers", () => {
     expect(JSON.stringify(request.system)).toContain("Every request");
   });
 
+  const replied = async (...replies: string[]) => {
+    const client = scripted(
+      ...replies.map((reply) => answers({ ...draft, reply })),
+    );
+    const result = await resolve(
+      await openJournal(await shop(), "case1"),
+      client,
+      {
+        now,
+        claims: [],
+        requestedOutcome: "refund",
+        findings: [],
+        goal: "g",
+        problem: null,
+      },
+      signal,
+    );
+    return { result, client };
+  };
+
+  test.for([
+    ["We sent it back.}", "We sent it back."],
+    ["We sent it back.</br>", "We sent it back."],
+    ["We sent it back.}</br>", "We sent it back."],
+    [
+      "Send the boots back.</br>Thank you for letting us know.</br>",
+      "Send the boots back.\nThank you for letting us know.",
+    ],
+    ["We sent it back.\n", "We sent it back."],
+    ['The tag says "final sale"', 'The tag says "final sale"'],
+    ["Hello,\n\nDone.<br>Bye.<br/>Us", "Hello,\n\nDone.\nBye.\nUs"],
+  ])("a reply loses the model's leftovers: %j", async ([wrote, reply]) => {
+    const { result } = await replied(wrote);
+    expect(result).toEqual({ value: { ...draft, reply } });
+  });
+
+  test("a reply that is nothing but leftovers is asked for once more", async () => {
+    const { result, client } = await replied("}</br>\n", "Done.");
+    expect(result).toEqual({ value: { ...draft, reply: "Done." } });
+    expect(client.requests).toHaveLength(2);
+  });
+
   test("the Checker is told the open question and what the person said", async () => {
     const client = scripted(answers({ agree: true, problem: null }));
     const open = { kind: "late_parcel" as const, what: "It came 9 days late." };
@@ -572,7 +620,15 @@ describe.concurrent("the five workers", () => {
     await check(
       await openJournal(await shop(), "case1"),
       client,
-      { now, draft, claims: [], findings: [], open, personSaid },
+      {
+        now,
+        draft,
+        claims: [],
+        requestedOutcome: "refund",
+        findings: [],
+        open,
+        personSaid,
+      },
       signal,
     );
     expect(userOf(client.requests[0])).toContain(
@@ -593,6 +649,7 @@ describe.concurrent("the five workers", () => {
         now,
         draft,
         claims: [],
+        requestedOutcome: "refund",
         findings: [],
         open: null,
         personSaid: null,
@@ -616,6 +673,7 @@ describe.concurrent("the five workers", () => {
         now,
         draft,
         claims: [],
+        requestedOutcome: "refund",
         findings: [],
         open: null,
         personSaid: null,
@@ -701,6 +759,6 @@ describe("the crew's definitions", () => {
 
   // A change here is another crew, and needs its own score.
   test("the crew's version is pinned", () => {
-    expect(crewVersion).toBe("crew-e7ea1b78");
+    expect(crewVersion).toBe("crew-e193e1ab");
   });
 });

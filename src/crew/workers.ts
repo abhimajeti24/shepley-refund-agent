@@ -45,6 +45,7 @@ type Sent = {
     now: Date;
     draft: Proposal;
     claims: string[];
+    requestedOutcome: string;
     findings: Finding[];
     /** The question the draft leaves to a person. */
     open: { kind: Kind; what: string } | null;
@@ -74,7 +75,7 @@ export const workerMessages = {
   resolver: ({ now, goal, ...a }: Sent["resolver"]) =>
     `${today(now)}Goal: ${goal}\n\nThe case, as JSON:\n${json({ claims: a.claims, requestedOutcome: a.requestedOutcome, findings: a.findings, problem: a.problem })}`,
   checker: ({ now, ...a }: Sent["checker"]) =>
-    `${today(now)}The draft and what it rests on, as JSON:\n${json({ draft: a.draft, claims: a.claims, findings: a.findings, open: a.open, personSaid: a.personSaid })}`,
+    `${today(now)}The draft and what it rests on, as JSON:\n${json({ draft: a.draft, claims: a.claims, requestedOutcome: a.requestedOutcome, findings: a.findings, open: a.open, personSaid: a.personSaid })}`,
 };
 
 /** Fills in every part of every message. */
@@ -263,6 +264,13 @@ export function resolve(
     user: workerMessages.resolver(a),
     schema: Proposal,
     signal,
+    settle: (drafted) => {
+      // The model sometimes leaves bits of its JSON in the reply.
+      const reply = drafted.reply
+        .replace(/<\/?br\s*\/?>/g, "\n")
+        .replace(/[\s}]+$/, "");
+      return reply ? { ...drafted, reply } : null;
+    },
   });
 }
 

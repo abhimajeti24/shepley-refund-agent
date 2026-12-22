@@ -347,6 +347,7 @@ export async function runCrew(opts: {
           now,
           draft: drafted,
           claims,
+          requestedOutcome,
           findings,
           open: rests.open,
           personSaid,

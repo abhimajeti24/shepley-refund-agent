@@ -20,6 +20,7 @@ export const IntakeForm = z.object({
     "replacement",
     "return",
     "store_credit",
+    "compensation",
     "cancel",
     "information",
     "unclear",
