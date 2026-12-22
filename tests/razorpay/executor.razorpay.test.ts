@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { withWorkspace } from "@/db/client";
-import { executions, shopActions, shopOrders } from "@/db/schema";
+import { executions, proposals, shopActions, shopOrders } from "@/db/schema";
 import { type Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import type { Provider } from "@/shop/provider";
@@ -85,6 +86,51 @@ describe.skipIf(
     expect(await execute(ws, id, dies)).toBe("done");
     const exe = await executionOf(ws);
     expect(await remote(exe.id)).toHaveLength(1);
+    await withWorkspace(ws, async (tx) => {
+      expect(await tx.select().from(shopActions)).toHaveLength(1);
+      const [order] = await tx
+        .select()
+        .from(shopOrders)
+        .where(eq(shopOrders.id, "o1"));
+      expect(order.refundedCents).toBe(2400);
+    });
+  });
+
+  /**
+   * A row an earlier process left pending: Razorpay refunded, and the process
+   * died either with the shop's record committed or with it lost.
+   */
+  const leftPending = async (recorded: boolean) => {
+    const { ws, id } = await proposed();
+    const key = `exe_${randomUUID()}`;
+    await withWorkspace(ws, (tx) =>
+      tx
+        .insert(executions)
+        .values({ workspaceId: ws, id: key, proposalId: id, state: "pending" }),
+    );
+    const first = withWorkspace(ws, async (tx) => {
+      const [p] = await tx.select().from(proposals).where(eq(proposals.id, id));
+      await razorpayProvider().apply(tx, key, p);
+      if (!recorded) throw new Error("died");
+    });
+    if (recorded) await first;
+    else await expect(first).rejects.toThrow("died");
+    expect((await executionOf(ws)).state).toBe("pending");
+    return { ws, id, key };
+  };
+
+  test.for([
+    ["before the shop's record was kept", false],
+    ["before done was written", true],
+  ] as const)("a process that died %s: the next one refunds nothing more", async ([
+    ,
+    recorded,
+  ]) => {
+    const { ws, id, key } = await leftPending(recorded);
+    expect(await execute(ws, id, razorpayProvider())).toBe("done");
+    const refunds = await remote(key);
+    expect(refunds).toHaveLength(1);
+    expect((await executionOf(ws)).providerRef).toBe(refunds[0].id);
     await withWorkspace(ws, async (tx) => {
       expect(await tx.select().from(shopActions)).toHaveLength(1);
       const [order] = await tx

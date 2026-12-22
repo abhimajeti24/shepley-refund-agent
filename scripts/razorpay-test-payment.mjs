@@ -55,7 +55,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200).end("ok");
   } else res.writeHead(200, { "content-type": "text/html" }).end(page);
 });
-await new Promise((ok) => server.listen(0, ok));
+await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
 
 const browser = await chromium.launch();
 try {

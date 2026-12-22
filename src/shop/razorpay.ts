@@ -8,6 +8,13 @@ const api = "https://api.razorpay.com/v1";
 
 type Refund = { id: string; notes?: { execution_id?: string } | unknown[] };
 
+/** Without its id a refund would be recorded as one of the shop's own. */
+function idOf({ id }: Refund): string {
+  if (typeof id !== "string")
+    throw new Error("Razorpay sent a refund with no id");
+  return id;
+}
+
 /**
  * Refunds through Razorpay's test mode. The execution id is both the
  * idempotency key and a note on the refund, so a retry can find what an
@@ -47,22 +54,25 @@ export function razorpayProvider(
       if (!moves(p)) return recordInShop(tx, key, p);
       const payment = await paymentOf(tx, p);
       if (!payment) throw new Error("The order has no Razorpay payment");
-      const res = await call(`/payments/${payment}/refund`, {
-        method: "POST",
-        idempotency: key,
-        // Exactly these fields, so a retry sends the same bytes.
-        // ponytail: one currency on test fixtures; currencies arrive with real shops in Phase 5
-        body: JSON.stringify({
-          amount: p.amountCents,
-          notes: { execution_id: key, case_id: p.caseId },
-        }),
-      });
+      const res = await call(
+        `/payments/${encodeURIComponent(payment)}/refund`,
+        {
+          method: "POST",
+          idempotency: key,
+          // Exactly these fields, so a retry sends the same bytes.
+          // ponytail: one currency on test fixtures; currencies arrive with real shops in Phase 5
+          body: JSON.stringify({
+            amount: p.amountCents,
+            notes: { execution_id: key, case_id: p.caseId },
+          }),
+        },
+      );
       if (!res.ok)
         throw new Error(
           `Razorpay refund failed: ${res.status} ${await res.text()}`,
         );
       const refund = (await res.json()) as Refund;
-      return recordInShop(tx, key, p, refund.id);
+      return recordInShop(tx, key, p, idOf(refund));
     },
 
     async lookup(tx, key) {
@@ -83,9 +93,10 @@ export function razorpayProvider(
       if (!moves(p)) return null;
       const payment = await paymentOf(tx, p);
       if (!payment) return null;
-      const res = await call(`/payments/${payment}/refunds?count=100`, {
-        method: "GET",
-      });
+      const res = await call(
+        `/payments/${encodeURIComponent(payment)}/refunds?count=100`,
+        { method: "GET" },
+      );
       if (!res.ok)
         throw new Error(
           `Razorpay lookup failed: ${res.status} ${await res.text()}`,
@@ -95,7 +106,7 @@ export function razorpayProvider(
       const found = items.find(
         (r) => !Array.isArray(r.notes) && r.notes?.execution_id === key,
       );
-      return found ? recordInShop(tx, key, p, found.id) : null;
+      return found ? recordInShop(tx, key, p, idOf(found)) : null;
     },
   };
 }

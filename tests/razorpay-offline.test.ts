@@ -1,6 +1,6 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { withWorkspace } from "@/db/client";
-import { executions, shopOrders } from "@/db/schema";
+import { executions, shopActions, shopOrders } from "@/db/schema";
 import { type Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { razorpayProvider } from "@/shop/razorpay";
@@ -78,5 +78,51 @@ describe.concurrent("razorpayProvider never asks Razorpay when it cannot have ac
         { state: "pending" },
       ]),
     );
+  });
+});
+
+/** Razorpay answering every request with this body; the URLs asked for. */
+const answering = (body: unknown) => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    asked.push(url);
+    return Response.json(body);
+  });
+  return asked;
+};
+const faked = () => razorpayProvider({ keyId: "k", keySecret: "s" });
+const paidRefund = async (paymentRef: string) => {
+  const ws = await shop();
+  await withWorkspace(ws, (tx) => tx.update(shopOrders).set({ paymentRef }));
+  const { id } = await withWorkspace(ws, (tx) =>
+    saveProposal(tx, "case1", proposal({}), "agent"),
+  );
+  return { ws, id };
+};
+
+describe("what razorpayProvider sends and accepts", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  test("a refund without an id is not recorded as a local one", async () => {
+    answering({ items: [] });
+    const { ws, id } = await paidRefund("pay_x");
+    await expect(execute(ws, id, faked())).rejects.toThrow("no id");
+    await withWorkspace(ws, async (tx) =>
+      expect(await tx.select().from(shopActions)).toEqual([]),
+    );
+  });
+
+  test("a payment ref cannot change the path", async () => {
+    const asked = answering({ id: "rfnd_1", items: [] });
+    const { ws, id } = await paidRefund("pay_x/../y?z");
+    await execute(ws, id, faked());
+    const { ws: ws2, id: id2 } = await retried(proposal({}), true);
+    await withWorkspace(ws2, (tx) =>
+      tx.update(shopOrders).set({ paymentRef: "pay_x/../y?z" }),
+    );
+    await execute(ws2, id2, faked());
+    for (const url of asked)
+      expect(url).toContain("/payments/pay_x%2F..%2Fy%3Fz/refund");
+    expect(asked).toHaveLength(3);
   });
 });
