@@ -1,0 +1,258 @@
+import { eq } from "drizzle-orm";
+import { describe, expect, test } from "vitest";
+import { withWorkspace } from "@/db/client";
+import { answers, asks, cases, decisions } from "@/db/schema";
+import {
+  type Answer,
+  holds,
+  inForce,
+  mayAllow,
+  overlaps,
+  REVIEW_DAYS,
+  standing,
+  type When,
+} from "@/memory/answers";
+import type { QuestionFacts } from "@/memory/questions";
+import { currentPolicy } from "@/shop/policy";
+import { type Seed, seedAnswer } from "../evals/fixture";
+import { bareWorkspace } from "./helpers/db";
+
+const DAY = 86_400_000;
+const now = new Date("2026-12-22T09:00:00Z");
+
+const any: When = {
+  daysSinceDeliveryAtMost: null,
+  daysSinceOrderAtMost: null,
+  daysLateAtLeast: null,
+  category: null,
+  orderStatus: null,
+  intent: null,
+};
+const facts: QuestionFacts = {
+  daysSinceOrder: 40,
+  daysSinceDelivery: 30,
+  daysLate: 5,
+  finalSale: false,
+  categories: ["tents"],
+  orderStatus: "delivered",
+  intent: "damaged_or_wrong",
+};
+
+test.each<[keyof When, Partial<When>, Partial<QuestionFacts>, object]>([
+  [
+    "daysSinceDeliveryAtMost",
+    { daysSinceDeliveryAtMost: 30 },
+    { daysSinceDelivery: 30 },
+    { daysSinceDelivery: 31 },
+  ],
+  [
+    "daysSinceOrderAtMost",
+    { daysSinceOrderAtMost: 40 },
+    { daysSinceOrder: 40 },
+    { daysSinceOrder: 41 },
+  ],
+  ["daysLateAtLeast", { daysLateAtLeast: 5 }, { daysLate: 5 }, { daysLate: 4 }],
+  [
+    "category",
+    { category: "tents" },
+    { categories: ["tents"] },
+    { categories: ["stoves"] },
+  ],
+  [
+    "orderStatus",
+    { orderStatus: "processing" },
+    { orderStatus: "processing" },
+    { orderStatus: "in_transit" },
+  ],
+  ["intent", { intent: "cancel" }, { intent: "cancel" }, { intent: "other" }],
+])("%s holds just inside and fails just outside", (_, when, inside, outside) => {
+  expect(holds({ ...any, ...when }, { ...facts, ...inside })).toBe(true);
+  expect(holds({ ...any, ...when }, { ...facts, ...outside })).toBe(false);
+});
+
+test.each<[Partial<When>, Partial<QuestionFacts>]>([
+  [{ daysSinceDeliveryAtMost: 365 }, { daysSinceDelivery: null }],
+  [{ daysSinceOrderAtMost: 365 }, { daysSinceOrder: null }],
+  [{ daysLateAtLeast: 1 }, { daysLate: null }],
+  [{ category: "tents" }, { categories: [] }],
+  [{ orderStatus: "delivered" }, { orderStatus: null }],
+  [{ intent: "other" }, { intent: null }],
+])("a missing fact fails its condition: %o", (when, missing) => {
+  expect(holds({ ...any, ...when }, { ...facts, ...missing })).toBe(false);
+});
+
+test("two product types in one draft fail a product-type condition", () => {
+  const two = { ...facts, categories: ["tents", "stoves"] };
+  expect(holds({ ...any, category: "tents" }, two)).toBe(false);
+  expect(holds(any, two)).toBe(true);
+});
+
+describe("overlap", () => {
+  const late = (when: Partial<When> = {}) => ({
+    kind: "late_parcel" as const,
+    when: { ...any, ...when },
+  });
+
+  test("a yes and a no for the same cases overlap", () => {
+    const yes = {
+      ...late({ daysLateAtLeast: 1 }),
+      actions: ["refund" as const],
+    };
+    const no = {
+      ...late({ daysLateAtLeast: 9 }),
+      actions: ["reply_only" as const],
+    };
+    expect(overlaps(yes, no)).toBe(true);
+  });
+
+  test("different product types do not overlap, any product overlaps both", () => {
+    const tents = late({ category: "tents" });
+    const stoves = late({ category: "stoves" });
+    expect(overlaps(tents, stoves)).toBe(false);
+    expect(overlaps(late(), tents)).toBe(true);
+    expect(overlaps(stoves, late())).toBe(true);
+  });
+
+  test("another kind, order status or intent does not overlap", () => {
+    expect(overlaps(late(), { ...late(), kind: "policy_silent" })).toBe(false);
+    expect(
+      overlaps(
+        late({ orderStatus: "processing" }),
+        late({ orderStatus: "delivered" }),
+      ),
+    ).toBe(false);
+    expect(
+      overlaps(late({ intent: "cancel" }), late({ intent: "price" })),
+    ).toBe(false);
+  });
+});
+
+test("money and goods move only for the two kinds code finds", () => {
+  expect(mayAllow).toEqual({
+    late_parcel: ["refund", "replacement", "reply_only"],
+    final_sale_damage: ["refund", "replacement", "reply_only"],
+    policy_silent: ["reply_only"],
+    policy_conflict: ["reply_only"],
+    person_decides: [],
+  });
+});
+
+test("each standing, and an answer reviewed today is out of force one millisecond later", () => {
+  const a = {
+    retiredAt: null,
+    wrongAt: null,
+    policyVersion: currentPolicy,
+    reviewOn: new Date(+now + 1),
+  } as Answer;
+  expect(standing(a, now)).toBe("active");
+  expect(standing(a, new Date(+now + 1))).toBe("review_due");
+  const old = { ...a, policyVersion: currentPolicy + 1, reviewOn: now };
+  expect(standing(old, now)).toBe("policy_changed");
+  expect(standing({ ...old, wrongAt: now }, now)).toBe("wrong");
+  expect(standing({ ...old, wrongAt: now, retiredAt: now }, now)).toBe(
+    "retired",
+  );
+});
+
+const seed: Seed = {
+  kind: "late_parcel",
+  question: "The parcel came late, and the damage was reported after 30 days.",
+  ruling: "Count the 30 days from delivery, not the order.",
+  actions: ["refund"],
+  when: { ...any, daysLateAtLeast: 1 },
+};
+const saved = async (change: Partial<Seed> = {}) => {
+  const ws = await bareWorkspace();
+  const id = await withWorkspace(ws, (tx) =>
+    seedAnswer(tx, { ...seed, ...change }, now),
+  );
+  const read = (at: Date) => withWorkspace(ws, (tx) => inForce(tx, at));
+  return { ws, id, read };
+};
+
+test("a seeded answer comes from a closed case and its approved ask", async () => {
+  const { ws, id, read } = await saved();
+  expect(id).toMatch(/^ans_[0-9a-f]{8}$/);
+  const [answer] = await read(now);
+  expect(answer).toMatchObject({ ...seed, id, policyVersion: currentPolicy });
+  expect(+answer.reviewOn).toBe(+now + REVIEW_DAYS * DAY);
+  const [source] = await withWorkspace(ws, (tx) =>
+    tx
+      .select({ state: cases.state, choice: decisions.choice })
+      .from(answers)
+      .innerJoin(cases, eq(cases.id, answers.fromCase))
+      .innerJoin(asks, eq(asks.id, answers.fromAsk))
+      .innerJoin(decisions, eq(decisions.askId, asks.id)),
+  );
+  expect(source).toEqual({ state: "closed", choice: "approve" });
+});
+
+test("only active answers are in force, newest first", async () => {
+  const { ws, id, read } = await saved();
+  const later = await withWorkspace(ws, async (tx) => {
+    await seedAnswer(tx, { ...seed, retiredAt: now }, now);
+    await seedAnswer(tx, { ...seed, wrongAt: now }, now);
+    await seedAnswer(tx, { ...seed, reviewOn: now }, now);
+    return seedAnswer(tx, seed, new Date(+now + 1000));
+  });
+  expect((await read(now)).map((a) => a.id)).toEqual([later, id]);
+});
+
+test("an answer saved under another policy version is not in force", async () => {
+  const { read } = await saved({ policyVersion: currentPolicy + 1 });
+  expect(await read(now)).toEqual([]);
+});
+
+/** Drizzle wraps database errors, so the Postgres message sits on `cause`. */
+const reason = (run: Promise<unknown>) =>
+  run.then(
+    () => "nothing was refused",
+    (e) => String(e.cause?.message ?? e.message),
+  );
+
+test("the app cannot change an answer's ruling, actions or conditions", async () => {
+  const { ws, id, read } = await saved();
+  const change = (values: Partial<typeof answers.$inferInsert>) =>
+    reason(
+      withWorkspace(ws, (tx) =>
+        tx.update(answers).set(values).where(eq(answers.id, id)),
+      ),
+    );
+  for (const values of [
+    { ruling: "Always refund." },
+    { actions: ["replacement" as const] },
+    { when: any },
+    { question: "Another one?" },
+    { kind: "policy_silent" as const },
+  ])
+    expect(await change(values)).toBe("permission denied for table answers");
+
+  const [answer] = await read(now);
+  expect(
+    await change({
+      policyVersion: currentPolicy,
+      reviewOn: now,
+      confirmedBy: "someone",
+      wrongAt: now,
+      wrongBy: "someone",
+      wrongCase: answer.fromCase,
+      retiredAt: now,
+      retiredBy: "someone",
+    }),
+  ).toBe("nothing was refused");
+  expect(await read(now)).toEqual([]);
+});
+
+test.each<[string, Partial<typeof answers.$inferInsert>]>([
+  ["answers_ruling", { ruling: "" }],
+  ["answers_ruling", { ruling: "x".repeat(301) }],
+  ["answers_question", { question: "x".repeat(301) }],
+  ["answers_kind", { kind: "person_decides" as "late_parcel" }],
+])("the database refuses what %s does not allow", async (name, change) => {
+  const { ws, read } = await saved();
+  const [{ id: _, ...answer }] = await read(now);
+  const run = withWorkspace(ws, (tx) =>
+    tx.insert(answers).values({ ...answer, ...change }),
+  );
+  expect(await reason(run)).toContain(name);
+});

@@ -3,14 +3,18 @@ import pg from "pg";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { withWorkspace } from "@/db/client";
 import {
+  answers,
+  answerUses,
   caseEvents,
   cases,
+  proposals,
   shopActions,
   shopCustomers,
   shopOrderLines,
   shopOrders,
   shopProducts,
 } from "@/db/schema";
+import { seedAnswer } from "../evals/fixture";
 import { bareWorkspace, owner } from "./helpers/db";
 
 let a: string;
@@ -227,6 +231,87 @@ test("history cannot be rewritten", async () => {
     "permission denied for table shop_actions",
     "permission denied for table cases",
   ]);
+});
+
+test("saved answers and their uses stay in their workspace, and are not rewritten", async () => {
+  const [ws, other] = await Promise.all([bareWorkspace(), bareWorkspace()]);
+  const use = await withWorkspace(ws, async (tx) => {
+    const answerId = await seedAnswer(
+      tx,
+      {
+        kind: "policy_silent",
+        question: "May the address be changed?",
+        ruling: "Yes, before the parcel is packed.",
+        actions: ["reply_only"],
+        when: {
+          daysSinceDeliveryAtMost: null,
+          daysSinceOrderAtMost: null,
+          daysLateAtLeast: null,
+          category: null,
+          orderStatus: "processing",
+          intent: "delivery",
+        },
+      },
+      new Date(),
+    );
+    const [p] = await tx.select().from(proposals);
+    const use = {
+      workspaceId: ws,
+      answerId,
+      proposalId: p.id,
+      caseId: p.caseId,
+      facts: {
+        daysSinceOrder: null,
+        daysSinceDelivery: null,
+        daysLate: null,
+        finalSale: false,
+        categories: [],
+        orderStatus: null,
+        intent: null,
+      },
+    };
+    await tx.insert(answerUses).values(use);
+    return use;
+  });
+  const seen = (workspaceId: string) =>
+    withWorkspace(workspaceId, async (tx) => [
+      (await tx.select().from(answers)).length,
+      (await tx.select().from(answerUses)).length,
+    ]);
+  expect(await seen(ws)).toEqual([1, 1]);
+  expect(await seen(other)).toEqual([0, 0]);
+
+  const refused = (
+    workspaceId: string,
+    run: Parameters<typeof withWorkspace>[1],
+  ) => reason(withWorkspace(workspaceId, run));
+  expect(
+    await refused(other, (tx) => tx.insert(answerUses).values(use)),
+  ).toMatch(/row-level security/);
+  expect(
+    await refused(other, (tx) =>
+      tx.insert(answerUses).values({ ...use, workspaceId: other }),
+    ),
+  ).toMatch(/foreign key/);
+  expect([
+    await refused(ws, (tx) => tx.delete(answers)),
+    await refused(ws, (tx) =>
+      tx.update(answerUses).set({ caseId: use.caseId }),
+    ),
+    await refused(ws, (tx) => tx.delete(answerUses)),
+  ]).toEqual([
+    "permission denied for table answers",
+    "permission denied for table answer_uses",
+    "permission denied for table answer_uses",
+  ]);
+
+  await owner.query("delete from auth.organization where id = $1", [ws]);
+  const { rows } = await owner.query(
+    `select (select count(*)::int from answers where workspace_id = $1) answers,
+            (select count(*)::int from answer_uses where workspace_id = $1) uses`,
+    [ws],
+  );
+  expect(rows).toEqual([{ answers: 0, uses: 0 }]);
 });
 
 test("one action per case, ever", async () => {

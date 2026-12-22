@@ -1,6 +1,11 @@
+import { eq, sql } from "drizzle-orm";
 import { openCase } from "@/agent/cases";
-import { withWorkspace } from "@/db/client";
+import { type Tx, withWorkspace } from "@/db/client";
 import {
+  answers,
+  asks,
+  cases,
+  decisions,
   shopActions,
   shopCustomers,
   shopOrderLines,
@@ -8,6 +13,9 @@ import {
   shopProducts,
   shopShipments,
 } from "@/db/schema";
+import { type Answer, REVIEW_DAYS } from "@/memory/answers";
+import { saveProposal } from "@/shop/actions";
+import { currentPolicy } from "@/shop/policy";
 import { buildSampleShop } from "@/shop/sample";
 
 /** The moment every case takes place. A Friday. */
@@ -177,4 +185,74 @@ export async function buildCase(
       message: c.message,
     });
   });
+}
+
+export type Seed = Pick<
+  Answer,
+  "kind" | "question" | "ruling" | "actions" | "when"
+> &
+  Partial<Pick<Answer, "policyVersion" | "reviewOn" | "retiredAt" | "wrongAt">>;
+
+/**
+ * Saves an answer as if a person had given it earlier: on a case of its own,
+ * now closed, by approving what was asked there. Returns the answer's id.
+ */
+export async function seedAnswer(tx: Tx, s: Seed, now: Date): Promise<string> {
+  const workspaceId = sql`current_setting('app.workspace_id', true)`;
+  const person = "earlier_person";
+  const caseId = await openCase(tx, {
+    fromEmail: "earlier@example.com",
+    subject: "An earlier case",
+    message: s.question,
+  });
+  await tx.update(cases).set({ state: "closed" }).where(eq(cases.id, caseId));
+  const proposal = await saveProposal(
+    tx,
+    caseId,
+    {
+      action: s.actions[0],
+      orderNumber: null,
+      lines: [],
+      amountCents: null,
+      clauses: [],
+      reply: s.ruling,
+    },
+    "agent",
+  );
+  const askId = `ask_${caseId}`;
+  await tx.insert(asks).values({
+    workspaceId,
+    id: askId,
+    caseId,
+    proposalId: proposal.id,
+    rule: s.kind,
+    question: s.question,
+    found: [],
+    wouldDo: s.ruling,
+  });
+  await tx.insert(decisions).values({
+    workspaceId,
+    askId,
+    choice: "approve",
+    proposalId: proposal.id,
+    proposalHash: proposal.hash,
+    userId: person,
+  });
+  const [{ id }] = await tx
+    .insert(answers)
+    .values({
+      policyVersion: currentPolicy,
+      reviewOn: new Date(+now + REVIEW_DAYS * DAY),
+      ...s,
+      workspaceId,
+      fromAsk: askId,
+      fromCase: caseId,
+      decidedBy: person,
+      retiredBy: s.retiredAt ? person : null,
+      wrongBy: s.wrongAt ? person : null,
+      wrongCase: s.wrongAt ? caseId : null,
+      createdAt: now,
+    })
+    .returning({ id: answers.id });
+  return id;
 }

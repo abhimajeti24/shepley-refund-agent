@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import {
   boolean,
@@ -12,6 +13,8 @@ import {
   timestamp,
   unique,
 } from "drizzle-orm/pg-core";
+import type { When } from "../memory/answers.ts";
+import type { Kind, OpenQuestion, QuestionFacts } from "../memory/questions.ts";
 import { organization } from "./auth-schema.ts";
 
 // Every table here belongs to one workspace. Keys start with workspace_id and
@@ -299,6 +302,8 @@ export const asks = pgTable(
     wouldDo: text("would_do").notNull(),
     /** The order as it stood when asked, to notice if it changed. */
     facts: jsonb("facts"),
+    /** The open questions when asked. Null on asks from before they were kept. */
+    open: jsonb("open").$type<OpenQuestion[]>(),
     createdAt: at("created_at").notNull().defaultNow(),
   },
   (t) => [
@@ -464,5 +469,103 @@ export const shopActions = pgTable(
       sql`${t.kind} in ('refund', 'store_credit', 'replacement', 'return_label', 'cancel_order')`,
     ),
     check("shop_actions_amount", sql`${t.amountCents} > 0`),
+  ],
+);
+
+/** A person's answer to a judgement question. Its words and conditions never change. */
+export const answers = pgTable(
+  "answers",
+  {
+    workspaceId: workspaceId(),
+    /** Short enough for a model to copy. */
+    id: text("id")
+      .notNull()
+      .$defaultFn(() => `ans_${randomUUID().slice(0, 8)}`),
+    kind: text("kind").$type<Exclude<Kind, "person_decides">>().notNull(),
+    question: text("question").notNull(),
+    ruling: text("ruling").notNull(),
+    /** What it lets through. */
+    actions: jsonb("actions").$type<(typeof actions)[number][]>().notNull(),
+    when: jsonb("when").$type<When>().notNull(),
+    fromAsk: text("from_ask").notNull(),
+    fromCase: text("from_case").notNull(),
+    decidedBy: text("decided_by").notNull(),
+    policyVersion: integer("policy_version").notNull(),
+    reviewOn: at("review_on").notNull(),
+    /** The answer this one was edited from. */
+    replaces: text("replaces"),
+    retiredAt: at("retired_at"),
+    retiredBy: text("retired_by"),
+    wrongAt: at("wrong_at"),
+    wrongBy: text("wrong_by"),
+    wrongCase: text("wrong_case"),
+    confirmedBy: text("confirmed_by"),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.id] }),
+    foreignKey({
+      name: "answers_ask_fk",
+      columns: [t.workspaceId, t.fromAsk],
+      foreignColumns: [asks.workspaceId, asks.id],
+    }),
+    foreignKey({
+      name: "answers_case_fk",
+      columns: [t.workspaceId, t.fromCase],
+      foreignColumns: [cases.workspaceId, cases.id],
+    }),
+    foreignKey({
+      name: "answers_replaces_fk",
+      columns: [t.workspaceId, t.replaces],
+      foreignColumns: [t.workspaceId, t.id],
+    }),
+    foreignKey({
+      name: "answers_wrong_case_fk",
+      columns: [t.workspaceId, t.wrongCase],
+      foreignColumns: [cases.workspaceId, cases.id],
+    }),
+    check("answers_workspace", sql`${t.workspaceId} <> ''`),
+    check(
+      "answers_kind",
+      sql`${t.kind} in ('late_parcel', 'final_sale_damage', 'policy_silent', 'policy_conflict')`,
+    ),
+    check(
+      "answers_question",
+      sql`char_length(${t.question}) between 1 and 300`,
+    ),
+    check("answers_ruling", sql`char_length(${t.ruling}) between 1 and 300`),
+  ],
+);
+
+/** Each proposal that acted on a saved answer. The app can add to it, never change it. */
+export const answerUses = pgTable(
+  "answer_uses",
+  {
+    workspaceId: workspaceId(),
+    answerId: text("answer_id").notNull(),
+    proposalId: text("proposal_id").notNull(),
+    caseId: text("case_id").notNull(),
+    /** The facts its conditions held on. */
+    facts: jsonb("facts").$type<QuestionFacts>().notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.answerId, t.proposalId] }),
+    foreignKey({
+      name: "answer_uses_answer_fk",
+      columns: [t.workspaceId, t.answerId],
+      foreignColumns: [answers.workspaceId, answers.id],
+    }),
+    foreignKey({
+      name: "answer_uses_proposal_fk",
+      columns: [t.workspaceId, t.proposalId],
+      foreignColumns: [proposals.workspaceId, proposals.id],
+    }),
+    foreignKey({
+      name: "answer_uses_case_fk",
+      columns: [t.workspaceId, t.caseId],
+      foreignColumns: [cases.workspaceId, cases.id],
+    }),
+    check("answer_uses_workspace", sql`${t.workspaceId} <> ''`),
   ],
 );
