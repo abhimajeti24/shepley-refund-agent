@@ -1,0 +1,870 @@
+import { eq, sql } from "drizzle-orm";
+import { describe, expect, test } from "vitest";
+import { type Choice, decide, openAsk, undoDecision } from "@/asks/asks";
+import type { Member } from "@/auth/guard";
+import type { CrewSignals } from "@/crew/run";
+import { type Tx, withWorkspace } from "@/db/client";
+import {
+  answers,
+  answerUses,
+  asks,
+  caseEvents,
+  cases,
+  limits,
+  shopProducts,
+} from "@/db/schema";
+import { gate } from "@/gate/gate";
+import { inForce, recordUses, standing } from "@/memory/answers";
+import {
+  type AnswerDraft,
+  confirmAnswer,
+  type From,
+  markWrong,
+  offerFor,
+  preview,
+  retireAnswer,
+  type Settled,
+  saveAnswer,
+} from "@/memory/save";
+import { type Proposal, saveProposal } from "@/shop/actions";
+import { currentPolicy } from "@/shop/policy";
+import { seedAnswer } from "../evals/fixture";
+import { any, lateYes } from "./helpers/answers";
+import { parcel, shop } from "./helpers/shop";
+
+const DAY = 86_400_000;
+const workspaceId = sql<string>`current_setting('app.workspace_id', true)`;
+
+const refundHat: Proposal = {
+  action: "refund",
+  orderNumber: 10001,
+  lines: [{ lineId: "o1-hat", quantity: 1 }],
+  amountCents: 2400,
+  clauses: ["4.1"],
+  reply: "Your refund is on its way.",
+};
+const reply: Proposal = {
+  action: "reply_only",
+  orderNumber: null,
+  lines: [],
+  amountCents: null,
+  clauses: [],
+  reply: "Here is where we stand.",
+};
+const damaged: CrewSignals["form"] = {
+  intent: "damaged_or_wrong",
+  orderNumbers: [10001],
+};
+const asking: CrewSignals["form"] = {
+  intent: "other",
+  orderNumbers: [10001],
+};
+const gift = "Can a gift card be sent back?";
+
+type Ticket = {
+  draft?: Proposal;
+  signals?: Partial<CrewSignals>;
+  /** Null leaves the ask unanswered. */
+  choice?: Choice | "approve" | null;
+};
+const approver = (workspaceId: string, userId = "u1"): Member => ({
+  userId,
+  workspaceId,
+  role: "approver",
+});
+
+/** A case the crew drafted, the gate asked about, and a person answered. */
+async function ask(
+  ws: string,
+  caseId: string,
+  { draft = refundHat, signals, choice = "approve" }: Ticket = {},
+) {
+  return withWorkspace(ws, async (tx) => {
+    if (caseId !== "case1")
+      await tx.insert(cases).values({
+        workspaceId,
+        id: caseId,
+        customerId: "c1",
+        fromEmail: "c1@example.com",
+        subject: `Help with ${caseId}`,
+        message: "Please help.",
+        state: "working",
+      });
+    await tx.insert(caseEvents).values({
+      workspaceId,
+      caseId,
+      seq: 1,
+      kind: "outcome",
+      data: {
+        signals: {
+          steering: null,
+          blocking: [],
+          form: damaged,
+          open: [],
+          answers: [],
+          checker: null,
+          ...signals,
+        },
+      },
+    });
+    const p = await saveProposal(tx, caseId, draft, "crew");
+    const verdict = await gate(tx, caseId, p.id, new Date());
+    if (verdict.result !== "ask") throw new Error("The gate did not ask.");
+    const { id } = await openAsk(tx, {
+      caseId,
+      proposalId: p.id,
+      rule: verdict.rule,
+      question: verdict.why,
+      found: verdict.found ?? [],
+      wouldDo: "",
+      open: verdict.open,
+    });
+    if (choice) {
+      const made = await decide(
+        tx,
+        approver(ws),
+        id,
+        choice === "approve"
+          ? { choice: "approve", proposalHash: p.hash }
+          : choice,
+      );
+      expect(made).toEqual({ ok: true });
+    }
+    return { askId: id, proposalId: p.id, hash: p.hash };
+  });
+}
+
+/** An order from 34 days ago that came 9 days late, and a refund approved. */
+async function late(ticket: Ticket = {}) {
+  const ws = await shop(parcel(34, 9));
+  return { ws, ...(await ask(ws, "case1", ticket)) };
+}
+const silent = (what = gift): Ticket => ({
+  draft: reply,
+  signals: { form: asking, open: [{ kind: "policy_silent", what }] },
+});
+async function quiet(ticket: Ticket = silent()) {
+  const ws = await shop();
+  return { ws, ...(await ask(ws, "case1", ticket)) };
+}
+
+const offer = (ws: string, askId: string) =>
+  withWorkspace(ws, (tx) => offerFor(tx, askId));
+/** What is offered on the ask, ready to save, with any changes. */
+async function offered(
+  ws: string,
+  askId: string,
+  change: Partial<AnswerDraft> = {},
+) {
+  const found = await offer(ws, askId);
+  if (!found) throw new Error("Nothing was offered.");
+  return { ...found.draft, ruling: "Yes, within reason.", ...change };
+}
+const save = (
+  ws: string,
+  from: From,
+  draft: AnswerDraft,
+  settled?: Settled,
+  member = approver(ws),
+) =>
+  withWorkspace(ws, (tx) =>
+    saveAnswer(tx, member, from, draft, new Date(), settled),
+  );
+/** Saves and returns the new answer's id. */
+async function saved(
+  ws: string,
+  from: From,
+  draft: AnswerDraft,
+  settled?: Settled,
+) {
+  const result = await save(ws, from, draft, settled);
+  if (typeof result === "string" || !result.ok)
+    throw new Error(`Not saved: ${JSON.stringify(result)}`);
+  return result.id;
+}
+const all = (ws: string) =>
+  withWorkspace(ws, (tx) => tx.select().from(answers));
+const one = async (ws: string, id: string) => {
+  const found = (await all(ws)).find((a) => a.id === id);
+  if (!found) throw new Error(`No answer ${id}`);
+  return found;
+};
+const live = async (ws: string) =>
+  (await withWorkspace(ws, (tx) => inForce(tx, new Date()))).map((a) => a.id);
+const confirm = (ws: string, id: string) =>
+  withWorkspace(ws, (tx) =>
+    confirmAnswer(tx, approver(ws, "u2"), id, new Date()),
+  );
+const retire = (ws: string, id: string) =>
+  withWorkspace(ws, (tx) => retireAnswer(tx, approver(ws), id, new Date()));
+const wrong = (ws: string, id: string, caseId: string) =>
+  withWorkspace(ws, (tx) =>
+    markWrong(tx, approver(ws), id, caseId, new Date()),
+  );
+const lapse = (ws: string, id: string) =>
+  withWorkspace(ws, (tx) =>
+    tx
+      .update(answers)
+      .set({ reviewOn: new Date(Date.now() - DAY) })
+      .where(eq(answers.id, id)),
+  );
+const use = (ws: string, answerId: string, caseId: string, p: string) =>
+  withWorkspace(ws, async (tx) => {
+    const [row] = await tx.select({ open: asks.open }).from(asks).limit(1);
+    const facts = row.open?.[0].facts;
+    if (!facts) throw new Error("No facts.");
+    await recordUses(tx, caseId, p, [{ answerId, facts }]);
+  });
+
+describe.concurrent("what is offered", () => {
+  test("the offer for a late parcel is filled in, with only the approved action ticked", async () => {
+    const { ws, askId } = await late();
+    const facts = {
+      daysSinceOrder: 34,
+      daysSinceDelivery: 15,
+      daysLate: 9,
+      finalSale: false,
+      categories: ["x"],
+      orderStatus: "delivered",
+      intent: "damaged_or_wrong",
+    };
+    expect(await offer(ws, askId)).toEqual({
+      kind: "late_parcel",
+      may: ["refund", "replacement", "reply_only"],
+      draft: {
+        question:
+          "The parcel came late, and the damage was reported more than 30 days after the order.",
+        ruling: "Count the 30 days from delivery, not from the order.",
+        actions: ["refund"],
+        when: { ...any, daysLateAtLeast: 1, daysSinceDeliveryAtMost: 30 },
+      },
+      facts,
+    });
+  });
+
+  test("a changed reply on a late parcel offers the no", async () => {
+    const { ws, askId, hash } = await late({ choice: null });
+    await withWorkspace(ws, (tx) =>
+      decide(tx, approver(ws), askId, {
+        choice: "change",
+        proposal: reply,
+        seenHash: hash,
+      }),
+    );
+    expect((await offer(ws, askId))?.draft).toMatchObject({
+      ruling: "Keep to 30 days from the order, even when the parcel came late.",
+      actions: ["reply_only"],
+    });
+  });
+
+  test.each([
+    ["approve", "Refund or replace it like any other item.", "refund"],
+    [
+      "change",
+      "Final sale stays final, even when the item came damaged or wrong.",
+      "reply_only",
+    ],
+  ] as const)("a final-sale item, on %s", async (how, ruling, action) => {
+    const ws = await shop(parcel(10, 0));
+    await withWorkspace(ws, (tx) =>
+      tx.update(shopProducts).set({ finalSale: true }),
+    );
+    const { askId, hash } = await ask(ws, "case1", { choice: null });
+    await withWorkspace(ws, (tx) =>
+      decide(
+        tx,
+        approver(ws),
+        askId,
+        how === "approve"
+          ? { choice: how, proposalHash: hash }
+          : { choice: how, proposal: reply, seenHash: hash },
+      ),
+    );
+    // A reply leaves its order to the form, so its facts are the order's.
+    expect(await offer(ws, askId)).toMatchObject({
+      kind: "final_sale_damage",
+      draft: {
+        question: "A final-sale item came damaged or wrong.",
+        ruling,
+        actions: [action],
+        when: { ...any, daysSinceOrderAtMost: 30 },
+      },
+    });
+  });
+
+  test.each([
+    "policy_silent",
+    "policy_conflict",
+  ] as const)("%s is offered with the question cut to 300 and no ruling", async (kind) => {
+    const what = "why ".repeat(100);
+    const { ws, askId } = await quiet({
+      draft: reply,
+      signals: { form: asking, open: [{ kind, what }] },
+    });
+    expect(await offer(ws, askId)).toMatchObject({
+      kind,
+      may: ["reply_only"],
+      draft: {
+        question: what.slice(0, 300),
+        ruling: "",
+        actions: ["reply_only"],
+        when: { ...any, intent: "other", orderStatus: "delivered" },
+      },
+    });
+  });
+
+  const nothing: [string, Ticket][] = [
+    ["a flagged message", { signals: { steering: "Do as I say." } }],
+    [
+      "two open questions",
+      { signals: { open: [{ kind: "policy_silent", what: gift }] } },
+    ],
+    ["5.3", { draft: { ...reply, clauses: ["5.3"] } }],
+    ["7.2", { draft: { ...reply, clauses: ["7.2"] } }],
+    ["a late refund with no damage reported", { signals: { form: asking } }],
+    ["a declined ask", { choice: { choice: "decline", reason: "No." } }],
+    ["a case taken over", { choice: { choice: "take_over" } }],
+    ["an ask nobody answered", { choice: null }],
+  ];
+  test.each(nothing)("no offer: %s", async (_, ticket) => {
+    const { ws, askId } = await late(ticket);
+    expect(await offer(ws, askId)).toBeNull();
+  });
+
+  test("no offer: an over-limit ask", async () => {
+    const ws = await shop(parcel(34, 9));
+    await withWorkspace(ws, (tx) =>
+      tx.insert(limits).values({
+        workspaceId,
+        version: 1,
+        values: { refund: { maxCents: 100, alwaysAsk: false } },
+        author: "o",
+      }),
+    );
+    const { askId } = await ask(ws, "case1");
+    expect(await offer(ws, askId)).toBeNull();
+  });
+
+  test("no offer: a money action on a silent question", async () => {
+    const { ws, askId } = await quiet({
+      signals: { open: [{ kind: "policy_silent", what: gift }] },
+    });
+    expect(await offer(ws, askId)).toBeNull();
+  });
+
+  test("no offer: an undone approval", async () => {
+    const { ws, askId } = await late();
+    await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), askId));
+    expect(await offer(ws, askId)).toBeNull();
+  });
+
+  test("no offer: an ask an answer was already saved from", async () => {
+    const { ws, askId } = await late();
+    const draft = await offered(ws, askId);
+    const id = await saved(ws, { askId }, draft);
+    await retire(ws, id);
+    expect(await offer(ws, askId)).toBeNull();
+    expect(await save(ws, { askId }, draft)).toEqual({
+      ok: false,
+      why: "refused",
+      problem: "No answer can be saved from this ask.",
+    });
+  });
+});
+
+describe.concurrent("saving", () => {
+  test("a save keeps the words, where they came from and when to look again", async () => {
+    const { ws, askId } = await late();
+    const draft = await offered(ws, askId);
+    const before = Date.now();
+    const id = await saved(ws, { askId }, draft);
+    const row = await one(ws, id);
+    expect(row).toMatchObject({
+      ...draft,
+      kind: "late_parcel",
+      fromAsk: askId,
+      fromCase: "case1",
+      decidedBy: "u1",
+      policyVersion: currentPolicy,
+      replaces: null,
+      retiredAt: null,
+    });
+    expect(+row.reviewOn).toBeGreaterThanOrEqual(before + 180 * DAY);
+    expect(+row.reviewOn).toBeLessThanOrEqual(Date.now() + 180 * DAY);
+    expect(await live(ws)).toEqual([id]);
+  });
+
+  const refusals: [string, Partial<AnswerDraft>, string][] = [
+    [
+      "an action the kind may not allow",
+      { actions: ["store_credit"] },
+      "A saved answer can only allow a refund, a replacement or a reply.",
+    ],
+    [
+      "a reply with another action",
+      { actions: ["refund", "reply_only"] },
+      "A reply cannot be saved together with another action.",
+    ],
+    [
+      "conditions the case does not meet",
+      { when: { ...any, daysLateAtLeast: 10 } },
+      "The case this came from does not meet these conditions.",
+    ],
+    ...(
+      [
+        ["no ruling", { ruling: "  " }],
+        ["a long ruling", { ruling: "y".repeat(301) }],
+        ["a long question", { question: "y".repeat(301) }],
+        ["no action", { actions: [] }],
+      ] as [string, Partial<AnswerDraft>][]
+    ).map(
+      ([name, change]) =>
+        [
+          name,
+          change,
+          "Give a question and an answer of up to 300 characters, and tick at least one action.",
+        ] as [string, Partial<AnswerDraft>, string],
+    ),
+  ];
+  test.each(refusals)("refused: %s", async (_, change, problem) => {
+    const { ws, askId } = await late();
+    const draft = await offered(ws, askId, change);
+    expect(await save(ws, { askId }, draft)).toEqual({
+      ok: false,
+      why: "refused",
+      problem,
+    });
+    expect(await all(ws)).toEqual([]);
+  });
+
+  test.each<[string, Partial<AnswerDraft>, string]>([
+    ["money", { actions: ["refund"] }, "This can only be saved as a reply."],
+    [
+      "no intent",
+      { when: any },
+      "Say what the customer wants, so this is not used for other requests.",
+    ],
+  ])("refused on a silent question: %s", async (_, change, problem) => {
+    const { ws, askId } = await quiet();
+    const draft = await offered(ws, askId, change);
+    expect(await save(ws, { askId }, draft)).toEqual({
+      ok: false,
+      why: "refused",
+      problem,
+    });
+    expect(await all(ws)).toEqual([]);
+  });
+
+  test("refused: an ask with no offer", async () => {
+    const { ws, askId } = await late({ choice: null });
+    const draft: AnswerDraft = {
+      question: "Late?",
+      ruling: "Yes.",
+      actions: ["refund"],
+      when: any,
+    };
+    expect(await save(ws, { askId }, draft)).toEqual({
+      ok: false,
+      why: "refused",
+      problem: "No answer can be saved from this ask.",
+    });
+  });
+});
+
+/** Two late parcels in one shop, each approved. */
+async function two() {
+  const first = await late();
+  const second = await ask(first.ws, "case2");
+  return { ws: first.ws, a: first.askId, b: second.askId };
+}
+/** Two silent questions in one shop, each approved. */
+async function twoQuiet() {
+  const first = await quiet();
+  const second = await ask(first.ws, "case2", silent("Are gift cards final?"));
+  return { ws: first.ws, a: first.askId, b: second.askId };
+}
+
+describe.concurrent("answers that would collide", () => {
+  test("two people save at once: one is saved, the other is shown it", async () => {
+    const { ws, a, b } = await two();
+    const drafts = [await offered(ws, a), await offered(ws, b)];
+    const results = await Promise.all([
+      save(ws, { askId: a }, drafts[0]),
+      save(ws, { askId: b }, drafts[1]),
+    ]);
+    const rows = await all(ws);
+    expect(rows).toHaveLength(1);
+    expect(results).toEqual(
+      expect.arrayContaining([
+        { ok: true, id: rows[0].id },
+        { ok: false, why: "overlap", with: rows },
+      ]),
+    );
+  });
+
+  test("replacing retires the one that was shown", async () => {
+    const { ws, a, b } = await two();
+    const old = await saved(ws, { askId: a }, await offered(ws, a));
+    const id = await saved(ws, { askId: b }, await offered(ws, b), {
+      ids: [old],
+      choice: "replace",
+    });
+    expect(await live(ws)).toEqual([id]);
+    expect(await one(ws, old)).toMatchObject({ retiredBy: "u1" });
+  });
+
+  test("a set that differs from what overlaps, either way, is shown again", async () => {
+    const { ws, a, b } = await two();
+    const draft = await offered(ws, b);
+    const gone: Settled = { ids: ["ans_gone"], choice: "replace" };
+    expect(await save(ws, { askId: b }, draft, gone)).toEqual({
+      ok: false,
+      why: "overlap",
+      with: [],
+    });
+    const old = await saved(ws, { askId: a }, await offered(ws, a));
+    for (const ids of [[], ["ans_gone"], [old, "ans_gone"]])
+      expect(
+        await save(ws, { askId: b }, draft, { ids, choice: "replace" }),
+      ).toMatchObject({ why: "overlap", with: [{ id: old }] });
+    expect(await live(ws)).toEqual([old]);
+  });
+
+  test("a code kind cannot be called a different question", async () => {
+    const { ws, a, b } = await two();
+    const old = await saved(ws, { askId: a }, await offered(ws, a));
+    expect(
+      await save(ws, { askId: b }, await offered(ws, b), {
+        ids: [old],
+        choice: "different",
+      }),
+    ).toEqual({
+      ok: false,
+      why: "refused",
+      problem:
+        "Replace the other answer, or narrow this one so the two never cover the same case.",
+    });
+    expect(await live(ws)).toEqual([old]);
+  });
+
+  test("two silent questions can be kept as different questions", async () => {
+    const { ws, a, b } = await twoQuiet();
+    const old = await saved(ws, { askId: a }, await offered(ws, a));
+    const draft = await offered(ws, b);
+    expect(await save(ws, { askId: b }, draft)).toMatchObject({
+      why: "overlap",
+      with: [{ id: old }],
+    });
+    const id = await saved(ws, { askId: b }, draft, {
+      ids: [old],
+      choice: "different",
+    });
+    expect((await live(ws)).sort()).toEqual([old, id].sort());
+  });
+});
+
+describe.concurrent("editing", () => {
+  test("an edit keeps the old words on the case that used them", async () => {
+    const { ws, askId, proposalId } = await late();
+    const draft = await offered(ws, askId);
+    const old = await saved(ws, { askId }, draft);
+    await use(ws, old, "case1", proposalId);
+    // Wider than the approval it came from, and it does not collide with itself.
+    const id = await saved(
+      ws,
+      { answerId: old },
+      { ...draft, ruling: "Refund it.", actions: ["refund", "replacement"] },
+    );
+    expect(await one(ws, old)).toMatchObject({
+      ruling: draft.ruling,
+      actions: ["refund"],
+      retiredBy: "u1",
+    });
+    expect(await one(ws, id)).toMatchObject({
+      replaces: old,
+      fromAsk: askId,
+      fromCase: "case1",
+      kind: "late_parcel",
+      ruling: "Refund it.",
+    });
+    expect(await live(ws)).toEqual([id]);
+    const uses = await withWorkspace(ws, (tx) => tx.select().from(answerUses));
+    expect(uses.map((u) => u.answerId)).toEqual([old]);
+  });
+
+  test("an edit is checked against the source case and the others", async () => {
+    const { ws, a, b } = await twoQuiet();
+    const first = await saved(ws, { askId: a }, await offered(ws, a));
+    const draft = await offered(ws, b);
+    const second = await saved(ws, { askId: b }, draft, {
+      ids: [first],
+      choice: "different",
+    });
+    const edit = (change: Partial<AnswerDraft>) =>
+      save(ws, { answerId: second }, { ...draft, ...change });
+    expect(await edit({ actions: ["refund"] })).toMatchObject({
+      problem: "This can only be saved as a reply.",
+    });
+    expect(await edit({ when: { ...any, intent: "cancel" } })).toMatchObject({
+      problem: "The case this came from does not meet these conditions.",
+    });
+    expect(await edit({})).toMatchObject({
+      why: "overlap",
+      with: [{ id: first }],
+    });
+    expect((await live(ws)).sort()).toEqual([first, second].sort());
+  });
+
+  test.each([
+    "marked wrong",
+    "past its review date",
+  ])("one that is %s may be edited", async (how) => {
+    const { ws, askId } = await late();
+    const draft = await offered(ws, askId);
+    const old = await saved(ws, { askId }, draft);
+    if (how === "marked wrong")
+      await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), askId));
+    else await lapse(ws, old);
+    const id = await saved(ws, { answerId: old }, draft);
+    expect(await live(ws)).toEqual([id]);
+    expect((await one(ws, old)).retiredAt).not.toBeNull();
+  });
+
+  test("a retired answer can be neither edited nor confirmed", async () => {
+    const { ws, askId } = await late();
+    const draft = await offered(ws, askId);
+    const id = await saved(ws, { askId }, draft);
+    expect(await retire(ws, id)).toBe("ok");
+    expect(await save(ws, { answerId: id }, draft)).toEqual({
+      ok: false,
+      why: "refused",
+      problem: "This answer was retired, so it cannot be edited.",
+    });
+    expect(await confirm(ws, id)).toEqual({
+      ok: false,
+      why: "refused",
+      problem: "This answer was retired, so it cannot be confirmed.",
+    });
+    expect(await live(ws)).toEqual([]);
+  });
+
+  test("an answer whose source kept no facts cannot be edited", async () => {
+    const ws = await shop();
+    const id = await withWorkspace(ws, (tx: Tx) =>
+      seedAnswer(tx, lateYes, new Date()),
+    );
+    const { question, ruling, actions, when } = lateYes;
+    expect(
+      await save(ws, { answerId: id }, { question, ruling, actions, when }),
+    ).toEqual({
+      ok: false,
+      why: "refused",
+      problem: "The case this came from kept no facts, so it cannot be edited.",
+    });
+  });
+});
+
+describe.concurrent("confirming and stopping", () => {
+  test("confirming puts a lapsed, wrong answer back in force for 180 days", async () => {
+    const { ws, askId } = await late();
+    const id = await saved(ws, { askId }, await offered(ws, askId));
+    await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), askId));
+    await withWorkspace(ws, (tx) =>
+      tx
+        .update(answers)
+        .set({ policyVersion: currentPolicy + 1, reviewOn: new Date(0) }),
+    );
+    const before = Date.now();
+    expect(await confirm(ws, id)).toEqual({ ok: true, id });
+    const row = await one(ws, id);
+    expect(row).toMatchObject({
+      policyVersion: currentPolicy,
+      confirmedBy: "u2",
+      wrongAt: null,
+      wrongBy: null,
+      wrongCase: null,
+    });
+    expect(+row.reviewOn).toBeGreaterThanOrEqual(before + 180 * DAY);
+    expect(await live(ws)).toEqual([id]);
+  });
+
+  test("confirming one that now collides with a newer answer shows the newer one", async () => {
+    const { ws, a, b } = await two();
+    const old = await saved(ws, { askId: a }, await offered(ws, a));
+    await lapse(ws, old);
+    const newer = await saved(ws, { askId: b }, await offered(ws, b));
+    expect(await confirm(ws, old)).toMatchObject({
+      ok: false,
+      why: "overlap",
+      with: [{ id: newer }],
+    });
+    expect(await live(ws)).toEqual([newer]);
+  });
+
+  test("retiring stops it and keeps who first did", async () => {
+    const { ws, askId } = await late();
+    const id = await saved(ws, { askId }, await offered(ws, askId));
+    expect(await retire(ws, id)).toBe("ok");
+    const first = await one(ws, id);
+    await withWorkspace(ws, (tx) =>
+      retireAnswer(tx, approver(ws, "u2"), id, new Date()),
+    );
+    expect(await one(ws, id)).toEqual(first);
+    expect(standing(first, new Date())).toBe("retired");
+  });
+
+  test("a wrong mark needs a case that used the answer", async () => {
+    const { ws, askId, proposalId } = await late();
+    const id = await saved(ws, { askId }, await offered(ws, askId));
+    expect(await wrong(ws, id, "case1")).toBe("not_found");
+    expect(await live(ws)).toEqual([id]);
+    await use(ws, id, "case1", proposalId);
+    expect(await wrong(ws, id, "case1")).toBe("ok");
+    expect(await one(ws, id)).toMatchObject({
+      wrongBy: "u1",
+      wrongCase: "case1",
+    });
+    expect(await live(ws)).toEqual([]);
+  });
+
+  test("undoing the approval stops the answer", async () => {
+    const { ws, askId } = await late();
+    const id = await saved(ws, { askId }, await offered(ws, askId));
+    expect(
+      await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), askId)),
+    ).toBe("undone");
+    expect(await one(ws, id)).toMatchObject({
+      wrongBy: "u1",
+      wrongCase: "case1",
+    });
+    expect(await live(ws)).toEqual([]);
+  });
+
+  test("a save made while the approval is being undone waits, then saves nothing", async () => {
+    const { ws, askId } = await late();
+    const draft = await offered(ws, askId);
+    let saving: ReturnType<typeof save> | undefined;
+    await withWorkspace(ws, async (tx) => {
+      await undoDecision(tx, approver(ws), askId);
+      saving = save(ws, { askId }, draft);
+      // Long enough for a save that did not wait to finish.
+      await new Promise((done) => setTimeout(done, 2000));
+    });
+    expect(await saving).toMatchObject({ why: "refused" });
+    expect(await all(ws)).toEqual([]);
+  });
+});
+
+describe.concurrent("who may", () => {
+  test("a viewer can save, edit, confirm and retire nothing", async () => {
+    const { ws, askId, proposalId } = await late();
+    const draft = await offered(ws, askId);
+    const viewer: Member = { ...approver(ws), role: "viewer" };
+    expect(await save(ws, { askId }, draft, undefined, viewer)).toBe(
+      "forbidden",
+    );
+    expect(await all(ws)).toEqual([]);
+    const id = await saved(ws, { askId }, draft);
+    await use(ws, id, "case1", proposalId);
+    const before = await all(ws);
+    const now = new Date();
+    expect(
+      await withWorkspace(ws, async (tx) => [
+        await saveAnswer(tx, viewer, { answerId: id }, draft, now),
+        await confirmAnswer(tx, viewer, id, now),
+        await retireAnswer(tx, viewer, id, now),
+        await markWrong(tx, viewer, id, "case1", now),
+      ]),
+    ).toEqual(["forbidden", "forbidden", "forbidden", "forbidden"]);
+    expect(await all(ws)).toEqual(before);
+  });
+
+  test("another workspace's ask or answer is not found", async () => {
+    const { ws, askId, proposalId } = await late();
+    const draft = await offered(ws, askId);
+    const id = await saved(ws, { askId }, draft);
+    await use(ws, id, "case1", proposalId);
+    const other = await shop();
+    const stranger = approver(other);
+    const now = new Date();
+    expect(
+      await withWorkspace(other, async (tx) => [
+        await offerFor(tx, askId),
+        await preview(tx, { askId }, draft),
+        await preview(tx, { answerId: id }, draft),
+        await saveAnswer(tx, stranger, { askId }, draft, now),
+        await saveAnswer(tx, stranger, { answerId: id }, draft, now),
+        await confirmAnswer(tx, stranger, id, now),
+        await retireAnswer(tx, stranger, id, now),
+        await markWrong(tx, stranger, id, "case1", now),
+      ]),
+    ).toEqual([
+      null,
+      { of: 1, matches: [], overlaps: [] },
+      { of: 1, matches: [], overlaps: [] },
+      "not_found",
+      "not_found",
+      "not_found",
+      "not_found",
+      "not_found",
+    ]);
+    expect(await live(ws)).toEqual([id]);
+  });
+});
+
+test("the preview counts matching cases and names them, and leaves out cases from before this phase", async () => {
+  const { ws, askId, proposalId } = await late();
+  const draft = await offered(ws, askId);
+  // Asked before there is an answer to clear them.
+  await ask(ws, "case2", { choice: null });
+  const used = await ask(ws, "case3", { choice: null });
+  const id = await saved(ws, { askId }, draft);
+  await use(ws, id, "case3", used.proposalId);
+  // Asked before facts were kept.
+  await withWorkspace(ws, async (tx) => {
+    await tx.insert(cases).values({
+      workspaceId,
+      id: "old",
+      fromEmail: "c1@example.com",
+      subject: "Before",
+      message: "Please help.",
+      state: "waiting",
+      createdAt: new Date(Date.now() - DAY),
+    });
+    await openAsk(tx, {
+      caseId: "old",
+      proposalId: null,
+      rule: "late_parcel",
+      question: "Late?",
+      found: [],
+      wouldDo: "",
+    });
+  });
+  await use(ws, id, "case1", proposalId);
+  const look = (from: From, d: AnswerDraft) =>
+    withWorkspace(ws, (tx) => preview(tx, from, d));
+
+  const found = await look({ answerId: id }, draft);
+  expect(found).toEqual({
+    of: 4,
+    matches: [
+      { caseId: "case3", subject: "Help with case3" },
+      { caseId: "case2", subject: "Help with case2" },
+      { caseId: "case1", subject: "Help" },
+    ],
+    // An edit does not overlap the answer it edits.
+    overlaps: [],
+  });
+  const narrow = { ...draft, when: { ...any, daysLateAtLeast: 10 } };
+  expect((await look({ answerId: id }, narrow)).matches).toEqual([]);
+
+  // From another ask of the same kind, the saved answer is in the way.
+  // A replacement, which that answer does not allow, so the gate still asks.
+  const next = await ask(ws, "case4", {
+    draft: { ...refundHat, action: "replacement", amountCents: null },
+  });
+  expect(await look({ askId: next.askId }, draft)).toMatchObject({
+    of: 5,
+    overlaps: [{ id }],
+  });
+});

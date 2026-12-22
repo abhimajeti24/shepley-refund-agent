@@ -48,8 +48,10 @@ export function holds(when: When, f: QuestionFacts): boolean {
 }
 
 /** Whether it is an answer to this question, whatever it says. */
-export const matches = (a: Answer, q: OpenQuestion): boolean =>
-  q.known && a.kind === q.kind && holds(a.when, q.facts);
+export const matches = (
+  a: Pick<Answer, "kind" | "when">,
+  q: OpenQuestion,
+): boolean => q.known && a.kind === q.kind && holds(a.when, q.facts);
 
 /** A stored answer never allows more than its kind may, whatever it lists. */
 export const allows = (a: Answer, action: Action): boolean =>

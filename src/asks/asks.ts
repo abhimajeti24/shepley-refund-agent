@@ -1,11 +1,22 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNotNull, max, sql, sum } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  max,
+  sql,
+  sum,
+} from "drizzle-orm";
 import { z } from "zod";
 import { addEvent } from "@/agent/cases";
 import type { Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
 import type { Tx } from "@/db/client";
 import {
+  answers,
   asks,
   caseEvents,
   cases,
@@ -362,5 +373,20 @@ export async function undoDecision(
     askId,
     userId: member.userId,
   });
+  // What was not to be done once is not to be done again.
+  await tx
+    .update(answers)
+    .set({
+      wrongAt: new Date(),
+      wrongBy: member.userId,
+      wrongCase: approved.caseId,
+    })
+    .where(
+      and(
+        eq(answers.fromAsk, askId),
+        isNull(answers.retiredAt),
+        isNull(answers.wrongAt),
+      ),
+    );
   return "undone";
 }
