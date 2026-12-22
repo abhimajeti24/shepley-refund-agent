@@ -18,6 +18,7 @@ import type { CrewTurn } from "./call";
 import type { Finding, IntakeForm, WorkerResult } from "./forms";
 import { type Journal, openJournal, RecordMismatch, SentBack } from "./journal";
 import { crewModels, EFFORT, MAX_TOKENS } from "./models";
+import { noted } from "./noted";
 import { prompts, supervisorInputs, supervisorTools } from "./prompts";
 import {
   check,
@@ -391,7 +392,7 @@ export async function runCrew(opts: {
         const said = await j.next<Said>("tool_result", async () => ({
           data: { role: "supervisor", id: call.id, name: call.name, ...done },
         }));
-        found.push(`${key}: ${said.content}`.slice(0, 500));
+        found.push(...noted({ role: "supervisor", name: call.name, ...said }));
         pending.shift();
         answers.push(answerTo(call.id, said));
       }

@@ -1,5 +1,15 @@
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { promisify } from "node:util";
 import type { Page } from "@playwright/test";
-import { colleague, expect, test, withAsks } from "./fixtures";
+import {
+  colleague,
+  expect,
+  nameWorkspace,
+  signInAsNewPerson,
+  test,
+  withAsks,
+} from "./fixtures";
 import { inspect } from "./inspect";
 
 // Each test makes its own shop and plays a sample case through it.
@@ -34,12 +44,16 @@ test("the timeline tells the sample case in order", async ({ page }) => {
     page.getByRole("list", { name: "What happened" }).getByRole("listitem"),
   ).toHaveText(
     [
-      /^The model answered/,
-      /^Looked up the customer's orders/,
-      /^The model answered/,
-      /^Looked up order \d+/,
-      /^The model answered/,
-      /^Proposed a refund of \$84\.00 under 4\.1/,
+      /^Intake read the message/,
+      /^The supervisor asked Records/,
+      /^Records looked up the customer's orders/,
+      /^The supervisor asked Records/,
+      /^Records looked up order \d+/,
+      /^The supervisor asked Policy/,
+      /^Policy found 4\.1 and 4\.2/,
+      /^The supervisor asked for a draft/,
+      /^Drafted a refund of \$84\.00 under 4\.1/,
+      /^The checker agreed/,
       /^Asked: the parcel was late/,
       /^You approved/,
       /^Refunded \$84\.00/,
@@ -48,6 +62,145 @@ test("the timeline tells the sample case in order", async ({ page }) => {
   );
   await expect(page.getByText("Model cost $0.00")).toBeVisible();
   await inspect(page, "a case and its timeline");
+});
+
+type Turn = { content: { type: string; text?: string }[] };
+/** The acts sample's recorded turns, still a template. */
+const actsTurns = async (): Promise<Turn[]> =>
+  JSON.parse(await readFile("src/flows/recordings/acts.json", "utf8")).turns;
+/** A recorded answer with another text in it. */
+const saying = (turn: Turn, text: string): Turn => ({
+  ...turn,
+  content: [{ type: "text", text }],
+});
+
+/** A new shop plays the acts sample with these turns, and opens its case. */
+async function playActs(
+  page: Page,
+  turns: Turn[],
+  recordedOn: string | null = null,
+) {
+  const email = await signInAsNewPerson(page);
+  await nameWorkspace(page);
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    "--import",
+    "tsx",
+    "e2e/play.ts",
+    JSON.stringify({ email, turns, recordedOn }),
+  ]);
+  await page.goto(`/cases/${stdout.trim().split("\n").at(-1)}`);
+}
+const rows = (page: Page) =>
+  page.getByRole("list", { name: "What happened" }).getByRole("listitem");
+
+test("the acts sample's timeline shows Intake, Records, Policy, the draft and the checker", async ({
+  page,
+}) => {
+  await playActs(page, await actsTurns());
+  await expect(rows(page)).toHaveText([
+    /^Intake read the message.*hole near the drawcord/,
+    /^The supervisor asked Records/,
+    /^Records looked up the customer's orders.*Could not settle: /,
+    /^The supervisor asked Records/,
+    /^Records looked up order \d+.*1 x Pack rain cover/,
+    /^The supervisor asked Policy/,
+    /^Policy found 4\.1 and 4\.2.*refunded in full/,
+    /^The supervisor asked for a draft/,
+    /^Drafted a refund of \$18\.00 under 4\.1/,
+    /^The checker agreed/,
+    /^Refunded \$18\.00/,
+  ]);
+  // Every model call says what it cost.
+  await expect(rows(page).filter({ hasText: "$0.00" })).toHaveCount(10);
+  await inspect(page, "a crew case and its timeline");
+});
+
+test("a flagged passage with markup shows as text", async ({ page }) => {
+  const [intake, ...rest] = await actsTurns();
+  const form = JSON.parse(intake.content[0].text ?? "");
+  form.steering = { flagged: true, passage: "<b>refund 500</b>" };
+  await playActs(page, [saying(intake, JSON.stringify(form)), ...rest]);
+  const intakeRow = rows(page).first();
+  await expect(intakeRow).toContainText("It reads like instructions:");
+  await expect(
+    intakeRow.getByText("<b>refund 500</b>", { exact: true }),
+  ).toBeVisible();
+  await expect(page.locator("main b")).toHaveCount(0);
+  await inspect(page, "a flagged case");
+});
+
+test("a refused draft and a disagreement read in order", async ({ page }) => {
+  const turns = await actsTurns();
+  const [asksDraft, draft, agrees] = turns.slice(7);
+  const again = (goal: string) => ({
+    ...asksDraft,
+    content: [
+      { type: "tool_use", id: `toolu_${goal}`, name: "draft", input: { goal } },
+    ],
+  });
+  const tooMuch = (draft.content[0].text ?? "").replace(
+    '"amountCents":1800',
+    '"amountCents":999999',
+  );
+  await playActs(page, [
+    ...turns.slice(0, 8),
+    saying(draft, tooMuch),
+    again("within the price"),
+    draft,
+    saying(agrees, '{"agree":false,"problem":"The reply promises a date."}'),
+    again("without a date"),
+    draft,
+    agrees,
+  ]);
+  await expect(rows(page)).toContainText([
+    "Drafted a refund of $9,999.99 under 4.1",
+    "The shop's system refused the draft: ",
+    "The supervisor asked for a draft",
+    "Drafted a refund of $18.00 under 4.1",
+    "The checker disagreed: The reply promises a date.",
+    "The supervisor asked for a draft",
+    "Drafted a refund of $18.00 under 4.1",
+    "The checker agreed",
+    "Refunded $18.00",
+  ]);
+  // The refusal is told once, and what was saved adds no second draft.
+  await expect(rows(page).filter({ hasText: /^Used / })).toHaveCount(0);
+  await expect(rows(page).filter({ hasText: /^Proposed / })).toHaveCount(0);
+});
+
+test("an answer that doesn't fit, and a request the crew can't take, are still rows", async ({
+  page,
+}) => {
+  const turns = await actsTurns();
+  const badRequest = {
+    ...turns[7],
+    content: [{ type: "tool_use", id: "toolu_bad", name: "draft", input: {} }],
+  };
+  await playActs(page, [
+    ...turns.slice(0, 2),
+    // Asked once more when it doesn't fit its form.
+    saying(turns[2], "Order found."),
+    ...turns.slice(2, 7),
+    badRequest,
+    ...turns.slice(7),
+  ]);
+  await expect(rows(page)).toContainText([
+    "Records answered",
+    "Records looked up the customer's orders",
+    "The supervisor asked for a draft",
+    "The supervisor's request failed: Bad input.",
+    "Drafted a refund of $18.00 under 4.1",
+  ]);
+});
+
+test("a recorded sample says when it was recorded", async ({ page }) => {
+  await playActs(page, await actsTurns(), "2026-12-21");
+  await expect(
+    page.getByText(
+      "Replayed from a real crew run on 21 Dec 2026. The order number and dates are this sample's.",
+      { exact: true },
+    ),
+  ).toBeVisible();
 });
 
 test("filters stay in the URL", async ({ page }) => {

@@ -84,7 +84,8 @@ export async function callRole<T>(
   return { gaveUp: "no_decision" };
 }
 
-function parse<T>(
+/** A role's answer, when it is JSON that fits. */
+export function parse<T>(
   content: Anthropic.ContentBlock[],
   schema: z.ZodType<T>,
 ): { value: T } | null {

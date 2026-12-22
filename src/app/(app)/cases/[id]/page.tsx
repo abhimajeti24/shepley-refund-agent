@@ -17,12 +17,13 @@ import {
 import { day, dollars } from "@/lib/format";
 import { nameOf } from "../../asks/screen";
 import { cost, StateWord } from "../state";
+import { crewRows, proposed, type Row } from "./crew";
 import { Live } from "./live";
 
 export const metadata: Metadata = { title: "Case" };
 
 type Proposal = typeof proposals.$inferSelect;
-type Entry = { at: Date; text: string; cost?: string };
+type Entry = Row & { at: Date; cost?: string };
 
 /** Why it asked, short enough to follow "Asked:". */
 const askedAbout: Record<string, string> = {
@@ -45,20 +46,6 @@ const askedAbout: Record<string, string> = {
   more_than_one_action: "it needs more than one action",
   checker: "the checker still disagrees",
 };
-
-/** What a proposal would do, after "Proposed". */
-function proposed(p: Proposal) {
-  const amount = dollars(p.amountCents ?? 0);
-  const what = {
-    refund: `a refund of ${amount}`,
-    store_credit: `${amount} in store credit`,
-    replacement: `a replacement for order ${p.orderNumber}`,
-    return_label: `a return label for order ${p.orderNumber}`,
-    cancel_order: `cancelling order ${p.orderNumber} with a refund of ${amount}`,
-    reply_only: "a reply without changing anything",
-  }[p.action];
-  return p.clauses.length ? `${what} under ${p.clauses.join(" and ")}` : what;
-}
 
 /** What a proposal did, once the shop carried it out. */
 function done(p: Proposal) {
@@ -143,9 +130,19 @@ async function story(tx: Tx, caseId: string, member: Member) {
   const entries: Entry[] = [];
   const calls = new Map<string, { name: string; input: unknown }>();
   let total = 0;
+  const crew = crewRows();
   for (const e of events) {
     total += e.costMicros;
-    if (e.kind === "model_turn") {
+    // The single agent's steps name no role.
+    if ((e.data as { role?: string }).role) {
+      const row = crew(e.kind, e.data);
+      if (row)
+        entries.push({
+          at: e.createdAt,
+          ...row,
+          cost: e.kind === "model_turn" ? cost(e.costMicros) : undefined,
+        });
+    } else if (e.kind === "model_turn") {
       for (const b of (e.data as Turn).content)
         if (b.type === "tool_use" && b.id && b.name)
           calls.set(b.id, { name: b.name, input: b.input });
@@ -161,11 +158,12 @@ async function story(tx: Tx, caseId: string, member: Member) {
       if (text) entries.push({ at: e.createdAt, text });
     }
   }
-  for (const p of made)
+  // The crew's saved draft already has its row: the Resolver's.
+  for (const p of made.filter((p) => p.author !== "crew"))
     entries.push({
       at: p.createdAt,
       text:
-        p.author === "agent" || p.author === "crew"
+        p.author === "agent"
           ? `Proposed ${proposed(p)}`
           : `Changed it to ${proposed(p)}`,
     });
@@ -238,10 +236,9 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
       </p>
       {c.replay && (
         <p className="mt-4 max-w-prose">
-          {c.replay.source === "recorded"
-            ? "Sample case. The model's answers were recorded from a real run and played back."
-            : "Sample case. The model's answers are scripted, not from a real run."}{" "}
-          The gate, the question and the refund are real.
+          {c.replay.recordedOn
+            ? `Replayed from a real crew run on ${day(new Date(c.replay.recordedOn))}. The order number and dates are this sample's.`
+            : "Sample case. The model's answers are scripted, not from a real run. The gate, the question and the refund are real."}
         </p>
       )}
       {running && (
@@ -266,17 +263,36 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
         {c.entries.map((e, i) => (
           // Entries have no id of their own and never reorder.
           // biome-ignore lint/suspicious/noArrayIndexKey: see above
-          <li key={i} className="flex gap-x-4 px-4 py-3 sm:px-5">
-            <span className="min-w-0 flex-1 break-words">{e.text}</span>
-            {e.cost && (
-              <span className="shrink-0 text-slate tabular-nums">{e.cost}</span>
+          <li key={i} className="px-4 py-3 break-words sm:px-5">
+            <div className="flex gap-x-4">
+              <span className="min-w-0 flex-1">{e.text}</span>
+              {e.cost && (
+                <span className="shrink-0 text-slate tabular-nums">
+                  {e.cost}
+                </span>
+              )}
+              <time
+                dateTime={e.at.toISOString()}
+                className="shrink-0 text-slate tabular-nums"
+              >
+                {clock.format(e.at)}
+              </time>
+            </div>
+            {/* Under the row at full width, so a phone does not squeeze it. */}
+            {e.quote && (
+              <blockquote className="mt-2 max-w-prose rounded-sm border border-line bg-sheet px-3 py-2 whitespace-pre-wrap">
+                {e.quote}
+              </blockquote>
             )}
-            <time
-              dateTime={e.at.toISOString()}
-              className="shrink-0 text-slate tabular-nums"
-            >
-              {clock.format(e.at)}
-            </time>
+            {!!e.details?.length && (
+              // Not a list: the timeline's list items are its rows.
+              <div className="mt-1 max-w-prose space-y-1 text-sm text-slate">
+                {e.details.map((d, n) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: recorded, never reordered
+                  <p key={n}>{d}</p>
+                ))}
+              </div>
+            )}
           </li>
         ))}
       </ol>

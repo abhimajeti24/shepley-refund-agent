@@ -4,7 +4,7 @@ import { createHook, getStepMetadata, sleep } from "workflow";
 import { type ModelClient, replayClient, runCase } from "@/agent/run";
 import type { Ask } from "@/agent/tools";
 import { changedSince, openAsk } from "@/asks/asks";
-import type { WorkerResult } from "@/crew/forms";
+import { type Note, noted } from "@/crew/noted";
 import { runCrew } from "@/crew/run";
 import { withWorkspace } from "@/db/client";
 import { asks, caseEvents, cases, decisions, proposals } from "@/db/schema";
@@ -242,31 +242,6 @@ async function brokenStep(
       wouldDo: p ? inWords(p) : "",
     };
   });
-}
-
-type Note = {
-  role?: string;
-  name: string;
-  content: string;
-  isError?: boolean;
-};
-
-/** A tool result as lines a person can read. */
-function noted({ role, name, content, isError }: Note): string[] {
-  let lines = [`${name}: ${content}`];
-  // The crew's Records and Policy answer in JSON: show what they found.
-  if (
-    role === "supervisor" &&
-    !isError &&
-    (name === "records" || name === "policy")
-  ) {
-    const { findings, unknowns } = JSON.parse(content) as WorkerResult;
-    lines = [
-      ...findings.map((f) => `${name}: ${f.claim}`),
-      ...unknowns.map((u) => `${name} could not settle: ${u.what}`),
-    ];
-  }
-  return lines.map((line) => line.slice(0, 500));
 }
 
 async function gateStep(

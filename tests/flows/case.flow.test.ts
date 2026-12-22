@@ -336,17 +336,19 @@ describe.concurrent("a case as a durable run", () => {
         ],
         unknowns: [{ what: "When it arrived.", blocking: true, kind: "fact" }],
       }),
+      delegates("policy", { goal: "Which clause?" }),
+      json("policy", { status: "done", findings: [], unknowns: [] }),
     ]);
     const run = await begin(ws);
     await asked(run, ws);
     const [a] = (await look(ws)).asks;
     expect(a.rule).toBe("broken");
-    expect(a.found).toEqual(
-      expect.arrayContaining([
-        "records: Order 10001 holds one hat.",
-        "records could not settle: When it arrived.",
-      ]),
-    );
+    // Records' reads of the orders are left out: its findings cover them.
+    expect(a.found).toEqual([
+      "records: Order 10001 holds one hat.",
+      "records could not settle: When it arrived.",
+      "policy: found nothing",
+    ]);
   });
 
   test("take over: nothing is carried out", async () => {

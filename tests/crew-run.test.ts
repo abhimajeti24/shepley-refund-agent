@@ -214,7 +214,8 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
     expect(client.requests).toHaveLength(4);
     expect(await read(ws)).toMatchObject({
       state: "waiting",
-      ask: { reason: "looped" },
+      // What a person reads, not the JSON the Supervisor got.
+      ask: { reason: "looped", found: ["policy: A damaged item is refunded."] },
     });
   });
 

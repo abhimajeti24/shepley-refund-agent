@@ -179,7 +179,8 @@ export const cases = pgTable(
     /**
      * Recorded model answers to play back instead of calling the model, for
      * sample cases and tests. flaky: the first try at carrying out the
-     * proposal loses its answer after the shop acted.
+     * proposal loses its answer after the shop acted. recordedOn: the day of
+     * the real run, or null when the turns were written by hand.
      */
     replay: jsonb("replay").$type<{
       turns: unknown[];
