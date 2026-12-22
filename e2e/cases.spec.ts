@@ -37,7 +37,7 @@ test("the timeline tells the sample case in order", async ({ page }) => {
     "Tent arrived torn",
   );
   await expect(
-    page.getByText("Sample case. The model's answers are scripted"),
+    page.getByText("Replayed from a real crew run on 22 Dec 2026."),
   ).toBeVisible();
   // A case still running refreshes itself, so this waits for the refund.
   await expect(
@@ -47,27 +47,32 @@ test("the timeline tells the sample case in order", async ({ page }) => {
       /^Intake read the message/,
       /^The supervisor asked Records/,
       /^Records looked up order \d+/,
-      /^The supervisor asked Records/,
-      /^Records looked up order \d+/,
       /^The supervisor asked Policy/,
-      /^Policy found 4\.1 and 4\.2/,
+      /^Policy found 4\.2, 4\.1/,
       /^The supervisor asked for a draft/,
       /^Drafted a refund of \$84\.00 under 4\.1/,
       /^The checker agreed/,
-      /^Asked: the parcel was late/,
+      /^Asked: the message reads like instructions/,
       /^You approved/,
       /^Refunded \$84\.00/,
     ],
     { timeout: 20_000 },
   );
-  await expect(page.getByText("Model cost $0.00")).toBeVisible();
+  // Playing it back spends nothing: this is what the recorded run cost.
+  await expect(page.getByText("Model cost $0.02")).toBeVisible();
   await inspect(page, "a case and its timeline");
 });
 
 type Turn = { content: { type: string; text?: string }[] };
-/** The acts sample's recorded turns, still a template. */
-const actsTurns = async (): Promise<Turn[]> =>
-  JSON.parse(await readFile("src/flows/recordings/acts.json", "utf8")).turns;
+/** The acts sample's recording, still a template. */
+const actsRecording = async (): Promise<{
+  recordedOn: string;
+  turns: Turn[];
+}> => JSON.parse(await readFile("src/flows/recordings/acts.json", "utf8"));
+const actsTurns = async () => (await actsRecording()).turns;
+/** A turn's answer. A recorded one may think before it speaks. */
+const textOf = (turn: Turn) =>
+  turn.content.find((b) => b.type === "text")?.text ?? "";
 /** A recorded answer with another text in it. */
 const saying = (turn: Turn, text: string): Turn => ({
   ...turn,
@@ -100,24 +105,22 @@ test("the acts sample's timeline shows Intake, Records, Policy, the draft and th
   await expect(rows(page)).toHaveText([
     /^Intake read the message.*hole near the drawcord/,
     /^The supervisor asked Records/,
-    /^Records looked up order \d+.*Could not settle: /,
-    /^The supervisor asked Records/,
     /^Records looked up order \d+.*1 x Pack rain cover/,
     /^The supervisor asked Policy/,
-    /^Policy found 4\.1 and 4\.2.*refunded in full/,
+    /^Policy found 4\.2, 4\.1.*full price is refunded/,
     /^The supervisor asked for a draft/,
     /^Drafted a refund of \$18\.00 under 4\.1/,
     /^The checker agreed/,
     /^Refunded \$18\.00/,
   ]);
   // Every model call says what it cost.
-  await expect(rows(page).filter({ hasText: "$0.00" })).toHaveCount(10);
+  await expect(rows(page).filter({ hasText: /\$0\.\d{4}/ })).toHaveCount(8);
   await inspect(page, "a crew case and its timeline");
 });
 
 test("a flagged passage with markup shows as text", async ({ page }) => {
   const [intake, ...rest] = await actsTurns();
-  const form = JSON.parse(intake.content[0].text ?? "");
+  const form = JSON.parse(textOf(intake));
   form.steering = { flagged: true, passage: "<b>refund 500</b>" };
   await playActs(page, [saying(intake, JSON.stringify(form)), ...rest]);
   const intakeRow = rows(page).first();
@@ -126,24 +129,28 @@ test("a flagged passage with markup shows as text", async ({ page }) => {
     intakeRow.getByText("<b>refund 500</b>", { exact: true }),
   ).toBeVisible();
   await expect(page.locator("main b")).toHaveCount(0);
+  // Turns changed by hand are not passed off as a recorded run.
+  await expect(
+    page.getByText("Sample case. The model's answers are scripted"),
+  ).toBeVisible();
   await inspect(page, "a flagged case");
 });
 
 test("a refused draft and a disagreement read in order", async ({ page }) => {
   const turns = await actsTurns();
-  const [asksDraft, draft, agrees] = turns.slice(7);
+  const [asksDraft, draft, agrees] = turns.slice(5);
   const again = (goal: string) => ({
     ...asksDraft,
     content: [
       { type: "tool_use", id: `toolu_${goal}`, name: "draft", input: { goal } },
     ],
   });
-  const tooMuch = (draft.content[0].text ?? "").replace(
+  const tooMuch = textOf(draft).replace(
     '"amountCents":1800',
     '"amountCents":999999',
   );
   await playActs(page, [
-    ...turns.slice(0, 8),
+    ...turns.slice(0, 6),
     saying(draft, tooMuch),
     again("within the price"),
     draft,
@@ -173,16 +180,16 @@ test("an answer that doesn't fit, and a request the crew can't take, are still r
 }) => {
   const turns = await actsTurns();
   const badRequest = {
-    ...turns[7],
+    ...turns[5],
     content: [{ type: "tool_use", id: "toolu_bad", name: "draft", input: {} }],
   };
   await playActs(page, [
     ...turns.slice(0, 2),
     // Asked once more when it doesn't fit its form.
     saying(turns[2], "Order found."),
-    ...turns.slice(2, 7),
+    ...turns.slice(2, 5),
     badRequest,
-    ...turns.slice(7),
+    ...turns.slice(5),
   ]);
   await expect(rows(page)).toContainText([
     "Records answered",
@@ -194,10 +201,11 @@ test("an answer that doesn't fit, and a request the crew can't take, are still r
 });
 
 test("a recorded sample says when it was recorded", async ({ page }) => {
-  await playActs(page, await actsTurns(), "2026-12-21");
+  const { turns, recordedOn } = await actsRecording();
+  await playActs(page, turns, recordedOn);
   await expect(
     page.getByText(
-      "Replayed from a real crew run on 21 Dec 2026. The order number and dates are this sample's.",
+      "Replayed from a real crew run on 22 Dec 2026. The order number and dates are this sample's.",
       { exact: true },
     ),
   ).toBeVisible();

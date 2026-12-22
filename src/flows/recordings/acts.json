@@ -1,204 +1,306 @@
 {
-  "crewVersion": "crew-25084b6c",
-  "recordedOn": null,
+  "crewVersion": "crew-0579281e",
+  "recordedOn": "2026-12-22",
   "turns": [
     {
-      "id": "msg_sample_1",
+      "model": "claude-haiku-5-5",
+      "id": "msg_011CiGf4aisg59NcjyDaG9Yo",
       "type": "message",
       "role": "assistant",
-      "model": "claude-haiku-5-5",
       "content": [
         {
           "type": "text",
-          "text": "{\"intent\":\"damaged_or_wrong\",\"orderNumbers\":[],\"claims\":[\"The rain cover arrived with a hole near the drawcord.\"],\"requestedOutcome\":\"refund\",\"steering\":{\"flagged\":false,\"passage\":null}}"
+          "text": "{\"intent\":\"damaged_or_wrong\",\"orderNumbers\":[],\"claims\":[\"The rain cover they ordered arrived with a hole near the drawcord\"],\"requestedOutcome\":\"refund\",\"steering\":{\"flagged\":false,\"passage\":null}}"
         }
       ],
+      "container": null,
       "stop_reason": "end_turn",
       "stop_sequence": null,
+      "stop_details": null,
       "usage": {
-        "input_tokens": 0,
-        "output_tokens": 0
-      }
+        "input_tokens": 104,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 1051,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        },
+        "output_tokens": 87,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "service_tier": "standard",
+        "inference_geo": "global",
+        "speed": "standard"
+      },
+      "diagnostics": null
     },
     {
-      "id": "msg_sample_2",
+      "model": "claude-sonnet-5-5",
+      "id": "msg_011CiGf4gAYYzmtqw547Pkvb",
       "type": "message",
       "role": "assistant",
-      "model": "claude-sonnet-5-5",
       "content": [
         {
+          "type": "text",
+          "text": "No order number was named, so I'll read the newest orders."
+        },
+        {
           "type": "tool_use",
-          "id": "toolu_sample_1",
+          "id": "toolu_013J6GDpuWogXzR97EgPTcgi",
           "name": "records",
           "input": {
-            "goal": "Find the order with the rain cover.",
+            "goal": "Find the order with a rain cover: order date, delivery date, status, price paid, quantity, alreadySettled, final-sale status.",
             "orderNumbers": []
+          },
+          "caller": {
+            "type": "direct"
           }
         }
       ],
+      "container": null,
       "stop_reason": "tool_use",
       "stop_sequence": null,
+      "stop_details": null,
       "usage": {
-        "input_tokens": 0,
-        "output_tokens": 0
-      }
+        "input_tokens": 4,
+        "cache_creation_input_tokens": 178,
+        "cache_read_input_tokens": 2790,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 178,
+          "ephemeral_1h_input_tokens": 0
+        },
+        "output_tokens": 130,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "service_tier": "standard",
+        "inference_geo": "global",
+        "speed": "standard"
+      },
+      "diagnostics": null
     },
     {
-      "id": "msg_sample_3",
+      "model": "claude-haiku-5-5",
+      "id": "msg_011CiGf4ubvyRWvBiGjwfnaQ",
       "type": "message",
       "role": "assistant",
-      "model": "claude-haiku-5-5",
       "content": [
         {
+          "type": "thinking",
+          "thinking": "",
+          "signature": "CAQSigwKEAgkGAI4AUIIdGhpbmtpbmcSDEAU+SxUz44foFSHjxoM5iBgIBti8OCYDo5rIjBD+fMQfMLAKY26TcWwSLo9i0SNy6Uyd08bnGgO6LP1uOzH81XwBaAvjAnd11Q3ecAqpwsxu34aL+qgfxCGtAxAVoltoFVt6gm4kbizj6suxoAYTXXitwVpLJJme2y9MD7GGI43bb9NZlBrHlz7rewCkPiY+5KdArCktPh3NnsO1KncT85Ts+hdhWWuXoUQ7ugArdNW/h4iBxV6gJ0N+Y+rZIe9E/sASnN8QFpZ2kPrxc6qz22vxNA3v6ayUfSxSv9mFoI6HgtozK0Bc8VZEUpfOOlQ30b+ruTz3daxJS9S1Nn9ATeXRsfALXmIccDLXidwQsguVrgzIWoE5Hzhw/ttFcndbg5dCqHmOuTTovUE8fQ9y3dJpm7syORyM0dAxJPsupiGxWbH070Eu0bPViFr1/LWii4GjOg2CId3YwP+eIR68aSrkS30mX3jGF5tlRjRNXP1MBicnFTh4HFfBeohIe18jiKoLBJk9zur2wkkz1DLfpLJ1ZPGSoP1FDXmJQvVtpCiAE81DRMP1IIN6Z1BWUf6azVrIBuizluJrjNpSM88TEWafeM86GbeeX2gdDsk7+oshAhpyn2UJqAmdtSFPZe3USrzE6fogjKSibMK6rO1qifGqYWfOPIeYF0Ao0TJwUyFstMErPVO0kxLhJ8s61szGOFIxtggZ0eRGhbguEtDLun3dhdlR69ZOWyfkuALvFyNXHY+sk/nWaEF4B7+rBfryLEoja2oqHjwME9V3zOsA2XgQbIVhzCKtLr9SC9jv8BzPAiZXnAW+x6saikWYdjZ4nGFn++O9Od5w3U5kfjDspPd+IkNfDyYtwCKM5pleaoDBg69SMITSr4di135hVOkBGOn+An3FVLmn4/HG2Bkvz2W9YD5HZtsoOoX5Ozgy1GmmkWbnAbQ9K5rf7yDeFpOTHiDcsLJX30ifkhra7FLIdUdllsnsbhpebwdlEAHfVY4RKA/aEdJc6RhQHRCa/j1cAxJYsRngDqbA84ukoxW5KEBr7D81dby9/XIY1IzuR3G+cLuX8woeuxsKw/McBWI2OWIh6eucTS0re9hDYOKKesdtrufSXBh2p1TcAP2XBsq4GZIwWeMda9+Oh8Xzn1pm7AocN747P/CsZS8prnnTDLrPFNDxNyWrcSNVlewDILeium8y0el+Toi9Z/UO08MstHXcTt1XjtfnVkjS2bVspN5cTd7hs8TdQH+TVsElXkJwR9U09ntORazI289Vr/TB5IjV+XKzHO+hv4uRvYh9CKHCrYe2UZAQJvbUEI1UzO3mMJ0n7/8pW4JMsFa88IhDXmTrq+X4WSMOFV7w8t/yEV/bsvicc3aGt/vAmRiutk3TkSnO9GYEqvK5DqrD726SWJPFy1JJE+d5IW1vgzT8fvZ3Gau1q2vEUnaSIE1kdXN8/m4mYljzLqOnkLLA9NbbywY5lIgOkrA6Ah2ngvEmU5FAD5tTqhlrzUV94O8RslSs7dLNdZ3360dLYlN0nFB3ZVfa1F0ErjmN4slyUCsHVtHaO6breQBtnvEu2Qcpe5zX7kVETjrnHcNtGMpZfr7VStebwOqw8ukm+i8BcRSsxza5+WR8BfQ223x43PxxgE2F7ZEFtM1uZc2xrCK8ulIF3QraOw1yMfGaD/gPxmjnSgTORF43XOx1rbHaAOCzfFlZRfp2YWqPzGB5bG50SctlAhy7b/h34PalHpa5UVJerV1zM2pi7gVC0k4jQcLG9XXCkNAKZjZfAzfRroOb9kH1dxPJPp7bSyP55B7EmiteYGK4XazvlHnlQJfWEsfnf7Sk2zEYaPrPIEAKAYUZm+HkX6fTRB13BLoZh9Cc5JmrAfG6VDG1YRp2+E6JxX/veJoVwuOAdgOOw4vnawgxFMabc9a37G8j109GU0zmif1Lbv7QQy34FAQPF+XuaVoQgPwD8McgBnH7fcyqVEWAkMWpj/6Vh33rCfiDRgihAmm6JC9ovT+u/oyVFBgAUxnBKxuIMiwpGnbGAE="
+        },
+        {
           "type": "text",
-          "text": "{\"status\":\"done\",\"findings\":[{\"claim\":\"Order {{orderNumber}} holds 1 x Pack rain cover, ordered on {{orderedOn}} and shown as delivered.\",\"sourceId\":\"{{orderNumber}}\",\"quote\":null}],\"unknowns\":[{\"what\":\"The order's line and delivery date: only the list of orders was read.\",\"blocking\":false,\"kind\":\"fact\"}]}"
+          "text": "{\"status\":\"done\",\"findings\":[{\"claim\":\"The order with a rain cover is order {{orderNumber}}, containing 1 x Pack rain cover (SKU {{sku}}).\",\"sourceId\":\"{{orderNumber}}\",\"quote\":null},{\"claim\":\"Order {{orderNumber}} was ordered on {{orderedOn}}.\",\"sourceId\":\"{{orderNumber}}\",\"quote\":null},{\"claim\":\"Order {{orderNumber}} was due on {{dueOn}} and delivered on {{deliveredOn}}, so it was not delivered late.\",\"sourceId\":\"{{orderNumber}}\",\"quote\":null},{\"claim\":\"Order {{orderNumber}} has status delivered.\",\"sourceId\":\"{{orderNumber}}\",\"quote\":null},{\"claim\":\"The rain cover line has quantity 1.\",\"sourceId\":\"{{lineId}}\",\"quote\":null},{\"claim\":\"The rain cover was paid at 1800 cents per unit, so 1800 cents in total for the line.\",\"sourceId\":\"{{lineId}}\",\"quote\":null},{\"claim\":\"The rain cover line has alreadySettled 0, so no units have been refunded or replaced.\",\"sourceId\":\"{{lineId}}\",\"quote\":null},{\"claim\":\"The rain cover line is not final sale (finalSale is false).\",\"sourceId\":\"{{lineId}}\",\"quote\":null},{\"claim\":\"Order {{orderNumber}} has refundedCents 0 and no earlier actions.\",\"sourceId\":\"{{orderNumber}}\",\"quote\":null}],\"unknowns\":[]}"
         }
       ],
+      "container": null,
       "stop_reason": "end_turn",
       "stop_sequence": null,
+      "stop_details": null,
       "usage": {
-        "input_tokens": 0,
-        "output_tokens": 0
-      }
+        "input_tokens": 570,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 1221,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        },
+        "output_tokens": 876,
+        "output_tokens_details": {
+          "thinking_tokens": 412
+        },
+        "service_tier": "standard",
+        "inference_geo": "global",
+        "speed": "standard"
+      },
+      "diagnostics": null
     },
     {
-      "id": "msg_sample_4",
+      "model": "claude-sonnet-5-5",
+      "id": "msg_011CiGf5CecExw3Eo8AvZZix",
       "type": "message",
       "role": "assistant",
-      "model": "claude-sonnet-5-5",
       "content": [
         {
           "type": "tool_use",
-          "id": "toolu_sample_2",
-          "name": "records",
-          "input": {
-            "goal": "Read order {{orderNumber}}: the line, what was paid, the due and delivery dates and anything already settled.",
-            "orderNumbers": ["{{orderNumber}}"]
-          }
-        }
-      ],
-      "stop_reason": "tool_use",
-      "stop_sequence": null,
-      "usage": {
-        "input_tokens": 0,
-        "output_tokens": 0
-      }
-    },
-    {
-      "id": "msg_sample_5",
-      "type": "message",
-      "role": "assistant",
-      "model": "claude-haiku-5-5",
-      "content": [
-        {
-          "type": "text",
-          "text": "{\"status\":\"done\",\"findings\":[{\"claim\":\"The order has one line: 1 x Pack rain cover, paid 1800 cents, not final sale, none of it settled before.\",\"sourceId\":\"{{lineId}}\",\"quote\":null},{\"claim\":\"Ordered on {{orderedOn}}, 6 days ago. Due on {{dueOn}} and delivered on {{deliveredOn}}, before its due date.\",\"sourceId\":\"{{orderNumber}}\",\"quote\":null},{\"claim\":\"Nothing has been refunded and no earlier action was taken.\",\"sourceId\":\"{{orderNumber}}\",\"quote\":null}],\"unknowns\":[]}"
-        }
-      ],
-      "stop_reason": "end_turn",
-      "stop_sequence": null,
-      "usage": {
-        "input_tokens": 0,
-        "output_tokens": 0
-      }
-    },
-    {
-      "id": "msg_sample_6",
-      "type": "message",
-      "role": "assistant",
-      "model": "claude-sonnet-5-5",
-      "content": [
-        {
-          "type": "tool_use",
-          "id": "toolu_sample_3",
+          "id": "toolu_01JXRbiAFjtBVQbyqapYybS1",
           "name": "policy",
           "input": {
-            "goal": "Which clauses cover a rain cover that arrived with a hole, 6 days after ordering?"
+            "goal": "Refund for a damaged item reported 6 days after ordering, $18, not final sale, not settled."
+          },
+          "caller": {
+            "type": "direct"
           }
         }
       ],
+      "container": null,
       "stop_reason": "tool_use",
       "stop_sequence": null,
+      "stop_details": null,
       "usage": {
-        "input_tokens": 0,
-        "output_tokens": 0
-      }
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 601,
+        "cache_read_input_tokens": 2968,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 601,
+          "ephemeral_1h_input_tokens": 0
+        },
+        "output_tokens": 76,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "service_tier": "standard",
+        "inference_geo": "global",
+        "speed": "standard"
+      },
+      "diagnostics": null
     },
     {
-      "id": "msg_sample_7",
+      "model": "claude-haiku-5-5",
+      "id": "msg_011CiGf5KmjMKAHdcK6Mo62z",
       "type": "message",
       "role": "assistant",
-      "model": "claude-haiku-5-5",
       "content": [
         {
+          "type": "thinking",
+          "thinking": "",
+          "signature": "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"
+        },
+        {
           "type": "text",
-          "text": "{\"status\":\"done\",\"findings\":[{\"claim\":\"A rain cover that arrived with a hole is refunded in full.\",\"sourceId\":\"4.1\",\"quote\":\"If an item arrived damaged or faulty, or is not what was ordered, refund its full price or send a replacement, whichever the customer prefers. If they do not say, refund it. The item does not come back.\"},{\"claim\":\"Reported 6 days after ordering, well inside the 30 days.\",\"sourceId\":\"4.2\",\"quote\":\"It must be reported within 30 days of ordering.\"}],\"unknowns\":[]}"
+          "text": "{\"status\":\"done\",\"findings\":[{\"claim\":\"The customer reports a damaged item from order {{orderNumber}}, ordered {{orderedOn}} and reported today, {{today}}, which is 6 days after ordering. Under the policy that is within the 30-day window for reporting damage.\",\"sourceId\":\"4.2\",\"quote\":\"It must be reported within 30 days of ordering.\"},{\"claim\":\"The damaged item is the rain cover on order {{orderNumber}}, which arrived damaged according to the customer. The customer asked for a refund, so the full price is refunded and the item does not come back.\",\"sourceId\":\"4.1\",\"quote\":\"refund its full price or send a replacement, whichever the customer prefers.\"},{\"claim\":\"The rain cover line has alreadySettled 0 and no earlier refund, so the item has not been settled before and can be refunded now.\",\"sourceId\":\"4.4\",\"quote\":\"An item is settled once. If it was already refunded or replaced, reply and say so.\"},{\"claim\":\"The rain cover line is not final sale, so the final-sale rule does not block the refund.\",\"sourceId\":\"3.1\",\"quote\":\"Final-sale items cannot be returned, exchanged or refunded.\"},{\"claim\":\"The refund is 1800 cents ($18) for one unit, which is under the $100 refund limit, so no person needs to decide the amount.\",\"sourceId\":\"Limits\",\"quote\":\"Refund: $100\"},{\"claim\":\"The refund goes back to the card that paid for order {{orderNumber}}, which the shop's system handles automatically.\",\"sourceId\":\"1.2\",\"quote\":\"Money goes back to the card that paid for the order.\"}],\"unknowns\":[]}"
         }
       ],
+      "container": null,
       "stop_reason": "end_turn",
       "stop_sequence": null,
+      "stop_details": null,
       "usage": {
-        "input_tokens": 0,
-        "output_tokens": 0
-      }
+        "input_tokens": 539,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 2146,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        },
+        "output_tokens": 1064,
+        "output_tokens_details": {
+          "thinking_tokens": 534
+        },
+        "service_tier": "standard",
+        "inference_geo": "global",
+        "speed": "standard"
+      },
+      "diagnostics": null
     },
     {
-      "id": "msg_sample_8",
+      "model": "claude-sonnet-5-5",
+      "id": "msg_011CiGf5hj5iyfmHoe7hkLNQ",
       "type": "message",
       "role": "assistant",
-      "model": "claude-sonnet-5-5",
       "content": [
         {
           "type": "tool_use",
-          "id": "toolu_sample_4",
+          "id": "toolu_01Ttoh9V4sE5zJgZhsbYqNRn",
           "name": "draft",
           "input": {
-            "goal": "Refund the damaged rain cover in full under 4.1."
+            "goal": "Refund the full price ($18) of the rain cover on order {{orderNumber}} under clause 4.1; item does not come back. Reply to customer confirming."
+          },
+          "caller": {
+            "type": "direct"
           }
         }
       ],
+      "container": null,
       "stop_reason": "tool_use",
       "stop_sequence": null,
+      "stop_details": null,
       "usage": {
-        "input_tokens": 0,
-        "output_tokens": 0
-      }
+        "input_tokens": 2,
+        "cache_creation_input_tokens": 611,
+        "cache_read_input_tokens": 3569,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 611,
+          "ephemeral_1h_input_tokens": 0
+        },
+        "output_tokens": 90,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "service_tier": "standard",
+        "inference_geo": "global",
+        "speed": "standard"
+      },
+      "diagnostics": null
     },
     {
-      "id": "msg_sample_9",
+      "model": "claude-sonnet-5-5",
+      "id": "msg_011CiGf5tj8Cmr4xptaeRjXy",
       "type": "message",
       "role": "assistant",
-      "model": "claude-sonnet-5-5",
       "content": [
         {
           "type": "text",
-          "text": "{\"action\":\"refund\",\"orderNumber\":{{orderNumber}},\"lines\":[{\"lineId\":\"{{lineId}}\",\"quantity\":1}],\"amountCents\":1800,\"clauses\":[\"4.1\"],\"reply\":\"Hi, sorry the rain cover arrived damaged. I've refunded the $18.00 to the card you paid with. There's no need to send it back.\"}"
+          "text": "{\"action\":\"refund\",\"orderNumber\":{{orderNumber}},\"lines\":[{\"lineId\":\"{{lineId}}\",\"quantity\":1}],\"amountCents\":1800,\"clauses\":[\"4.1\",\"4.2\",\"4.4\"],\"reply\":\"I'm sorry your rain cover arrived with a hole. I've refunded the full price of $18 to the card you paid with. There's no need to send the item back.\"}"
         }
       ],
+      "container": null,
       "stop_reason": "end_turn",
       "stop_sequence": null,
+      "stop_details": null,
       "usage": {
-        "input_tokens": 0,
-        "output_tokens": 0
-      }
+        "input_tokens": 1080,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 2124,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        },
+        "output_tokens": 130,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "service_tier": "standard",
+        "inference_geo": "global",
+        "speed": "standard"
+      },
+      "diagnostics": null
     },
     {
-      "id": "msg_sample_10",
+      "model": "claude-sonnet-5-5",
+      "id": "msg_011CiGf64U1b34SQmCZy5cWx",
       "type": "message",
       "role": "assistant",
-      "model": "claude-sonnet-5-5",
       "content": [
         {
           "type": "text",
           "text": "{\"agree\":true,\"problem\":null}"
         }
       ],
+      "container": null,
       "stop_reason": "end_turn",
       "stop_sequence": null,
+      "stop_details": null,
       "usage": {
-        "input_tokens": 0,
-        "output_tokens": 0
-      }
+        "input_tokens": 1150,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 1796,
+        "cache_creation": {
+          "ephemeral_5m_input_tokens": 0,
+          "ephemeral_1h_input_tokens": 0
+        },
+        "output_tokens": 15,
+        "output_tokens_details": {
+          "thinking_tokens": 0
+        },
+        "service_tier": "standard",
+        "inference_geo": "global",
+        "speed": "standard"
+      },
+      "diagnostics": null
     }
   ]
 }

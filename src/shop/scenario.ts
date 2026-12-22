@@ -28,6 +28,7 @@ export type Placed = {
   orderedOn: string;
   dueOn: string;
   deliveredOn: string;
+  sku: string;
 };
 
 /**
@@ -52,6 +53,7 @@ export async function placeOrder(
       ),
     })
     .from(shopOrders);
+  const sku = `TF-SAMPLE-${tag}`;
   const ids = {
     customer: `cus_${tag}`,
     product: `prd_${tag}`,
@@ -69,7 +71,7 @@ export async function placeOrder(
   await tx.insert(shopProducts).values({
     workspaceId,
     id: ids.product,
-    sku: `TF-SAMPLE-${tag}`,
+    sku,
     ...s.product,
   });
   await tx.insert(shopOrders).values({
@@ -106,5 +108,6 @@ export async function placeOrder(
     orderedOn: day(new Date(ordered)),
     dueOn: day(after(s.dueAfter)),
     deliveredOn: day(after(s.deliveredAfter)),
+    sku,
   };
 }
