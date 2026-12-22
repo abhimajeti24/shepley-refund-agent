@@ -8,6 +8,7 @@ import { user } from "@/db/auth-schema";
 import { authDb } from "@/db/client";
 import { day, daysLate, verbs } from "@/lib/format";
 import { dropData } from "@/lib/log";
+import type { Offer } from "@/memory/save";
 import { clauseText } from "@/shop/policy";
 import { Decide, RunSample, type Shown } from "./ask-detail";
 import { Heading, LastChecked } from "./keys";
@@ -73,6 +74,9 @@ export function AskList({
             </li>
           ))}
         </ul>
+        {asks.length === 0 && (
+          <p className="px-4 py-3 text-slate">Nothing else needs you.</p>
+        )}
       </nav>
       {approver && <RunSample />}
     </>
@@ -144,11 +148,14 @@ export async function AskView({
   member,
   level,
   next,
+  offer = null,
 }: {
   detail: AskDetail;
   member: Member;
   level: 1 | 2;
   next: string | null;
+  /** The answer this person can save from it, if any. */
+  offer?: Offer | null;
 }) {
   const { ask, proposal, decision, order } = detail;
   const { why, found } = reasons(ask);
@@ -265,6 +272,7 @@ export async function AskView({
         cardLast4={order?.cardLast4 ?? null}
         level={level === 1 ? 2 : 3}
         closed={closed}
+        offer={offer}
       />
     </article>
   );

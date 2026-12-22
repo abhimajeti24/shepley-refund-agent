@@ -22,9 +22,13 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
           <p className="hidden min-w-0 flex-1 truncate text-slate sm:block">
             {workspace?.name}
           </p>
-          <nav aria-label="Main" className="ml-auto flex gap-x-5">
+          <nav
+            aria-label="Main"
+            className="flex w-full justify-between gap-x-2 sm:ml-auto sm:w-auto sm:gap-x-5"
+          >
             <NavLink href="/asks">Asks</NavLink>
             <NavLink href="/cases">Cases</NavLink>
+            <NavLink href="/answers">Answers</NavLink>
             <NavLink href="/shop">Orders</NavLink>
             <NavLink href="/account">Account</NavLink>
           </nav>

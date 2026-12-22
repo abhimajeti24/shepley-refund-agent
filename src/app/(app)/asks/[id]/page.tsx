@@ -5,6 +5,7 @@ import { askDetail, openAsks } from "@/asks/queries";
 import { pageMember } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
+import { offerFor } from "@/memory/save";
 import { AskList, AskView, Panes } from "../screen";
 
 export const metadata: Metadata = { title: "Ask" };
@@ -12,17 +13,21 @@ export const metadata: Metadata = { title: "Ask" };
 export default async function Ask({ params }: PageProps<"/asks/[id]">) {
   const { id } = await params;
   const member = await pageMember(`/asks/${id}`);
-  const { open, detail } = await withWorkspace(
+  const approver = hasRole(member.role, "approver");
+  const { open, detail, offer } = await withWorkspace(
     member.workspaceId,
-    async (tx) => ({
-      open: await openAsks(tx),
-      detail: await askDetail(tx, id),
-    }),
+    async (tx) => {
+      const detail = await askDetail(tx, id);
+      return {
+        open: await openAsks(tx),
+        detail,
+        offer: approver && detail?.decision ? await offerFor(tx, id) : null,
+      };
+    },
   );
   if (!detail) notFound();
   const at = open.findIndex((a) => a.id === id);
   const next = open[at + 1]?.id ?? open.find((a) => a.id !== id)?.id ?? null;
-  const approver = hasRole(member.role, "approver");
 
   return (
     <>
@@ -35,11 +40,17 @@ export default async function Ask({ params }: PageProps<"/asks/[id]">) {
       <Panes
         phone="ask"
         list={
-          open.length > 0 && (
-            <AskList asks={open} current={id} level={2} approver={approver} />
-          )
+          <AskList asks={open} current={id} level={2} approver={approver} />
         }
-        ask={<AskView detail={detail} member={member} level={1} next={next} />}
+        ask={
+          <AskView
+            detail={detail}
+            member={member}
+            level={1}
+            next={next}
+            offer={offer}
+          />
+        }
       />
     </>
   );

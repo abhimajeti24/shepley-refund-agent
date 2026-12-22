@@ -8,16 +8,18 @@ import { AuthError, requireMember } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
 import { answerAsk, nextSample, startSampleCase, undo } from "@/flows/start";
 import { logError } from "@/lib/log";
+import { offerFor } from "@/memory/save";
 import { nameOf } from "./screen";
 
 /**
  * A person answers an ask. The session decides the workspace and the role;
- * what the browser sends is read as untrusted. Then the case's run wakes.
+ * what the browser sends is read as untrusted. Then the case's run wakes. An
+ * approval also says whether its answer can be saved for the next case.
  */
 export async function decideAction(
   askId: string,
   c: Choice,
-): Promise<DecideResult | "not_found" | "forbidden"> {
+): Promise<(DecideResult & { offer?: boolean }) | "not_found" | "forbidden"> {
   let member: Awaited<ReturnType<typeof requireMember>>;
   try {
     member = await requireMember(await headers(), "approver");
@@ -39,6 +41,8 @@ export async function decideAction(
     // Who answered first, by name rather than by id.
     if (typeof result === "object" && !result.ok && result.why === "answered")
       return { ...result, by: await nameOf(result.by, member) };
+    if (typeof result === "object" && result.ok)
+      return { ...result, offer: await canSave(member.workspaceId, id.data) };
     return result;
   } catch (e) {
     logError("decide", e);
@@ -47,6 +51,17 @@ export async function decideAction(
       why: "refused",
       problem: "Something went wrong. Try again.",
     };
+  }
+}
+
+/** Looked up once the decision has committed, which stands whatever this finds. */
+async function canSave(workspaceId: string, askId: string): Promise<boolean> {
+  try {
+    const offer = await withWorkspace(workspaceId, (tx) => offerFor(tx, askId));
+    return offer !== null;
+  } catch (e) {
+    logError("offer", e);
+    return false;
   }
 }
 
@@ -71,22 +86,25 @@ export async function undoAction(
   return result;
 }
 
-/** Starts the next sample case. */
-export async function runSampleAction(): Promise<string | null> {
+/** Starts the next sample case, and says which case that is. */
+export async function runSampleAction(): Promise<
+  { caseId: string } | { problem: string }
+> {
   let member: Awaited<ReturnType<typeof requireMember>>;
   try {
     member = await requireMember(await headers(), "approver");
   } catch (e) {
-    if (e instanceof AuthError) return "Only approvers can run a sample case.";
+    if (e instanceof AuthError)
+      return { problem: "Only approvers can run a sample case." };
     throw e;
   }
   try {
     const which = await withWorkspace(member.workspaceId, nextSample);
-    await startSampleCase(member, which);
+    const { caseId } = await startSampleCase(member, which);
     refresh();
-    return null;
+    return { caseId };
   } catch (e) {
     logError("sample", e);
-    return "The sample case didn't start. Try again.";
+    return { problem: "The sample case didn't start. Try again." };
   }
 }

@@ -7,10 +7,9 @@ import { pageMember } from "@/auth/page";
 import { Button } from "@/components/button";
 import { TextField } from "@/components/text-field";
 import { withWorkspace } from "@/db/client";
-import { day, dollars } from "@/lib/format";
+import { day, dollars, statusWords } from "@/lib/format";
 import { listOrders, parseOrderNumber } from "@/shop/queries";
 import { FillShop } from "./fill-shop";
-import { statusWords } from "./status";
 
 export const metadata: Metadata = { title: "Orders" };
 

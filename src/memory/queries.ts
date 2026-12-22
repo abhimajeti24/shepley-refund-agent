@@ -1,0 +1,165 @@
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import type { Tx } from "@/db/client";
+import { answers, answerUses, asks, cases, executions } from "@/db/schema";
+import { type Answer, mayAllow, type Standing, standing } from "./answers";
+import type { Offer } from "./save";
+
+/** A case an answer was used on. */
+export type UsedCase = {
+  caseId: string;
+  subject: string;
+  at: Date;
+  state: (typeof cases.$inferSelect)["state"];
+};
+
+/**
+ * Where these answers were used, newest first. A use is recorded before the
+ * action goes out and the action can still be stopped, so only those that went
+ * out count, or that may have: a case in doubt is one a person must look at.
+ */
+async function carriedOut(
+  tx: Tx,
+  which?: { answerId: string } | { caseId: string },
+) {
+  // ponytail: every use there is; a count and a page once an answer has thousands.
+  return tx
+    .select({
+      answerId: answerUses.answerId,
+      caseId: answerUses.caseId,
+      subject: cases.subject,
+      at: answerUses.createdAt,
+      state: cases.state,
+    })
+    .from(answerUses)
+    .innerJoin(
+      executions,
+      and(
+        eq(executions.workspaceId, answerUses.workspaceId),
+        eq(executions.proposalId, answerUses.proposalId),
+        inArray(executions.state, ["done", "in_doubt"]),
+      ),
+    )
+    .innerJoin(
+      cases,
+      and(
+        eq(cases.workspaceId, answerUses.workspaceId),
+        eq(cases.id, answerUses.caseId),
+      ),
+    )
+    .where(
+      which &&
+        ("answerId" in which
+          ? eq(answerUses.answerId, which.answerId)
+          : eq(answerUses.caseId, which.caseId)),
+    )
+    .orderBy(desc(answerUses.createdAt), asc(answerUses.caseId));
+}
+
+/** Answers, each with the subject of the case it was marked wrong on. */
+const withMark = (tx: Tx) =>
+  tx
+    .select({ answer: answers, wrongOn: cases.subject })
+    .from(answers)
+    .leftJoin(
+      cases,
+      and(
+        eq(cases.workspaceId, answers.workspaceId),
+        eq(cases.id, answers.wrongCase),
+      ),
+    );
+
+export type Listed = Answer & {
+  standing: Standing;
+  uses: number;
+  /** The last ten of them. */
+  recent: UsedCase[];
+  wrongOn: string | null;
+};
+/** Every saved answer, newest first. */
+export async function listAnswers(tx: Tx, now: Date): Promise<Listed[]> {
+  const found = await withMark(tx).orderBy(
+    desc(answers.createdAt),
+    asc(answers.id),
+  );
+  const uses = Map.groupBy(await carriedOut(tx), (u) => u.answerId);
+  return found.map(({ answer: a, wrongOn }) => {
+    const mine = uses.get(a.id) ?? [];
+    return {
+      ...a,
+      wrongOn,
+      standing: standing(a, now),
+      uses: mine.length,
+      recent: mine.slice(0, 10).map(({ answerId: _, ...u }) => u),
+    };
+  });
+}
+
+/** The last version an answer was edited into, or null when it never was. */
+export async function latestVersion(
+  tx: Tx,
+  id: string,
+): Promise<Answer | null> {
+  let last: Answer | null = null;
+  // Only a version in use can be edited, so each has at most one after it.
+  for (let at = id; ; at = last.id) {
+    const [next]: Answer[] = await tx
+      .select()
+      .from(answers)
+      .where(eq(answers.replaces, at));
+    if (!next) return last;
+    last = next;
+  }
+}
+
+export async function answerDetail(tx: Tx, id: string, now: Date) {
+  if (!/^[\w-]{1,80}$/.test(id)) return null;
+  const [found] = await withMark(tx).where(eq(answers.id, id));
+  if (!found) return null;
+  const uses = await carriedOut(tx, { answerId: id });
+  return {
+    ...found,
+    standing: standing(found.answer, now),
+    uses: uses.map(({ answerId: _, ...u }): UsedCase => u),
+    replacedBy: (await latestVersion(tx, id))?.id ?? null,
+  };
+}
+
+/** The answers a case was closed on, in the words they had then. */
+export async function usedOn(
+  tx: Tx,
+  caseId: string,
+): Promise<{ answer: Answer; at: Date }[]> {
+  const uses = await carriedOut(tx, { caseId });
+  if (!uses.length) return [];
+  const found = await tx
+    .select()
+    .from(answers)
+    .where(
+      inArray(
+        answers.id,
+        uses.map((u) => u.answerId),
+      ),
+    );
+  return uses.flatMap(({ answerId, at }) => {
+    const answer = found.find((a) => a.id === answerId);
+    return answer ? [{ answer, at }] : [];
+  });
+}
+
+/** What the form starts from to edit an answer, or null when it cannot be edited. */
+export async function editOf(tx: Tx, answer: Answer): Promise<Offer | null> {
+  if (answer.retiredAt) return null;
+  const [ask] = await tx
+    .select({ open: asks.open })
+    .from(asks)
+    .where(eq(asks.id, answer.fromAsk));
+  const facts = ask?.open?.find((q) => q.kind === answer.kind)?.facts;
+  if (!facts) return null;
+  const { kind, question, ruling, actions, when } = answer;
+  return {
+    kind,
+    may: mayAllow[kind],
+    draft: { question, ruling, actions, when },
+    facts,
+  };
+}

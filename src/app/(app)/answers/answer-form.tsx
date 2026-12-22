@@ -1,0 +1,547 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import { Button } from "@/components/button";
+import { actionNames, intentWords, plural, statusWords } from "@/lib/format";
+import type { When } from "@/memory/answers";
+import type { Kind } from "@/memory/questions";
+import type { From, Offer, Settled } from "@/memory/save";
+import { useDesk } from "../asks/keys";
+import {
+  type Other,
+  type Preview,
+  previewAction,
+  saveAnswerAction,
+} from "./actions";
+import { useSay } from "./said";
+
+const link =
+  "inline-flex min-h-11 items-center text-carbon underline underline-offset-4 hover:no-underline";
+const box =
+  "min-h-11 rounded-sm border border-slate bg-paper px-3 text-ink caret-carbon aria-invalid:border-red";
+
+type Days =
+  | "daysLateAtLeast"
+  | "daysSinceDeliveryAtMost"
+  | "daysSinceOrderAtMost";
+/** The day limits in words, and the kind of question each is offered for. */
+const dayLimits: {
+  key: Days;
+  before: string;
+  after: string;
+  min: number;
+  kind: Kind;
+}[] = [
+  {
+    key: "daysLateAtLeast",
+    before: "Late by at least",
+    after: "days",
+    min: 1,
+    kind: "late_parcel",
+  },
+  {
+    key: "daysSinceDeliveryAtMost",
+    before: "Reported within",
+    after: "days of delivery",
+    min: 0,
+    kind: "late_parcel",
+  },
+  {
+    key: "daysSinceOrderAtMost",
+    before: "Reported within",
+    after: "days of ordering",
+    min: 0,
+    kind: "final_sale_damage",
+  },
+];
+/** Whole days up to a year, null for no limit, or undefined for neither. */
+function daysIn(text: string, min: number): number | null | undefined {
+  const t = text.trim();
+  if (!t) return null;
+  const n = Number(t);
+  return /^\d{1,3}$/.test(t) && n >= min && n <= 365 ? n : undefined;
+}
+
+/** A saved answer's words, what it allows and when it holds. */
+function AnswerForm({
+  from,
+  offer: { kind, may, draft, facts },
+  title,
+  level,
+  heading,
+  off = false,
+  done,
+  instead,
+}: {
+  from: From;
+  /** Where the form starts. What a person typed is kept when this changes. */
+  offer: Offer;
+  title: string;
+  level: 1 | 2 | 3;
+  heading: RefObject<HTMLHeadingElement | null>;
+  off?: boolean;
+  done: (id: string) => void;
+  /** What to press to save nothing. */
+  instead: ReactNode;
+}) {
+  const ids = useId();
+  const [ruling, setRuling] = useState(draft.ruling);
+  const [actions, setActions] = useState(draft.actions);
+  const [days, setDays] = useState<Record<Days, string>>({
+    daysLateAtLeast: String(draft.when.daysLateAtLeast ?? ""),
+    daysSinceDeliveryAtMost: String(draft.when.daysSinceDeliveryAtMost ?? ""),
+    daysSinceOrderAtMost: String(draft.when.daysSinceOrderAtMost ?? ""),
+  });
+  const [category, setCategory] = useState(draft.when.category);
+  const [orderStatus, setOrderStatus] = useState(draft.when.orderStatus);
+  const [preview, setPreview] = useState<Preview | "failed" | null>(null);
+  const [others, setOthers] = useState<Other[]>([]);
+  const [asked, setAsked] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [tried, setTried] = useState(false);
+  const [problem, setProblem] = useState("");
+  const overlap = useRef<HTMLDivElement>(null);
+
+  const limits = dayLimits.filter(
+    (d) => d.kind === kind || draft.when[d.key] !== null,
+  );
+  const wrongDays = limits.filter(
+    (d) => daysIn(days[d.key], d.min) === undefined,
+  );
+  const when: When = {
+    ...draft.when,
+    ...Object.fromEntries(
+      limits.map((d) => [d.key, daysIn(days[d.key], d.min) ?? null]),
+    ),
+    category,
+    orderStatus,
+  };
+  // A yes can be widened to the other yes. A reply allows nothing else.
+  const choices = draft.actions.includes("reply_only")
+    ? null
+    : may.filter((a) => a !== "reply_only");
+  // A choice its own case does not meet could not be saved, so none is offered.
+  const categories = new Set(
+    [
+      draft.when.category,
+      facts.categories.length === 1 && facts.categories[0],
+    ].filter((c) => typeof c === "string"),
+  );
+  const statuses = new Set(
+    [draft.when.orderStatus, facts.orderStatus as When["orderStatus"]].filter(
+      (s) => s !== null,
+    ),
+  );
+  const reader = kind === "policy_silent" || kind === "policy_conflict";
+
+  // As text, so the effect runs again only when what it says has changed.
+  const question = wrongDays.length ? null : JSON.stringify({ from, when });
+  useEffect(() => {
+    if (!question) return;
+    let old = false;
+    const wait = setTimeout(async () => {
+      const { from, when } = JSON.parse(question);
+      const found = await previewAction(from, { when }).catch(() => null);
+      if (old) return;
+      setPreview(found ?? "failed");
+      if (found) setOthers(found.overlaps);
+    }, 400);
+    return () => {
+      old = true;
+      clearTimeout(wait);
+    };
+  }, [question]);
+  // Pressing Save again leads there again.
+  useEffect(() => {
+    if (asked) overlap.current?.focus();
+  }, [asked]);
+
+  async function save(choice?: Settled["choice"]) {
+    if (busy || off) return;
+    setProblem("");
+    setTried(true);
+    const first = !ruling.trim()
+      ? `${ids}-ruling`
+      : !actions.length
+        ? `${ids}-${choices?.[0]}`
+        : wrongDays.length && `${ids}-${wrongDays[0].key}`;
+    if (first) return document.getElementById(first)?.focus();
+    setBusy(true);
+    const result = await saveAnswerAction(
+      from,
+      { question: draft.question, ruling, actions, when },
+      choice && { ids: others.map((o) => o.id), choice },
+    ).catch(() => null);
+    if (result?.ok) return done(result.id);
+    setBusy(false);
+    if (result?.others?.length) {
+      setOthers(result.others);
+      setAsked((n) => n + 1);
+    } else
+      setProblem(
+        result?.problem ??
+          "It wasn't saved. Check your connection and try again.",
+      );
+  }
+
+  const H = `h${level}` as const;
+  const row = "grid gap-1.5 sm:grid-cols-[6rem_minmax(0,1fr)] sm:gap-x-4";
+  const noRuling = tried && !ruling.trim();
+  const noAction = tried && !actions.length;
+  const many = others.length > 1;
+  return (
+    <form
+      aria-labelledby={`${ids}-title`}
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+    >
+      <H
+        ref={heading}
+        id={`${ids}-title`}
+        tabIndex={-1}
+        className={`scroll-mt-32 font-semibold focus:outline-none ${level === 1 ? "text-2xl" : "text-lg"}`}
+      >
+        {title}
+      </H>
+      <div className="mt-4 grid gap-5">
+        <div className={row}>
+          <span className="text-slate">Question</span>
+          <p className="break-words">{draft.question}</p>
+        </div>
+        <div className={row}>
+          <label htmlFor={`${ids}-ruling`} className="text-slate sm:pt-2.5">
+            Answer
+          </label>
+          <div>
+            <textarea
+              id={`${ids}-ruling`}
+              rows={3}
+              maxLength={300}
+              value={ruling}
+              onChange={(e) => setRuling(e.target.value)}
+              aria-invalid={noRuling || undefined}
+              aria-describedby={`${ids}-ruling-note`}
+              className={`${box} block w-full py-2.5`}
+            />
+            <p
+              id={`${ids}-ruling-note`}
+              className={`mt-1.5 text-sm ${noRuling ? "text-red" : "text-slate"}`}
+            >
+              {noRuling
+                ? "Write your answer first."
+                : "Up to 300 characters. Shepley follows these words."}
+            </p>
+          </div>
+        </div>
+        {/* biome-ignore lint/a11y/useSemanticElements: a fieldset's legend cannot sit in the grid. */}
+        <div role="group" aria-labelledby={`${ids}-do`} className={row}>
+          <span id={`${ids}-do`} className="text-slate sm:pt-2.5">
+            Do this
+          </span>
+          {choices ? (
+            <div>
+              <div className="flex flex-wrap gap-x-6">
+                {choices.map((a) => (
+                  <label
+                    key={a}
+                    className="flex min-h-11 cursor-pointer items-center gap-x-2.5"
+                  >
+                    <input
+                      id={`${ids}-${a}`}
+                      type="checkbox"
+                      checked={actions.includes(a)}
+                      onChange={(e) =>
+                        setActions(
+                          choices.filter((c) =>
+                            c === a ? e.target.checked : actions.includes(c),
+                          ),
+                        )
+                      }
+                      aria-describedby={noAction ? `${ids}-do-note` : undefined}
+                      className="size-5 cursor-pointer"
+                    />
+                    {actionNames[a]}
+                  </label>
+                ))}
+              </div>
+              {noAction && (
+                <p id={`${ids}-do-note`} className="text-sm text-red">
+                  Tick at least one.
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="sm:pt-2.5">{actionNames.reply_only}</p>
+          )}
+        </div>
+        {/* biome-ignore lint/a11y/useSemanticElements: as above. */}
+        <div role="group" aria-labelledby={`${ids}-when`} className={row}>
+          <span id={`${ids}-when`} className="text-slate sm:pt-2.5">
+            When
+          </span>
+          <div className="grid gap-3">
+            {when.intent && (
+              <p className="sm:pt-2.5">
+                {intentWords[when.intent].replace(/^t/, "T")}
+              </p>
+            )}
+            {limits.map((d) => {
+              const id = `${ids}-${d.key}`;
+              const bad = wrongDays.includes(d);
+              return (
+                <div key={d.key}>
+                  <div className="flex flex-wrap items-center gap-x-2.5">
+                    <label id={`${id}-before`} htmlFor={id}>
+                      {d.before}
+                    </label>
+                    <input
+                      id={id}
+                      inputMode="numeric"
+                      autoComplete="off"
+                      value={days[d.key]}
+                      onChange={(e) =>
+                        setDays({ ...days, [d.key]: e.target.value })
+                      }
+                      aria-labelledby={`${id}-before ${id}-after`}
+                      aria-invalid={bad || undefined}
+                      aria-describedby={bad ? `${id}-note` : `${ids}-empty`}
+                      className={`${box} w-16 text-center tabular-nums`}
+                    />
+                    <span id={`${id}-after`}>{d.after}</span>
+                  </div>
+                  {bad && (
+                    <p id={`${id}-note`} className="mt-1 text-sm text-red">
+                      Use whole days, from {d.min} to 365.
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+            {reader && (
+              <Pick
+                name="The order is"
+                value={orderStatus}
+                options={[...statuses].map((s) => [s, statusWords[s]])}
+                onPick={(s) => setOrderStatus(s as When["orderStatus"])}
+              />
+            )}
+            <Pick
+              name="Product type"
+              value={category}
+              options={[...categories].map((c) => [c, c])}
+              onPick={setCategory}
+            />
+            {limits.length > 0 && (
+              <p id={`${ids}-empty`} className="text-sm text-slate">
+                An empty box sets no limit.
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-5 border-t border-line pt-4">
+        <output className="block tabular-nums">
+          {wrongDays.length
+            ? "Fix the days to see what this matches."
+            : preview === "failed"
+              ? "Your past cases couldn't be checked just now."
+              : preview
+                ? `Matches ${preview.matches.length} of your last ${plural(preview.of, "case")}.`
+                : "Checking your past cases…"}
+        </output>
+        {!wrongDays.length &&
+          preview !== "failed" &&
+          !!preview?.matches.length && (
+            <details>
+              <summary className="flex min-h-11 w-fit cursor-pointer items-center text-carbon underline underline-offset-4">
+                See them
+              </summary>
+              <CaseLinks cases={preview.matches} />
+            </details>
+          )}
+        <p className="text-sm text-slate">
+          Cases from before saved answers existed are not counted.
+        </p>
+      </div>
+
+      {others.length > 0 && (
+        // biome-ignore lint/a11y/useSemanticElements: it takes focus, and is no set of fields.
+        <div
+          ref={overlap}
+          role="group"
+          tabIndex={-1}
+          aria-labelledby={`${ids}-overlap`}
+          className="mt-5 scroll-mt-32 rounded-sm border border-slate px-4 py-4"
+        >
+          <p id={`${ids}-overlap`} className="font-semibold">
+            You already have {many ? "answers" : "an answer"} for some of these
+            cases
+          </p>
+          <OtherAnswers others={others} />
+          <p className="mt-3">
+            {reader
+              ? `Replace ${many ? "them" : "it"}, or say these are different questions.`
+              : `Replace ${many ? "them" : "it"}, or give the two different product types.`}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-3">
+            <Button busy={busy || off} onClick={() => save("replace")}>
+              {many ? "Replace them" : "Replace it"}
+            </Button>
+            {reader && (
+              <Button busy={busy || off} onClick={() => save("different")}>
+                These are different questions
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {problem && (
+        <p role="alert" className="mt-4 text-red">
+          {problem}
+        </p>
+      )}
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        <Button type="submit" kind="primary" busy={busy || off}>
+          Save answer
+        </Button>
+        {instead}
+      </div>
+    </form>
+  );
+}
+
+/** A condition that is either any, or what the case itself had. */
+function Pick({
+  name,
+  value,
+  options,
+  onPick,
+}: {
+  name: string;
+  value: string | null;
+  options: [string, string][];
+  onPick: (value: string | null) => void;
+}) {
+  return (
+    <label className="flex flex-wrap items-center gap-x-2.5">
+      {name}
+      <select
+        value={value ?? ""}
+        onChange={(e) => onPick(e.target.value || null)}
+        className={`${box} max-w-full`}
+      >
+        <option value="">Any</option>
+        {options.map(([v, words]) => (
+          <option key={v} value={v}>
+            {words}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export const CaseLinks = ({
+  cases,
+}: {
+  cases: { caseId: string; subject: string }[];
+}) => (
+  <ul className="mb-2">
+    {cases.map((c) => (
+      <li key={c.caseId}>
+        <Link href={`/cases/${c.caseId}`} prefetch={false} className={link}>
+          <span className="min-w-0 break-words">{c.subject}</span>
+        </Link>
+      </li>
+    ))}
+  </ul>
+);
+
+/** The answers that stand in the way of another. */
+export const OtherAnswers = ({ others }: { others: Other[] }) => (
+  <ul className="mt-2 grid gap-3">
+    {others.map((o) => (
+      <li key={o.id} className="break-words">
+        <p className="font-semibold">{o.ruling}</p>
+        <p>{o.covers}</p>
+        <p className="text-sm text-slate">{o.by}</p>
+      </li>
+    ))}
+  </ul>
+);
+
+/** On an ask just approved: whether to answer the next one like it the same way. */
+export function SavePanel({
+  askId,
+  offer,
+  next,
+  level,
+}: {
+  askId: string;
+  offer: Offer;
+  next: string | null;
+  level: 2 | 3;
+}) {
+  const { online, moveOn, offers, claimFocus } = useDesk();
+  const heading = useRef<HTMLHeadingElement>(null);
+  // The page can show the panel before the desk hears of the decision, or after.
+  useEffect(() => {
+    if (offers && claimFocus("panel")) heading.current?.focus();
+  }, [offers, claimFocus]);
+  return (
+    <div className="border-t border-line px-4 py-5 sm:px-6">
+      <AnswerForm
+        from={{ askId }}
+        offer={offer}
+        title="Use this answer next time?"
+        level={level}
+        heading={heading}
+        off={!online}
+        done={() => moveOn(next, true)}
+        instead={
+          <Button onClick={() => moveOn(next, false)}>Just this once</Button>
+        }
+      />
+    </div>
+  );
+}
+
+/** A new version of a saved answer. The old one keeps its words and its cases. */
+export function EditAnswer({ id, offer }: { id: string; offer: Offer }) {
+  const router = useRouter();
+  const say = useSay();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
+  return (
+    <AnswerForm
+      from={{ answerId: id }}
+      offer={offer}
+      title="Edit this answer"
+      level={1}
+      heading={heading}
+      done={(made) => {
+        say("Saved. Shepley will use it from now on.", `/answers/${made}`);
+        router.push(`/answers/${made}`);
+      }}
+      instead={
+        <Link href={`/answers/${id}`} className={link}>
+          Cancel
+        </Link>
+      }
+    />
+  );
+}

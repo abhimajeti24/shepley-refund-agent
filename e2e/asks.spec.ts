@@ -32,6 +32,12 @@ test("answer the sample ask with the keyboard", async ({ page }) => {
 
   await page.keyboard.press("Control+Enter");
   await expect(page.getByText(/^Refunding \$95\.00 in \d s$/)).toBeVisible();
+  // The approved ask stays, to offer saving its answer. Then the next one.
+  await expect(
+    page.getByRole("heading", { name: "Use this answer next time?" }),
+  ).toBeFocused();
+  await page.getByRole("button", { name: "Just this once" }).focus();
+  await page.keyboard.press("Enter");
   await expect(heading(page)).toHaveText("Refund $95.00 on order 11202?");
   await expect(heading(page)).toBeFocused();
 
@@ -135,6 +141,7 @@ test("no axe violations in each state", async ({ page }) => {
   await page.getByRole("button", { name: "Cancel" }).click();
 
   await approve(page).click();
+  await page.getByRole("button", { name: "Just this once" }).click();
   await expect(page.getByText("Nothing needs you.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0, {
     timeout: 15_000,

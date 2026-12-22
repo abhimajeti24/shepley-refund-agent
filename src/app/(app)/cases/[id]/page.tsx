@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { Member } from "@/auth/guard";
 import { pageMember } from "@/auth/page";
+import { hasRole } from "@/auth/roles";
 import { type Tx, withWorkspace } from "@/db/client";
 import {
   asks,
@@ -15,6 +16,8 @@ import {
   shopCustomers,
 } from "@/db/schema";
 import { day, dollars } from "@/lib/format";
+import { latestVersion, usedOn } from "@/memory/queries";
+import { WrongHere } from "../../answers/buttons";
 import { nameOf } from "../../asks/screen";
 import { cost, StateWord } from "../state";
 import { crewRows, proposed, type Row } from "./crew";
@@ -23,7 +26,16 @@ import { Live } from "./live";
 export const metadata: Metadata = { title: "Case" };
 
 type Proposal = typeof proposals.$inferSelect;
-type Entry = Row & { at: Date; cost?: string };
+/** A saved answer this case was closed on. */
+type Used = {
+  id: string;
+  /** Who saved it and when. */
+  by: string;
+  /** The version it was last edited into. */
+  newest: string | null;
+  now: "in_use" | "wrong_here" | "stopped";
+};
+type Entry = Row & { at: Date; cost?: string; used?: Used };
 
 /** Why it asked, short enough to follow "Asked:". */
 const askedAbout: Record<string, string> = {
@@ -63,6 +75,13 @@ function done(p: Proposal) {
     reply_only: "Replied without changing anything",
   }[p.action];
 }
+
+/** What marking an answer wrong leaves as it is. */
+const staysDone: Partial<Record<Proposal["action"], string>> = {
+  refund: "The refund on this case is not taken back.",
+  replacement: "The replacement on this case is not taken back.",
+  reply_only: "The reply on this case is not taken back.",
+};
 
 const outcomes = {
   pending: "Carrying it out",
@@ -193,12 +212,41 @@ async function story(tx: Tx, caseId: string, member: Member) {
       at: x.at,
       text: x.state === "done" ? done(x.p) : outcomes[x.state],
     });
+  for (const { answer: a, at } of await usedOn(tx, caseId)) {
+    const newest = a.retiredAt ? await latestVersion(tx, a.id) : null;
+    entries.push({
+      at,
+      text: "Used a saved answer",
+      quote: a.ruling,
+      used: {
+        id: a.id,
+        by: `${await nameOf(a.decidedBy, member)} saved this on ${day(a.createdAt)}`,
+        newest: newest?.id ?? null,
+        now: a.retiredAt
+          ? "stopped"
+          : !a.wrongAt
+            ? "in_use"
+            : a.wrongCase === caseId
+              ? "wrong_here"
+              : "stopped",
+      },
+    });
+  }
   entries.sort((a, b) => a.at.getTime() - b.at.getTime());
 
   const open = asked
     .filter((a) => !decided.some(({ decision }) => decision.askId === a.id))
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
-  return { ...found, entries, total, openAskId: open?.id ?? null };
+  const sent = carried.find(
+    (x) => x.state === "done" || x.state === "in_doubt",
+  );
+  return {
+    ...found,
+    entries,
+    total,
+    openAskId: open?.id ?? null,
+    stays: (sent && staysDone[sent.p.action]) ?? "",
+  };
 }
 
 const clock = new Intl.DateTimeFormat("en-GB", {
@@ -217,6 +265,7 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
     story(tx, id, member),
   );
   if (!c) notFound();
+  const approver = hasRole(member.role, "approver");
   const running = c.state === "working" || c.state === "executing";
 
   return (
@@ -269,7 +318,16 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
           // biome-ignore lint/suspicious/noArrayIndexKey: see above
           <li key={i} className="px-4 py-3 break-words sm:px-5">
             <div className="flex gap-x-4">
-              <span className="min-w-0 flex-1">{e.text}</span>
+              <span className="min-w-0 flex-1">
+                {/* Pink is for what was remembered. */}
+                {e.used ? (
+                  <mark className="rounded-sm bg-pink box-decoration-clone px-1.5 py-0.5 text-on-fill">
+                    {e.text}
+                  </mark>
+                ) : (
+                  e.text
+                )}
+              </span>
               {e.cost && (
                 <span className="shrink-0 text-slate tabular-nums">
                   {e.cost}
@@ -287,6 +345,42 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
               <blockquote className="mt-2 max-w-prose rounded-sm border border-line bg-sheet px-3 py-2 whitespace-pre-wrap">
                 {e.quote}
               </blockquote>
+            )}
+            {e.used && (
+              <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1">
+                <Link
+                  href={`/answers/${e.used.id}`}
+                  className={`inline-flex min-h-11 items-center ${link}`}
+                >
+                  {e.used.by}
+                </Link>
+                {e.used.now === "stopped" ? (
+                  <p className="w-full">
+                    {e.used.newest ? (
+                      <>
+                        This answer was edited since.{" "}
+                        <Link
+                          href={`/answers/${e.used.newest}`}
+                          className={link}
+                        >
+                          Open the newest version
+                        </Link>
+                      </>
+                    ) : (
+                      "This answer is no longer used."
+                    )}
+                  </p>
+                ) : (
+                  (approver || e.used.now === "wrong_here") && (
+                    <WrongHere
+                      id={e.used.id}
+                      caseId={id}
+                      stopped={e.used.now === "wrong_here"}
+                      stays={c.stays}
+                    />
+                  )
+                )}
+              </div>
             )}
             {!!e.details?.length && (
               // Not a list: the timeline's list items are its rows.

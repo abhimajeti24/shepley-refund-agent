@@ -25,6 +25,8 @@ import {
   mayAllow,
   overlaps,
   REVIEW_DAYS,
+  type Standing,
+  standing,
   When,
 } from "./answers";
 import {
@@ -57,6 +59,18 @@ export const Settled = z.object({
   choice: z.enum(["replace", "different"]),
 });
 export type Settled = z.infer<typeof Settled>;
+/** The state a person saw an answer in when they pressed Still right. */
+export const Seen = z.object({
+  standing: z.enum([
+    "active",
+    "retired",
+    "wrong",
+    "policy_changed",
+    "review_due",
+  ] satisfies Standing[]),
+  wrongAt: z.date().nullable(),
+});
+export type Seen = z.infer<typeof Seen>;
 export type SaveResult =
   | { ok: true; id: string }
   | { ok: false; why: "overlap"; with: Answer[] }
@@ -439,11 +453,15 @@ export async function preview(
   };
 }
 
-/** Says an answer still holds: under today's policy, for another 180 days. */
+/**
+ * Says an answer still holds: under today's policy, for another 180 days. Only
+ * in the state the person saw it in: any other they have not looked at.
+ */
 export async function confirmAnswer(
   tx: Tx,
   member: Member,
   id: string,
+  seen: Seen,
   now: Date,
 ): Promise<SaveResult | "forbidden" | "not_found"> {
   if (!hasRole(member.role, "approver")) return "forbidden";
@@ -456,10 +474,15 @@ export async function confirmAnswer(
   if (!answer) return "not_found";
   if (answer.retiredAt)
     return refused("This answer was retired, so it cannot be confirmed.");
-  // Confirming clears a wrong mark, so never one made while this one waited.
-  if (answer.wrongAt && answer.wrongAt.getTime() !== before.wrongAt?.getTime())
+  // Confirming clears a wrong mark, so never one the person has not seen.
+  const sameMark = answer.wrongAt?.getTime() === seen.wrongAt?.getTime();
+  if (answer.wrongAt && !sameMark)
     return refused(
       "This answer was just marked wrong. Look at it again before you confirm it.",
+    );
+  if (!sameMark || standing(answer, now) !== seen.standing)
+    return refused(
+      "This answer changed since you opened it. Look at it again before you confirm it.",
     );
   const found = await colliding(tx, answer, now, id);
   if (found.length) return { ok: false, why: "overlap", with: found };

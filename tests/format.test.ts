@@ -1,5 +1,12 @@
 import { expect, test } from "vitest";
-import { day, daysLate, dollars } from "@/lib/format";
+import {
+  actionsInWords,
+  day,
+  daysLate,
+  dollars,
+  whenInWords,
+} from "@/lib/format";
+import { any, lateYes } from "./helpers/answers";
 
 test("money keeps its cents", () => {
   expect(dollars(8400)).toBe("$84.00");
@@ -15,4 +22,29 @@ test("late counts calendar days and is never negative", () => {
   expect(daysLate(due, new Date("2026-12-03T09:00:00Z"))).toBe(9);
   expect(daysLate(due, new Date("2026-11-24T23:00:00Z"))).toBe(0);
   expect(daysLate(due, new Date("2026-11-20T09:00:00Z"))).toBe(0);
+});
+
+test("a saved answer's conditions read as one sentence", () => {
+  expect(whenInWords(lateYes.when)).toBe(
+    "when the parcel was at least 1 day late and it was reported within 30 days of delivery",
+  );
+  expect(
+    whenInWords({
+      ...any,
+      intent: "cancel",
+      daysSinceOrderAtMost: 2,
+      orderStatus: "in_transit",
+      category: "tents",
+    }),
+  ).toBe(
+    "when the customer wants to cancel and it was reported within 2 days of ordering and the order is on its way and the product type is tents",
+  );
+  expect(whenInWords(any)).toBe("whenever this question comes up");
+});
+
+test("what a saved answer allows reads as a choice", () => {
+  expect(actionsInWords(["refund", "replacement"])).toBe(
+    "Refund or replacement",
+  );
+  expect(actionsInWords(["reply_only"])).toBe("Reply only");
 });

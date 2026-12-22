@@ -30,6 +30,10 @@ export async function inspect(page: Page, screen: string) {
         "main button, main input, nav a",
       ),
     ]
+      // A checkbox is pressed anywhere on its label.
+      .map((el) =>
+        el.matches("[type=checkbox]") ? (el.closest("label") ?? el) : el,
+      )
       .filter((el) => el.offsetHeight > 0 && el.offsetHeight < 44)
       .map((el) => `${el.innerText || el.id}: ${el.offsetHeight}`),
   );

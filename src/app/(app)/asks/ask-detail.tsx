@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
-import type { Choice, DecideResult } from "@/asks/asks";
+import Link from "next/link";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import type { Choice } from "@/asks/asks";
 import { Button } from "@/components/button";
-import { dollars, verbs } from "@/lib/format";
+import { actionNames, dollars, verbs } from "@/lib/format";
+import type { Offer } from "@/memory/save";
+import { SavePanel } from "../answers/answer-form";
 import { decideAction, runSampleAction } from "./actions";
 import { type Going, useDesk } from "./keys";
 
@@ -24,14 +27,6 @@ export type Shown = {
   hash: string;
 };
 
-const actionNames: Record<Action, string> = {
-  refund: "Refund",
-  store_credit: "Store credit",
-  replacement: "Replacement",
-  return_label: "Return label",
-  cancel_order: "Cancel the order",
-  reply_only: "Reply only",
-};
 const movesMoney = (a: Action) =>
   a === "refund" || a === "store_credit" || a === "cancel_order";
 const money = (cents: number | null) => (cents === null ? "" : dollars(cents));
@@ -97,6 +92,7 @@ export function Decide({
   cardLast4,
   level,
   closed,
+  offer,
 }: {
   askId: string;
   next: string | null;
@@ -108,6 +104,8 @@ export function Decide({
   level: 2 | 3;
   /** Why nobody can answer here, if so. */
   closed: string | null;
+  /** The answer that can be saved now that it is approved, if any. */
+  offer: Offer | null;
 }) {
   const desk = useDesk();
   const ids = useId();
@@ -149,22 +147,22 @@ export function Decide({
       edited.reply !== proposal.reply);
   const shown = mode === "change" && edited ? edited : proposal;
 
-  function result(r: DecideResult | "not_found" | "forbidden") {
+  /** The decision when it was taken. Otherwise says why not. */
+  function result(r: Awaited<ReturnType<typeof decideAction>>) {
     if (r === "forbidden") return setProblem("Only approvers can answer.");
     if (r === "not_found")
       return setProblem("This ask is gone. Someone may have answered it.");
-    if (r.ok) return true;
+    if (r.ok) return r;
     if (r.why === "answered")
       setProblem(`${r.by} ${verbs[r.choice]} this first.`);
     if (r.why === "stale")
       setProblem("This changed since you opened it. Look again, then decide.");
     if (r.why === "facts_changed") setChanges(r.changes);
     if (r.why === "refused") setProblem(r.problem);
-    return false;
   }
 
   async function send(c: Choice) {
-    if (busy || !desk.online) return false;
+    if (busy || !desk.online) return;
     setBusy(true);
     setProblem("");
     setChanges([]);
@@ -178,12 +176,18 @@ export function Decide({
     if (changed && movesMoney(action) && edited?.amountCents === null)
       return setAmountProblem("Use an amount like 42.00.");
     setAmountProblem("");
-    const ok = await send(
+    const done = await send(
       changed && edited
         ? { choice: "change", proposal: edited, seenHash: proposal.hash }
         : { choice: "approve", proposalHash: proposal.hash },
     );
-    if (ok) desk.decided("Approved.", next, going(askId, shown));
+    if (done)
+      desk.decided(
+        "Approved.",
+        done.offer ? askId : next,
+        going(askId, shown),
+        done.offer,
+      );
   }
 
   async function decline() {
@@ -208,7 +212,7 @@ export function Decide({
     <>
       <section className="border-t border-line px-4 py-5 sm:px-6">
         <H className="font-semibold">What I&rsquo;d do</H>
-        {mode === "change" && edited ? (
+        {mode === "change" && edited && !closed ? (
           <div className="mt-3 grid gap-4 sm:max-w-md">
             <label className="block">
               Action
@@ -410,21 +414,37 @@ export function Decide({
           </>
         )}
       </div>
+      {offer && (
+        <SavePanel askId={askId} offer={offer} next={next} level={level} />
+      )}
     </>
   );
 }
 
-/** Starts the next sample case. */
+/** Starts the next sample case, and leads to it: it may close by itself. */
 export function RunSample({ primary = false }: { primary?: boolean }) {
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState<ReactNode>(null);
   async function run() {
     if (busy) return;
     setBusy(true);
-    const problem = await runSampleAction();
+    const made = await runSampleAction();
     setBusy(false);
-    setNote(problem ?? "Started. If it needs a person, it will wait here.");
-    if (!problem) setTimeout(() => setNote(""), 10_000);
+    setNote(
+      "problem" in made ? (
+        made.problem
+      ) : (
+        <>
+          Started. If it needs a person, it will wait here.{" "}
+          <Link
+            href={`/cases/${made.caseId}`}
+            className="text-carbon underline underline-offset-4 hover:no-underline"
+          >
+            Open the case
+          </Link>
+        </>
+      ),
+    );
   }
   return (
     <div className="mt-4">

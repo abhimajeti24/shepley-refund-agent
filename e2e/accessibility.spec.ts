@@ -27,6 +27,7 @@ test.describe("signed in", () => {
   for (const [path, heading] of [
     ["/asks", "Asks"],
     ["/cases", "Cases"],
+    ["/answers", "Answers"],
     ["/shop", "Orders"],
     ["/shop?find=torn", "Orders"],
     ["/shop/10482", "Order 10482"],

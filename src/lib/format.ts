@@ -1,3 +1,6 @@
+import type { When } from "@/memory/answers";
+import type { Proposal } from "@/shop/actions";
+
 const money = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
@@ -24,3 +27,53 @@ export const day = (d: Date) => date.format(d);
 /** Calendar days between the promised and the actual day. Never negative. */
 export const daysLate = (due: Date, arrived: Date) =>
   Math.max(0, Math.floor(+arrived / DAY) - Math.floor(+due / DAY));
+
+export const actionNames: Record<Proposal["action"], string> = {
+  refund: "Refund",
+  store_credit: "Store credit",
+  replacement: "Replacement",
+  return_label: "Return label",
+  cancel_order: "Cancel the order",
+  reply_only: "Reply only",
+};
+const list = new Intl.ListFormat("en-GB", { type: "disjunction" });
+/** What a saved answer lets through, as in "Refund or replacement". */
+export const actionsInWords = (actions: Proposal["action"][]) =>
+  list.format(
+    actions.map((a, i) => (i ? actionNames[a].toLowerCase() : actionNames[a])),
+  );
+
+export const plural = (n: number, one: string) =>
+  `${n} ${one}${n === 1 ? "" : "s"}`;
+
+export const intentWords: Record<NonNullable<When["intent"]>, string> = {
+  damaged_or_wrong: "the customer says it came damaged or wrong",
+  changed_mind: "the customer changed their mind",
+  delivery: "the customer asks about a delivery",
+  cancel: "the customer wants to cancel",
+  price: "the customer asks about a price",
+  other: "the customer asks for something else",
+};
+export const statusWords: Record<NonNullable<When["orderStatus"]>, string> = {
+  processing: "Being packed",
+  in_transit: "On its way",
+  delivered: "Delivered",
+  cancelled: "Cancelled",
+};
+/** A saved answer's conditions, as in "when the parcel was at least 1 day late". */
+export function whenInWords(w: When): string {
+  const parts = [
+    w.intent && intentWords[w.intent],
+    w.daysLateAtLeast !== null &&
+      `the parcel was at least ${plural(w.daysLateAtLeast, "day")} late`,
+    w.daysSinceDeliveryAtMost !== null &&
+      `it was reported within ${plural(w.daysSinceDeliveryAtMost, "day")} of delivery`,
+    w.daysSinceOrderAtMost !== null &&
+      `it was reported within ${plural(w.daysSinceOrderAtMost, "day")} of ordering`,
+    w.orderStatus && `the order is ${statusWords[w.orderStatus].toLowerCase()}`,
+    w.category && `the product type is ${w.category}`,
+  ].filter((p) => typeof p === "string");
+  return parts.length
+    ? `when ${parts.join(" and ")}`
+    : "whenever this question comes up";
+}

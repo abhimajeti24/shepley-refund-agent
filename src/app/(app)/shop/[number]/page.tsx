@@ -4,9 +4,8 @@ import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { pageMember } from "@/auth/page";
 import { withWorkspace } from "@/db/client";
-import { day, daysLate, dollars } from "@/lib/format";
+import { day, daysLate, dollars, statusWords } from "@/lib/format";
 import { getOrder, type OrderDetail, parseOrderNumber } from "@/shop/queries";
-import { statusWords } from "../status";
 
 const band = "border-t border-line px-4 py-5 sm:px-6";
 const firstCell = "py-3 pl-4 sm:pl-6";

@@ -20,10 +20,25 @@ export type Going = { askId: string; doing: string; stopped: string };
 type Desk = {
   online: boolean;
   checked: number;
-  /** After a decision: say so, offer Undo if something is going out, then move on. */
-  decided: (said: string, next: string | null, going?: Going) => void;
-  /** True once after a person opened an ask or decided one: its heading takes focus. */
-  claimFocus: () => boolean;
+  /**
+   * After a decision: say so, offer Undo if something is going out, then move
+   * on. With an answer to save, it moves to the same ask, whose panel opens.
+   */
+  decided: (
+    said: string,
+    next: string | null,
+    going?: Going,
+    offered?: boolean,
+  ) => void;
+  /** From the panel to the next ask. Undo stays open. */
+  moveOn: (next: string | null, saved: boolean) => void;
+  /** How many decisions left an answer to save. */
+  offers: number;
+  /**
+   * True once after a person opened an ask or decided one: its heading takes
+   * focus, or the panel's when there is an answer to save.
+   */
+  claimFocus: (who?: "ask" | "panel") => boolean;
 };
 const DeskContext = createContext<Desk | null>(null);
 
@@ -62,7 +77,9 @@ export function Desk({ children }: { children: ReactNode }) {
   const [said, setSaid] = useState({ text: "", extra: "" });
   const [going, setGoing] = useState<(Going & { until: number }) | null>(null);
   const [checked, setChecked] = useState(() => Date.now());
-  const wantsFocus = useRef(false);
+  const [offers, setOffers] = useState(0);
+  const wantsFocus = useRef<"ask" | "panel" | null>(null);
+  const status = useRef<HTMLOutputElement>(null);
 
   // Runs ask in the background, so look again every few seconds.
   // ponytail: polling; a stream from the runs is the upgrade if this gets busy.
@@ -78,7 +95,7 @@ export function Desk({ children }: { children: ReactNode }) {
   useEffect(() => {
     const open = (e: MouseEvent) => {
       if ((e.target as Element).closest?.("[data-ask-link]"))
-        wantsFocus.current = true;
+        wantsFocus.current = "ask";
     };
     const press = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
@@ -126,38 +143,60 @@ export function Desk({ children }: { children: ReactNode }) {
   }, []);
 
   const decided = useCallback(
-    (text: string, next: string | null, g?: Going) => {
+    (text: string, next: string | null, g?: Going, offered = false) => {
       setSaid({
         text,
         extra: g ? ` ${g.doing} in 5 seconds. Undo is open until then.` : "",
       });
       setGoing(g ? { ...g, until: Date.now() + 5_000 } : null);
-      wantsFocus.current = true;
+      wantsFocus.current = offered ? "panel" : "ask";
+      if (offered) setOffers((n) => n + 1);
       router.push(next ? `/asks/${next}` : "/asks");
     },
     [router],
   );
-  const claimFocus = useCallback(() => {
-    const yes = wantsFocus.current;
-    wantsFocus.current = false;
+  const moveOn = useCallback(
+    (next: string | null, saved: boolean) => {
+      if (saved) {
+        setSaid({ text: "Saved. Shepley will use it from now on.", extra: "" });
+        // Undoing the approval also stops the answer saved from it.
+        setGoing(
+          (g) =>
+            g && { ...g, stopped: `${g.stopped} The answer you saved is off.` },
+        );
+      }
+      wantsFocus.current = "ask";
+      router.push(next ? `/asks/${next}` : "/asks");
+    },
+    [router],
+  );
+  const claimFocus = useCallback((who: "ask" | "panel" = "ask") => {
+    const yes = wantsFocus.current === who;
+    if (yes) wantsFocus.current = null;
     return yes;
   }, []);
   const desk = useMemo(
-    () => ({ online, checked, decided, claimFocus }),
-    [online, checked, decided, claimFocus],
+    () => ({ online, checked, decided, moveOn, offers, claimFocus }),
+    [online, checked, decided, moveOn, offers, claimFocus],
   );
 
   return (
     <DeskContext.Provider value={desk}>
       {/* The status line stays mounted, so screen readers hear what lands in it. */}
-      <div className={!online || said.text || going ? "mb-5" : ""}>
+      <div
+        className={`${!online || said.text || going ? "mb-5" : ""} ${going ? "sticky top-0 z-10 bg-sheet py-2" : ""}`}
+      >
         {!online && (
           <p className="mb-3 rounded-sm border border-slate bg-paper px-4 py-3">
             You&rsquo;re offline. Decisions are off until you&rsquo;re back, and
             nothing is saved meanwhile.
           </p>
         )}
-        <output className="block empty:hidden">
+        <output
+          ref={status}
+          tabIndex={-1}
+          className="block empty:hidden focus:outline-none"
+        >
           {said.text}
           {said.extra && <span className="sr-only">{said.extra}</span>}
         </output>
@@ -168,6 +207,8 @@ export function Desk({ children }: { children: ReactNode }) {
             onUndone={(text) => {
               setGoing(null);
               setSaid({ text, extra: "" });
+              // The Undo button is gone, and the panel may go with it.
+              status.current?.focus();
             }}
           />
         )}

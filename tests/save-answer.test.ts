@@ -25,6 +25,7 @@ import {
   offerFor,
   preview,
   retireAnswer,
+  type Seen,
   type Settled,
   saveAnswer,
 } from "@/memory/save";
@@ -193,9 +194,23 @@ const one = async (ws: string, id: string) => {
 };
 const live = async (ws: string) =>
   (await withWorkspace(ws, (tx) => inForce(tx, new Date()))).map((a) => a.id);
-const confirm = (ws: string, id: string) =>
-  withWorkspace(ws, (tx) =>
-    confirmAnswer(tx, approver(ws, "u2"), id, new Date()),
+/** What a page shows of an answer's state, as the browser sends it back. */
+async function look(tx: Tx, id: string): Promise<Seen> {
+  const [a] = await tx.select().from(answers).where(eq(answers.id, id));
+  return { standing: standing(a, new Date()), wrongAt: a.wrongAt };
+}
+const seenNow = (ws: string, id: string) =>
+  withWorkspace(ws, (tx) => look(tx, id));
+/** Confirms what is there now, or what a page loaded earlier showed. */
+const confirm = (ws: string, id: string, seen?: Seen) =>
+  withWorkspace(ws, async (tx) =>
+    confirmAnswer(
+      tx,
+      approver(ws, "u2"),
+      id,
+      seen ?? (await look(tx, id)),
+      new Date(),
+    ),
   );
 const retire = (ws: string, id: string) =>
   withWorkspace(ws, (tx) => retireAnswer(tx, approver(ws), id, new Date()));
@@ -899,6 +914,53 @@ describe.concurrent("confirming and stopping", () => {
     expect(await live(ws)).toEqual([newer]);
   });
 
+  test("a confirm from a page loaded before an undo is refused", async () => {
+    const { ws, askId } = await late();
+    const id = await saved(ws, { askId }, await offered(ws, askId));
+    await lapse(ws, id);
+    const seen = await seenNow(ws, id);
+    expect(seen.standing).toBe("review_due");
+    await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), askId));
+    const marked = await one(ws, id);
+    expect(await confirm(ws, id, seen)).toEqual({
+      ok: false,
+      why: "refused",
+      problem:
+        "This answer was just marked wrong. Look at it again before you confirm it.",
+    });
+    expect(await one(ws, id)).toEqual(marked);
+  });
+
+  test("nor from one that showed an earlier wrong mark, or another reason", async () => {
+    const { ws, askId, proposalId } = await late();
+    const id = await saved(ws, { askId }, await offered(ws, askId));
+    await use(ws, id, "case1", proposalId);
+    await wrong(ws, id, "case1");
+    const first = await seenNow(ws, id);
+    expect(await confirm(ws, id, first)).toEqual({ ok: true, id });
+    const changed = {
+      ok: false,
+      why: "refused",
+      problem:
+        "This answer changed since you opened it. Look at it again before you confirm it.",
+    };
+    // Someone else has already looked at the mark.
+    expect(await confirm(ws, id, first)).toEqual(changed);
+    await wrong(ws, id, "case1");
+    expect(await confirm(ws, id, first)).toMatchObject({ why: "refused" });
+    expect((await one(ws, id)).wrongAt).not.toBeNull();
+
+    // Loaded when only its date had passed; now the policy has changed too.
+    await confirm(ws, id);
+    await lapse(ws, id);
+    const due = await seenNow(ws, id);
+    await withWorkspace(ws, (tx) =>
+      tx.update(answers).set({ policyVersion: currentPolicy + 1 }),
+    );
+    expect(await confirm(ws, id, due)).toEqual(changed);
+    expect(await live(ws)).toEqual([]);
+  });
+
   test("retiring stops it and keeps who first did", async () => {
     const { ws, askId } = await late();
     const id = await saved(ws, { askId }, await offered(ws, askId));
@@ -1039,13 +1101,16 @@ describe("a confirm that waited", () => {
     const { ws, id } = await used();
     await wrong(ws, id, "case1");
     const result = await confirmedAfter(ws, id, async (tx) => {
-      await confirmAnswer(tx, approver(ws), id, new Date());
+      await confirmAnswer(tx, approver(ws), id, await look(tx, id), new Date());
       await mark(tx, ws, id);
     });
     expect(result).toEqual(justMarked);
     expect(await live(ws)).toEqual([]);
   });
 });
+
+/** What a page showed of an answer in force. */
+const fresh: Seen = { standing: "active", wrongAt: null };
 
 describe.concurrent("who may", () => {
   test("a viewer can save, edit, confirm and retire nothing", async () => {
@@ -1063,7 +1128,7 @@ describe.concurrent("who may", () => {
     expect(
       await withWorkspace(ws, async (tx) => [
         await saveAnswer(tx, viewer, { answerId: id }, draft, now),
-        await confirmAnswer(tx, viewer, id, now),
+        await confirmAnswer(tx, viewer, id, fresh, now),
         await retireAnswer(tx, viewer, id, now),
         await markWrong(tx, viewer, id, "case1", now),
       ]),
@@ -1086,7 +1151,7 @@ describe.concurrent("who may", () => {
         await preview(tx, { answerId: id }, draft),
         await saveAnswer(tx, stranger, { askId }, draft, now),
         await saveAnswer(tx, stranger, { answerId: id }, draft, now),
-        await confirmAnswer(tx, stranger, id, now),
+        await confirmAnswer(tx, stranger, id, fresh, now),
         await retireAnswer(tx, stranger, id, now),
         await markWrong(tx, stranger, id, "case1", now),
       ]),

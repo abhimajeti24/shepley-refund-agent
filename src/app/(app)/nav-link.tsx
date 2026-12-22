@@ -8,7 +8,7 @@ export function NavLink({
   href,
   children,
 }: {
-  href: "/asks" | "/cases" | "/shop" | "/account";
+  href: "/asks" | "/cases" | "/answers" | "/shop" | "/account";
   children: ReactNode;
 }) {
   const here = usePathname().startsWith(href);
