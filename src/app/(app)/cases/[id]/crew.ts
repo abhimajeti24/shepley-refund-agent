@@ -66,7 +66,7 @@ export function crewRows() {
               ? `Intake read the message. It reads like instructions${steering.passage ? ":" : "."}`
               : "Intake read the message",
             quote: (steering.flagged && steering.passage) || undefined,
-            details: claims,
+            details: claims.map((c) => `The customer says: ${c}`),
           }),
           "Intake",
         );

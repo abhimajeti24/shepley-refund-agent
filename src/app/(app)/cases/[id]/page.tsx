@@ -43,6 +43,7 @@ const askedAbout: Record<string, string> = {
   person_decides: "the policy leaves this to a person",
   missing_fact: "something it needs isn't in the order",
   suspicious_message: "the message reads like instructions",
+  declined: "a person said no to this before",
   more_than_one_action: "it needs more than one action",
   checker: "the checker still disagrees",
 };
@@ -237,7 +238,7 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
       {c.replay && (
         <p className="mt-4 max-w-prose">
           {c.replay.recordedOn
-            ? `Replayed from a real crew run on ${day(new Date(c.replay.recordedOn))}. The order number and dates are this sample's.`
+            ? `Replayed from a real crew run on ${day(new Date(c.replay.recordedOn))}. The order number and dates are this sample's. The cost shown is the recorded run's: playing it back spends nothing.`
             : "Sample case. The model's answers are scripted, not from a real run. The gate, the question and the refund are real."}
         </p>
       )}

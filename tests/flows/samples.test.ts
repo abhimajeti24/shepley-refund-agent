@@ -194,7 +194,14 @@ describe("a recording", () => {
         ),
       );
       expect(said).not.toContain("{{");
-      expect(said).not.toContain("10482");
+      // No line, product, address or order but this sample's own.
+      for (const [kind, own] of [
+        [/lin_[\w-]+/g, made.lineId],
+        [/TF-SAMPLE-[\w-]+/g, made.sku],
+        [/[\w.+-]+@example\.com/g, made.email],
+        [/\b\d{5}\b/g, String(made.orderNumber)],
+      ] as const)
+        expect((said.match(kind) ?? []).filter((m) => m !== own)).toEqual([]);
       const dates = said.match(/20\d\d-\d\d-\d\d/g) ?? [];
       const ours = [made.orderedOn, made.dueOn, made.deliveredOn, today];
       expect(dates.filter((d) => !ours.includes(d))).toEqual([]);

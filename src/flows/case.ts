@@ -1,14 +1,16 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { and, count, eq } from "drizzle-orm";
+import { and, count, desc, eq } from "drizzle-orm";
 import { createHook, getStepMetadata, sleep } from "workflow";
 import { type ModelClient, replayClient, runCase } from "@/agent/run";
 import type { Ask } from "@/agent/tools";
 import { changedSince, openAsk } from "@/asks/asks";
+import { type CrewTurn, parse } from "@/crew/call";
+import { IntakeForm } from "@/crew/forms";
 import { type Note, noted } from "@/crew/noted";
-import { runCrew } from "@/crew/run";
-import { withWorkspace } from "@/db/client";
+import { CANNOT_READ, crewSignals, runCrew } from "@/crew/run";
+import { type Tx, withWorkspace } from "@/db/client";
 import { asks, caseEvents, cases, decisions, proposals } from "@/db/schema";
-import { type GateResult, gate } from "@/gate/gate";
+import { type GateResult, gate, UNREAD, warning } from "@/gate/gate";
 import type { Proposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { stopped } from "@/shop/stop";
@@ -315,9 +317,37 @@ async function openAskStep(
   question: Question,
 ) {
   "use step";
-  await withWorkspace(workspaceId, (tx) =>
-    openAsk(tx, { id: askId, caseId, ...question }),
-  );
+  await withWorkspace(workspaceId, async (tx) => {
+    let said = await warningOf(tx, caseId);
+    // The ask that says it could not read the message needs no second word of it.
+    if (said === UNREAD && question.question === CANNOT_READ) said = null;
+    // Every question about a flagged message says so first, whatever it asks.
+    const found =
+      said === null
+        ? question.found
+        : [said, ...question.found.filter((line) => line !== said)];
+    await openAsk(tx, { id: askId, caseId, ...question, found });
+  });
+}
+
+/** The crew's warning about the case's message, if it has one. */
+async function warningOf(tx: Tx, caseId: string): Promise<string | null> {
+  const said = warning(await crewSignals(tx, caseId));
+  if (said !== null) return said;
+  // A run that broke before any outcome has no signals: ask Intake's own turn.
+  const turns = await tx
+    .select({ data: caseEvents.data })
+    .from(caseEvents)
+    .where(
+      and(eq(caseEvents.caseId, caseId), eq(caseEvents.kind, "model_turn")),
+    )
+    .orderBy(desc(caseEvents.seq));
+  const read = turns
+    .map((t) => t.data as CrewTurn)
+    .find((turn) => turn.role === "intake");
+  const form = read && parse(read.content, IntakeForm);
+  if (!form?.value.steering.flagged) return null;
+  return warning({ steering: form.value.steering.passage ?? "" });
 }
 
 async function decisionStep(workspaceId: string, askId: string) {

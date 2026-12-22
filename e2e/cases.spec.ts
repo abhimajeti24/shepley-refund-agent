@@ -60,6 +60,11 @@ test("the timeline tells the sample case in order", async ({ page }) => {
   );
   // Playing it back spends nothing: this is what the recorded run cost.
   await expect(page.getByText("Model cost $0.02")).toBeVisible();
+  await expect(
+    page.getByText(
+      "The cost shown is the recorded run's: playing it back spends nothing.",
+    ),
+  ).toBeVisible();
   await inspect(page, "a case and its timeline");
 });
 
@@ -205,7 +210,7 @@ test("a recorded sample says when it was recorded", async ({ page }) => {
   await playActs(page, turns, recordedOn);
   await expect(
     page.getByText(
-      "Replayed from a real crew run on 22 Dec 2026. The order number and dates are this sample's.",
+      "Replayed from a real crew run on 22 Dec 2026. The order number and dates are this sample's. The cost shown is the recorded run's: playing it back spends nothing.",
       { exact: true },
     ),
   ).toBeVisible();

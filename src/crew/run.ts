@@ -39,6 +39,8 @@ export type CrewSignals = {
   policyGap: { rule: "policy_silent" | "policy_conflict"; what: string } | null;
   /** The problem, when the Checker disagreed twice. */
   checker: string | null;
+  /** True when Intake gave up, so nobody looked for steering. */
+  unread?: boolean;
 };
 
 // The single agent's caps, for every role together.
@@ -48,6 +50,7 @@ const MAX_COST_MICROS = 600_000;
 const MAX_MS = 180_000;
 const REMINDER = "Finish with draft or ask_person.";
 const STUCK = "I couldn't finish this one. What should happen?";
+export const CANNOT_READ = "I couldn't read this message.";
 const CACHE = { type: "ephemeral" } as const;
 const model = crewModels.supervisor;
 /** Every Supervisor request is this and the conversation so far. */
@@ -181,6 +184,7 @@ export async function runCrew(opts: {
 
   let form: IntakeForm | null = null;
   let steering: string | null = null;
+  let neverRead = false;
   const fromRecords: Finding[] = [];
   const findings: Finding[] = [];
   // This round's. A person's answer settles what the last round found.
@@ -204,6 +208,7 @@ export async function runCrew(opts: {
       blocking: [...blocking.records, ...blocking.policy],
       policyGap,
       checker,
+      ...(neverRead && { unread: true }),
     };
     const ended = await withWorkspace(workspaceId, async (tx) => {
       const ended = await finish(tx);
@@ -425,7 +430,8 @@ export async function runCrew(opts: {
     };
     if ("gaveUp" in r) {
       start(`${day}\n\nIntake could not read the message.`);
-      throw new Stop(r.gaveUp, "I couldn't read this message.");
+      neverRead = true;
+      throw new Stop(r.gaveUp, CANNOT_READ);
     }
     const seen = { ...form, steering: { flagged } };
     start(
@@ -453,7 +459,12 @@ export async function runCrew(opts: {
       else if (e instanceof RecordMismatch)
         ended = await giveUp("no_decision", STUCK);
       else if (outOfTime(e)) ended = await giveUp("time_cap", STUCK);
-      else throw e;
+      else {
+        // A no to what broke, such as an answer from another model, is heard.
+        const answer = await j.heard();
+        if (answer === null) throw e;
+        ended = answer;
+      }
     }
     if (typeof ended !== "string") return ended;
     resume(ended);

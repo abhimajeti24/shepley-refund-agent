@@ -4,6 +4,7 @@ import { describe, expect, test, vi } from "vitest";
 import { addEvent, readCase } from "@/agent/cases";
 import type { ModelClient, RunResult } from "@/agent/run";
 import { decide, openAsk } from "@/asks/asks";
+import { noted } from "@/crew/noted";
 import { prompts, supervisorTools } from "@/crew/prompts";
 import { crewSignals, runCrew } from "@/crew/run";
 import { crewVersion } from "@/crew/workers";
@@ -947,6 +948,23 @@ describe.concurrent(
       );
     });
 
+    test("a decline after another model answered is heard", async () => {
+      const ws = await shop();
+      const wrong = message([{ type: "text", text: "Hi." }], "end_turn", {
+        model: "claude-other",
+      });
+      await expect(run(ws, scripted(answers(form), wrong))).rejects.toThrow(
+        "claude-other answered",
+      );
+      await declined(ws, null, "Only store credit.");
+      const second = scripted(calls("ask_person", ask));
+      expect(await run(ws, second)).toMatchObject({ state: "waiting" });
+      expect(JSON.stringify(second.requests[0].messages.at(-1))).toContain(
+        "Only store credit.",
+      );
+      expect(await personSaid(ws)).toEqual([`${DECLINED} Only store credit.`]);
+    });
+
     test("the answer goes to the draft that was open", async () => {
       const ws = await shop();
       const first = scripted(
@@ -987,6 +1005,18 @@ describe.concurrent(
     });
   },
 );
+
+test("the shop's checks of a draft are not shown to a person", () => {
+  for (const isError of [false, true])
+    expect(
+      noted({
+        role: "supervisor",
+        name: "checkProposal",
+        content: "The shop's system allows this draft.",
+        isError,
+      }),
+    ).toEqual([]);
+});
 
 describe.concurrent("signals", () => {
   test("a case the single agent ran has none", async () => {

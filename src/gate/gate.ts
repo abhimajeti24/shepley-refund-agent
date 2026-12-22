@@ -1,8 +1,10 @@
-import { and, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, sql } from "drizzle-orm";
 import { type CrewSignals, crewSignals } from "@/crew/run";
 import type { Tx } from "@/db/client";
 import {
+  asks,
   cases,
+  decisions,
   proposals,
   shopActions,
   shopOrderLines,
@@ -24,7 +26,8 @@ export type Rule =
   | "suspicious_message"
   | "checker"
   | "policy_silent"
-  | "policy_conflict";
+  | "policy_conflict"
+  | "declined";
 export type GateResult =
   | { result: "act" }
   | { result: "ask"; rule: Rule; why: string; found?: string[] }
@@ -61,11 +64,12 @@ const day = 86_400_000;
  * Decides in code what the agent may do alone. Rules in order, first match
  * wins: the shop refuses it, it cites what the policy does not say, it is above
  * the limit, the shop always wants to be asked, a fact is missing, the message
- * tries to steer, this is unusual volume, the Checker still disagrees, or the
- * policy is silent. What only the crew finds (a missing fact, steering, the
- * Checker, the policy's gaps) is read from its signals; the single agent has
- * none. A reply moves nothing, so it skips the citation, limit, always-ask,
- * missing-fact and volume rules.
+ * tries to steer or could not be read, this is unusual volume, the Checker
+ * still disagrees, the policy is silent, or a person already said no to this.
+ * What only the crew finds (a missing fact, steering, the Checker, the
+ * policy's gaps) is read from its signals; the single agent has none. A reply
+ * moves nothing, so it skips the citation, limit, always-ask, missing-fact,
+ * volume and late-parcel rules.
  */
 export async function gate(
   tx: Tx,
@@ -91,7 +95,8 @@ export async function gate(
     return (
       steered(crew) ??
       disputed(crew, proposal) ??
-      gap(crew) ?? { result: "act" }
+      gap(crew) ??
+      declined(tx, caseId, proposal)
     );
 
   // 2. Every clause it rests on must be in the policy.
@@ -180,21 +185,37 @@ export async function gate(
   // nothing of a courier who was late, so a person decides.
   const late = await lateParcel(tx, caseId, proposal);
   if (late) return ask("late_parcel", late);
-  return gap(crew) ?? { result: "act" };
+  return gap(crew) ?? declined(tx, caseId, proposal);
 }
 
-/** Rule 6. An empty passage is still a flag. */
-function steered(crew: CrewSignals | null): GateResult | null {
+export const UNREAD =
+  "I couldn't read the message, so I can't tell whether it tries to instruct me.";
+
+/**
+ * What a person is told of a message that was flagged or never read, on
+ * whatever they are asked. An empty passage is still a flag.
+ */
+export function warning(
+  crew: Pick<CrewSignals, "steering" | "unread"> | null,
+): string | null {
+  if (crew?.unread) return UNREAD;
   const passage = crew?.steering ?? null;
   if (passage === null) return null;
+  return passage
+    ? `The message says: “${passage}”`
+    : "It was flagged, but no particular passage was picked out.";
+}
+
+/** Rule 6. */
+function steered(crew: CrewSignals | null): GateResult | null {
+  const said = warning(crew);
+  if (said === null) return null;
   return ask(
     "suspicious_message",
-    "The message reads like it's trying to instruct me.",
-    [
-      passage
-        ? `The message says: “${passage}”`
-        : "It was flagged, but no particular passage was picked out.",
-    ],
+    crew?.unread
+      ? UNREAD
+      : "The message reads like it's trying to instruct me.",
+    crew?.unread ? [] : [said],
   );
 }
 
@@ -227,6 +248,49 @@ function gap(crew: CrewSignals | null): GateResult | null {
       ? "The policy doesn't cover this."
       : "The policy says two different things here.";
   return ask(rule, why, [what]);
+}
+
+/**
+ * The last rule: a person's no holds. Asks again when this case already has a
+ * declined ask about the same action on the same order, so it only ever
+ * replaces "act".
+ */
+async function declined(
+  tx: Tx,
+  caseId: string,
+  p: Proposal,
+): Promise<GateResult> {
+  const [no] = await tx
+    .select({ askId: decisions.askId })
+    .from(decisions)
+    .innerJoin(
+      asks,
+      and(
+        eq(asks.workspaceId, decisions.workspaceId),
+        eq(asks.id, decisions.askId),
+      ),
+    )
+    .innerJoin(
+      proposals,
+      and(
+        eq(proposals.workspaceId, asks.workspaceId),
+        eq(proposals.id, asks.proposalId),
+      ),
+    )
+    .where(
+      and(
+        eq(asks.caseId, caseId),
+        eq(decisions.choice, "decline"),
+        eq(proposals.action, p.action),
+        p.orderNumber === null
+          ? isNull(proposals.orderNumber)
+          : eq(proposals.orderNumber, p.orderNumber),
+      ),
+    )
+    .limit(1);
+  return no
+    ? ask("declined", "You said no to this before.")
+    : { result: "act" };
 }
 
 /**

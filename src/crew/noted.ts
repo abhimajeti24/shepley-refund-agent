@@ -9,8 +9,9 @@ export type Note = {
 
 /** A tool result as lines a person can read, for the question they are asked. */
 export function noted({ role, name, content, isError }: Note): string[] {
-  // Records' own reads of the orders: its findings cover them.
-  if (role === "records") return [];
+  // Records' own reads of the orders: its findings cover them. The check of a
+  // draft names a function, and a draft it refused has its own row.
+  if (role === "records" || name === "checkProposal") return [];
   let lines = [`${name}: ${content}`];
   // The crew's Records and Policy answer in JSON: show what they found.
   if (

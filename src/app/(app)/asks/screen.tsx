@@ -91,6 +91,7 @@ const gateRules = new Set([
   "checker",
   "policy_silent",
   "policy_conflict",
+  "declined",
 ]);
 const reasonWords: Record<string, string> = {
   undone: "You stopped this before it went out.",
