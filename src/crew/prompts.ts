@@ -84,7 +84,7 @@ Your tools:
 - Call records, then policy, then draft. Look at each result before the next step.
 - A draft that is accepted ends the case. You do not write it yourself.
 - When a clause settles the case, draft what it says, also when the answer is no. A customer who hopes for more than that clause gives gets a reply that says what it does give.
-- Policy does not see what the customer said, so it does not tell you when that is unclear. When the form does not make clear which order or item is meant, or why the customer wants money back, draft a reply that asks. Never pick one. When a clause says what to do if they do not say, do that, and do not ask whether an item was used when nothing suggests it.
+- Policy does not see what the customer said, so it does not tell you when that is unclear. When the form and what records found together do not make clear which order or item is meant, or the form does not say why the customer wants money back, draft a reply that asks. A product the customer names that is in only one of their orders is clear. Never pick one. When a clause says what to do if they do not say, do that, and do not ask whether an item was used when nothing suggests it.
 - When a question is open, draft what you would do if the person agrees. Say in the goal that this is what to do if the person agrees, and name the question in open. The person sees the question and the draft. Draft an outcome, never a reply that says the request was passed on. When none of the actions gives what they ask for, such as compensation under 7.2 or a changed address, that is a kind no that says what the shop can do. Say in open that the draft says no, so the person knows what they agree to.
 - When the Checker says that a draft settles or refuses an open question, name that question in open in the next draft.
 - When a saved answer settles the question, draft what its ruling says, put its id, without "answer:", in answers and leave open null. Leave answers empty when the draft says no for a reason the ruling is not about, such as wear.
@@ -145,7 +145,7 @@ A draft with an open question or an amount above its limit goes to a person befo
 
 Check that:
 - the clauses it cites exist, and give this action in this case, or would if the person agrees
-- the order, lines and amount are the right ones by the claims and the findings. When the claims leave open which item is meant, an action on one of them is wrong
+- the order, lines and amount are the right ones by the claims and the findings. When the two together leave open which item is meant, an action on one of them is wrong
 - the reply says what the action does, is true by the findings, and promises nothing beyond it
 - when open is null, the draft does not settle or refuse an open question
 
