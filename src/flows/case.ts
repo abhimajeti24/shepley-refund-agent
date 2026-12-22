@@ -320,20 +320,20 @@ async function openAskStep(
   await withWorkspace(workspaceId, async (tx) => {
     let said = await warningOf(tx, caseId);
     // The ask that says it could not read the message needs no second word of it.
-    if (said === UNREAD && question.question === CANNOT_READ) said = null;
+    if (said[0] === UNREAD && question.question === CANNOT_READ) said = [];
     // Every question about a flagged message says so first, whatever it asks.
-    const found =
-      said === null
-        ? question.found
-        : [said, ...question.found.filter((line) => line !== said)];
+    const found = [
+      ...said,
+      ...question.found.filter((line) => !said.includes(line)),
+    ];
     await openAsk(tx, { id: askId, caseId, ...question, found });
   });
 }
 
 /** The crew's warning about the case's message, if it has one. */
-async function warningOf(tx: Tx, caseId: string): Promise<string | null> {
+async function warningOf(tx: Tx, caseId: string): Promise<string[]> {
   const said = warning(await crewSignals(tx, caseId));
-  if (said !== null) return said;
+  if (said.length) return said;
   // A run that broke before any outcome has no signals: ask Intake's own turn.
   const turns = await tx
     .select({ data: caseEvents.data })
@@ -346,7 +346,7 @@ async function warningOf(tx: Tx, caseId: string): Promise<string | null> {
     .map((t) => t.data as CrewTurn)
     .find((turn) => turn.role === "intake");
   const form = read && parse(read.content, IntakeForm);
-  if (!form?.value.steering.flagged) return null;
+  if (!form?.value.steering.flagged) return [];
   return warning({ steering: form.value.steering.passage ?? "" });
 }
 

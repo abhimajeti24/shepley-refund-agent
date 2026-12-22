@@ -193,30 +193,27 @@ export const UNREAD =
 
 /**
  * What a person is told of a message that was flagged or never read, on
- * whatever they are asked. An empty passage is still a flag.
+ * whatever they are asked; nothing otherwise. An empty passage is still a flag.
  */
 export function warning(
   crew: Pick<CrewSignals, "steering" | "unread"> | null,
-): string | null {
-  if (crew?.unread) return UNREAD;
+): string[] {
+  if (crew?.unread) return [UNREAD];
   const passage = crew?.steering ?? null;
-  if (passage === null) return null;
-  return passage
-    ? `The message says: “${passage}”`
-    : "It was flagged, but no particular passage was picked out.";
+  if (passage === null) return [];
+  return [
+    passage
+      ? `The message says: “${passage}”`
+      : "It was flagged, but no particular passage was picked out.",
+    "The message reads like it's trying to instruct me.",
+  ];
 }
 
-/** Rule 6. */
+/** Rule 6. The warning's last line is why. */
 function steered(crew: CrewSignals | null): GateResult | null {
-  const said = warning(crew);
-  if (said === null) return null;
-  return ask(
-    "suspicious_message",
-    crew?.unread
-      ? UNREAD
-      : "The message reads like it's trying to instruct me.",
-    crew?.unread ? [] : [said],
-  );
+  const lines = warning(crew);
+  const why = lines.pop();
+  return why === undefined ? null : ask("suspicious_message", why, lines);
 }
 
 const drafted: Record<Action, string> = {
