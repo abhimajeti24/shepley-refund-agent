@@ -131,7 +131,7 @@ ${policy}
 
 The shop's system has already checked the draft's form: which fields its action fills in, that the order and lines of an action exist, and that no more is refunded than is left. lines is empty for store_credit, cancel_order and reply_only, and orderNumber may be null for reply_only. None of that is a problem.
 
-A draft with an open question or an amount above its limit goes to a person before anything is sent, so it is not a problem that a person must decide. Its reply is sent only after they agree, so check the draft as if they had. A reply that treats the question as settled that way, or says the money is on its way, is then right. A reply that says someone still has to look at it or decide is wrong.
+A draft with an open question or an amount above its limit goes to a person before anything is sent, so it is not a problem that a person must decide. Its reply is sent only after they agree, so check the draft as if they had. It is then no problem that the reply treats the open question as settled that way, or says that the draft's action is being carried out. It is a problem when the reply says that the shop has yet to decide.
 
 Check that:
 - the clauses it cites exist, and give this action in this case, or would if the person agrees
