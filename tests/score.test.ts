@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterAll, describe, expect, test } from "vitest";
 import { firstMessage, systemPrompt } from "@/agent/prompt";
 import type { ModelClient } from "@/agent/run";
+import { crewModels } from "@/crew/models";
+import { crewVersion } from "@/crew/workers";
 import { cases } from "../evals/cases";
 import { type EvalCase, evalNow } from "../evals/fixture";
 import { type EvalOptions, runEval } from "../evals/run";
@@ -22,6 +24,7 @@ import {
   fails,
   message,
   says,
+  scripted,
   type Turn,
   toolUse,
 } from "./helpers/model";
@@ -535,6 +538,52 @@ describe.concurrent("the runner", () => {
       runEval(options({ caseIds: ["a1"], resume: true }), client),
     ).rejects.toThrow(/No run/);
     expect(seen).toEqual([]);
+  });
+
+  test("--agent crew runs the crew, and its rows name every role's model", async () => {
+    const a1 = cases.find((c) => c.id === "a1") as EvalCase;
+    const json = (value: unknown) =>
+      message([{ type: "text", text: JSON.stringify(value) }], "end_turn");
+    const client = scripted(
+      json({
+        intent: "damaged_or_wrong",
+        orderNumbers: [11094],
+        claims: ["The stove's valve is cracked."],
+        requestedOutcome: "refund",
+        steering: { flagged: false, passage: null },
+      }),
+      calls("draft", { goal: "Refund the stove." }),
+      json(rightAnswer(a1).input),
+      json({ agree: true, problem: null }),
+    );
+    const opts = options({ caseIds: ["a1"], agent: "crew" });
+    const { rows } = await runEval(opts, client);
+    expect(client.requests.map((r) => r.model)).toEqual([
+      "claude-haiku-5-5",
+      "claude-sonnet-5-5",
+      "claude-sonnet-5-5",
+      "claude-sonnet-5-5",
+    ]);
+    const crew = {
+      agent: "crew",
+      models: crewModels,
+      agentVersion: crewVersion,
+      model: "claude-sonnet-5-5",
+      effort: "medium",
+    };
+    expect(rows).toMatchObject([
+      {
+        id: "a1",
+        verdict: "correct",
+        ...crew,
+        turns: 1,
+        toolCalls: 1,
+        costMicros: 150 + 3 * 3000,
+      },
+    ]);
+    expect(
+      JSON.parse(readFileSync(join(dir, opts.run, "run.json"), "utf8")),
+    ).toMatchObject(crew);
   });
 
   test("a saved result is never written over", async () => {

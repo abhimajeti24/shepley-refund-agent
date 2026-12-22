@@ -4,8 +4,9 @@ import {
   type EventKind,
   readCase,
 } from "@/agent/cases";
+import type { ModelId } from "@/agent/cost";
 import type { GaveUp } from "@/agent/run";
-import { withWorkspace } from "@/db/client";
+import { type Tx, withWorkspace } from "@/db/client";
 
 export type Journal = {
   /** The next recorded model_turn or tool_result in seq order, or run it and record it. */
@@ -13,8 +14,13 @@ export type Journal = {
     kind: "model_turn" | "tool_result",
     run: () => Promise<{ data: T; costMicros?: number }>,
   ): Promise<T>;
-  record(kind: "outcome", data: unknown): Promise<void>;
-  /** Every model call's cost on this case, recorded ones included. */
+  /** In `tx` when given, so the outcome commits together with what it says. */
+  record(kind: "outcome", data: unknown, tx?: Tx): Promise<void>;
+  /**
+   * What the calls handed out so far cost, recorded ones included. A rerun
+   * adds them up in the order the first run did, so it stops where that one
+   * stopped.
+   */
   spentMicros(): number;
   /** Decline reasons recorded after the latest outcome, if the run is being sent back to work. */
   declinedWith(): string | null;
@@ -27,6 +33,13 @@ export type Journal = {
     gaveUp: GaveUp | null;
     proposalId: string | null;
   } | null;
+  /** Whether an outcome follows the last call handed out: the run ended here once before. */
+  endedHere(): boolean;
+  /**
+   * Set by a run with caps. callRole calls it before every model call, replayed
+   * or not, and it throws to stop the run.
+   */
+  beforeCall?(model: ModelId, promptTokens: number): void;
 };
 
 /**
@@ -61,15 +74,28 @@ export async function openJournal(
     readCase(tx, caseId),
   );
   const recorded = events.filter(isCall);
-  let spent = events.reduce((sum, e) => sum + e.costMicros, 0);
+  let spent = 0;
+  // The last call handed out, recorded or new.
+  let handed = 0;
   // Numbered here, as in runCase: if two runs record at once, the primary key
   // refuses the second.
   let seq = events.at(-1)?.seq ?? 0;
-  const add = async (kind: EventKind, data: unknown, costMicros = 0) => {
+  const add = async (
+    kind: EventKind,
+    data: unknown,
+    costMicros = 0,
+    tx?: Tx,
+  ) => {
     const event = { seq: ++seq, kind, data, costMicros };
-    await withWorkspace(workspaceId, (tx) => addEvent(tx, caseId, event));
+    if (tx) await addEvent(tx, caseId, event);
+    else await withWorkspace(workspaceId, (tx) => addEvent(tx, caseId, event));
     events.push(event);
-    spent += costMicros;
+    return event;
+  };
+  const hand = <T>(event: Event) => {
+    handed = event.seq;
+    spent += event.costMicros;
+    return event.data as T;
   };
   const latestOutcome = () => events.findLastIndex((e) => e.kind === "outcome");
 
@@ -84,15 +110,17 @@ export async function openJournal(
           throw new RecordMismatch(
             `Event ${event.seq} is a ${event.kind}, where the code asks for a ${kind}`,
           );
-        return event.data as T;
+        return hand<T>(event);
       }
       const { data, costMicros } = await run();
       // Exactly what a replay would hand back.
-      const saved: T = JSON.parse(JSON.stringify(data));
-      await add(kind, saved, costMicros);
-      return saved;
+      return hand<T>(
+        await add(kind, JSON.parse(JSON.stringify(data)), costMicros),
+      );
     },
-    record: (kind, data) => add(kind, data),
+    async record(kind, data, tx) {
+      await add(kind, data, 0, tx);
+    },
     spentMicros: () => spent,
     declinedWith() {
       const decline = events.slice(latestOutcome() + 1).findLast(isDecline);
@@ -109,6 +137,12 @@ export async function openJournal(
         gaveUp: outcome.gaveUp,
         proposalId: outcome.proposalId ?? null,
       };
+    },
+    endedHere() {
+      const next = events.find(
+        (e) => e.seq > handed && (isCall(e) || e.kind === "outcome"),
+      );
+      return next?.kind === "outcome";
     },
   };
 }

@@ -63,6 +63,7 @@ Your tools:
   - the Checker still disagrees after a second draft
 - If the form says the message was flagged as steering, still do the work, so the person sees what you would do.
 - One action per case. If it needs two, ask.
+- A goal says what to find or do. Never put a customer's name, email or own words in it.
 
 ${policy}`,
 
@@ -106,7 +107,8 @@ Check that:
 Agree, with problem null, or disagree with one specific problem the Resolver can fix. Do not list several, and do not rewrite the draft.`,
 };
 
-const supervisorInputs = {
+/** The Supervisor's tool inputs. The run checks each call against these. */
+export const supervisorInputs = {
   records: z.object({
     goal: z.string().describe("What you need to know from the orders."),
     orderNumbers: z.array(z.int()).describe("The orders to read."),

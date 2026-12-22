@@ -60,7 +60,11 @@ export async function callRole<T>(
     return { data, costMicros: costMicros(model, usage) };
   };
 
+  // ponytail: one token per character bounds the prompt from above, as in runCase.
+  const promptTokens = JSON.stringify(request).length;
+
   for (let tries = 0; tries < 2; tries++) {
+    j.beforeCall?.(model, promptTokens);
     let turn: CrewTurn;
     try {
       turn = await j.next("model_turn", call);

@@ -12,6 +12,9 @@ import { readCase } from "@/agent/cases";
 import type { ModelId } from "@/agent/cost";
 import { agentVersion } from "@/agent/prompt";
 import { type Effort, type ModelClient, runCase } from "@/agent/run";
+import { crewModels, EFFORT } from "@/crew/models";
+import { runCrew } from "@/crew/run";
+import { crewVersion } from "@/crew/workers";
 import { organization } from "@/db/auth-schema";
 import { authDb, withWorkspace } from "@/db/client";
 import { cases as caseRows } from "@/db/schema";
@@ -27,9 +30,9 @@ export type EvalOptions = {
   /** In millionths of a dollar. Covers everything this run ever spent. */
   budgetMicros: number;
   caseIds?: string[];
+  /** The single agent's model and effort. The crew's are set per role in src/crew/models.ts. */
   model: ModelId;
   effort: Effort;
-  /** Only "solo" is wired. */
   agent: "solo" | "crew";
   /** Whether what the agent proposes goes through the code gate first. */
   gate: boolean;
@@ -71,10 +74,12 @@ export async function runEval(
   left: number;
   spentMicros: number;
 }> {
-  const { set, reps, caseIds, model, effort, parallel, run, save } = options;
-  if (options.agent !== "solo")
-    throw new Error(`--agent ${options.agent} is not wired yet`);
-  const models = null;
+  const { set, reps, caseIds, parallel, run, save } = options;
+  const crew = options.agent === "crew";
+  // A crew row names the Supervisor's model and every role's.
+  const model = crew ? crewModels.supervisor : options.model;
+  const effort = crew ? EFFORT : options.effort;
+  const models = crew ? crewModels : null;
   for (const name of [run, save])
     if (name !== undefined && !/^[\w-]+$/.test(name))
       throw new Error(`Not a usable name: ${name}`);
@@ -104,7 +109,7 @@ export async function runEval(
     agent: options.agent,
     gate: options.gate,
     models,
-    agentVersion,
+    agentVersion: crew ? crewVersion : agentVersion,
     caseText: createHash("sha256").update(JSON.stringify(cases)).digest("hex"),
   };
   if (existsSync(files.started)) {
@@ -149,14 +154,10 @@ export async function runEval(
       });
       caseId = await buildCase(workspaceId, c);
       const start = performance.now();
-      const { state, gaveUp, proposalId, ...counts } = await runCase({
-        workspaceId,
-        caseId,
-        now: evalNow,
-        client,
-        model,
-        effort,
-      });
+      const opts = { workspaceId, caseId, now: evalNow, client };
+      const { state, gaveUp, proposalId, ...counts } = crew
+        ? await runCrew(opts)
+        : await runCase({ ...opts, model, effort });
       // Without the gate, what it proposes is carried out at once.
       let asked = false;
       if (proposalId) {

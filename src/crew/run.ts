@@ -1,0 +1,462 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import { and, desc, eq } from "drizzle-orm";
+import { z } from "zod";
+import { readCase } from "@/agent/cases";
+import { costMicros, type ModelId, worstTurnMicros } from "@/agent/cost";
+import {
+  answerTo,
+  type GaveUp,
+  type ModelClient,
+  type RunResult,
+  tokensOf,
+  unusable,
+} from "@/agent/run";
+import { type Tx, withWorkspace } from "@/db/client";
+import { caseEvents, cases } from "@/db/schema";
+import { checkProposal, saveProposal } from "@/shop/actions";
+import type { CrewTurn } from "./call";
+import type { Finding, IntakeForm, WorkerResult } from "./forms";
+import { type Journal, openJournal, RecordMismatch } from "./journal";
+import { crewModels, EFFORT, MAX_TOKENS } from "./models";
+import { prompts, supervisorInputs, supervisorTools } from "./prompts";
+import {
+  check,
+  crewVersion,
+  intake,
+  policy,
+  records,
+  resolve,
+} from "./workers";
+
+/** What the crew found that the gate needs. Code writes it on the run's outcome. */
+export type CrewSignals = {
+  /** The passage Intake flagged as steering. */
+  steering: string | null;
+  /** Blocking "fact" unknowns from this round's workers. */
+  blocking: string[];
+  /** The first unknown from Policy where the policy is silent or contradicts itself. */
+  policyGap: { rule: "policy_silent" | "policy_conflict"; what: string } | null;
+  /** The problem, when the Checker disagreed twice. */
+  checker: string | null;
+};
+
+// The single agent's caps, for every role together.
+const MAX_TURNS = 12;
+const MAX_TOOL_CALLS = 25;
+const MAX_COST_MICROS = 600_000;
+const MAX_MS = 180_000;
+const REMINDER = "Finish with draft or ask_person.";
+const STUCK = "I couldn't finish this one. What should happen?";
+const CACHE = { type: "ephemeral" } as const;
+const model = crewModels.supervisor;
+/** Every Supervisor request is this and the conversation so far. */
+const asking: Omit<Anthropic.MessageCreateParamsNonStreaming, "messages"> = {
+  model,
+  max_tokens: MAX_TOKENS,
+  // One breakpoint after the prompt, and one that moves with the conversation.
+  system: [{ type: "text", text: prompts.supervisor, cache_control: CACHE }],
+  cache_control: CACHE,
+  tools: supervisorTools,
+  tool_choice: { type: "auto", disable_parallel_tool_use: true },
+  output_config: { effort: EFFORT },
+};
+
+/** What the workers get when Intake could not read the message. */
+const unread: IntakeForm = {
+  intent: "other",
+  orderNumbers: [],
+  claims: [],
+  requestedOutcome: "unclear",
+  steering: { flagged: false, passage: null },
+};
+
+/** Stops the round where it is, and a person gets the case. */
+class Stop extends Error {
+  constructor(
+    readonly why: GaveUp,
+    readonly question = STUCK,
+  ) {
+    super(why);
+  }
+}
+
+type Inputs = {
+  [K in keyof typeof supervisorInputs]: z.infer<(typeof supervisorInputs)[K]>;
+};
+type Said = { content: string; isError: boolean };
+type Ended = {
+  state: "working" | "waiting";
+  gaveUp: GaveUp | null;
+  proposalId: string | null;
+};
+/** A round that ended gives the run's result, or the answer of a person who sent it back. */
+type RoundEnd = RunResult | string;
+
+/**
+ * Works one case with the crew until a draft is saved or a person has it.
+ * Code runs Intake, then the Supervisor delegates to the workers. Every draft
+ * passes the shop's own checks and then the Checker before it is saved;
+ * carrying it out is the gate's and the executor's job.
+ * Every call goes through the journal, so a rerun gets the recorded ones back,
+ * sends the same requests and pays only for the rest. A finished run gives
+ * its outcome again, and a person's "no, because" carries the Supervisor's
+ * conversation on.
+ * Throws when something broke, such as the API. The case then stays working.
+ */
+export async function runCrew(opts: {
+  workspaceId: string;
+  caseId: string;
+  now: Date;
+  client: ModelClient;
+  signal?: AbortSignal;
+}): Promise<RunResult> {
+  const { workspaceId, caseId, now, client } = opts;
+  const limit = AbortSignal.timeout(MAX_MS);
+  const signal = opts.signal ? AbortSignal.any([opts.signal, limit]) : limit;
+
+  const ticket = await withWorkspace(workspaceId, async (tx) => {
+    const found = await readCase(tx, caseId);
+    if (!found.events.length)
+      await tx
+        .update(cases)
+        .set({ agentVersion: crewVersion })
+        .where(eq(cases.id, caseId));
+    return found;
+  });
+  const j = await openJournal(workspaceId, caseId);
+  const result = {
+    turns: 0,
+    toolCalls: 0,
+    refusedProposals: 0,
+    agentVersion: crewVersion,
+  };
+  const over = j.finished();
+  // ponytail: a finished run is not replayed, so it reports no counts, only what the case cost.
+  if (over)
+    return {
+      ...over,
+      ...result,
+      costMicros: ticket.events.reduce((n, e) => n + e.costMicros, 0),
+    };
+  if (ticket.state !== "working")
+    throw new Error(`This case is ${ticket.state}, so it cannot run`);
+
+  // The budget starts again each time a person sends the case back.
+  let spentBefore = 0;
+  const afford = (m: ModelId, promptTokens: number) => {
+    const worst = worstTurnMicros(m, promptTokens, MAX_TOKENS);
+    if (j.spentMicros() - spentBefore + worst > MAX_COST_MICROS)
+      throw new Stop("cost_cap");
+  };
+  const toolCall = () => {
+    if (result.toolCalls >= MAX_TOOL_CALLS) throw new Stop("tool_cap");
+    result.toolCalls++;
+  };
+  // The workers' calls pass the caps here, replayed or not, so a rerun stops
+  // where the first run stopped. Their only tool calls are Records' reads.
+  const w: Journal = {
+    ...j,
+    next(kind, run) {
+      if (kind === "tool_result") toolCall();
+      return j.next(kind, run);
+    },
+    beforeCall: afford,
+  };
+
+  // The Supervisor's conversation, rebuilt call by call on a rerun.
+  const chars = (value: unknown) => JSON.stringify(value).length;
+  const messages: Anthropic.MessageParam[] = [];
+  let promptTokens = chars(asking);
+  const say = (content: Anthropic.MessageParam["content"]) => {
+    messages.push({ role: "user", content });
+    promptTokens += chars(content);
+  };
+  let pending: Anthropic.ToolUseBlock[] = [];
+  let answers: Anthropic.ToolResultBlockParam[] = [];
+  const asked = new Set<string>();
+  let reminded = false;
+  const found: string[] = [];
+
+  let form: IntakeForm | null = null;
+  let steering: string | null = null;
+  const fromRecords: Finding[] = [];
+  const findings: Finding[] = [];
+  // This round's. A person's answer settles what the last round found.
+  let blocking: string[] = [];
+  let policyGap: CrewSignals["policyGap"] = null;
+  let problem: string | null = null;
+  let disagreed = 0;
+
+  /**
+   * Ends the round. If it ended here once before, a person has since sent the
+   * case back, and their answer is what the Supervisor hears next.
+   */
+  const end = async (
+    finish: (tx: Tx) => Promise<Ended>,
+    checker: string | null = null,
+  ): Promise<RoundEnd> => {
+    if (j.endedHere()) {
+      const heard = await j.next<{ content: string }>(
+        "tool_result",
+        async () => {
+          const reason = j.declinedWith();
+          if (reason === null)
+            throw new Error("This run ended, and nobody sent it back");
+          const content = `A person at the shop answered instead: ${reason}`;
+          return { data: { role: "supervisor", content } };
+        },
+      );
+      return heard.content;
+    }
+    const signals: CrewSignals = {
+      steering,
+      blocking: [...blocking],
+      policyGap,
+      checker,
+    };
+    const ended = await withWorkspace(workspaceId, async (tx) => {
+      const ended = await finish(tx);
+      await j.record("outcome", { ...ended, signals }, tx);
+      return ended;
+    });
+    return { ...ended, ...result, costMicros: j.spentMicros() };
+  };
+  const waits = (ask: object, gaveUp: GaveUp | null) =>
+    end(async (tx) => {
+      await tx
+        .update(cases)
+        .set({ state: "waiting", ask })
+        .where(and(eq(cases.id, caseId), eq(cases.state, "working")));
+      return { state: "waiting", gaveUp, proposalId: null };
+    });
+  const giveUp = (gaveUp: GaveUp, question: string) =>
+    waits({ reason: gaveUp, question, found, wouldDo: "" }, gaveUp);
+
+  // A person's answer goes to whatever the Supervisor left open, and the
+  // round starts afresh.
+  const resume = (text: string) => {
+    say(
+      pending.length || answers.length
+        ? [...answers, ...pending.map((c) => answerTo(c.id, { content: text }))]
+        : text,
+    );
+    pending = [];
+    answers = [];
+    asked.clear();
+    reminded = false;
+    Object.assign(result, { turns: 0, toolCalls: 0, refusedProposals: 0 });
+    spentBefore = j.spentMicros();
+    blocking = [];
+    policyGap = null;
+    problem = null;
+    disagreed = 0;
+  };
+
+  const value = async <T>(work: Promise<{ value: T } | { gaveUp: GaveUp }>) => {
+    const done = await work;
+    if ("gaveUp" in done) throw new Stop(done.gaveUp);
+    return done.value;
+  };
+  const heard = (r: WorkerResult, from: "records" | "policy"): Said => {
+    if (from === "records") fromRecords.push(...r.findings);
+    findings.push(...r.findings);
+    for (const u of r.unknowns)
+      if (u.kind === "fact") {
+        if (u.blocking) blocking.push(u.what);
+      } else if (from === "policy")
+        policyGap ??= { rule: u.kind, what: u.what };
+    return { content: JSON.stringify(r), isError: false };
+  };
+
+  const draft = async (goal: string): Promise<Said | { ended: RoundEnd }> => {
+    const { claims, requestedOutcome } = form ?? unread;
+    const drafted = await value(
+      resolve(
+        w,
+        client,
+        { claims, requestedOutcome, findings, goal, problem },
+        signal,
+      ),
+    );
+    // What the shop's system said is recorded, so a rerun goes the same way
+    // whatever changed in the shop since.
+    const checked = await j.next<{ problem: string | null }>(
+      "tool_result",
+      async () => {
+        const c = await withWorkspace(workspaceId, (tx) =>
+          checkProposal(tx, caseId, drafted),
+        );
+        const problem = c.ok ? null : c.problem;
+        return { data: { role: "supervisor", name: "checkProposal", problem } };
+      },
+    );
+    if (checked.problem) {
+      result.refusedProposals++;
+      return { content: checked.problem, isError: true };
+    }
+    const verdict = await value(
+      check(w, client, { draft: drafted, claims, findings }, signal),
+    );
+    if (!verdict.agree && ++disagreed < 2) {
+      problem = verdict.problem;
+      return {
+        content: `The Checker disagreed: ${verdict.problem}`,
+        isError: true,
+      };
+    }
+    // Agreed, or still disputed after a second draft: saved either way, and
+    // the gate puts what is disputed to a person.
+    const ended = await end(async (tx) => {
+      const { id } = await saveProposal(tx, caseId, drafted, "crew");
+      return { state: "working", gaveUp: null, proposalId: id };
+    }, verdict.problem);
+    return { ended };
+  };
+
+  const use = async (
+    call: Anthropic.ToolUseBlock,
+  ): Promise<Said | { ended: RoundEnd }> => {
+    if (!Object.hasOwn(supervisorInputs, call.name))
+      return { content: `No such tool: ${call.name}.`, isError: true };
+    const schema = supervisorInputs[call.name as keyof Inputs];
+    const parsed = schema.safeParse(call.input);
+    if (!parsed.success)
+      return {
+        content: `Bad input. ${z.prettifyError(parsed.error)}`,
+        isError: true,
+      };
+    const { intent, requestedOutcome } = form ?? unread;
+    switch (call.name) {
+      case "records": {
+        const input = parsed.data as Inputs["records"];
+        const a = { workspaceId, caseId, now, ...input };
+        return heard(await value(records(w, client, a, signal)), "records");
+      }
+      case "policy": {
+        const { goal } = parsed.data as Inputs["policy"];
+        const a = { intent, requestedOutcome, findings: fromRecords, goal };
+        return heard(await value(policy(w, client, a, signal)), "policy");
+      }
+      case "draft":
+        return draft((parsed.data as Inputs["draft"]).goal);
+      default: // ask_person
+        return { ended: await waits(parsed.data, null) };
+    }
+  };
+
+  // One round: the Supervisor's turns and tools, until a draft is saved, a
+  // person is asked, or a Stop.
+  const round = async (): Promise<RoundEnd> => {
+    while (true) {
+      if (!pending.length) {
+        if (result.turns >= MAX_TURNS) throw new Stop("turn_cap");
+        afford(model, promptTokens);
+        result.turns++;
+        const turn = await j.next<CrewTurn>("model_turn", async () => {
+          signal.throwIfAborted();
+          const answer = await client.messages.create(
+            { ...asking, messages },
+            { signal },
+          );
+          const { content, stop_reason: stopReason, usage } = answer;
+          const data: CrewTurn = {
+            role: "supervisor",
+            model: answer.model,
+            content,
+            stopReason,
+            usage,
+          };
+          return { data, costMicros: costMicros(model, usage) };
+        });
+        // Recorded for another role: the crew's code changed while the case was open.
+        if (turn.role !== "supervisor") throw new Stop("no_decision");
+        if (turn.model !== model)
+          throw new Error(`Asked ${model}, but ${turn.model} answered`);
+        promptTokens = tokensOf(turn.usage);
+        const stop = turn.stopReason && unusable[turn.stopReason];
+        if (stop) throw new Stop(stop);
+        // Exactly as received. An empty answer is left out, because the API
+        // refuses empty messages.
+        if (turn.content.length)
+          messages.push({ role: "assistant", content: turn.content });
+        pending = turn.content.filter((block) => block.type === "tool_use");
+        answers = [];
+        if (!pending.length) {
+          if (reminded) throw new Stop("no_decision");
+          reminded = true;
+          say(REMINDER);
+          continue;
+        }
+      }
+
+      while (pending.length) {
+        const call = pending[0];
+        const key = `${call.name} ${JSON.stringify(call.input)}`;
+        if (asked.has(key)) throw new Stop("looped");
+        asked.add(key);
+        toolCall();
+        const done = await use(call);
+        // The round ended on this call, which stays open until a person answers.
+        if ("ended" in done) return done.ended;
+        // Recorded after the tool's own calls, so a rerun rebuilds the same conversation.
+        const said = await j.next<Said>("tool_result", async () => ({
+          data: { role: "supervisor", id: call.id, name: call.name, ...done },
+        }));
+        found.push(`${key}: ${said.content}`.slice(0, 500));
+        pending.shift();
+        answers.push(answerTo(call.id, said));
+      }
+      say(answers);
+      answers = [];
+    }
+  };
+
+  // Intake reads the ticket once. The Supervisor gets the form with the
+  // flag but not the passage, so no steering text reaches it.
+  const read = async (): Promise<RoundEnd> => {
+    const r = await intake(w, client, ticket, signal);
+    form = "value" in r ? r.value : unread;
+    const { flagged, passage } = form.steering;
+    steering = flagged ? (passage ?? "") : null;
+    const day = `Today is ${now.toISOString().slice(0, 10)}.`;
+    if ("gaveUp" in r) {
+      say(`${day}\n\nIntake could not read the message.`);
+      throw new Stop(r.gaveUp, "I couldn't read this message.");
+    }
+    const seen = { ...form, steering: { flagged } };
+    say(
+      `${day}\n\nThe form Intake filled in, as JSON:\n${JSON.stringify(seen)}`,
+    );
+    return round();
+  };
+
+  while (true) {
+    let ended: RoundEnd;
+    try {
+      ended = await (form ? round() : read());
+    } catch (e) {
+      if (e instanceof Stop) ended = await giveUp(e.why, e.question);
+      else if (e instanceof RecordMismatch)
+        ended = await giveUp("no_decision", STUCK);
+      else throw e;
+    }
+    if (typeof ended !== "string") return ended;
+    resume(ended);
+  }
+}
+
+/** The crew's signals on the case's latest outcome. Null for the single agent. */
+export async function crewSignals(
+  tx: Tx,
+  caseId: string,
+): Promise<CrewSignals | null> {
+  const [latest] = await tx
+    .select({ data: caseEvents.data })
+    .from(caseEvents)
+    .where(and(eq(caseEvents.caseId, caseId), eq(caseEvents.kind, "outcome")))
+    .orderBy(desc(caseEvents.seq))
+    .limit(1);
+  return (
+    (latest?.data as { signals?: CrewSignals } | undefined)?.signals ?? null
+  );
+}

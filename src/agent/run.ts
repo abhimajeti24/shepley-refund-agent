@@ -321,13 +321,13 @@ type Outcome = {
 };
 
 /** The whole conversation so far, its thinking included, goes into the next prompt. */
-const tokensOf = (usage: Anthropic.Usage) =>
+export const tokensOf = (usage: Anthropic.Usage) =>
   usage.input_tokens +
   (usage.cache_creation_input_tokens ?? 0) +
   (usage.cache_read_input_tokens ?? 0) +
   usage.output_tokens;
 
-const answerTo = (
+export const answerTo = (
   id: string,
   tool: { content: string; isError?: boolean },
 ): Anthropic.ToolResultBlockParam =>

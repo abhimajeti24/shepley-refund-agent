@@ -19,7 +19,7 @@ const { values } = parseArgs({
     model: { type: "string" },
     agent: { type: "string", default: "solo" },
     gate: { type: "boolean", default: false },
-    effort: { type: "string", default: "medium" },
+    effort: { type: "string" },
     parallel: { type: "string", default: "4" },
     resume: { type: "string" },
     save: { type: "string" },
@@ -37,9 +37,12 @@ const above0 = (name: string, value = "", whole = true) => {
   return n;
 };
 const agent = oneOf("agent", values.agent, ["solo", "crew"]);
-if (agent === "crew" && values.model !== undefined)
+if (
+  agent === "crew" &&
+  (values.model !== undefined || values.effort !== undefined)
+)
   throw new Error(
-    "the crew's models are set per role in src/crew/models.ts, so --model does not apply",
+    "the crew's models and effort are set per role in src/crew/models.ts, so --model and --effort do not apply",
   );
 const options: EvalOptions = {
   set: oneOf("set", values.set ?? "", ["dev", "held_out", "all"]),
@@ -53,7 +56,7 @@ const options: EvalOptions = {
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
   ]),
-  effort: oneOf("effort", values.effort, ["low", "medium", "high"]),
+  effort: oneOf("effort", values.effort ?? "medium", ["low", "medium", "high"]),
   parallel: above0("parallel", values.parallel),
   run:
     values.resume ?? new Date().toISOString().slice(0, 19).replaceAll(":", "-"),
