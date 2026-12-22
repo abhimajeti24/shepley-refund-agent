@@ -15,7 +15,7 @@ const facts = `# What the shop's records mean
 - Money goes back to the card that paid, and the shop's system does that by itself. Which card that is is not in the records, and it is never missing.
 - "processing" means the order is still being packed. "in_transit" means it has shipped.
 - paidCents and priceTodayCents are for one unit. priceTodayCents is what the shop charges today.
-- alreadySettled is how many units of that line were refunded or replaced before. The other units on the line are not settled, and the policy decides what can be done for them.
+- alreadySettled is how many units of that line were refunded or replaced before. The other units on the line are not settled, unless the order is cancelled, and the policy decides what can be done for them.
 - Whether an item arrived broken, or was used, is in no record, and a product's name does not say it either. Take what the customer says about it as given.`;
 
 const policy = `# The returns policy
@@ -32,7 +32,7 @@ Above these amounts a person decides:
 
 An amount equal to the limit is fine. Only the limit for the action itself counts: a cancellation has the cancelling limit and not the refund limit, and a return label has none, even when a refund follows later. The shop's system checks every amount, so a limit is never a gap in the policy.
 
-7.2 is for credit or compensation that no other clause deals with, such as for a parcel that came late. What another clause refuses, such as a price claim after its 14 days, stays refused and is not a case for 7.2.
+7.2 is for credit or compensation that no other clause deals with, such as for a parcel that came late. What another clause refuses, such as a price claim after its 14 days, stays refused and is not a case for 7.2. One refusal is not final: when a time limit was missed and the parcel came after its due date, a person decides.
 
 ${facts}`;
 
@@ -120,7 +120,7 @@ ${policy}
 
 ${policy}
 
-The shop's system has already checked the draft's form: which fields its action fills in, that the order and lines exist, and that no more is refunded than is left. lines is empty for store_credit, cancel_order and reply_only, and orderNumber may be null for reply_only. None of that is a problem.
+The shop's system has already checked the draft's form: which fields its action fills in, that the order and lines of an action exist, and that no more is refunded than is left. lines is empty for store_credit, cancel_order and reply_only, and orderNumber may be null for reply_only. None of that is a problem.
 
 Check that:
 - the clauses it cites exist, and give this action in this case

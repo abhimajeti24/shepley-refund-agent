@@ -251,8 +251,8 @@ export async function runCrew(opts: {
   const heard = (r: WorkerResult, from: "records" | "policy"): Said => {
     if (from === "records") fromRecords.push(...r.findings);
     findings.push(...r.findings);
-    // The worker's latest result replaces its earlier one, even if it was
-    // asked something else.
+    // The worker's latest blocking facts replace its earlier ones, even if it
+    // was asked something else.
     blocking[from] = [];
     for (const u of r.unknowns)
       if (u.kind === "fact") {
