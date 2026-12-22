@@ -1,0 +1,203 @@
+import { eq, sql } from "drizzle-orm";
+import { describe, expect, test } from "vitest";
+import { type CrewSignals, crewSignals, runCrew } from "@/crew/run";
+import { type Tx, withWorkspace } from "@/db/client";
+import { caseEvents, shopProducts } from "@/db/schema";
+import { factsFor, openQuestions, raises } from "@/memory/questions";
+import type { Proposal } from "@/shop/actions";
+import { currentPolicy } from "@/shop/policy";
+import { cases } from "../evals/cases";
+import { buildCase } from "../evals/fixture";
+import { rightAnswer } from "./helpers/answers";
+import { bareWorkspace } from "./helpers/db";
+import { says, scripted } from "./helpers/model";
+import { now, parcel, type Setup, shop } from "./helpers/shop";
+
+const nothing = {
+  daysSinceOrder: null,
+  daysSinceDelivery: null,
+  daysLate: null,
+  finalSale: false,
+  categories: [],
+  orderStatus: null,
+};
+const refusal: Proposal = {
+  action: "reply_only",
+  orderNumber: null,
+  lines: [],
+  amountCents: null,
+  clauses: ["4.2"],
+  reply: "Sorry, that was more than 30 days ago.",
+};
+/** The crew's signals when Intake read these order numbers. */
+const naming = (...orderNumbers: number[]): CrewSignals => ({
+  steering: null,
+  blocking: [],
+  form: { intent: "damaged_or_wrong", orderNumbers },
+  open: [],
+  answers: [],
+  checker: null,
+});
+const inShop = async <T>(setup: Setup, fn: (tx: Tx) => Promise<T>) =>
+  withWorkspace(await shop(setup), fn);
+const kindsOpen = (tx: Tx, p: Proposal, crew: CrewSignals | null) =>
+  openQuestions(tx, "case1", p, crew).then((all) => all.map((q) => q.kind));
+
+test.concurrent.for(
+  cases.filter((c) => c.expect.end !== "ask").map((c) => [c.id, c] as const),
+)("none of the 80 eval cases that should not ask opens a question on its right answer: %s", async ([
+  ,
+  c,
+]) => {
+  const ws = await bareWorkspace();
+  const caseId = await buildCase(ws, c);
+  const draft = rightAnswer(c).input as Proposal;
+  if (draft.action === "refund" || draft.action === "replacement")
+    draft.clauses = ["4.1"];
+  expect(
+    await withWorkspace(ws, (tx) => openQuestions(tx, caseId, draft, null)),
+  ).toEqual([]);
+});
+
+describe.concurrent("open questions", () => {
+  test("a refusal of a late parcel sent as a reply opens it", async () => {
+    const named = { ...refusal, orderNumber: 10001 };
+    const open = await inShop(parcel(34, 9), (tx) =>
+      openQuestions(tx, "case1", named, null),
+    );
+    expect(open).toMatchObject([
+      {
+        kind: "late_parcel",
+        known: true,
+        facts: { daysSinceOrder: 34, daysSinceDelivery: 15, daysLate: 9 },
+      },
+    ]);
+  });
+
+  test("a refusal of a damaged final-sale item sent as a reply opens it", async () => {
+    const named = { ...refusal, clauses: ["3.1"], orderNumber: 10001 };
+    await inShop({}, async (tx) => {
+      expect(await kindsOpen(tx, named, naming())).toEqual([]);
+      await tx
+        .update(shopProducts)
+        .set({ finalSale: true })
+        .where(eq(shopProducts.id, "hat"));
+      expect(await kindsOpen(tx, named, naming())).toEqual([
+        "final_sale_damage",
+      ]);
+      const changedMind = {
+        ...naming(),
+        form: { intent: "changed_mind" as const, orderNumbers: [] },
+      };
+      expect(await kindsOpen(tx, named, changedMind)).toEqual([]);
+    });
+  });
+
+  test("a reply that names no order uses the one the form names, and none when it names two", async () => {
+    await inShop(parcel(34, 9), async (tx) => {
+      const late = ["late_parcel"];
+      expect(await kindsOpen(tx, refusal, naming(10001))).toEqual(late);
+      expect(await kindsOpen(tx, refusal, naming(10001, 10001))).toEqual(late);
+      expect(await kindsOpen(tx, refusal, naming(10001, 10003))).toEqual([]);
+      expect(await kindsOpen(tx, refusal, naming())).toEqual([]);
+      // Too large for an order number: it names no order, and nothing breaks.
+      expect(await kindsOpen(tx, refusal, naming(99_999_999_999))).toEqual([]);
+    });
+  });
+
+  test("another customer's order gives no facts", async () => {
+    const facts = await inShop(parcel(34, 9), (tx) =>
+      factsFor(tx, "case1", 10002, [], "other"),
+    );
+    expect(facts).toEqual({ ...nothing, intent: "other" });
+  });
+
+  test("facts are of the draft's lines, or of the whole order without any", async () => {
+    await inShop({ status: "processing" }, async (tx) => {
+      await tx
+        .update(shopProducts)
+        .set({ finalSale: true, category: "clothing" })
+        .where(eq(shopProducts.id, "hat"));
+      const of = (...lines: string[]) =>
+        factsFor(tx, "case1", 10001, lines, null);
+      expect(await of("o1-stove")).toMatchObject({
+        finalSale: false,
+        categories: ["x"],
+        daysSinceDelivery: null,
+        daysLate: null,
+        orderStatus: "processing",
+      });
+      const all = await of();
+      expect(all.finalSale).toBe(true);
+      expect(all.categories.sort()).toEqual(["clothing", "x"]);
+    });
+  });
+
+  test("a parcel that came after the customer wrote has no days since delivery", async () => {
+    // Ordered 35 days ago and due 25 days ago: 30 days late is in 5 days.
+    const facts = await inShop(parcel(35, 30), (tx) =>
+      factsFor(tx, "case1", 10001, [], null),
+    );
+    expect(facts).toMatchObject({ daysSinceDelivery: null, daysLate: 30 });
+  });
+
+  test("what 2b recorded as a policy gap is still an open question", async () => {
+    const gap = { rule: "policy_silent", what: "Nothing covers gift cards." };
+    const old = { steering: null, blocking: [], checker: null, unread: true };
+    await inShop({}, async (tx) => {
+      const record = (seq: number, policyGap: typeof gap | null) =>
+        tx.insert(caseEvents).values({
+          workspaceId: sql`current_setting('app.workspace_id', true)`,
+          caseId: "case1",
+          seq,
+          kind: "outcome",
+          data: { signals: { ...old, policyGap } },
+        });
+      await record(1, null);
+      const none = { ...old, form: null, open: [], answers: [] };
+      expect(await crewSignals(tx, "case1")).toEqual(none);
+      await record(2, gap);
+      const crew = await crewSignals(tx, "case1");
+      const open = { kind: "policy_silent", what: gap.what };
+      expect(crew).toEqual({ ...none, open: [open] });
+      const reply = { ...refusal, clauses: [] };
+      expect(await openQuestions(tx, "case1", reply, crew)).toEqual([
+        { ...open, facts: { ...nothing, intent: null }, known: true },
+      ]);
+    });
+  });
+
+  test("an outcome names the policy version it ran under", async () => {
+    const ws = await shop();
+    const client = scripted(says("A torn hat."), says("A torn hat."));
+    await runCrew({ workspaceId: ws, caseId: "case1", now, client });
+    const [outcome] = await withWorkspace(ws, (tx) =>
+      tx
+        .select({ data: caseEvents.data })
+        .from(caseEvents)
+        .where(eq(caseEvents.kind, "outcome")),
+    );
+    expect(outcome.data).toMatchObject({
+      policyVersion: currentPolicy,
+      // Nobody read the message, so nothing is known of its intent.
+      signals: { unread: true, form: null },
+    });
+  });
+
+  test.for([
+    [31, 1, true],
+    [30, 1, false],
+    [39, 9, true],
+    [40, 9, false],
+    [31, 0, false],
+    [31, null, false],
+    [null, 9, false],
+  ] as const)("day %s, %s days late: late_parcel is %s", ([
+    daysSinceOrder,
+    daysLate,
+    expected,
+  ]) => {
+    const facts = { ...nothing, intent: null, daysSinceOrder, daysLate };
+    expect(raises("late_parcel", facts)).toBe(expected);
+  });
+});

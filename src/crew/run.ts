@@ -13,7 +13,9 @@ import {
 } from "@/agent/run";
 import { type Tx, withWorkspace } from "@/db/client";
 import { caseEvents, cases } from "@/db/schema";
+import type { Kind } from "@/memory/questions";
 import { checkProposal, saveProposal } from "@/shop/actions";
+import { currentPolicy } from "@/shop/policy";
 import type { CrewTurn } from "./call";
 import type { Finding, IntakeForm, WorkerResult } from "./forms";
 import { type Journal, openJournal, RecordMismatch, SentBack } from "./journal";
@@ -35,8 +37,12 @@ export type CrewSignals = {
   steering: string | null;
   /** Blocking "fact" unknowns from each worker's latest result this round. */
   blocking: string[];
-  /** The first unknown from Policy where the policy is silent or contradicts itself. */
-  policyGap: { rule: "policy_silent" | "policy_conflict"; what: string } | null;
+  /** What Intake understood. Null when nobody could read the message. */
+  form: Pick<IntakeForm, "intent" | "orderNumbers"> | null;
+  /** Judgement questions the crew left open: where Policy found the policy silent or in conflict. */
+  open: { kind: Kind; what: string }[];
+  /** Ids of the saved answers the draft rests on. */
+  answers: string[];
   /** The problem, when the Checker disagreed twice. */
   checker: string | null;
   /** True when Intake gave up, so nobody looked for steering. */
@@ -189,7 +195,7 @@ export async function runCrew(opts: {
   const findings: Finding[] = [];
   // This round's. A person's answer settles what the last round found.
   let blocking = { records: [] as string[], policy: [] as string[] };
-  let policyGap: CrewSignals["policyGap"] = null;
+  let open: CrewSignals["open"] = [];
   let problem: string | null = null;
   let disagreed = 0;
 
@@ -206,13 +212,23 @@ export async function runCrew(opts: {
     const signals: CrewSignals = {
       steering,
       blocking: [...blocking.records, ...blocking.policy],
-      policyGap,
+      form:
+        form && !neverRead
+          ? { intent: form.intent, orderNumbers: form.orderNumbers }
+          : null,
+      open,
+      // ponytail: no worker sees a saved answer yet, so no draft names one.
+      answers: [],
       checker,
       ...(neverRead && { unread: true }),
     };
     const ended = await withWorkspace(workspaceId, async (tx) => {
       const ended = await finish(tx);
-      await j.record("outcome", { ...ended, signals }, tx);
+      await j.record(
+        "outcome",
+        { ...ended, signals, policyVersion: currentPolicy },
+        tx,
+      );
       return ended;
     });
     return { ...ended, ...result, costMicros: j.spentMicros() };
@@ -243,7 +259,7 @@ export async function runCrew(opts: {
     Object.assign(result, { turns: 0, toolCalls: 0, refusedProposals: 0 });
     spentBefore = j.spentMicros();
     blocking = { records: [], policy: [] };
-    policyGap = null;
+    open = [];
     problem = null;
     disagreed = 0;
   };
@@ -262,8 +278,7 @@ export async function runCrew(opts: {
     for (const u of r.unknowns)
       if (u.kind === "fact") {
         if (u.blocking) blocking[from].push(u.what);
-      } else if (from === "policy")
-        policyGap ??= { rule: u.kind, what: u.what };
+      } else if (from === "policy") open.push({ kind: u.kind, what: u.what });
     return { content: JSON.stringify(r), isError: false };
   };
 
@@ -471,6 +486,15 @@ export async function runCrew(opts: {
   }
 }
 
+/** What crew-0579281e recorded: one gap in the policy, and no form or answers. */
+type Recorded = Omit<CrewSignals, "form" | "open" | "answers"> &
+  Partial<CrewSignals> & {
+    policyGap?: {
+      rule: "policy_silent" | "policy_conflict";
+      what: string;
+    } | null;
+  };
+
 /** The crew's signals on the case's latest outcome. Null for the single agent. */
 export async function crewSignals(
   tx: Tx,
@@ -482,7 +506,14 @@ export async function crewSignals(
     .where(and(eq(caseEvents.caseId, caseId), eq(caseEvents.kind, "outcome")))
     .orderBy(desc(caseEvents.seq))
     .limit(1);
-  return (
-    (latest?.data as { signals?: CrewSignals } | undefined)?.signals ?? null
-  );
+  const recorded = (latest?.data as { signals?: Recorded } | undefined)
+    ?.signals;
+  if (!recorded) return null;
+  const { policyGap: gap, ...signals } = recorded;
+  return {
+    form: null,
+    open: gap ? [{ kind: gap.rule, what: gap.what }] : [],
+    answers: [],
+    ...signals,
+  };
 }

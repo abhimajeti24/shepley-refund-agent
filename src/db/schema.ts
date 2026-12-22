@@ -302,7 +302,7 @@ export const asks = pgTable(
     wouldDo: text("would_do").notNull(),
     /** The order as it stood when asked, to notice if it changed. */
     facts: jsonb("facts"),
-    /** The open questions when asked. Null on asks from before they were kept. */
+    /** The open questions when the gate asked. Null on other asks, and on those from before they were kept. */
     open: jsonb("open").$type<OpenQuestion[]>(),
     createdAt: at("created_at").notNull().defaultNow(),
   },

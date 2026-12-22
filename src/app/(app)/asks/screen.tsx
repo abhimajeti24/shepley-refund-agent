@@ -92,6 +92,9 @@ const gateRules = new Set([
   "checker",
   "policy_silent",
   "policy_conflict",
+  "final_sale_damage",
+  "person_decides",
+  "answer_misused",
   "declined",
 ]);
 const reasonWords: Record<string, string> = {
@@ -105,7 +108,9 @@ const reasonWords: Record<string, string> = {
   policy_conflict: "The policy says two different things here.",
   late_parcel:
     "The parcel was late, and the policy doesn't say how that counts.",
+  final_sale_damage: "A final-sale item came damaged.",
   person_decides: "The policy leaves this to a person.",
+  answer_misused: "A saved answer didn't fit.",
   missing_fact: "Something I need isn't in the order.",
   suspicious_message: "The message reads like it's trying to instruct me.",
   more_than_one_action: "It needs more than one action.",

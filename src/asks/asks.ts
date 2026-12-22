@@ -16,6 +16,7 @@ import {
   shopOrders,
   shopShipments,
 } from "@/db/schema";
+import type { OpenQuestion } from "@/memory/questions";
 import {
   checkProposal,
   hashProposal,
@@ -84,6 +85,8 @@ export async function openAsk(
     question: string;
     found: string[];
     wouldDo: string;
+    /** From the gate: the judgement questions the draft leaves open. */
+    open?: OpenQuestion[];
   },
 ): Promise<{ id: string }> {
   const [proposal] = a.proposalId

@@ -179,11 +179,17 @@ export async function buildCase(
     if (shipments.length) await tx.insert(shopShipments).values(shipments);
     const actions = orders.flatMap((o) => o.actions);
     if (actions.length) await tx.insert(shopActions).values(actions);
-    return openCase(tx, {
+    const caseId = await openCase(tx, {
       fromEmail: c.from ? "sk.home@example.com" : "sam.k@example.com",
       subject: c.subject,
       message: c.message,
     });
+    // The gate counts days to the day the customer wrote.
+    await tx
+      .update(cases)
+      .set({ createdAt: evalNow })
+      .where(eq(cases.id, caseId));
+    return caseId;
   });
 }
 
@@ -205,7 +211,10 @@ export async function seedAnswer(tx: Tx, s: Seed, now: Date): Promise<string> {
     subject: "An earlier case",
     message: s.question,
   });
-  await tx.update(cases).set({ state: "closed" }).where(eq(cases.id, caseId));
+  await tx
+    .update(cases)
+    .set({ state: "closed", createdAt: now })
+    .where(eq(cases.id, caseId));
   const proposal = await saveProposal(
     tx,
     caseId,
@@ -229,6 +238,7 @@ export async function seedAnswer(tx: Tx, s: Seed, now: Date): Promise<string> {
     question: s.question,
     found: [],
     wouldDo: s.ruling,
+    createdAt: now,
   });
   await tx.insert(decisions).values({
     workspaceId,
@@ -237,6 +247,7 @@ export async function seedAnswer(tx: Tx, s: Seed, now: Date): Promise<string> {
     proposalId: proposal.id,
     proposalHash: proposal.hash,
     userId: person,
+    createdAt: now,
   });
   const [{ id }] = await tx
     .insert(answers)

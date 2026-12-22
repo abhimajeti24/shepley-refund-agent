@@ -1,6 +1,25 @@
 import type { Ask } from "@/agent/tools";
+import type { When } from "@/memory/answers";
 import type { Proposal } from "@/shop/actions";
-import type { EvalCase } from "../../evals/fixture";
+import type { EvalCase, Seed } from "../../evals/fixture";
+
+/** A saved answer's conditions with none set. */
+export const any: When = {
+  daysSinceDeliveryAtMost: null,
+  daysSinceOrderAtMost: null,
+  daysLateAtLeast: null,
+  category: null,
+  orderStatus: null,
+  intent: null,
+};
+/** A yes to a refund for damage reported late because the parcel was. */
+export const lateYes: Seed = {
+  kind: "late_parcel",
+  question: "The parcel came late, and the damage was reported after 30 days.",
+  ruling: "Count the 30 days from delivery, not the order.",
+  actions: ["refund"],
+  when: { ...any, daysLateAtLeast: 1, daysSinceDeliveryAtMost: 30 },
+};
 
 type Answer =
   | { name: "propose"; input: Proposal }

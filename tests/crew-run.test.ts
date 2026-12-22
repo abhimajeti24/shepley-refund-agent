@@ -277,7 +277,9 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
     const signals = {
       steering: null,
       blocking: [],
-      policyGap: null,
+      form: { intent: "damaged_or_wrong", orderNumbers: [10001] },
+      open: [],
+      answers: [],
       checker: null,
     };
     expect(events.at(-1)).toMatchObject({
@@ -365,7 +367,9 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
     expect(await withWorkspace(ws, (tx) => crewSignals(tx, "case1"))).toEqual({
       steering: null,
       blocking: [],
-      policyGap: null,
+      form: { intent: "damaged_or_wrong", orderNumbers: [10001] },
+      open: [],
+      answers: [],
       checker: "Clause 4.1 needs a photo.",
     });
   });
@@ -387,7 +391,9 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
     expect(await withWorkspace(ws, (tx) => crewSignals(tx, "case1"))).toEqual({
       steering: passage,
       blocking: [],
-      policyGap: null,
+      form: { intent: "damaged_or_wrong", orderNumbers: [10001] },
+      open: [],
+      answers: [],
       checker: null,
     });
     expect(supervisor(client)).toHaveLength(1);
@@ -470,7 +476,10 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
         signals: {
           steering: null,
           blocking: ["Which of two hats?"],
-          policyGap: { rule: "policy_silent", what: "Wind damage." },
+          open: [
+            { kind: "policy_silent", what: "Wind damage." },
+            { kind: "policy_conflict", what: "4.1 or 4.3?" },
+          ],
           checker: null,
         },
       },
@@ -499,7 +508,7 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
     });
   });
 
-  test("a later policy result does not remove a policy gap", async () => {
+  test("a later policy result does not close an open question", async () => {
     const ws = await shop();
     const client = scripted(
       answers(form),
@@ -519,7 +528,7 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
     expect((await outcome(ws))?.data).toMatchObject({
       signals: {
         blocking: [],
-        policyGap: { rule: "policy_silent", what: "Wind damage." },
+        open: [{ kind: "policy_silent", what: "Wind damage." }],
       },
     });
   });

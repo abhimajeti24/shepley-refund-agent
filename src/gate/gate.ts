@@ -2,6 +2,7 @@ import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { type CrewSignals, crewSignals } from "@/crew/run";
 import type { Tx } from "@/db/client";
 import {
+  answers,
   asks,
   cases,
   decisions,
@@ -9,8 +10,23 @@ import {
   shopActions,
   shopOrderLines,
   shopOrders,
-  shopShipments,
 } from "@/db/schema";
+import {
+  allows,
+  clears,
+  holds,
+  inForce,
+  matches,
+  type Use,
+} from "@/memory/answers";
+import {
+  draftFacts,
+  isCoded,
+  type Kind,
+  type OpenQuestion,
+  openQuestions,
+  raises,
+} from "@/memory/questions";
 import { type CaseState, checkProposal, type Proposal } from "@/shop/actions";
 import { clauseText } from "@/shop/policy";
 import { type Action, currentLimits } from "./limits";
@@ -27,10 +43,21 @@ export type Rule =
   | "checker"
   | "policy_silent"
   | "policy_conflict"
+  | "final_sale_damage"
+  | "person_decides"
+  | "answer_misused"
   | "declined";
 export type GateResult =
-  | { result: "act" }
-  | { result: "ask"; rule: Rule; why: string; found?: string[] }
+  /** With the saved answers it relied on, when there are any. */
+  | { result: "act"; used?: Use[] }
+  /** Every ask names the open questions, whichever rule asks. */
+  | {
+      result: "ask";
+      rule: Rule;
+      why: string;
+      found?: string[];
+      open?: OpenQuestion[];
+    }
   | { result: "refuse"; rule: "refused"; why: string };
 
 const moneyActions = [
@@ -63,11 +90,13 @@ const day = 86_400_000;
  * wins: the shop refuses it, it cites what the policy does not say, it is above
  * the limit, the shop always wants to be asked, a fact is missing, the message
  * tries to steer or could not be read, this is unusual volume, the Checker
- * still disagrees, the policy is silent, or a person already said no to this.
+ * still disagrees, the policy leaves a question open that no saved answer
+ * clears, or a person already said no to this.
  * What only the crew finds (a missing fact, steering, the Checker, the
  * policy's gaps) is read from its signals; the single agent has none. A reply
  * moves nothing, so it may cite no clause, and skips the limit, always-ask,
- * missing-fact, volume and late-parcel rules.
+ * missing-fact and volume rules.
+ * Reads only: whoever acts on its word records the answers it used.
  */
 export async function gate(
   tx: Tx,
@@ -89,18 +118,34 @@ export async function gate(
   if (!checked.ok)
     return { result: "refuse", rule: "refused", why: checked.problem };
   const crew = await crewSignals(tx, caseId);
+  const open = await openQuestions(tx, caseId, proposal, crew);
+  const verdict = await rules(tx, caseId, proposal, crew, open, now);
+  return verdict.result === "ask" ? { ...verdict, open } : verdict;
+}
+
+/** Rules 2 to 10, for a draft the shop would allow. */
+async function rules(
+  tx: Tx,
+  caseId: string,
+  p: Proposal,
+  crew: CrewSignals | null,
+  open: OpenQuestion[],
+  now: Date,
+): Promise<GateResult> {
+  // 9 and 10. The policy leaves a question open that no saved answer clears,
+  // or a person already said no.
+  const last = async () => {
+    const judged = await judgement(tx, caseId, p, crew, open, now);
+    if (judged.result !== "act") return judged;
+    return (await declined(tx, caseId, p)) ?? judged;
+  };
 
   // 2. Every clause it rests on must be in the policy.
   const unknown = p.clauses.filter((c) => clauseText(c) === null);
   if (unknown.length)
     return ask("citation", `The policy has no clause ${unknown.join(" or ")}.`);
   if (p.action === "reply_only")
-    return (
-      steered(crew) ??
-      disputed(crew, proposal) ??
-      gap(crew) ??
-      declined(tx, caseId, proposal)
-    );
+    return steered(crew) ?? disputed(crew, p) ?? last();
 
   if (!p.clauses.length) return ask("citation", "It cites no policy clause.");
 
@@ -177,14 +222,10 @@ export async function gate(
   }
 
   // 8. The Checker still disagrees.
-  const unsettled = disputed(crew, proposal);
+  const unsettled = disputed(crew, p);
   if (unsettled) return unsettled;
 
-  // 9. Where the policy is silent. 4.2 counts 30 days from ordering and says
-  // nothing of a courier who was late, so a person decides.
-  const late = await lateParcel(tx, caseId, proposal);
-  if (late) return ask("late_parcel", late);
-  return gap(crew) ?? declined(tx, caseId, proposal);
+  return last();
 }
 
 export const UNREAD =
@@ -235,15 +276,113 @@ function disputed(crew: CrewSignals | null, p: Proposal): GateResult | null {
   ]);
 }
 
-/** Rule 9, for what Policy found silent or in conflict. */
-function gap(crew: CrewSignals | null): GateResult | null {
-  if (!crew?.policyGap) return null;
-  const { rule, what } = crew.policyGap;
-  const why =
-    rule === "policy_silent"
-      ? "The policy doesn't cover this."
-      : "The policy says two different things here.";
-  return ask(rule, why, [what]);
+/** Why it asks about a question no answer clears. */
+function whyOpen({ kind, what, known }: OpenQuestion): string {
+  if (!known) return "I can't see that in the order, so a person decides.";
+  if (kind === "policy_silent") return "The policy doesn't cover this.";
+  if (kind === "policy_conflict")
+    return "The policy says two different things here.";
+  return kind === "person_decides"
+    ? "The policy leaves this to a person."
+    : what;
+}
+
+/**
+ * Rule 9. Every open question needs a saved answer that clears it, unless a
+ * person's no on this case already settled it for a reply. For what only a
+ * reader can compare, the crew must have named the answer. And every answer
+ * the crew named must fit. Anything else asks.
+ */
+async function judgement(
+  tx: Tx,
+  caseId: string,
+  p: Proposal,
+  crew: CrewSignals | null,
+  open: OpenQuestion[],
+  now: Date,
+): Promise<GateResult> {
+  const named = new Set(crew?.answers);
+  if (!open.length && !named.size) return { result: "act" };
+  const saved = await inForce(tx, now);
+  const settled =
+    p.action === "reply_only" ? await declinedKinds(tx, caseId) : null;
+  const used = new Map<string, Use>();
+  const left: OpenQuestion[] = [];
+  const against = new Map<string, string>();
+  for (const q of open) {
+    if (settled?.has(q.kind)) continue;
+    const about = saved.filter(
+      (a) => matches(a, q) && (isCoded(a.kind) || named.has(a.id)),
+    );
+    const answer = about.find((a) => clears(a, q, p.action));
+    if (answer) used.set(answer.id, { answerId: answer.id, facts: q.facts });
+    else {
+      left.push(q);
+      for (const a of about)
+        against.set(
+          a.id,
+          `A saved answer covers this and says: “${a.ruling}” This draft doesn't follow it.`,
+        );
+    }
+  }
+
+  const misused: string[] = [];
+  if (named.size) {
+    const facts = open[0]?.facts ?? (await draftFacts(tx, caseId, p, crew));
+    const rulings = await tx
+      .select({ id: answers.id, ruling: answers.ruling })
+      .from(answers)
+      .where(inArray(answers.id, [...named]));
+    for (const id of named) {
+      const a = saved.find((s) => s.id === id);
+      const arises =
+        a &&
+        (!isCoded(a.kind) ||
+          raises(a.kind, facts) ||
+          open.some((q) => q.kind === a.kind));
+      if (a && arises && holds(a.when, facts) && allows(a, p.action))
+        used.set(id, { answerId: id, facts });
+      else if (!against.has(id)) {
+        const ruling = rulings.find((r) => r.id === id)?.ruling;
+        misused.push(
+          ruling === undefined
+            ? "The crew named a saved answer that doesn't exist."
+            : `The crew used a saved answer that doesn't fit here: “${ruling}”`,
+        );
+      }
+    }
+  }
+
+  const [first] = left;
+  if (!first && !misused.length)
+    return { result: "act", ...(used.size && { used: [...used.values()] }) };
+  const why = first
+    ? whyOpen(first)
+    : "I can't rely on the saved answer the crew used.";
+  const found = [...left.map((q) => q.what), ...against.values(), ...misused];
+  // The reason is said once.
+  const rest = found.filter((line) => line !== why);
+  return ask(
+    first?.kind ?? "answer_misused",
+    why,
+    rest.length ? rest : undefined,
+  );
+}
+
+/** The kinds of question that were open when a person said no on this case. */
+async function declinedKinds(tx: Tx, caseId: string): Promise<Set<Kind>> {
+  const rows = await tx
+    .select({ open: asks.open })
+    .from(decisions)
+    .innerJoin(
+      asks,
+      and(
+        eq(asks.workspaceId, decisions.workspaceId),
+        eq(asks.id, decisions.askId),
+      ),
+    )
+    .where(and(eq(asks.caseId, caseId), eq(decisions.choice, "decline")));
+  return new Set(rows.flatMap((r) => r.open ?? []).map((q) => q.kind));
 }
 
 /**
@@ -255,7 +394,7 @@ async function declined(
   tx: Tx,
   caseId: string,
   p: Proposal,
-): Promise<GateResult> {
+): Promise<GateResult | null> {
   const [no] = await tx
     .select({ askId: decisions.askId })
     .from(decisions)
@@ -286,53 +425,8 @@ async function declined(
       ),
     )
     .limit(1);
-  return no
-    ? ask("declined", "You said no to this before.")
-    : { result: "act" };
+  return no ? ask("declined", "You said no to this before.") : null;
 }
-
-/**
- * Damage reported after 4.2's 30 days that would be inside them had the
- * parcel come on time. Days count from the day the customer wrote.
- */
-async function lateParcel(
-  tx: Tx,
-  caseId: string,
-  p: Proposal,
-): Promise<string | null> {
-  if (p.action !== "refund" && p.action !== "replacement") return null;
-  if (!p.clauses.includes("4.1") || p.orderNumber === null) return null;
-  const [row] = await tx
-    .select({
-      reported: cases.createdAt,
-      ordered: shopOrders.orderedAt,
-      due: shopShipments.dueAt,
-      delivered: shopShipments.deliveredAt,
-    })
-    .from(cases)
-    .innerJoin(
-      shopOrders,
-      and(
-        eq(shopOrders.customerId, cases.customerId),
-        eq(shopOrders.number, p.orderNumber),
-      ),
-    )
-    .innerJoin(shopShipments, eq(shopShipments.orderId, shopOrders.id))
-    .where(eq(cases.id, caseId));
-  if (!row?.delivered) return null;
-  const days = daysBetween(row.ordered, row.reported);
-  const late = daysBetween(row.due, row.delivered);
-  if (days <= 30 || late <= 0 || days - late > 30) return null;
-  return `Damage must be reported within 30 days of ordering. This is day ${days}, but the courier was ${late} days late.`;
-}
-
-/** Whole calendar days from a to b, in UTC. */
-const daysBetween = (a: Date, b: Date) =>
-  Math.round(
-    (Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate()) -
-      Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate())) /
-      day,
-  );
 
 /** What the customer paid for these lines. */
 async function paidFor(tx: Tx, lines: Proposal["lines"]): Promise<number> {

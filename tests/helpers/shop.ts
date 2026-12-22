@@ -23,6 +23,14 @@ export type Setup = {
   message?: string;
 };
 
+const DAY = 86_400_000;
+/** An order placed this many days ago, and delivered this many days after its due date. */
+export function parcel(orderedDaysAgo: number, daysLate: number) {
+  const ordered = new Date(Date.now() - orderedDaysAgo * DAY);
+  const due = new Date(+ordered + 10 * DAY);
+  return { ordered, due, delivered: new Date(+due + daysLate * DAY) };
+}
+
 /**
  * Two customers. c1 has order 10001: two stoves at $39 and a $24 hat, $102 in
  * all. c2 has order 10002. The case belongs to c1.

@@ -11,6 +11,7 @@ import { withWorkspace } from "@/db/client";
 import { cases } from "@/db/schema";
 import { fromTemplate, samples } from "@/flows/samples";
 import { gate } from "@/gate/gate";
+import { recordUses } from "@/memory/answers";
 import { execute } from "@/shop/executor";
 import { placeOrder } from "@/shop/scenario";
 
@@ -48,9 +49,12 @@ const { caseId, answers } = await withWorkspace(workspaceId, async (tx) => {
 const client = replayClient(answers);
 const { proposalId } = await runCrew({ workspaceId, caseId, now, client });
 if (!proposalId) throw new Error("The crew saved no draft");
-const verdict = await withWorkspace(workspaceId, (tx) =>
-  gate(tx, caseId, proposalId, now),
-);
+const verdict = await withWorkspace(workspaceId, async (tx) => {
+  const verdict = await gate(tx, caseId, proposalId, now);
+  if (verdict.result === "act")
+    await recordUses(tx, caseId, proposalId, verdict.used ?? []);
+  return verdict;
+});
 if (verdict.result === "act") await execute(workspaceId, proposalId);
 else
   await withWorkspace(workspaceId, (tx) =>
@@ -61,6 +65,7 @@ else
       question: "Go ahead?",
       found: [verdict.why],
       wouldDo: "",
+      open: verdict.result === "ask" ? verdict.open : undefined,
     }),
   );
 console.log(caseId);

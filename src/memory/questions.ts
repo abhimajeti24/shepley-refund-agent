@@ -1,4 +1,16 @@
+import { and, eq, inArray } from "drizzle-orm";
 import type { IntakeForm } from "@/crew/forms";
+import type { CrewSignals } from "@/crew/run";
+import type { Tx } from "@/db/client";
+import {
+  cases,
+  shopOrderLines,
+  shopOrders,
+  shopProducts,
+  shopShipments,
+} from "@/db/schema";
+import type { Proposal } from "@/shop/actions";
+import { parseOrderNumber } from "@/shop/queries";
 
 export const kinds = [
   "late_parcel",
@@ -8,6 +20,10 @@ export const kinds = [
   "person_decides",
 ] as const;
 export type Kind = (typeof kinds)[number];
+/** The kinds code finds in the order itself. */
+export type Coded = "late_parcel" | "final_sale_damage";
+export const isCoded = (kind: Kind): kind is Coded =>
+  kind === "late_parcel" || kind === "final_sale_damage";
 
 /** What a condition is checked against. A null is a fact nobody has. */
 export type QuestionFacts = {
@@ -30,3 +46,160 @@ export type OpenQuestion = {
   facts: QuestionFacts;
   known: boolean;
 };
+
+const DAY = 86_400_000;
+/** Whole calendar days from a to b, in UTC. */
+const daysBetween = (a: Date, b: Date) =>
+  Math.round(
+    (Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate()) -
+      Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate())) /
+      DAY,
+  );
+
+/**
+ * The facts of these lines of one of the customer's own orders, or of all its
+ * lines when none are given. Days count to the day the customer wrote.
+ */
+export async function factsFor(
+  tx: Tx,
+  caseId: string,
+  orderNumber: number | null,
+  lineIds: string[],
+  intent: QuestionFacts["intent"],
+): Promise<QuestionFacts> {
+  const number = parseOrderNumber(String(orderNumber));
+  // ponytail: one shipment an order; all of them once a shop sends one in parts.
+  const [order] = number
+    ? await tx
+        .select({
+          id: shopOrders.id,
+          status: shopOrders.status,
+          ordered: shopOrders.orderedAt,
+          reported: cases.createdAt,
+          due: shopShipments.dueAt,
+          delivered: shopShipments.deliveredAt,
+        })
+        .from(cases)
+        .innerJoin(
+          shopOrders,
+          and(
+            eq(shopOrders.customerId, cases.customerId),
+            eq(shopOrders.number, number),
+          ),
+        )
+        .leftJoin(shopShipments, eq(shopShipments.orderId, shopOrders.id))
+        .where(eq(cases.id, caseId))
+    : [];
+  if (!order)
+    return {
+      daysSinceOrder: null,
+      daysSinceDelivery: null,
+      daysLate: null,
+      finalSale: false,
+      categories: [],
+      orderStatus: null,
+      intent,
+    };
+  const items = await tx
+    .select({
+      category: shopProducts.category,
+      finalSale: shopProducts.finalSale,
+    })
+    .from(shopOrderLines)
+    .innerJoin(shopProducts, eq(shopProducts.id, shopOrderLines.productId))
+    .where(
+      and(
+        eq(shopOrderLines.orderId, order.id),
+        lineIds.length ? inArray(shopOrderLines.id, lineIds) : undefined,
+      ),
+    );
+  const { ordered, reported, due, delivered } = order;
+  const since = delivered && daysBetween(delivered, reported);
+  return {
+    daysSinceOrder: daysBetween(ordered, reported),
+    // Below 0 it had not come when the customer wrote.
+    daysSinceDelivery: since !== null && since >= 0 ? since : null,
+    daysLate: due && delivered && daysBetween(due, delivered),
+    finalSale: items.some((i) => i.finalSale),
+    categories: [...new Set(items.map((i) => i.category))],
+    orderStatus: order.status,
+    intent,
+  };
+}
+
+/** What a draft's conditions are checked against. A reply may leave its order to the form. */
+export function draftFacts(
+  tx: Tx,
+  caseId: string,
+  p: Proposal,
+  crew: CrewSignals | null,
+): Promise<QuestionFacts> {
+  const form = crew?.form ?? null;
+  const [named = null, ...others] = new Set(form?.orderNumbers);
+  const fromForm = p.action === "reply_only" && !others.length ? named : null;
+  return factsFor(
+    tx,
+    caseId,
+    p.orderNumber ?? fromForm,
+    p.lines.map((l) => l.lineId),
+    form?.intent ?? null,
+  );
+}
+
+/**
+ * Whether the order itself raises the question. A late parcel does when 4.2's
+ * 30 days have passed but would not have, had it come on time: the policy says
+ * nothing of a courier who was late.
+ */
+export function raises(kind: Coded, f: QuestionFacts): boolean {
+  if (kind === "final_sale_damage")
+    return f.finalSale && f.intent === "damaged_or_wrong";
+  const { daysSinceOrder: days, daysLate: late } = f;
+  return (
+    days !== null && late !== null && days > 30 && late > 0 && days - late <= 30
+  );
+}
+
+/**
+ * The judgement questions a draft leaves open, each kind once: what code finds
+ * in the order and the clauses it cites, then what the crew reported.
+ */
+export async function openQuestions(
+  tx: Tx,
+  caseId: string,
+  p: Proposal,
+  crew: CrewSignals | null,
+): Promise<OpenQuestion[]> {
+  const facts = await draftFacts(tx, caseId, p, crew);
+  const open = new Map<Kind, OpenQuestion>();
+  const add = (kind: Kind, what: string, known: boolean) => {
+    if (!open.has(kind)) open.set(kind, { kind, what, facts, known });
+  };
+  const cites = (clause: string) => p.clauses.includes(clause);
+  const settles =
+    (p.action === "refund" || p.action === "replacement") && cites("4.1");
+  const refuses = (clause: string) =>
+    p.action === "reply_only" && cites(clause);
+
+  if ((settles || refuses("4.2")) && raises("late_parcel", facts))
+    add(
+      "late_parcel",
+      `Damage must be reported within 30 days of ordering. This is day ${facts.daysSinceOrder}, but the courier was ${facts.daysLate} days late.`,
+      true,
+    );
+  if (
+    (settles && facts.finalSale) ||
+    (refuses("3.1") && raises("final_sale_damage", facts))
+  )
+    add(
+      "final_sale_damage",
+      "This final-sale item came damaged or wrong. Clause 3.1 says no refund, and clause 4.1 says refund or replace it.",
+      true,
+    );
+  if (cites("5.3") || cites("7.2"))
+    add("person_decides", "The policy leaves this to a person.", true);
+  // What code could have found and did not, no answer may clear.
+  for (const { kind, what } of crew?.open ?? [])
+    add(kind, what, !isCoded(kind));
+  return [...open.values()];
+}

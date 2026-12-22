@@ -4,11 +4,14 @@ import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { getRun, type Run, start } from "workflow/api";
 import { getWorld } from "workflow/runtime";
+import { replayClient } from "@/agent/run";
 import type { Choice } from "@/asks/asks";
 import { crewModels, type Role } from "@/crew/models";
+import { runCrew } from "@/crew/run";
 import { crewVersion } from "@/crew/workers";
 import { withWorkspace } from "@/db/client";
 import {
+  answerUses,
   asks,
   caseEvents,
   cases,
@@ -20,8 +23,12 @@ import {
 } from "@/db/schema";
 import { caseFlow } from "@/flows/case";
 import { answerAsk, stopAll, undo } from "@/flows/start";
+import { gate } from "@/gate/gate";
+import { recordUses } from "@/memory/answers";
+import { seedAnswer } from "../../evals/fixture";
+import { lateYes } from "../helpers/answers";
 import { toolUse } from "../helpers/model";
-import { shop } from "../helpers/shop";
+import { parcel, type Setup, shop } from "../helpers/shop";
 
 let ids = 0;
 /** One recorded answer from the single agent's model. */
@@ -97,9 +104,10 @@ async function replayed(
   {
     flaky = false,
     refundLimit,
-  }: { flaky?: boolean; refundLimit?: number } = {},
+    setup,
+  }: { flaky?: boolean; refundLimit?: number; setup?: Setup } = {},
 ) {
-  const ws = await shop();
+  const ws = await shop(setup);
   await withWorkspace(ws, async (tx) => {
     await tx
       .update(cases)
@@ -298,6 +306,103 @@ describe.concurrent("a case as a durable run", () => {
       reply: creditInstead.reply,
       actions: [{ kind: "store_credit" }],
     });
+  });
+
+  /** The same shop, with a parcel that came 9 days late and a hat reported on day 34. */
+  const late = parcel(34, 9);
+  const lateLine =
+    "Damage must be reported within 30 days of ordering. This is day 34, but the courier was 9 days late.";
+
+  test("a case that meets a saved answer closes without an ask, and its use is recorded once even when the step is retried", async () => {
+    const ws = await replayed(crew(refundHat), { setup: late });
+    const answerId = await withWorkspace(ws, (tx) =>
+      seedAnswer(tx, lateYes, new Date()),
+    );
+    // The gate's step commits, and the process dies before the run hears of
+    // it: the run does the step again and must find the use already there.
+    const { proposalId } = await runCrew({
+      workspaceId: ws,
+      caseId: "case1",
+      now: new Date(),
+      client: replayClient(crew(refundHat)),
+    });
+    await withWorkspace(ws, async (tx) => {
+      const verdict = await gate(tx, "case1", proposalId ?? "", new Date());
+      if (verdict.result !== "act") throw new Error("The gate asked");
+      await recordUses(tx, "case1", proposalId ?? "", verdict.used ?? []);
+    });
+    const run = await begin(ws);
+    await letItGo(run);
+    expect(await run.returnValue).toBe("closed");
+    const after = await withWorkspace(ws, async (tx) => ({
+      uses: await tx.select().from(answerUses),
+      asks: await tx.select().from(asks).where(eq(asks.caseId, "case1")),
+      actions: await tx.select({ kind: shopActions.kind }).from(shopActions),
+    }));
+    expect(after).toMatchObject({
+      uses: [{ answerId, proposalId, caseId: "case1", facts: { daysLate: 9 } }],
+      asks: [],
+      actions: [{ kind: "refund" }],
+    });
+  });
+
+  test("the gate's step records the use of the answer it acted on", async () => {
+    const ws = await replayed(crew(refundHat), { setup: late });
+    const answerId = await withWorkspace(ws, (tx) =>
+      seedAnswer(tx, lateYes, new Date()),
+    );
+    const run = await begin(ws);
+    await letItGo(run);
+    expect(await run.returnValue).toBe("closed");
+    const uses = await withWorkspace(ws, (tx) => tx.select().from(answerUses));
+    expect(uses).toMatchObject([{ answerId, caseId: "case1" }]);
+  });
+
+  test("a decline of a late refund: the crew's refusal goes out", async () => {
+    const refusal = {
+      action: "reply_only",
+      orderNumber: null,
+      lines: [],
+      amountCents: null,
+      clauses: ["4.2"],
+      reply: "Sorry, that was more than 30 days ago.",
+    };
+    const ws = await replayed([...crew(refundHat), ...drafted(refusal)], {
+      setup: late,
+    });
+    const run = await begin(ws);
+    const askId = await asked(run, ws);
+    expect((await look(ws)).asks).toMatchObject([
+      {
+        rule: "late_parcel",
+        found: [lateLine],
+        open: [{ kind: "late_parcel", known: true }],
+      },
+    ]);
+    await answer(ws, askId, { choice: "decline", reason: "Too late." });
+    await letItGo(run);
+    expect(await run.returnValue).toBe("closed");
+    expect(await look(ws)).toMatchObject({
+      reply: refusal.reply,
+      asks: [{ id: askId }],
+      actions: [],
+    });
+  });
+
+  test("over the limit on a late parcel: the ask tells of both", async () => {
+    const ws = await replayed(crew(refundHat), {
+      setup: late,
+      refundLimit: 1000,
+    });
+    const run = await begin(ws);
+    await asked(run, ws);
+    expect((await look(ws)).asks).toMatchObject([
+      {
+        rule: "over_limit",
+        found: [lateLine, "$24.00 is above the $10.00 limit for refunds."],
+        open: [{ kind: "late_parcel" }],
+      },
+    ]);
   });
 
   test("a flagged message: the ask shows the passage, then why", async () => {

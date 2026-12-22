@@ -1,11 +1,11 @@
-import { desc } from "drizzle-orm";
+import { asc, desc, sql } from "drizzle-orm";
 import { z } from "zod";
 import { IntakeForm } from "@/crew/forms";
 import type { Tx } from "@/db/client";
-import { answers } from "@/db/schema";
+import { answers, answerUses } from "@/db/schema";
 import type { Action } from "@/gate/limits";
 import { currentPolicy } from "@/shop/policy";
-import type { Kind, QuestionFacts } from "./questions";
+import type { Kind, OpenQuestion, QuestionFacts } from "./questions";
 
 const days = (min: number) => z.int().min(min).max(365).nullable();
 
@@ -47,6 +47,18 @@ export function holds(when: When, f: QuestionFacts): boolean {
   );
 }
 
+/** Whether it is an answer to this question, whatever it says. */
+export const matches = (a: Answer, q: OpenQuestion): boolean =>
+  q.known && a.kind === q.kind && holds(a.when, q.facts);
+
+/** A stored answer never allows more than its kind may, whatever it lists. */
+export const allows = (a: Answer, action: Action): boolean =>
+  a.actions.includes(action) && mayAllow[a.kind].includes(action);
+
+/** Whether this answer settles the question for a draft of this action. */
+export const clears = (a: Answer, q: OpenQuestion, action: Action): boolean =>
+  matches(a, q) && allows(a, action);
+
 /**
  * Whether one case could meet both. The day limits and what each allows are
  * ignored, so a yes and a no for the same cases collide.
@@ -87,6 +99,27 @@ export function standing(a: Answer, now: Date): Standing {
 /** The answers that apply now, newest first. */
 export async function inForce(tx: Tx, now: Date): Promise<Answer[]> {
   // ponytail: filtered in code; in SQL once a workspace has thousands of answers.
-  const all = await tx.select().from(answers).orderBy(desc(answers.createdAt));
+  const all = await tx
+    .select()
+    .from(answers)
+    .orderBy(desc(answers.createdAt), asc(answers.id));
   return all.filter((a) => standing(a, now) === "active");
+}
+
+/** An answer a draft acted on, and the facts it held for. */
+export type Use = { answerId: string; facts: QuestionFacts };
+
+/** Once per draft and answer, however often the step that acts is retried. */
+export async function recordUses(
+  tx: Tx,
+  caseId: string,
+  proposalId: string,
+  used: Use[],
+): Promise<void> {
+  if (!used.length) return;
+  const workspaceId = sql`current_setting('app.workspace_id', true)`;
+  await tx
+    .insert(answerUses)
+    .values(used.map((u) => ({ workspaceId, caseId, proposalId, ...u })))
+    .onConflictDoNothing();
 }

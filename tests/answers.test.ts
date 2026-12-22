@@ -15,19 +15,12 @@ import {
 import type { QuestionFacts } from "@/memory/questions";
 import { currentPolicy } from "@/shop/policy";
 import { type Seed, seedAnswer } from "../evals/fixture";
+import { any, lateYes } from "./helpers/answers";
 import { bareWorkspace } from "./helpers/db";
 
 const DAY = 86_400_000;
 const now = new Date("2026-12-22T09:00:00Z");
 
-const any: When = {
-  daysSinceDeliveryAtMost: null,
-  daysSinceOrderAtMost: null,
-  daysLateAtLeast: null,
-  category: null,
-  orderStatus: null,
-  intent: null,
-};
 const facts: QuestionFacts = {
   daysSinceOrder: 40,
   daysSinceDelivery: 30,
@@ -154,13 +147,7 @@ test("each standing, and an answer reviewed today is out of force one millisecon
   );
 });
 
-const seed: Seed = {
-  kind: "late_parcel",
-  question: "The parcel came late, and the damage was reported after 30 days.",
-  ruling: "Count the 30 days from delivery, not the order.",
-  actions: ["refund"],
-  when: { ...any, daysLateAtLeast: 1 },
-};
+const seed = lateYes;
 const saved = async (change: Partial<Seed> = {}) => {
   const ws = await bareWorkspace();
   const id = await withWorkspace(ws, (tx) =>
@@ -178,13 +165,25 @@ test("a seeded answer comes from a closed case and its approved ask", async () =
   expect(+answer.reviewOn).toBe(+now + REVIEW_DAYS * DAY);
   const [source] = await withWorkspace(ws, (tx) =>
     tx
-      .select({ state: cases.state, choice: decisions.choice })
+      .select({
+        state: cases.state,
+        choice: decisions.choice,
+        opened: cases.createdAt,
+        asked: asks.createdAt,
+        decided: decisions.createdAt,
+      })
       .from(answers)
       .innerJoin(cases, eq(cases.id, answers.fromCase))
       .innerJoin(asks, eq(asks.id, answers.fromAsk))
       .innerJoin(decisions, eq(decisions.askId, asks.id)),
   );
-  expect(source).toEqual({ state: "closed", choice: "approve" });
+  expect(source).toEqual({
+    state: "closed",
+    choice: "approve",
+    opened: now,
+    asked: now,
+    decided: now,
+  });
 });
 
 test("only active answers are in force, newest first", async () => {
@@ -196,6 +195,15 @@ test("only active answers are in force, newest first", async () => {
     return seedAnswer(tx, seed, new Date(+now + 1000));
   });
   expect((await read(now)).map((a) => a.id)).toEqual([later, id]);
+});
+
+test("answers saved at the same moment always come in the same order", async () => {
+  const { ws, read } = await saved();
+  await withWorkspace(ws, async (tx) => {
+    for (let i = 0; i < 7; i++) await seedAnswer(tx, seed, now);
+  });
+  const ids = (await read(now)).map((a) => a.id);
+  expect(ids).toEqual([...ids].sort());
 });
 
 test("an answer saved under another policy version is not in force", async () => {

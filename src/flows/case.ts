@@ -11,6 +11,8 @@ import { CANNOT_READ, crewSignals, runCrew } from "@/crew/run";
 import { type Tx, withWorkspace } from "@/db/client";
 import { asks, caseEvents, cases, decisions, proposals } from "@/db/schema";
 import { type GateResult, gate, UNREAD, warning } from "@/gate/gate";
+import { recordUses } from "@/memory/answers";
+import { kinds, type OpenQuestion } from "@/memory/questions";
 import type { Proposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { stopped } from "@/shop/stop";
@@ -28,6 +30,7 @@ type Question = {
   question: string;
   found: string[];
   wouldDo: string;
+  open?: OpenQuestion[];
 };
 /** What the run does next. */
 type Next =
@@ -254,7 +257,10 @@ async function gateStep(
   "use step";
   return withWorkspace(workspaceId, async (tx) => {
     const verdict = await gate(tx, caseId, proposalId, new Date());
-    if (verdict.result === "act") return null;
+    if (verdict.result === "act") {
+      await recordUses(tx, caseId, proposalId, verdict.used ?? []);
+      return null;
+    }
     const [p] = await tx
       .select()
       .from(proposals)
@@ -263,12 +269,16 @@ async function gateStep(
   });
 }
 
+/** Rule 9 says itself what is open, and after it nothing is. */
+const fromRule9 = new Set<string>([...kinds, "answer_misused", "declined"]);
+
 /** The gate's verdict on a proposal as a question for a person. */
 function questionFor(
   p: Proposal & { id: string },
   verdict: GateResult,
   found: string[],
 ): Question {
+  const open = verdict.result === "ask" ? verdict.open : undefined;
   return {
     proposalId: p.id,
     rule: verdict.result === "act" ? "facts_changed" : verdict.rule,
@@ -282,9 +292,13 @@ function questionFor(
         : [
             ...found,
             ...(verdict.result === "ask" ? (verdict.found ?? []) : []),
+            ...(fromRule9.has(verdict.rule) ? [] : (open ?? [])).map(
+              (q) => q.what,
+            ),
             verdict.why,
           ],
     wouldDo: inWords(p),
+    open,
   };
 }
 
