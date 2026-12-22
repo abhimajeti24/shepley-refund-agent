@@ -382,7 +382,9 @@ describe("the crew's definitions", () => {
     expect(prompts.policy).toContain("policy_conflict");
   });
 
-  test("crewVersion is crew- and eight hex characters", () => {
-    expect(crewVersion).toMatch(/^crew-[0-9a-f]{8}$/);
+  // Frozen with the last development round. A change here is another crew, and
+  // needs its own score.
+  test("the crew is the one that was scored", () => {
+    expect(crewVersion).toBe("crew-0579281e");
   });
 });
