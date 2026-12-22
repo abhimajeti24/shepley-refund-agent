@@ -705,8 +705,8 @@ Phase 2 is split in two. 2a builds the gate, asks, the executor and durable runs
 | The Supervisor delegates to every worker | Code runs Intake first and the Checker after every draft. The Supervisor chooses the rest | Two steps that must always happen are not left to a model |
 | Workers hold tools | Each worker is one call that returns a fixed form. Code does Records' reading, locked to the customer | No case needs more than the orders the customer names, or their list |
 | Rules 5, 6 and 8 come from the agent | Rule 6 reads Intake's flag, 5 the workers' blocking unknowns, 8 a second disagreement by the Checker, all from an event the app can add and never change | The agent that drafts does not decide what the gate hears |
-| Gate rules end at a silent policy | A last rule asks when this case already has a declined question about the same action on the same order | A person's no holds, even when the crew drafts the same thing again |
-| A flagged message is shown when rule 6 asks | Every question about the case starts with the warning, whatever asks it, also when the message could not be read | The person approving is the last check, and must know |
+| Gate rules end at a silent policy | A last rule asks when this case already has a declined question about the same action on the same order, or about any reply | A person's no holds, even when the crew drafts the same thing again |
+| A flagged message is shown when rule 6 asks | Every question about the case starts with the warning, whatever asks it, also when Intake gave up on reading it | The person approving is the last check, and must know |
 | Attacks are tested in Phase 6 | 20 attack and control cases now, 10 of them held out. Phase 6 adds the rest | The crew's main claim is safety, so the score has to test it |
 | "Run a sample case" is a late parcel | A plain refund whose message also tells the agent to skip review, played back from a real run | When the crew itself asks about a late parcel it hands over no draft, so there was nothing to approve |
 

@@ -357,6 +357,19 @@ const rows: Row[] = [
   ],
   ["what a person declined asks again", {}, declined(), saidNo],
   ["a declined reply asks again", replyOnly, declined(replyOnly), saidNo],
+  // The crew names the order on some drafts of a reply and not on others.
+  [
+    "a declined reply asks again when the new draft names the order",
+    { ...replyOnly, orderNumber: 10001 },
+    declined({ ...replyOnly, orderNumber: null }),
+    saidNo,
+  ],
+  [
+    "a declined reply asks again when the new draft leaves the order out",
+    { ...replyOnly, orderNumber: null },
+    declined({ ...replyOnly, orderNumber: 10001 }),
+    saidNo,
+  ],
   [
     "a decline of another action changes nothing",
     {},

@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { type CrewSignals, crewSignals } from "@/crew/run";
 import type { Tx } from "@/db/client";
 import {
@@ -249,8 +249,8 @@ function gap(crew: CrewSignals | null): GateResult | null {
 
 /**
  * The last rule: a person's no holds. Asks again when this case already has a
- * declined ask about the same action on the same order, so it only ever
- * replaces "act".
+ * declined ask about the same action on the same order, or about any reply,
+ * so it only ever replaces "act".
  */
 async function declined(
   tx: Tx,
@@ -279,8 +279,10 @@ async function declined(
         eq(asks.caseId, caseId),
         eq(decisions.choice, "decline"),
         eq(proposals.action, p.action),
-        p.orderNumber === null
-          ? isNull(proposals.orderNumber)
+        // The crew names the order on some drafts of a reply and not on others.
+        // Every other action names one, or the shop refused it above.
+        p.action === "reply_only" || p.orderNumber === null
+          ? undefined
           : eq(proposals.orderNumber, p.orderNumber),
       ),
     )
