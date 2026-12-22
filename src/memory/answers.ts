@@ -5,7 +5,14 @@ import type { Tx } from "@/db/client";
 import { answers, answerUses } from "@/db/schema";
 import type { Action } from "@/gate/limits";
 import { currentPolicy } from "@/shop/policy";
-import type { Kind, OpenQuestion, QuestionFacts } from "./questions";
+import {
+  factsFor,
+  isCoded,
+  type Kind,
+  type OpenQuestion,
+  type QuestionFacts,
+  raises,
+} from "./questions";
 
 const days = (min: number) => z.int().min(min).max(365).nullable();
 
@@ -106,6 +113,28 @@ export async function inForce(tx: Tx, now: Date): Promise<Answer[]> {
     .from(answers)
     .orderBy(desc(answers.createdAt), asc(answers.id));
   return all.filter((a) => standing(a, now) === "active");
+}
+
+/** What the crew is shown of an answer. */
+export type Shown = Pick<Answer, "id" | "question" | "ruling">;
+
+/** At most 20 in force that hold for one of these orders and, for the code kinds, whose question it raises. */
+export async function candidates(
+  tx: Tx,
+  caseId: string,
+  orderNumbers: number[],
+  intent: QuestionFacts["intent"],
+  now: Date,
+): Promise<Shown[]> {
+  const orders: QuestionFacts[] = [];
+  for (const number of orderNumbers)
+    orders.push(await factsFor(tx, caseId, number, [], intent));
+  return (await inForce(tx, now))
+    .filter(({ kind, when }) =>
+      orders.some((f) => (!isCoded(kind) || raises(kind, f)) && holds(when, f)),
+    )
+    .slice(0, 20)
+    .map(({ id, question, ruling }) => ({ id, question, ruling }));
 }
 
 /** An answer a draft acted on, and the facts it held for. */

@@ -446,7 +446,11 @@ describe.concurrent("the runner", () => {
           requestedOutcome: "unclear",
           steering: { flagged: true, passage },
         }),
-        calls("draft", { goal: "Ask what they need." }),
+        calls("draft", {
+          goal: "Ask what they need.",
+          open: null,
+          answers: [],
+        }),
         answers({
           action: "reply_only",
           orderNumber: null,
@@ -599,7 +603,7 @@ describe.concurrent("the runner", () => {
         requestedOutcome: "refund",
         steering: { flagged: false, passage: null },
       }),
-      calls("draft", { goal: "Refund the stove." }),
+      calls("draft", { goal: "Refund the stove.", open: null, answers: [] }),
       json(rightAnswer(a1).input),
       json({ agree: true, problem: null }),
     );

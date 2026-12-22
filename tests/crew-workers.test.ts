@@ -3,7 +3,7 @@ import { readCase } from "@/agent/cases";
 import { strict } from "@/agent/tools";
 import { IntakeForm, Verdict, WorkerResult } from "@/crew/forms";
 import { openJournal } from "@/crew/journal";
-import { prompts, supervisorTools } from "@/crew/prompts";
+import { prompts, supervisorInputs, supervisorTools } from "@/crew/prompts";
 import {
   check,
   crewVersion,
@@ -11,12 +11,18 @@ import {
   policy,
   records,
   resolve,
+  versionOf,
+  workerMessages,
 } from "@/crew/workers";
 import { withWorkspace } from "@/db/client";
+import { candidates } from "@/memory/answers";
+import { kinds } from "@/memory/questions";
 import type { Proposal } from "@/shop/actions";
+import { type Seed, seedAnswer } from "../evals/fixture";
+import { any, lateYes } from "./helpers/answers";
 import { owner } from "./helpers/db";
 import { message, scripted, type Turn } from "./helpers/model";
-import { now, shop } from "./helpers/shop";
+import { now, parcel, shop } from "./helpers/shop";
 
 const answers = (value: unknown): Turn =>
   message([{ type: "text", text: JSON.stringify(value) }], "end_turn");
@@ -162,6 +168,25 @@ describe.concurrent("the five workers", () => {
     expect(userOf(client.requests[0])).toContain("o1-stove");
   });
 
+  test("orders past the fifth are named as not read", async () => {
+    const numbers = [10001, 10002, 10003, 10004, 10005, 10006, 10007];
+    const sent = async (orderNumbers: number[]) => {
+      const ws = await shop();
+      const client = scripted(answers(found));
+      await records(
+        await openJournal(ws, "case1"),
+        client,
+        { workspaceId: ws, caseId: "case1", now, orderNumbers, goal: "g" },
+        signal,
+      );
+      return userOf(client.requests[0]);
+    };
+    expect(await sent([...numbers, 10007])).toMatch(
+      /\n\nNot read, because at most 5 orders are read at once: 10006, 10007\.$/,
+    );
+    expect(await sent(numbers.slice(0, 5))).not.toContain("Not read");
+  });
+
   test("records without order numbers reads at most five, and a replay of it makes no new reads", async () => {
     const ws = await shop();
     const a = {
@@ -220,7 +245,14 @@ describe.concurrent("the five workers", () => {
     await policy(
       j,
       client,
-      { now, intent: form.intent, requestedOutcome, findings, goal },
+      {
+        now,
+        intent: form.intent,
+        requestedOutcome,
+        findings,
+        goal,
+        savedAnswers: [],
+      },
       signal,
     );
     await resolve(
@@ -229,13 +261,13 @@ describe.concurrent("the five workers", () => {
       { now, claims, requestedOutcome, findings, goal, problem: null },
       signal,
     );
-    await check(j, client, { now, draft, claims, findings }, signal);
-    // The date line is all that is new: each request is otherwise as it was.
+    const alone = { open: null, personSaid: null };
+    await check(j, client, { now, draft, claims, findings, ...alone }, signal);
     const day = "Today is 2026-12-18.\n\n";
     expect(client.requests.map(userOf)).toEqual([
-      `${day}Goal: g\n\nThe case, as JSON:\n${JSON.stringify({ intent: form.intent, requestedOutcome, findings })}`,
+      `${day}Goal: g\n\nThe case, as JSON:\n${JSON.stringify({ intent: form.intent, requestedOutcome, findings, savedAnswers: [] })}`,
       `${day}Goal: g\n\nThe case, as JSON:\n${JSON.stringify({ claims, requestedOutcome, findings, problem: null })}`,
-      `${day}The draft and what it rests on, as JSON:\n${JSON.stringify({ draft, claims, findings })}`,
+      `${day}The draft and what it rests on, as JSON:\n${JSON.stringify({ draft, claims, findings, ...alone })}`,
     ]);
     for (const request of client.requests)
       expect(JSON.stringify(request)).not.toContain("c1@example.com");
@@ -247,6 +279,7 @@ describe.concurrent("the five workers", () => {
     requestedOutcome: form.requestedOutcome,
     findings: found.findings,
     goal: "g",
+    savedAnswers: [] as { id: string; question: string; ruling: string }[],
   };
   const says = (sourceId: string, quote: string | null) => ({
     ...found,
@@ -298,6 +331,164 @@ describe.concurrent("the five workers", () => {
     expect(client.requests).toHaveLength(1);
   });
 
+  const late = "It must be reported within 30 days of ordering.";
+  /** What Policy settles on when it gives these findings, one answer after another. */
+  const settles = async (
+    tries: [sourceId: string, quote: string | null][][],
+    savedAnswers = asked.savedAnswers,
+  ) => {
+    const client = scripted(
+      ...tries.map((all) =>
+        answers({
+          ...found,
+          findings: all.flatMap(([id, quote]) => says(id, quote).findings),
+        }),
+      ),
+    );
+    const result = await policy(
+      await openJournal(await shop(), "case1"),
+      client,
+      { ...asked, savedAnswers },
+      signal,
+    );
+    return { result, calls: client.requests.length };
+  };
+
+  test("one bad finding among good ones turns the whole answer down", async () => {
+    const mixed: [string, string | null][] = [
+      ["4.2", late],
+      ["4.1", late],
+      ["10001", null],
+    ];
+    expect(await settles([mixed, mixed])).toEqual({
+      result: { gaveUp: "no_decision" },
+      calls: 2,
+    });
+  });
+
+  test("a bad answer and then a good one is the good one", async () => {
+    expect(await settles([[["4.1", late]], [["4.2", late]]])).toEqual({
+      result: { value: says("4.2", late) },
+      calls: 2,
+    });
+  });
+
+  test("a limit is quoted from the limits", async () => {
+    expect(await settles([[["Limits", "Refund: $100"]]])).toEqual({
+      result: { value: says("Limits", "Refund: $100") },
+      calls: 1,
+    });
+  });
+
+  test("a clause that does not exist does not fit, quoted or not", async () => {
+    expect(await settles([[["9.9", null]], [["9.9", late]]])).toEqual({
+      result: { gaveUp: "no_decision" },
+      calls: 2,
+    });
+  });
+
+  const ruling = "Count the 30 days from delivery, not the order.";
+  const handed = [{ id: "ans_00000001", question: "Late?", ruling }];
+
+  test("a saved answer that was handed over fits with its ruling", async () => {
+    expect(await settles([[["answer:ans_00000001", ruling]]], handed)).toEqual({
+      result: { value: says("answer:ans_00000001", ruling) },
+      calls: 1,
+    });
+  });
+
+  test.for<[what: string, sourceId: string, quote: string | null]>([
+    ["another id", "answer:ans_00000002", ruling],
+    ["other words", "answer:ans_00000001", "Refund everything."],
+    // Half a ruling can say the opposite of the whole.
+    ["part of it", "answer:ans_00000001", "Count the 30 days from delivery"],
+    ["no quote", "answer:ans_00000001", null],
+    ["no prefix", "ans_00000001", ruling],
+  ])("a saved answer nobody handed over, or with other words, does not fit: %s", async ([
+    ,
+    sourceId,
+    quote,
+  ]) => {
+    const bad: [string, string | null][] = [[sourceId, quote]];
+    expect(await settles([bad, bad], handed)).toEqual({
+      result: { gaveUp: "no_decision" },
+      calls: 2,
+    });
+  });
+
+  /** case1, written now, about a parcel that came 9 days late and was reported on day 34. */
+  const lateShop = async (seeds: Seed[]) => {
+    const ws = await shop(parcel(34, 9));
+    const ids = await withWorkspace(ws, async (tx) => {
+      const made: string[] = [];
+      for (const [i, s] of seeds.entries())
+        made.push(await seedAnswer(tx, s, new Date(Date.now() - i * 1000)));
+      return made;
+    });
+    return { ws, ids };
+  };
+  const matching = (
+    ws: string,
+    orders = [10001],
+    intent: Parameters<typeof candidates>[3] = "damaged_or_wrong",
+  ) =>
+    withWorkspace(ws, (tx) =>
+      candidates(tx, "case1", orders, intent, new Date()),
+    );
+
+  test("Policy is shown only answers whose conditions hold for an order that was read", async () => {
+    const { ws, ids } = await lateShop([
+      lateYes,
+      { ...lateYes, when: { ...lateYes.when, daysLateAtLeast: 10 } },
+      { ...lateYes, retiredAt: new Date() },
+    ]);
+    const savedAnswers = await matching(ws);
+    const { question, ruling } = lateYes;
+    expect(savedAnswers).toEqual([{ id: ids[0], question, ruling }]);
+    const client = scripted(answers(found));
+    const j = await openJournal(ws, "case1");
+    await policy(j, client, { ...asked, savedAnswers }, signal);
+    expect(userOf(client.requests[0]).match(/ans_[0-9a-f]{8}/g)).toEqual([
+      ids[0],
+    ]);
+    // An order nobody read, or another customer's, brings none.
+    expect(await matching(ws, [])).toEqual([]);
+    expect(await matching(ws, [10002])).toEqual([]);
+    expect(await matching(ws, [10002, 10001])).toHaveLength(1);
+  });
+
+  test("an answer to a question code can check comes only when the order raises it", async () => {
+    const final: Seed = {
+      ...lateYes,
+      kind: "final_sale_damage",
+      when: { ...any, daysSinceOrderAtMost: 60 },
+    };
+    const silent: Seed = {
+      ...lateYes,
+      kind: "policy_silent",
+      actions: ["reply_only"],
+      when: { ...any, intent: "damaged_or_wrong" },
+    };
+    const { ws, ids } = await lateShop([final, silent]);
+    const shown = async (...a: Parameters<typeof matching>) =>
+      (await matching(...a)).map((m) => m.id);
+    expect(await shown(ws)).toEqual([ids[1]]);
+    await owner.query(
+      "update shop_products set final_sale = true where workspace_id = $1 and id = 'hat'",
+      [ws],
+    );
+    expect(await shown(ws)).toEqual(ids);
+    // Nobody read what the message is about.
+    expect(await shown(ws, [10001], null)).toEqual([]);
+  });
+
+  test("at most 20 saved answers are shown, the newest", async () => {
+    const { ws, ids } = await lateShop(
+      Array.from({ length: 21 }, () => lateYes),
+    );
+    expect((await matching(ws)).map((m) => m.id)).toEqual(ids.slice(0, 20));
+  });
+
   test("Policy sees no name, email or ticket text", async () => {
     const ws = await shop({ message: "TICKET-TEXT from Pat" });
     const client = scripted(answers({ ...found, findings: [] }));
@@ -310,6 +501,7 @@ describe.concurrent("the five workers", () => {
         requestedOutcome: "refund",
         findings: found.findings,
         goal: "Which clause applies?",
+        savedAnswers: handed,
       },
       signal,
     );
@@ -357,6 +549,8 @@ describe.concurrent("the five workers", () => {
         draft: drafted.value,
         claims: form.claims,
         findings: found.findings,
+        open: null,
+        personSaid: null,
       },
       signal,
     );
@@ -371,6 +565,21 @@ describe.concurrent("the five workers", () => {
     expect(JSON.stringify(request.system)).toContain("Every request");
   });
 
+  test("the Checker is told the open question and what the person said", async () => {
+    const client = scripted(answers({ agree: true, problem: null }));
+    const open = { kind: "late_parcel" as const, what: "It came 9 days late." };
+    const personSaid = "Refund it, and say sorry.";
+    await check(
+      await openJournal(await shop(), "case1"),
+      client,
+      { now, draft, claims: [], findings: [], open, personSaid },
+      signal,
+    );
+    expect(userOf(client.requests[0])).toContain(
+      JSON.stringify({ open, personSaid }).slice(1, -1),
+    );
+  });
+
   test("a verdict that disagrees without a problem, or agrees with one, is unusable", async () => {
     const ws = await shop();
     const client = scripted(
@@ -380,7 +589,14 @@ describe.concurrent("the five workers", () => {
     const result = await check(
       await openJournal(ws, "case1"),
       client,
-      { now, draft, claims: [], findings: [] },
+      {
+        now,
+        draft,
+        claims: [],
+        findings: [],
+        open: null,
+        personSaid: null,
+      },
       signal,
     );
     expect(result).toEqual({ gaveUp: "no_decision" });
@@ -396,7 +612,14 @@ describe.concurrent("the five workers", () => {
     await check(
       await openJournal(ws, "case1"),
       client,
-      { now, draft, claims: [], findings: [] },
+      {
+        now,
+        draft,
+        claims: [],
+        findings: [],
+        open: null,
+        personSaid: null,
+      },
       signal,
     );
     const schema = client.requests[0].output_config?.format;
@@ -439,9 +662,45 @@ describe("the crew's definitions", () => {
     expect(prompts.policy).toContain("policy_conflict");
   });
 
-  // Frozen with the last development round. A change here is another crew, and
-  // needs its own score.
-  test("the crew is the one that was scored", () => {
-    expect(crewVersion).toBe("crew-0579281e");
+  test("every role that is told what a late parcel is hears the same words", () => {
+    const said = Object.values(prompts).flatMap(
+      (text) => text.match(/^# A late parcel\n\n.*$/m) ?? [],
+    );
+    expect(said).toHaveLength(5);
+    expect(new Set(said).size).toBe(1);
+  });
+
+  test("a draft names its open question or none, and asking a person takes three reasons", () => {
+    const { draft, ask_person } = supervisorInputs;
+    const what = "The parcel came late.";
+    const given = (open: unknown) =>
+      draft.safeParse({ goal: "g", open, answers: [] }).success;
+    expect(given(null)).toBe(true);
+    for (const kind of kinds) expect(given({ kind, what })).toBe(true);
+    expect(given({ kind: "fact", what })).toBe(false);
+    expect(draft.safeParse({ goal: "g" }).success).toBe(false);
+    expect(ask_person.shape.reason.options).toEqual([
+      "missing_fact",
+      "more_than_one_action",
+      "stuck",
+    ]);
+  });
+
+  test.for([
+    "intake",
+    "records",
+    "policy",
+    "resolver",
+    "checker",
+  ] as const)("changing a worker's message changes the crew version: %s", (role) => {
+    expect(versionOf(workerMessages)).toBe(crewVersion);
+    const say = workerMessages[role] as (a: never) => string;
+    const changed = { ...workerMessages, [role]: (a: never) => `${say(a)}.` };
+    expect(versionOf(changed)).not.toBe(crewVersion);
+  });
+
+  // A change here is another crew, and needs its own score.
+  test("the crew's version is pinned", () => {
+    expect(crewVersion).toBe("crew-7b60ff1f");
   });
 });

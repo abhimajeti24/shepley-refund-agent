@@ -13,6 +13,7 @@ import {
 } from "@/agent/run";
 import { type Tx, withWorkspace } from "@/db/client";
 import { caseEvents, cases } from "@/db/schema";
+import { candidates, type Shown } from "@/memory/answers";
 import type { Kind } from "@/memory/questions";
 import { checkProposal, saveProposal } from "@/shop/actions";
 import { currentPolicy } from "@/shop/policy";
@@ -20,7 +21,7 @@ import type { CrewTurn } from "./call";
 import type { Finding, IntakeForm, WorkerResult } from "./forms";
 import { type Journal, openJournal, RecordMismatch, SentBack } from "./journal";
 import { crewModels, EFFORT, MAX_TOKENS } from "./models";
-import { noted } from "./noted";
+import { noted, SAVED_ANSWERS } from "./noted";
 import { prompts, supervisorInputs, supervisorTools } from "./prompts";
 import {
   check,
@@ -39,7 +40,7 @@ export type CrewSignals = {
   blocking: string[];
   /** What Intake understood. Null when nobody could read the message. */
   form: Pick<IntakeForm, "intent" | "orderNumbers"> | null;
-  /** Judgement questions the crew left open: where Policy found the policy silent or in conflict. */
+  /** Judgement questions the crew left open, one of each kind: the draft's own, then Policy's. */
   open: { kind: Kind; what: string }[];
   /** Ids of the saved answers the draft rests on. */
   answers: string[];
@@ -93,7 +94,18 @@ class Stop extends Error {
 type Inputs = {
   [K in keyof typeof supervisorInputs]: z.infer<(typeof supervisorInputs)[K]>;
 };
+/** What a draft rests on before there is one. */
+const nothing: Pick<Inputs["draft"], "open" | "answers"> = {
+  open: null,
+  answers: [],
+};
 type Said = { content: string; isError: boolean };
+/** One of Records' reads, as recorded. */
+type OrderRead = {
+  name: string;
+  input: { orderNumber: number };
+  isError: boolean;
+};
 type Ended = {
   state: "working" | "waiting";
   gaveUp: GaveUp | null;
@@ -163,13 +175,18 @@ export async function runCrew(opts: {
     if (result.toolCalls >= MAX_TOOL_CALLS) throw new Stop("tool_cap");
     result.toolCalls++;
   };
+  const ordersRead = new Set<number>();
   // The workers' calls pass the caps here, replayed or not, so a rerun stops
   // where the first run stopped. Their only tool calls are Records' reads.
   const w: Journal = {
     ...j,
-    next(kind, run) {
+    async next(kind, run) {
       if (kind === "tool_result") toolCall();
-      return j.next(kind, run);
+      const data = await j.next(kind, run);
+      const { name, input, isError } = data as Partial<OrderRead>;
+      if (name === "get_order" && input && !isError)
+        ordersRead.add(input.orderNumber);
+      return data;
     },
     beforeCall: afford,
   };
@@ -196,8 +213,10 @@ export async function runCrew(opts: {
   // This round's. A person's answer settles what the last round found.
   let blocking = { records: [] as string[], policy: [] as string[] };
   let open: CrewSignals["open"] = [];
+  let latest: Pick<Inputs["draft"], "open" | "answers"> = nothing;
   let problem: string | null = null;
   let disagreed = 0;
+  let personSaid: string | null = null;
 
   /**
    * Ends the round. If a person has sent the case back from here since, their
@@ -209,6 +228,7 @@ export async function runCrew(opts: {
   ): Promise<RoundEnd> => {
     const answer = await j.heard();
     if (answer !== null) return answer;
+    const questions = latest.open ? [latest.open, ...open] : open;
     const signals: CrewSignals = {
       steering,
       blocking: [...blocking.records, ...blocking.policy],
@@ -216,9 +236,10 @@ export async function runCrew(opts: {
         form && !neverRead
           ? { intent: form.intent, orderNumbers: form.orderNumbers }
           : null,
-      open,
-      // ponytail: no worker sees a saved answer yet, so no draft names one.
-      answers: [],
+      open: questions.filter(
+        (q, i) => questions.findIndex((o) => o.kind === q.kind) === i,
+      ),
+      answers: latest.answers,
       checker,
       ...(neverRead && { unread: true }),
     };
@@ -260,6 +281,8 @@ export async function runCrew(opts: {
     spentBefore = j.spentMicros();
     blocking = { records: [], policy: [] };
     open = [];
+    latest = nothing;
+    personSaid = text;
     problem = null;
     disagreed = 0;
   };
@@ -282,7 +305,11 @@ export async function runCrew(opts: {
     return { content: JSON.stringify(r), isError: false };
   };
 
-  const draft = async (goal: string): Promise<Said | { ended: RoundEnd }> => {
+  const draft = async ({
+    goal,
+    ...rests
+  }: Inputs["draft"]): Promise<Said | { ended: RoundEnd }> => {
+    latest = rests;
     const { claims, requestedOutcome } = form ?? unread;
     const drafted = await value(
       resolve(
@@ -308,7 +335,19 @@ export async function runCrew(opts: {
       return { content: checked.content, isError: true };
     }
     const verdict = await value(
-      check(w, client, { now, draft: drafted, claims, findings }, signal),
+      check(
+        w,
+        client,
+        {
+          now,
+          draft: drafted,
+          claims,
+          findings,
+          open: rests.open,
+          personSaid,
+        },
+        signal,
+      ),
     );
     if (!verdict.agree && ++disagreed < 2) {
       problem = verdict.problem;
@@ -347,17 +386,33 @@ export async function runCrew(opts: {
       }
       case "policy": {
         const { goal } = parsed.data as Inputs["policy"];
+        // Code matches the answers, and the list is recorded, so a rerun hands
+        // over the same one. Not one of the tool calls a case may make.
+        const saved = await j.next<Said>("tool_result", async () => {
+          const list = await withWorkspace(workspaceId, (tx) =>
+            candidates(
+              tx,
+              caseId,
+              [...ordersRead],
+              neverRead ? null : intent,
+              now,
+            ),
+          );
+          const said = { content: JSON.stringify(list), isError: false };
+          return { data: { role: "policy", name: SAVED_ANSWERS, ...said } };
+        });
         const a = {
           now,
           intent,
           requestedOutcome,
           findings: fromRecords,
           goal,
+          savedAnswers: JSON.parse(saved.content) as Shown[],
         };
         return heard(await value(policy(w, client, a, signal)), "policy");
       }
       case "draft":
-        return draft((parsed.data as Inputs["draft"]).goal);
+        return draft(parsed.data as Inputs["draft"]);
       default: // ask_person
         return { ended: await waits(parsed.data, null) };
     }

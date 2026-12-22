@@ -12,6 +12,9 @@ import { withWorkspace } from "@/db/client";
 import { cases, proposals } from "@/db/schema";
 import type { Proposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
+import { seedAnswer } from "../evals/fixture";
+import { any, lateYes } from "./helpers/answers";
+import { workedBy2b } from "./helpers/crew-2b";
 import { owner } from "./helpers/db";
 import {
   calls,
@@ -21,7 +24,7 @@ import {
   scripted,
   type Turn,
 } from "./helpers/model";
-import { now, shop } from "./helpers/shop";
+import { now, parcel, shop } from "./helpers/shop";
 
 const answers = (value: unknown, change: { usage?: object } = {}): Turn =>
   message([{ type: "text", text: JSON.stringify(value) }], "end_turn", change);
@@ -74,9 +77,9 @@ const refundHat: Proposal = {
 const agree = () => answers({ agree: true, problem: null });
 const disagree = (problem: string) => answers({ agree: false, problem });
 const ask = {
-  reason: "policy_silent",
-  question: "Refund the torn hat?",
-  found: ["The hat is torn."],
+  reason: "missing_fact",
+  question: "Which hat was it?",
+  found: ["One hat is torn."],
   wouldDo: "Refund it",
 };
 const look = () => [
@@ -85,10 +88,13 @@ const look = () => [
   calls("policy", { goal: "Which clause covers a torn hat?" }),
   answers(clause),
 ];
-const drafts = (goal: string, p: Proposal = refundHat) => [
-  calls("draft", { goal }),
-  answers(p),
-];
+/** What a draft rests on when the policy settles it. */
+const settled = { open: null, answers: [] };
+const drafts = (
+  goal: string,
+  p: Proposal = refundHat,
+  rests: { open: object | null; answers: string[] } = settled,
+) => [calls("draft", { goal, ...rests }), answers(p)];
 const happy = () => [
   answers(form),
   ...look(),
@@ -98,6 +104,8 @@ const happy = () => [
 const DECLINED = "A person at the shop answered instead:";
 
 const outcome = async (ws: string) => (await read(ws)).events.at(-1);
+const signals = (ws: string) =>
+  withWorkspace(ws, (tx) => crewSignals(tx, "case1"));
 const saved = (ws: string, id: string | null) =>
   withWorkspace(ws, async (tx) => {
     const [p] = await tx
@@ -252,6 +260,7 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
       ["model_turn", "records"],
       ["tool_result", "supervisor"], // what records found
       ["model_turn", "supervisor"],
+      ["tool_result", "policy"], // the saved answers it is shown
       ["model_turn", "policy"],
       ["tool_result", "supervisor"], // what policy found
       ["model_turn", "supervisor"],
@@ -451,6 +460,7 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
         ...clause,
         unknowns: [
           { what: "Wind damage.", blocking: false, kind: "policy_silent" },
+          { what: "Hail damage.", blocking: true, kind: "policy_silent" },
           { what: "4.1 or 4.3?", blocking: true, kind: "policy_conflict" },
         ],
       }),
@@ -522,7 +532,8 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
       }),
       calls("policy", { goal: "Look again." }),
       answers(clause),
-      calls("ask_person", ask),
+      ...drafts("Refund the hat."),
+      agree(),
     );
     await run(ws, client);
     expect((await outcome(ws))?.data).toMatchObject({
@@ -531,6 +542,80 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
         open: [{ kind: "policy_silent", what: "Wind damage." }],
       },
     });
+  });
+
+  const lateOpen = { kind: "late_parcel", what: "It came 9 days late." };
+
+  test("a draft with an open question is saved, and the question is in the signals", async () => {
+    const ws = await shop();
+    const client = scripted(
+      answers(form),
+      calls("policy", { goal: "Which clause?" }),
+      answers({
+        ...clause,
+        unknowns: [
+          { what: "Late, says Policy.", blocking: true, kind: "late_parcel" },
+          { what: "Wind damage.", blocking: true, kind: "policy_silent" },
+        ],
+      }),
+      ...drafts("Refund the hat.", refundHat, { open: lateOpen, answers: [] }),
+      agree(),
+    );
+    const result = await run(ws, client);
+    expect(result).toMatchObject({ state: "working", gaveUp: null });
+    expect(await saved(ws, result.proposalId)).toMatchObject(refundHat);
+    // One question per kind, and the draft's own comes first.
+    expect(await signals(ws)).toMatchObject({
+      open: [lateOpen, { kind: "policy_silent", what: "Wind damage." }],
+      answers: [],
+    });
+    // The Checker is told what is open, and that nobody has said anything yet.
+    expect(String(client.requests.at(-1)?.messages[0].content)).toContain(
+      `"open":${JSON.stringify(lateOpen)},"personSaid":null`,
+    );
+  });
+
+  test("the answers a draft names are in the signals", async () => {
+    const ws = await shop();
+    const answered = { open: null, answers: ["ans_00000001"] };
+    const client = scripted(
+      answers(form),
+      ...drafts("Refund the hat.", refundHat, answered),
+      agree(),
+    );
+    await run(ws, client);
+    expect(await signals(ws)).toMatchObject({
+      open: [],
+      answers: ["ans_00000001"],
+    });
+  });
+
+  test("only the last draft's question and answers count", async () => {
+    const ws = await shop();
+    const client = scripted(
+      answers(form),
+      ...drafts("Refund the hat.", refundHat, {
+        open: lateOpen,
+        answers: ["ans_00000001"],
+      }),
+      disagree("It was reported on day 3."),
+      ...drafts("Refund the hat, it was in time."),
+      agree(),
+    );
+    await run(ws, client);
+    expect(await signals(ws)).toMatchObject({ open: [], answers: [] });
+  });
+
+  test("a draft that leaves out whether a question is open is sent back", async () => {
+    const ws = await shop();
+    const client = scripted(
+      answers(form),
+      calls("draft", { goal: "Refund the hat." }),
+      ...drafts("Refund the hat."),
+      agree(),
+    );
+    expect(await run(ws, client)).toMatchObject({ state: "working", turns: 2 });
+    expect(asText(client)[1]).toContain("Bad input.");
   });
 
   test("two runs at once leave one proposal at most", async () => {
@@ -626,7 +711,7 @@ const capped: Capped[] = [
             type: "tool_use",
             id: "toolu_dear",
             name: "draft",
-            input: { goal: "Refund the hat." },
+            input: { goal: "Refund the hat.", ...settled },
           },
         ],
         "tool_use",
@@ -731,6 +816,102 @@ describe.concurrent("a crash", { timeout: 120_000 }, () => {
   });
 });
 
+describe.concurrent("saved answers", { timeout: 60_000 }, () => {
+  const lateShop = () => shop(parcel(34, 9));
+  const save = (ws: string) =>
+    withWorkspace(ws, (tx) => seedAnswer(tx, lateYes, new Date()));
+  /** The list code handed to Policy, each time it was asked. */
+  const handed = async (ws: string) =>
+    (await read(ws)).events.flatMap(({ kind, data }) => {
+      const r = data as Record<string, unknown>;
+      return kind === "tool_result" && r.name === "saved_answers" ? [r] : [];
+    });
+
+  test("Policy is asked with the answers that match the orders Records read, and none before that", async () => {
+    const ws = await lateShop();
+    const id = await save(ws);
+    const { question, ruling } = lateYes;
+    const client = scripted(
+      answers(form),
+      calls("policy", { goal: "Before any order." }),
+      answers(clause),
+      ...look(),
+      ...drafts("Refund the hat."),
+      agree(),
+    );
+    const result = await run(ws, client);
+    const lists = [[], [{ id, question, ruling }]];
+    expect(await handed(ws)).toEqual(
+      lists.map((list) => ({
+        role: "policy",
+        name: "saved_answers",
+        content: JSON.stringify(list),
+        isError: false,
+      })),
+    );
+    const [first, second] = client.requests.filter((r) =>
+      JSON.stringify(r.system).includes(
+        JSON.stringify(prompts.policy).slice(1, 80),
+      ),
+    );
+    expect(String(first.messages[0].content)).toContain('"savedAnswers":[]');
+    expect(String(second.messages[0].content)).toContain(
+      `"savedAnswers":${JSON.stringify(lists[1])}`,
+    );
+    // policy, records, its two reads, policy, draft: the lists do not count.
+    expect(result.toolCalls).toBe(6);
+  });
+
+  test("a rerun after a crash hands Policy the same answers, whatever was saved since", async () => {
+    const ws = await lateShop();
+    const id = await save(ws);
+    const [ask, found, askPolicy, ...rest] = [
+      ...look(),
+      ...drafts("Refund the hat."),
+      agree(),
+    ];
+    const killed = scripted(
+      answers(form),
+      ask,
+      found,
+      askPolicy,
+      fails(new Error("killed")),
+    );
+    await expect(run(ws, killed)).rejects.toThrow("killed");
+    await owner.query(
+      "update answers set retired_at = now(), retired_by = 'u1' where workspace_id = $1",
+      [ws],
+    );
+    await save(ws);
+    const again = scripted(...rest);
+    await run(ws, again);
+    expect(again.requests[0]).toEqual(killed.requests.at(-1));
+    expect(JSON.stringify(again.requests[0])).toContain(id);
+    expect(await handed(ws)).toHaveLength(1);
+  });
+
+  test("when Intake could not read the message, no answer that asks what it is about is shown", async () => {
+    const ws = await lateShop();
+    await withWorkspace(ws, (tx) =>
+      seedAnswer(
+        tx,
+        {
+          ...lateYes,
+          kind: "policy_silent",
+          actions: ["reply_only"],
+          when: { ...any, intent: "other" },
+        },
+        new Date(),
+      ),
+    );
+    await run(ws, scripted(says("Hm."), says("Hm.")));
+    await declined(ws, null, "It is about a torn hat.");
+    const client = scripted(...look(), calls("ask_person", ask));
+    await run(ws, client);
+    expect((await handed(ws)).map((r) => r.content)).toEqual(["[]"]);
+  });
+});
+
 describe.concurrent("a person says no", { timeout: 60_000 }, () => {
   test("a person declines: the Supervisor continues with the reason, and Intake is not run again", async () => {
     const ws = await shop();
@@ -772,6 +953,84 @@ describe.concurrent("a person says no", { timeout: 60_000 }, () => {
         ],
       },
     ]);
+  });
+
+  test("a person's answer clears the open question", async () => {
+    const ws = await shop();
+    const first = scripted(
+      answers(form),
+      calls("policy", { goal: "Which clause?" }),
+      answers({
+        ...clause,
+        unknowns: [
+          { what: "Wind damage.", blocking: true, kind: "policy_silent" },
+        ],
+      }),
+      ...drafts("Refund the hat.", refundHat, {
+        open: { kind: "late_parcel", what: "It came late." },
+        answers: ["ans_00000001"],
+      }),
+      agree(),
+    );
+    const { proposalId } = await run(ws, first);
+    expect((await signals(ws))?.open).toHaveLength(2);
+    await declined(ws, proposalId, "Store credit only, please.");
+    const second = scripted(
+      ...drafts("Store credit for the hat.", credit),
+      agree(),
+    );
+    await run(ws, second);
+    expect(await signals(ws)).toMatchObject({ open: [], answers: [] });
+    // The Checker hears the person too.
+    expect(String(second.requests.at(-1)?.messages[0].content)).toContain(
+      `"personSaid":"${DECLINED} Store credit only, please."`,
+    );
+  });
+
+  test("a run recorded by crew-0579281e and then declined ends with a person, and saves no draft", async () => {
+    const { ws, proposalId } = await workedBy2b();
+    const drafted = () =>
+      withWorkspace(ws, (tx) =>
+        tx
+          .select({ id: proposals.id })
+          .from(proposals)
+          .where(eq(proposals.caseId, "case1")),
+      );
+    // However often the person says no, it stays with a person and pays for nothing.
+    for (const reason of ["Store credit only.", "I said store credit."]) {
+      await declined(ws, proposalId, reason);
+      const client = scripted();
+      expect(await run(ws, client)).toMatchObject({
+        state: "waiting",
+        gaveUp: "no_decision",
+        proposalId: null,
+      });
+      expect(client.requests).toEqual([]);
+      expect(await read(ws)).toMatchObject({
+        state: "waiting",
+        action: null,
+        ask: { reason: "no_decision" },
+      });
+      expect(await drafted()).toEqual([{ id: proposalId }]);
+    }
+  });
+
+  // Policy had answered, a draft was asked for, the Checker had agreed.
+  test.for([
+    8, 10, 13,
+  ])("a run crew-0579281e left after event %i ends with a person, and saves no draft", async (last) => {
+    const { ws } = await workedBy2b(last);
+    const client = scripted();
+    expect(await run(ws, client)).toMatchObject({
+      state: "waiting",
+      gaveUp: "no_decision",
+      proposalId: null,
+    });
+    expect(client.requests).toEqual([]);
+    const drafted = await withWorkspace(ws, (tx) =>
+      tx.select().from(proposals).where(eq(proposals.caseId, "case1")),
+    );
+    expect(drafted).toEqual([]);
   });
 
   test("after two declines, a rerun rebuilds both answers in order", async () => {
@@ -1014,6 +1273,16 @@ describe.concurrent(
     });
   },
 );
+
+test("the saved answers handed to Policy are not shown to a person", () => {
+  const data = {
+    role: "policy",
+    name: "saved_answers",
+    content: '[{"id":"ans_00000001","question":"Late?","ruling":"Yes."}]',
+    isError: false,
+  };
+  expect(noted(data)).toEqual([]);
+});
 
 test("the shop's checks of a draft are not shown to a person", () => {
   for (const isError of [false, true])

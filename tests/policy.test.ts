@@ -20,6 +20,8 @@ describe("the policy's own words", () => {
         "“4.2 It must be  reported within 30 days of ordering.”",
       ),
     ).toBe(true);
+    // The number may stand outside the quote marks.
+    expect(quoteFits("4.2", `4.2 “${late}”`)).toBe(true);
     expect(quoteFits("4.2", "reported within 30 days")).toBe(true);
     expect(quoteFits("Limits", "Refund: $100")).toBe(true);
   });
@@ -30,6 +32,8 @@ describe("the policy's own words", () => {
     ).toBe(false);
     expect(quoteFits("4.1", late)).toBe(false);
     expect(quoteFits("9.9", late)).toBe(false);
+    // The number of another clause is not this one's.
+    expect(quoteFits("4.2", `4.1 ${late}`)).toBe(false);
     // Cut inside a word or a number, it says something else.
     expect(quoteFits("Limits", "Refund: $10")).toBe(false);
     expect(quoteFits("4.2", "“”")).toBe(false);

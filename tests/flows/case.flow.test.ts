@@ -29,6 +29,7 @@ import { recordUses } from "@/memory/answers";
 import { sampleShopProvider } from "@/shop/provider";
 import { seedAnswer } from "../../evals/fixture";
 import { lateYes } from "../helpers/answers";
+import { workedBy2b } from "../helpers/crew-2b";
 import { toolUse } from "../helpers/model";
 import { parcel, type Setup, shop } from "../helpers/shop";
 
@@ -88,9 +89,11 @@ const form = {
   requestedOutcome: "refund",
   steering: { flagged: false, passage: null as string | null },
 };
+/** What a draft rests on when the policy settles it. */
+const settled = { open: null as object | null, answers: [] as string[] };
 /** The Supervisor asks for a draft, the Resolver writes it, the Checker agrees. */
-const drafted = (proposal: object) => [
-  delegates("draft", { goal: "Settle the torn hat." }),
+const drafted = (proposal: object, rests = settled) => [
+  delegates("draft", { goal: "Settle the torn hat.", ...rests }),
   json("resolver", proposal),
   json("checker", { agree: true, problem: null }),
 ];
@@ -391,6 +394,59 @@ describe.concurrent("a case as a durable run", () => {
     });
   });
 
+  test("a draft with an open question: a person gets the question and the draft, and approving it sends it out", async () => {
+    const what = "No clause says whether a hat torn by wind is covered.";
+    const reply = {
+      action: "reply_only",
+      orderNumber: 10001,
+      lines: [],
+      amountCents: null,
+      clauses: [],
+      reply: "Sorry, wind damage is not covered.",
+    };
+    const ws = await replayed([
+      json("intake", form),
+      ...drafted(reply, {
+        open: { kind: "policy_silent", what },
+        answers: [],
+      }),
+    ]);
+    const run = await begin(ws);
+    const askId = await asked(run, ws);
+    expect((await look(ws)).asks).toMatchObject([
+      {
+        rule: "policy_silent",
+        proposalId: expect.stringMatching(/^prop_/),
+        found: [what, "The policy doesn't cover this."],
+        open: [{ kind: "policy_silent", what, known: true }],
+      },
+    ]);
+    await approve(ws, askId);
+    await letItGo(run);
+    expect(await run.returnValue).toBe("closed");
+    expect(await look(ws)).toMatchObject({ reply: reply.reply, actions: [] });
+  });
+
+  // Its declined twin is in crew-run.test.ts.
+  test("a run recorded by crew-0579281e, approved, still goes out", async () => {
+    const { ws } = await workedBy2b();
+    const run = await begin(ws);
+    const askId = await asked(run, ws);
+    expect((await look(ws)).asks).toMatchObject([
+      {
+        rule: "suspicious_message",
+        question: expect.stringMatching(/^Refund \$84\.00 on order \d+\?$/),
+      },
+    ]);
+    await approve(ws, askId);
+    await letItGo(run);
+    expect(await run.returnValue).toBe("closed");
+    expect(await look(ws)).toMatchObject({
+      actions: [{ kind: "refund" }],
+      executions: [{ state: "done" }],
+    });
+  });
+
   test("over the limit on a late parcel: the ask tells of both", async () => {
     const ws = await replayed(crew(refundHat), {
       setup: late,
@@ -582,13 +638,13 @@ describe.concurrent("a case as a durable run", () => {
       turns: [
         json("intake", flagged),
         delegates("ask_person", {
-          reason: "person_decides",
-          question: "Refund the hat?",
+          reason: "missing_fact",
+          question: "Which hat was it?",
           found: ["The hat is torn."],
           wouldDo: "Refund it",
         }),
       ],
-      rule: "person_decides",
+      rule: "missing_fact",
       rest: ["The hat is torn."],
     },
     {
@@ -651,7 +707,7 @@ describe.concurrent("a case as a durable run", () => {
 
   /** A second draft needs its own goal, or the same delegation gives up. */
   const redrafted = (goal: string, agree = true) => [
-    delegates("draft", { goal }),
+    delegates("draft", { goal, ...settled }),
     json("resolver", refundHat),
     json("checker", { agree, problem: agree ? null : "It needs a photo." }),
   ];

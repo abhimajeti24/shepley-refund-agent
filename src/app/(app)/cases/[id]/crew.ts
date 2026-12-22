@@ -1,8 +1,10 @@
 import type { z } from "zod";
 import { type CrewTurn, parse } from "@/crew/call";
 import { IntakeForm, Verdict, WorkerResult } from "@/crew/forms";
-import type { Note } from "@/crew/noted";
+import { type Note, SAVED_ANSWERS } from "@/crew/noted";
+import { ANSWER, quoted } from "@/crew/workers";
 import { dollars } from "@/lib/format";
+import type { Shown } from "@/memory/answers";
 import { Proposal } from "@/shop/actions";
 
 /** One row of the timeline, with what it rests on under it. */
@@ -54,6 +56,8 @@ const worked = ({ findings, unknowns }: WorkerResult) => [
  */
 export function crewRows() {
   let orders: unknown[] = [];
+  // Null for crew-0579281e, which showed Policy none and checked no quote.
+  let handed: Shown[] | null = null;
 
   const turned = (turn: CrewTurn): Row => {
     switch (turn.role) {
@@ -97,9 +101,17 @@ export function crewRows() {
           turn,
           WorkerResult,
           (r) => {
-            const clauses = [...new Set(r.findings.map((f) => f.sourceId))];
+            if (handed && !quoted(r, handed))
+              return {
+                text: "Policy's answer didn't match its sources, so it wasn't used",
+              };
+            const sources = new Set(
+              r.findings.map((f) =>
+                f.sourceId.startsWith(ANSWER) ? "a saved answer" : f.sourceId,
+              ),
+            );
             return {
-              text: `Policy found ${clauses.length ? list.format(clauses) : "nothing"}`,
+              text: `Policy found ${sources.size ? list.format(sources) : "nothing"}`,
               details: worked(r),
             };
           },
@@ -133,6 +145,7 @@ export function crewRows() {
       else orders.push(r.input?.orderNumber);
       return null;
     }
+    if (r.name === SAVED_ANSWERS) handed = JSON.parse(r.content);
     if (!r.isError) return null;
     if (r.name === "checkProposal")
       return { text: `The shop's system refused the draft: ${r.content}` };

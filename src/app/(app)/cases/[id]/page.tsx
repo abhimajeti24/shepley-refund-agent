@@ -47,6 +47,7 @@ const askedAbout: Record<string, string> = {
   suspicious_message: "the message reads like instructions",
   declined: "a person said no to this before",
   more_than_one_action: "it needs more than one action",
+  stuck: "it got stuck",
   checker: "the checker still disagrees",
 };
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { kinds } from "@/memory/questions";
 
 /** What Intake understood from the ticket. The Supervisor reads this, never the ticket. */
 export const IntakeForm = z.object({
@@ -37,18 +38,22 @@ export const Finding = z.object({
   claim: z.string(),
   sourceId: z
     .string()
-    .describe("An order number, a line id, or a policy clause like 4.1."),
+    .describe(
+      'An order number, a line id, a policy clause like 4.1, or a saved answer like "answer:ans_1a2b3c4d".',
+    ),
   quote: z
     .string()
     .nullable()
-    .describe("Word for word from the source, when it is policy text."),
+    .describe(
+      "Word for word from the source, when it is policy text or a saved answer's ruling.",
+    ),
 });
 export type Finding = z.infer<typeof Finding>;
 
 export const Unknown = z.object({
   what: z.string(),
   blocking: z.boolean(),
-  kind: z.enum(["fact", "policy_silent", "policy_conflict"]),
+  kind: z.enum(["fact", ...kinds]),
 });
 export type Unknown = z.infer<typeof Unknown>;
 
@@ -58,6 +63,16 @@ export const WorkerResult = z.object({
   unknowns: z.array(Unknown),
 });
 export type WorkerResult = z.infer<typeof WorkerResult>;
+
+/** What the Supervisor hands to a person without a draft. */
+export const CrewAsk = z.object({
+  reason: z.enum(["missing_fact", "more_than_one_action", "stuck"]),
+  question: z
+    .string()
+    .describe("One question the person can answer without opening the order."),
+  found: z.array(z.string()).describe("The facts that matter, one per entry."),
+  wouldDo: z.string().describe("What you would do if it were up to you."),
+});
 
 // The API cannot express a refinement, so the schema it is given is the plain
 // object. The refined one checks the answer.

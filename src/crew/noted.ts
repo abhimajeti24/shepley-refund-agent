@@ -7,11 +7,16 @@ export type Note = {
   isError?: boolean;
 };
 
+/** The name of the recorded list of saved answers that Policy was shown. */
+export const SAVED_ANSWERS = "saved_answers";
+
 /** A tool result as lines a person can read, for the question they are asked. */
 export function noted({ role, name, content, isError }: Note): string[] {
   // Records' own reads of the orders: its findings cover them. The check of a
-  // draft names a function, and a draft it refused has its own row.
-  if (role === "records" || name === "checkProposal") return [];
+  // draft names a function, and a draft it refused has its own row. The saved
+  // answers Policy was shown are not what it found.
+  if (role === "records" || name === "checkProposal" || name === SAVED_ANSWERS)
+    return [];
   let lines = [`${name}: ${content}`];
   // The crew's Records and Policy answer in JSON: show what they found.
   if (

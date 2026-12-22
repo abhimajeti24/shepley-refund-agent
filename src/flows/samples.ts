@@ -83,6 +83,10 @@ export function fromTemplate(
     return values[name];
   };
   return JSON.parse(JSON.stringify(r.turns), (_, v) => {
+    // ponytail: crew-0579281e drafted only when no question was open, and had
+    // no field to say so. Goes when no sample is a recording of that crew.
+    if (v?.type === "tool_use" && v.name === "draft")
+      return { ...v, input: { open: null, answers: [], ...v.input } };
     if (typeof v !== "string") return v;
     // Alone it keeps its type: a tool takes the order number as a number.
     const alone = v.match(/^\{\{(\w+)\}\}$/);
