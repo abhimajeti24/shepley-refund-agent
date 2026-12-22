@@ -26,6 +26,7 @@ export const crewVersion = `crew-${createHash("sha256")
   .slice(0, 8)}`;
 
 const json = (value: unknown) => JSON.stringify(value);
+const today = (now: Date) => `Today is ${now.toISOString().slice(0, 10)}.\n\n`;
 
 /** The ticket goes in as one line of JSON, so nothing in it can pass for our own text. */
 export function intake(
@@ -104,7 +105,7 @@ export async function records(
     client,
     role: "records",
     system: prompts.records,
-    user: `Today is ${a.now.toISOString().slice(0, 10)}.\n\nGoal: ${a.goal}\n\nWhat the orders show, as JSON:\n${json(results)}`,
+    user: `${today(a.now)}Goal: ${a.goal}\n\nWhat the orders show, as JSON:\n${json(results)}`,
     schema: WorkerResult,
     signal,
   });
@@ -114,6 +115,7 @@ export function policy(
   j: Journal,
   client: ModelClient,
   a: {
+    now: Date;
     intent: string;
     requestedOutcome: string;
     findings: Finding[];
@@ -125,7 +127,7 @@ export function policy(
     client,
     role: "policy",
     system: prompts.policy,
-    user: `Goal: ${a.goal}\n\nThe case, as JSON:\n${json({ intent: a.intent, requestedOutcome: a.requestedOutcome, findings: a.findings })}`,
+    user: `${today(a.now)}Goal: ${a.goal}\n\nThe case, as JSON:\n${json({ intent: a.intent, requestedOutcome: a.requestedOutcome, findings: a.findings })}`,
     schema: WorkerResult,
     signal,
   });
@@ -135,6 +137,7 @@ export function resolve(
   j: Journal,
   client: ModelClient,
   a: {
+    now: Date;
     claims: string[];
     requestedOutcome: string;
     findings: Finding[];
@@ -147,7 +150,7 @@ export function resolve(
     client,
     role: "resolver",
     system: prompts.resolver,
-    user: `Goal: ${a.goal}\n\nThe case, as JSON:\n${json({ claims: a.claims, requestedOutcome: a.requestedOutcome, findings: a.findings, problem: a.problem })}`,
+    user: `${today(a.now)}Goal: ${a.goal}\n\nThe case, as JSON:\n${json({ claims: a.claims, requestedOutcome: a.requestedOutcome, findings: a.findings, problem: a.problem })}`,
     schema: Proposal,
     signal,
   });
@@ -156,14 +159,14 @@ export function resolve(
 export function check(
   j: Journal,
   client: ModelClient,
-  a: { draft: Proposal; claims: string[]; findings: Finding[] },
+  a: { now: Date; draft: Proposal; claims: string[]; findings: Finding[] },
   signal: AbortSignal,
 ): W<Verdict> {
   return callRole(j, {
     client,
     role: "checker",
     system: prompts.checker,
-    user: `The draft and what it rests on, as JSON:\n${json({ draft: a.draft, claims: a.claims, findings: a.findings })}`,
+    user: `${today(a.now)}The draft and what it rests on, as JSON:\n${json({ draft: a.draft, claims: a.claims, findings: a.findings })}`,
     schema: Verdict,
     signal,
   });

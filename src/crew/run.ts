@@ -251,7 +251,8 @@ export async function runCrew(opts: {
   const heard = (r: WorkerResult, from: "records" | "policy"): Said => {
     if (from === "records") fromRecords.push(...r.findings);
     findings.push(...r.findings);
-    // What a worker lacked before and has now is no longer lacking.
+    // The worker's latest result replaces its earlier one, even if it was
+    // asked something else.
     blocking[from] = [];
     for (const u of r.unknowns)
       if (u.kind === "fact") {
@@ -267,7 +268,7 @@ export async function runCrew(opts: {
       resolve(
         w,
         client,
-        { claims, requestedOutcome, findings, goal, problem },
+        { now, claims, requestedOutcome, findings, goal, problem },
         signal,
       ),
     );
@@ -287,7 +288,7 @@ export async function runCrew(opts: {
       return { content: checked.content, isError: true };
     }
     const verdict = await value(
-      check(w, client, { draft: drafted, claims, findings }, signal),
+      check(w, client, { now, draft: drafted, claims, findings }, signal),
     );
     if (!verdict.agree && ++disagreed < 2) {
       problem = verdict.problem;
@@ -326,7 +327,13 @@ export async function runCrew(opts: {
       }
       case "policy": {
         const { goal } = parsed.data as Inputs["policy"];
-        const a = { intent, requestedOutcome, findings: fromRecords, goal };
+        const a = {
+          now,
+          intent,
+          requestedOutcome,
+          findings: fromRecords,
+          goal,
+        };
         return heard(await value(policy(w, client, a, signal)), "policy");
       }
       case "draft":

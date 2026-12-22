@@ -46,7 +46,7 @@ test("the timeline tells the sample case in order", async ({ page }) => {
     [
       /^Intake read the message/,
       /^The supervisor asked Records/,
-      /^Records looked up the customer's orders/,
+      /^Records looked up order \d+/,
       /^The supervisor asked Records/,
       /^Records looked up order \d+/,
       /^The supervisor asked Policy/,
@@ -100,7 +100,7 @@ test("the acts sample's timeline shows Intake, Records, Policy, the draft and th
   await expect(rows(page)).toHaveText([
     /^Intake read the message.*hole near the drawcord/,
     /^The supervisor asked Records/,
-    /^Records looked up the customer's orders.*Could not settle: /,
+    /^Records looked up order \d+.*Could not settle: /,
     /^The supervisor asked Records/,
     /^Records looked up order \d+.*1 x Pack rain cover/,
     /^The supervisor asked Policy/,
@@ -186,7 +186,7 @@ test("an answer that doesn't fit, and a request the crew can't take, are still r
   ]);
   await expect(rows(page)).toContainText([
     "Records answered",
-    "Records looked up the customer's orders",
+    /Records looked up order \d+/,
     "The supervisor asked for a draft",
     "The supervisor's request failed: Bad input.",
     "Drafted a refund of $18.00 under 4.1",

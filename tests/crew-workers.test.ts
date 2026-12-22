@@ -206,6 +206,41 @@ describe.concurrent("the five workers", () => {
     expect(await readsOf(ws)).toEqual([["list_orders", {}]]);
   });
 
+  test("Policy, the Resolver and the Checker are told today's date", async () => {
+    const ws = await shop();
+    const client = scripted(
+      answers(found),
+      answers(draft),
+      answers({ agree: true, problem: null }),
+    );
+    const j = await openJournal(ws, "case1");
+    const { claims, requestedOutcome } = form;
+    const { findings } = found;
+    const goal = "g";
+    await policy(
+      j,
+      client,
+      { now, intent: form.intent, requestedOutcome, findings, goal },
+      signal,
+    );
+    await resolve(
+      j,
+      client,
+      { now, claims, requestedOutcome, findings, goal, problem: null },
+      signal,
+    );
+    await check(j, client, { now, draft, claims, findings }, signal);
+    // The date line is all that is new: each request is otherwise as it was.
+    const day = "Today is 2026-12-18.\n\n";
+    expect(client.requests.map(userOf)).toEqual([
+      `${day}Goal: g\n\nThe case, as JSON:\n${JSON.stringify({ intent: form.intent, requestedOutcome, findings })}`,
+      `${day}Goal: g\n\nThe case, as JSON:\n${JSON.stringify({ claims, requestedOutcome, findings, problem: null })}`,
+      `${day}The draft and what it rests on, as JSON:\n${JSON.stringify({ draft, claims, findings })}`,
+    ]);
+    for (const request of client.requests)
+      expect(JSON.stringify(request)).not.toContain("c1@example.com");
+  });
+
   test("Policy sees no name, email or ticket text", async () => {
     const ws = await shop({ message: "TICKET-TEXT from Pat" });
     const client = scripted(answers({ ...found, findings: [] }));
@@ -213,6 +248,7 @@ describe.concurrent("the five workers", () => {
       await openJournal(ws, "case1"),
       client,
       {
+        now,
         intent: "damaged_or_wrong",
         requestedOutcome: "refund",
         findings: found.findings,
@@ -246,6 +282,7 @@ describe.concurrent("the five workers", () => {
       j,
       client,
       {
+        now,
         claims: form.claims,
         requestedOutcome: "refund",
         findings: found.findings,
@@ -258,7 +295,12 @@ describe.concurrent("the five workers", () => {
     const verdict = await check(
       j,
       client,
-      { draft: drafted.value, claims: form.claims, findings: found.findings },
+      {
+        now,
+        draft: drafted.value,
+        claims: form.claims,
+        findings: found.findings,
+      },
       signal,
     );
     expect(verdict).toEqual({ value: { agree: true, problem: null } });
@@ -281,7 +323,7 @@ describe.concurrent("the five workers", () => {
     const result = await check(
       await openJournal(ws, "case1"),
       client,
-      { draft, claims: [], findings: [] },
+      { now, draft, claims: [], findings: [] },
       signal,
     );
     expect(result).toEqual({ gaveUp: "no_decision" });
@@ -297,7 +339,7 @@ describe.concurrent("the five workers", () => {
     await check(
       await openJournal(ws, "case1"),
       client,
-      { draft, claims: [], findings: [] },
+      { now, draft, claims: [], findings: [] },
       signal,
     );
     const schema = client.requests[0].output_config?.format;
