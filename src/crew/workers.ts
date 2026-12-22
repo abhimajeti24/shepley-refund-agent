@@ -61,13 +61,14 @@ export async function records(
   },
   signal: AbortSignal,
 ): W<WorkerResult> {
-  const reads: [string, object][] = [
-    ["list_orders", {}],
-    ...[...new Set(a.orderNumbers)]
+  const getOrders = (numbers: number[]) =>
+    numbers
       .slice(0, MAX_ORDERS)
-      .map((orderNumber): [string, object] => ["get_order", { orderNumber }]),
-  ];
+      .map((orderNumber): [string, object] => ["get_order", { orderNumber }]);
+  const named = [...new Set(a.orderNumbers)];
+  const reads: [string, object][] = [["list_orders", {}], ...getOrders(named)];
   const results: unknown[] = [];
+  // Reads added below are read too.
   for (const [name, input] of reads) {
     signal.throwIfAborted();
     const read = await j.next("tool_result", async () => {
@@ -90,6 +91,14 @@ export async function records(
       content: read.content,
       isError: read.isError,
     });
+    // With none named, the newest on the list are read. The numbers come from
+    // the recorded result, so a rerun reads the same ones.
+    if (name === "list_orders" && !named.length && !read.isError) {
+      const { orders } = JSON.parse(read.content) as {
+        orders: { orderNumber: number }[];
+      };
+      reads.push(...getOrders(orders.map((o) => o.orderNumber)));
+    }
   }
   return callRole(j, {
     client,

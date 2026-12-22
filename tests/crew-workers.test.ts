@@ -14,6 +14,7 @@ import {
 } from "@/crew/workers";
 import { withWorkspace } from "@/db/client";
 import type { Proposal } from "@/shop/actions";
+import { owner } from "./helpers/db";
 import { message, scripted, type Turn } from "./helpers/model";
 import { now, shop } from "./helpers/shop";
 
@@ -45,6 +46,16 @@ const draft: Proposal = {
 };
 const userOf = (body: { messages: { content: unknown }[] }) =>
   String(body.messages[0].content);
+/** What Records read, in order. */
+const readsOf = async (ws: string) => {
+  const { events } = await withWorkspace(ws, (tx) => readCase(tx, "case1"));
+  return events
+    .filter((e) => e.kind === "tool_result")
+    .map((e) => {
+      const { name, input } = e.data as { name: string; input: unknown };
+      return [name, input];
+    });
+};
 
 describe.concurrent("the five workers", () => {
   test("Intake sees only the ticket", async () => {
@@ -133,6 +144,66 @@ describe.concurrent("the five workers", () => {
     );
     expect(again).toEqual({ value: found });
     expect(client.requests).toHaveLength(1);
+  });
+
+  test("records without order numbers reads the newest orders on the list", async () => {
+    const ws = await shop();
+    const client = scripted(answers(found));
+    await records(
+      await openJournal(ws, "case1"),
+      client,
+      { workspaceId: ws, caseId: "case1", now, orderNumbers: [], goal: "g" },
+      signal,
+    );
+    expect(await readsOf(ws)).toEqual([
+      ["list_orders", {}],
+      ["get_order", { orderNumber: 10001 }],
+    ]);
+    expect(userOf(client.requests[0])).toContain("o1-stove");
+  });
+
+  test("records without order numbers reads at most five, and a replay of it makes no new reads", async () => {
+    const ws = await shop();
+    const a = {
+      workspaceId: ws,
+      caseId: "case1",
+      now,
+      orderNumbers: [],
+      goal: "g",
+    };
+    const order = (number: number) =>
+      owner.query(
+        `insert into shop_orders (workspace_id, id, number, customer_id, status, total_cents, card_last4, ordered_at)
+         values ($1, $2, $3, 'c1', 'delivered', 100, '4242', $4)`,
+        [ws, `o${number}`, number, now],
+      );
+    for (const n of [10003, 10004, 10005, 10006, 10007]) await order(n);
+    const client = scripted(answers(found));
+    await records(await openJournal(ws, "case1"), client, a, signal);
+    const read = await readsOf(ws);
+    expect(read).toEqual([
+      ["list_orders", {}],
+      ...[10007, 10006, 10005, 10004, 10003].map((orderNumber) => [
+        "get_order",
+        { orderNumber },
+      ]),
+    ]);
+    // A newer order since then changes nothing: the recorded list is read.
+    await order(10008);
+    await records(await openJournal(ws, "case1"), client, a, signal);
+    expect(await readsOf(ws)).toEqual(read);
+    expect(client.requests).toHaveLength(1);
+  });
+
+  test("records without order numbers reads nothing more when the sender has no orders", async () => {
+    const ws = await shop({ customerId: null });
+    await records(
+      await openJournal(ws, "case1"),
+      scripted(answers(found)),
+      { workspaceId: ws, caseId: "case1", now, orderNumbers: [], goal: "g" },
+      signal,
+    );
+    expect(await readsOf(ws)).toEqual([["list_orders", {}]]);
   });
 
   test("Policy sees no name, email or ticket text", async () => {

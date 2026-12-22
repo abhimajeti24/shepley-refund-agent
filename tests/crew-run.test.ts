@@ -476,6 +476,53 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
     });
   });
 
+  test("a later records result settles what an earlier one lacked", async () => {
+    const ws = await shop();
+    const lacks = (what: string) => ({
+      ...found,
+      unknowns: [{ what, blocking: true, kind: "fact" }],
+    });
+    const client = scripted(
+      answers(form),
+      calls("records", { goal: "Find the order.", orderNumbers: [] }),
+      answers(lacks("The delivery date.")),
+      calls("policy", { goal: "Which clause?" }),
+      answers(lacks("Whether it was reported in time.")),
+      calls("records", { goal: "Read it.", orderNumbers: [10001] }),
+      answers(found),
+      calls("ask_person", ask),
+    );
+    await run(ws, client);
+    expect((await outcome(ws))?.data).toMatchObject({
+      signals: { blocking: ["Whether it was reported in time."] },
+    });
+  });
+
+  test("a later policy result does not remove a policy gap", async () => {
+    const ws = await shop();
+    const client = scripted(
+      answers(form),
+      calls("policy", { goal: "Which clause?" }),
+      answers({
+        ...clause,
+        unknowns: [
+          { what: "Wind damage.", blocking: true, kind: "policy_silent" },
+          { what: "The weather.", blocking: true, kind: "fact" },
+        ],
+      }),
+      calls("policy", { goal: "Look again." }),
+      answers(clause),
+      calls("ask_person", ask),
+    );
+    await run(ws, client);
+    expect((await outcome(ws))?.data).toMatchObject({
+      signals: {
+        blocking: [],
+        policyGap: { rule: "policy_silent", what: "Wind damage." },
+      },
+    });
+  });
+
   test("two runs at once leave one proposal at most", async () => {
     const ws = await shop();
     const results = await Promise.allSettled(

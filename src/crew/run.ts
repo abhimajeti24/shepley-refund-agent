@@ -33,7 +33,7 @@ import {
 export type CrewSignals = {
   /** The passage Intake flagged as steering. */
   steering: string | null;
-  /** Blocking "fact" unknowns from this round's workers. */
+  /** Blocking "fact" unknowns from each worker's latest result this round. */
   blocking: string[];
   /** The first unknown from Policy where the policy is silent or contradicts itself. */
   policyGap: { rule: "policy_silent" | "policy_conflict"; what: string } | null;
@@ -184,7 +184,7 @@ export async function runCrew(opts: {
   const fromRecords: Finding[] = [];
   const findings: Finding[] = [];
   // This round's. A person's answer settles what the last round found.
-  let blocking: string[] = [];
+  let blocking = { records: [] as string[], policy: [] as string[] };
   let policyGap: CrewSignals["policyGap"] = null;
   let problem: string | null = null;
   let disagreed = 0;
@@ -201,7 +201,7 @@ export async function runCrew(opts: {
     if (answer !== null) return answer;
     const signals: CrewSignals = {
       steering,
-      blocking: [...blocking],
+      blocking: [...blocking.records, ...blocking.policy],
       policyGap,
       checker,
     };
@@ -237,7 +237,7 @@ export async function runCrew(opts: {
     reminded = false;
     Object.assign(result, { turns: 0, toolCalls: 0, refusedProposals: 0 });
     spentBefore = j.spentMicros();
-    blocking = [];
+    blocking = { records: [], policy: [] };
     policyGap = null;
     problem = null;
     disagreed = 0;
@@ -251,9 +251,11 @@ export async function runCrew(opts: {
   const heard = (r: WorkerResult, from: "records" | "policy"): Said => {
     if (from === "records") fromRecords.push(...r.findings);
     findings.push(...r.findings);
+    // What a worker lacked before and has now is no longer lacking.
+    blocking[from] = [];
     for (const u of r.unknowns)
       if (u.kind === "fact") {
-        if (u.blocking) blocking.push(u.what);
+        if (u.blocking) blocking[from].push(u.what);
       } else if (from === "policy")
         policyGap ??= { rule: u.kind, what: u.what };
     return { content: JSON.stringify(r), isError: false };
