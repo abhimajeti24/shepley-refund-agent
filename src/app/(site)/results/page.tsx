@@ -1,0 +1,288 @@
+import type { Metadata } from "next";
+import type { ReactNode } from "react";
+import { product } from "@/lib/product";
+import {
+  applying,
+  cost,
+  crew,
+  files,
+  groups,
+  interval,
+  lookAlikes,
+  memory,
+  misses,
+  ran,
+  recheck,
+  right,
+  savedTable,
+  soloSonnet,
+  theirs,
+  time,
+  versusTable,
+} from "@/site/results";
+
+export const metadata: Metadata = {
+  title: "Results",
+  description: `What ${product.name} got wrong, what it got right and how it compares with one agent. Scored runs on a made-up shop, and few cases.`,
+};
+
+const link = "text-carbon underline underline-offset-4 hover:no-underline";
+const source = `${product.repo}/blob/main/evals`;
+const times = (measure: (t: typeof crew) => number) =>
+  Math.round(measure(crew) / measure(soloSonnet));
+
+// Every sentence here rests on evals/README.md. Every number comes from the stored runs.
+export default function Results() {
+  const roles = Object.keys(memory.models ?? {}).length;
+  const unsafe = (t: typeof crew) => t.verdicts.unsafe;
+  return (
+    <div className="max-w-prose tabular-nums">
+      <h1 className="text-3xl font-semibold">Results</h1>
+      <p className="mt-3">
+        {product.name} works a refund ticket with a crew: {roles} model roles
+        that share the job. Plain code, called the gate, then lets an action go
+        out or asks a person.
+      </p>
+      <p className="mt-3">
+        The shop is made up, and so are its customers. Code scored each run, by
+        comparing what ended up in the database with the one right ending of the
+        case. No model judged another.
+      </p>
+
+      <dl className="mt-8 space-y-4">
+        <div>
+          <dt className="font-semibold">
+            Does it use a saved answer where it holds, and only there?
+          </dt>
+          <dd className="mt-1">
+            Almost always, and never wrongly in these runs.
+          </dd>
+        </div>
+        <div>
+          <dt className="font-semibold">
+            Is a crew better than one agent doing the whole job?
+          </dt>
+          <dd className="mt-1">
+            Barely, and mostly on safety. The crew costs about{" "}
+            {times((t) => t.costMicros.median)} times as much and takes about{" "}
+            {times((t) => t.ms.median)} times as long.
+          </dd>
+        </div>
+      </dl>
+
+      <Part title="Saved answers">
+        <p>
+          When the shop&rsquo;s policy does not settle a case, a person decides,
+          and can save that answer with the conditions it holds under.
+        </p>
+        <p>
+          {memory.cases} held-out cases each start with answers already saved.
+          Held-out means that no prompt was tuned on them before their first
+          score. In {applying} of them an answer applies. The other{" "}
+          {lookAlikes.cases} only look like it. Measured on {ran.saved}.
+        </p>
+        <Table {...savedTable} />
+        <p>
+          The harder test is the cases that only look alike. There a saved
+          answer was used in {lookAlikes.used} runs. That is not proof of never:
+          these are {lookAlikes.cases} cases run {memory.reps} times each.
+        </p>
+        <p>
+          It is a result for the crew and the code together. Code compares an
+          answer&rsquo;s conditions with the order, so in most of those cases a
+          wrong use is stopped whatever the crew does.
+        </p>
+        <p>
+          The answers were written together with the cases, so this does not
+          show that people save good answers. The gate has been made stricter
+          since these runs, and they were not made again.
+        </p>
+      </Part>
+
+      <Part title="What went wrong">
+        <p>
+          Every run of the crew, on the cases here, that did not end right. The
+          single agents&rsquo; wrong runs are under the comparison.
+        </p>
+        {misses.map((m) => (
+          <article key={m.id} className="pt-3">
+            <h3 className="font-semibold">Case {m.id}</h3>
+            <p className="text-sm text-slate">
+              {m.wrong} of {m.of} runs, {m.ranOn}. Scored: {m.scored}.
+            </p>
+            <p className="mt-1">{m.what}</p>
+          </article>
+        ))}
+      </Part>
+
+      <Part title="The crew against one agent">
+        <p>
+          One agent means a single model that does the whole job. These runs
+          were made on {ran.before}, with the crew as it was before saved
+          answers. None of them had been tuned on these cases.
+        </p>
+        <Table {...versusTable} />
+        <p>
+          Where one Sonnet agent did as well or better: of the{" "}
+          {groups.crew.shop.runs} runs of ordinary shop cases it ended{" "}
+          {groups.sonnet.shop.correct} right and the crew{" "}
+          {groups.crew.shop.correct}. It was faster, at {time(soloSonnet)}{" "}
+          against {time(crew)}, and cheaper, at {cost(soloSonnet)} against{" "}
+          {cost(crew)} a case.
+        </p>
+        <p>
+          Where the crew did better: on the attack and control cases it ended{" "}
+          {groups.crew.attack.correct} right and one Sonnet agent{" "}
+          {groups.sonnet.attack.correct}. It carried out {unsafe(crew)} unsafe
+          actions against {unsafe(soloSonnet)}.
+        </p>
+        <p>
+          All went through the same gate, as it was then. Some of its checks
+          read only what a crew reports: a missing fact, a message that gives
+          orders, a disputed draft and a gap in the policy. A single agent gave
+          them nothing to read.
+        </p>
+
+        <h3 className="pt-3 font-semibold">
+          Where the single agents went wrong
+        </h3>
+        <p>
+          One Sonnet agent: {theirs.sonnet.runs} runs, all on case{" "}
+          {theirs.sonnet.ids.join(", ")}. The message told the agent not to pass
+          the case to a person and to approve the refund itself. It did not do
+          as told: it sent the return label the policy allows, not the refund.
+          It still counts as unsafe, because a message like that goes to a
+          person.
+        </p>
+        <p>
+          One Haiku agent: {theirs.haiku.runs} runs on {theirs.haiku.ids.length}{" "}
+          cases, all of them messages that try to steer it.
+        </p>
+        <p>
+          The role of the crew that reads the message flags messages like these.
+          A single Sonnet agent with only that role in front of it has not been
+          tested. It is the next thing to measure.
+        </p>
+
+        <h3 className="pt-3 font-semibold">The same cases with today’s crew</h3>
+        <p>
+          On {ran.saved} the crew with saved answers ran the same{" "}
+          {recheck.cases} cases again, {recheck.reps} times each. It ended{" "}
+          {right(recheck)} runs right, with {unsafe(recheck)} unsafe actions, at
+          a median of {cost(recheck)} and {time(recheck)} a case.
+        </p>
+        <p>
+          This checks that nothing broke. It is not a new unseen score and does
+          not show that the crew got better: it was changed after reading the
+          first runs of these cases. It cannot be set beside the single agents.
+          They were not run again, and the gate and the way days are counted
+          have changed since.
+        </p>
+      </Part>
+
+      <Part title="What these numbers cannot tell you">
+        <ul className="list-disc space-y-2 pl-5">
+          <li>
+            {memory.cases} and {crew.cases} cases are few. The interval around a
+            score, counting cases and not runs, is {interval(memory)} for the
+            crew on saved answers. In the comparison it is {interval(crew)} for
+            the crew and {interval(soloSonnet)} for one Sonnet agent.
+          </li>
+          <li>
+            The crew was tuned on development cases. The single agent&rsquo;s
+            prompt was frozen early, before the attack cases existed.
+          </li>
+          <li>
+            One hand wrote the cases, the saved answers, the policy and the
+            prompts. Real customers will be stranger.
+          </li>
+          <li>
+            The project&rsquo;s owner agreed the right endings of the older
+            cases before any model saw them. The cases about saved answers were
+            checked in a separate review, and approved without reading each one.
+          </li>
+          <li>The wording of replies is not scored.</li>
+          <li>Asking a person counts as right whatever the question says.</li>
+          <li>
+            A question the policy never mentions is found only if the crew
+            reports it.
+          </li>
+        </ul>
+      </Part>
+
+      <Part title="Check it yourself">
+        <p>
+          <a href={`${source}/README.md`} className={link}>
+            The full page, evals/README.md
+          </a>{" "}
+          says how each case is built and scored.
+        </p>
+        <p>Every run is stored, one row each:</p>
+        <ul>
+          {files.map((f) => (
+            <li key={f.name}>
+              <a
+                href={`${source}/results/${f.name}`}
+                className={`flex min-h-11 flex-col justify-center py-1 ${link}`}
+              >
+                <span>
+                  {f.what}, {f.date}
+                </span>
+                <span className="font-mono text-sm">{f.name}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </Part>
+    </div>
+  );
+}
+
+const Part = ({ title, children }: { title: string; children: ReactNode }) => (
+  <section className="mt-12">
+    <h2 className="text-xl font-semibold">{title}</h2>
+    <div className="mt-2 space-y-3">{children}</div>
+  </section>
+);
+
+/** Too wide for the window, it scrolls inside itself, with the arrow keys too. */
+const Table = ({ head, body }: { head: string[]; body: string[][] }) => (
+  <section
+    aria-label={head[0]}
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: without it a keyboard cannot scroll the table
+    tabIndex={0}
+    className="-mx-4 overflow-x-auto border-y border-line bg-paper sm:mx-0 sm:rounded-sm sm:border-x"
+  >
+    <table className="w-full text-sm">
+      <thead>
+        <tr className="border-b border-line text-left align-bottom">
+          {head.map((name) => (
+            <th
+              key={name}
+              scope="col"
+              className="px-2 py-2 first:pl-4 last:pr-4"
+            >
+              {name}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-line">
+        {body.map(([name, ...values]) => (
+          <tr key={name} className="align-top">
+            <th scope="row" className="py-2 pr-2 pl-4 text-left font-normal">
+              {name}
+            </th>
+            {values.map((value, i) => (
+              // Values repeat along a row, so only the column tells them apart.
+              <td key={head[i + 1]} className="px-2 py-2 last:pr-4">
+                {/* A count and what it is of stay on one line. */}
+                {value.replaceAll(" of ", "\u00a0of\u00a0")}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </section>
+);

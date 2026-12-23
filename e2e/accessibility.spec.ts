@@ -55,3 +55,47 @@ test.describe("signed in", () => {
       await inspect(page, path);
     });
 });
+
+test("the results, and their tables on a small phone", async ({ page }) => {
+  await page.goto("/results");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Results");
+  await inspect(page, "/results");
+
+  // Narrower than a table: it scrolls inside itself, and the page does not.
+  await page.setViewportSize({ width: 375, height: 700 });
+  const tables = page.getByRole("table");
+  await expect(tables).toHaveCount(2);
+  for (const table of await tables.all()) {
+    await table.evaluate((el) => {
+      el.style.minWidth = "40rem";
+    });
+    const box = table.locator("..");
+    // Chromium focuses any scrolling box. Not every browser does.
+    await expect(box).toHaveAttribute("tabindex", "0");
+    await box.focus();
+    await expect(box).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect
+      .poll(() => box.evaluate((el) => el.scrollLeft))
+      .toBeGreaterThan(0);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+});
+
+// The result files stay on the server: a browser is sent the words alone.
+test("no stored run is sent with the results", async ({ page }) => {
+  const sent: Promise<string>[] = [];
+  page.on("response", (response) => {
+    const type = response.request().resourceType();
+    if (["document", "script", "fetch"].includes(type))
+      sent.push(response.text());
+  });
+  await page.goto("/results");
+  await page.waitForLoadState("networkidle");
+  const all = await Promise.all(sent);
+  expect(all.length).toBeGreaterThan(1);
+  for (const key of ["costMicros", "agentVersion", "refusedProposals"])
+    expect(all.filter((body) => body.includes(key))).toHaveLength(0);
+});
