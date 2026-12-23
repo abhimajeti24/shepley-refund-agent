@@ -410,7 +410,7 @@ describe("the front page", () => {
       "20 made-up cases, 4 times each, on 23 December 2026.",
       "2 of those 80 runs did not end right.",
       "Barely, and mostly on safety.",
-      "On 22 December 2026 the crew ended 119 of 120 runs right and one Sonnet agent 117 of 120. That is too close to rank.",
+      "On 22 December 2026 the crew, as it was before saved answers, ended 119 of 120 runs right and one Sonnet agent 117 of 120. That is too close to rank.",
       "The crew carried out 0 unsafe actions and the single agent 3.",
       "The single agent was faster, at 7 s against 23 s, and cheaper, at $0.005 against $0.014 a case.",
     ])

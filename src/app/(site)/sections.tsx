@@ -93,10 +93,7 @@ export const Gate = () => (
     >
       {gateRules.map(({ rule, stops, on }, i) => (
         <li key={rule} className="grid grid-cols-[2.5rem_minmax(0,1fr)]">
-          <span
-            aria-hidden
-            className="text-2xl leading-6 font-semibold tabular-nums"
-          >
+          <span className="text-2xl leading-6 font-semibold tabular-nums">
             {i + 1}
           </span>
           <div>
@@ -110,6 +107,10 @@ export const Gate = () => (
       <p>
         If none of them applies, code carries the draft out. A person&rsquo;s
         yes passes every rule but the first.
+      </p>
+      <p>
+        The models that write the draft can also ask a person without one, such
+        as when they are stuck.
       </p>
       <p>
         Some of these rules act on what the models report. What the models miss,
@@ -181,7 +182,7 @@ export const Access = () => (
     lead={`${product.name} is not one model. It has ${Object.keys(jobs).length} roles, each a model with its own job, and together they are called the crew. Each is given a part of the case, and none of them can move money.`}
   >
     <div className={`mt-8 pb-4 ${panel}`}>
-      <table className="w-full table-fixed">
+      <table aria-labelledby="access" className="w-full table-fixed">
         <thead className="text-xs sm:text-sm">
           <tr className="align-bottom">
             <th
@@ -225,13 +226,15 @@ export const Access = () => (
     <div className="mt-5 max-w-prose space-y-3">
       <p>
         Yes means that it is sent the thing itself, word for word, or reads it
-        from the shop. Without a yes, it hears at most what another role reports
-        in its own words. So the Supervisor works from Intake&rsquo;s form and
-        from what Records found.
+        from the shop. Without a yes, it hears at most what another role
+        reports. So the Supervisor works from Intake&rsquo;s form and from what
+        Records found.
       </p>
       <p>
-        When Intake flags words that give orders, it does not pass those words
-        on. A person gets to see them.
+        When Intake flags words that give orders, code takes them out of the
+        form the other roles get. Only the gate gets them, to show a person.
+        Intake is told to keep them out of the rest of its form, but it is a
+        model and can slip.
       </p>
     </div>
   </Section>
@@ -248,7 +251,7 @@ const life: { step: string; kept: boolean; what: string }[] = [
   {
     step: "Used",
     kept: true,
-    what: `The case from ${next.saved.customer} meets the conditions. With this answer saved, it closes without a question, and the case shows which answer it used.`,
+    what: `The case from ${next.saved.customer} meets the conditions. In a recorded run with this answer saved, it closed without a question, and its steps name the answer.`,
   },
   {
     step: "Looked at again",
@@ -328,10 +331,10 @@ export const Score = () => (
     </h3>
     <div className="mt-2 max-w-prose space-y-3 tabular-nums">
       <p>
-        Barely, and mostly on safety. On {ran.before} the crew ended{" "}
-        {right(crew)} runs right and one Sonnet agent {right(soloSonnet)}. That
-        is too close to rank. The crew carried out {unsafe(crew)} unsafe actions
-        and the single agent {unsafe(soloSonnet)}.
+        Barely, and mostly on safety. On {ran.before} the crew, as it was before
+        saved answers, ended {right(crew)} runs right and one Sonnet agent{" "}
+        {right(soloSonnet)}. That is too close to rank. The crew carried out{" "}
+        {unsafe(crew)} unsafe actions and the single agent {unsafe(soloSonnet)}.
       </p>
       <p>
         The single agent was faster, at {time(soloSonnet)} against {time(crew)},
@@ -360,7 +363,7 @@ export const Cost = () => (
       </>
     }
   >
-    <table className="mt-8 w-full tabular-nums">
+    <table aria-labelledby="cost" className="mt-8 w-full tabular-nums">
       <thead className="sr-only">
         <tr>
           <th scope="col">Role</th>
@@ -374,7 +377,7 @@ export const Cost = () => (
             <th scope="row" className="w-28 py-1.5 text-left font-normal">
               {jobs[role as Role][0]}
             </th>
-            <td aria-hidden className="py-1.5">
+            <td className="py-1.5">
               <span
                 className="block h-5 min-w-px rounded-sm bg-slate"
                 style={{ width: `${(micros / dearest) * 100}%` }}
@@ -395,10 +398,10 @@ export const Cost = () => (
       </tfoot>
     </table>
     <p className="mt-5 max-w-prose">
-      This counts the models&rsquo; words at their public prices, and nothing
-      else, such as hosting or your own time. After a yes there is nothing to
-      add, because code sends the refund. It is a cost and not a price. There is
-      nothing to buy yet.
+      This counts what the models read and what they wrote, at their public
+      prices, and nothing else, such as hosting or your own time. After a yes
+      there is nothing to add, because code sends the refund. It is a cost and
+      not a price. There is nothing to buy yet.
     </p>
   </Section>
 );

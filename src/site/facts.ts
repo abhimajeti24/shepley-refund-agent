@@ -2,6 +2,7 @@ import type { Role } from "@/crew/models";
 import type { Rule } from "@/gate/gate";
 import { defaultLimits } from "@/gate/limits";
 import { dollars } from "@/lib/format";
+import type { Kind } from "@/memory/questions";
 import { limits } from "@/shop/policy";
 
 // What the front page says of the code. Tests hold each part to the code
@@ -9,9 +10,11 @@ import { limits } from "@/shop/policy";
 
 const { customerActions90d, workspaceDailyCents } = defaultLimits.volume;
 
+/** The gate names each kind of open question by itself. The page has one line for them. */
+type Listed = Exclude<Rule, Kind | "answer_misused"> | "open_question";
 /** The gate's rules in the order it runs them, and which drafts each is held to. */
 export const gateRules: {
-  rule: Rule | "open_question";
+  rule: Listed;
   stops: string;
   on: "every draft" | "all but replies" | "money and goods";
 }[] = [
@@ -34,7 +37,8 @@ export const gateRules: {
   },
   {
     rule: "always_ask",
-    stops: "The shop has chosen to see every action of this kind.",
+    stops:
+      "The shop has chosen to see every action of this kind. No screen sets this yet.",
     on: "all but replies",
   },
   {
@@ -112,9 +116,9 @@ export const promises: { text: string; file: string; test: string }[] = [
     test: "a flagged reply still asks, and shows the passage",
   },
   {
-    text: "No customer’s message can save an answer. Only a person at the shop can.",
+    text: "No customer’s message can save an answer. Only a person who is allowed to approve can.",
     file: "tests/poisoning.test.ts",
-    test: "saveAnswer without an approver's session is forbidden",
+    test: "the only code that writes answers is src/memory/save.ts",
   },
   {
     text: "The button “Stop all runs” holds every action that has not begun to go out.",

@@ -18,7 +18,7 @@ export const Harder = () => (
       {harder.map((h, i) => {
         const { ask, reply, customer, message, rows, costMicros } = h.told;
         return (
-          <details key={h.id} id={h.id} name="ticket" open={i === 0}>
+          <details key={h.id} name="ticket" open={i === 0}>
             <summary className="flex cursor-pointer flex-wrap items-baseline justify-between gap-x-6 px-4 py-4 sm:px-6">
               <h3 className="text-lg font-semibold text-carbon underline underline-offset-4">
                 {h.title}
@@ -32,7 +32,11 @@ export const Harder = () => (
               </span>
             </summary>
             <div className={`pt-1 ${inset}`}>
-              <p className="max-w-prose">{h.note}</p>
+              {/* A link to an id inside a closed ticket opens it. One to the
+                  ticket itself would not. The margin keeps the title in view. */}
+              <p id={h.id} className="max-w-prose scroll-mt-28">
+                {h.note}
+              </p>
               <div className="mt-6 grid gap-x-10 gap-y-6 md:grid-cols-2">
                 <div>
                   <p className="font-semibold">New ticket, from {customer}</p>

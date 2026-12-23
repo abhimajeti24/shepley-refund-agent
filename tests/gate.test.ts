@@ -485,7 +485,11 @@ describe.concurrent("the gate", () => {
     signals?: Partial<CrewSignals>;
     before?: (tx: Tx) => Promise<void>;
   };
-  const breaks = (draft: Partial<Proposal>): Record<string, Break> => ({
+  // By the page's own type, which follows the gate's: a new rule needs a break
+  // here before this compiles, and a place on the page before it passes.
+  const breaks = (
+    draft: Partial<Proposal>,
+  ): Record<(typeof gateRules)[number]["rule"], Break> => ({
     refused: { change: { amountCents: 99_999 } },
     citation: { change: { clauses: ["9.9"] } },
     over_limit: { change: draft.action ? {} : everything },

@@ -419,6 +419,22 @@ test.describe("without scripts", () => {
       await expect(
         sections.nth(i).getByRole("heading", { name, exact: true }),
       ).toBeVisible();
+    // What a screen reader is told: which table it is, every cell under its
+    // header, and the number of each rule.
+    const table = (name: string) =>
+      page.getByRole("table", { name, exact: true });
+    await expect(table("Who can touch what")).toHaveCount(1);
+    const intake = table("What a case costs").getByRole("row", {
+      name: /^Intake/,
+    });
+    await expect(intake.getByRole("cell")).toHaveCount(2);
+    const rules = page.getByRole("region", { name: "Why it stops" });
+    await expect(rules).toMatchAriaSnapshot(`
+      - list:
+        - listitem:
+          - text: "1"
+          - paragraph: /The shop.s own system says it cannot be done/
+    `);
     // A ticket opens without scripts too, and only one at a time.
     const tickets = page.locator('details[name="ticket"]');
     await tickets.nth(3).locator("summary").first().click();
@@ -470,14 +486,31 @@ test("each of the six tickets can be read, and m34 says it was wrong", async ({
 test("a link in the page leads to the ticket that went wrong", async ({
   page,
 }) => {
+  const links = page.getByRole("link", {
+    name: "the last ticket on this page",
+  });
+  const last = page.locator('details[name="ticket"]').last();
+  const arrived = async () => {
+    await expect(last.getByText("This one went wrong")).toBeInViewport();
+    await expect(
+      heading(page, "A new address, answered without asking"),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('details[name="ticket"][open]')).toHaveCount(1);
+  };
+  for (const width of [1280, 375]) {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto("/");
+    await expect(links).toHaveCount(2);
+    await links.first().click();
+    await arrived();
+  }
+  // By keyboard, and the next Tab goes on from there.
   await page.goto("/");
-  await page
-    .getByRole("link", { name: "the last ticket on this page" })
-    .first()
-    .click();
-  await expect(
-    heading(page, "A new address, answered without asking"),
-  ).toBeInViewport();
+  await links.last().focus();
+  await page.keyboard.press("Enter");
+  await arrived();
+  await page.keyboard.press("Tab");
+  await expect(last.getByText("Read what its agents found")).toBeFocused();
 });
 
 test("canary and pink are only where they may be", async ({ page }) => {
