@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { BetterAuthPlugin } from "better-auth";
+import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 import {
   APIError,
   createAuthEndpoint,
   createAuthMiddleware,
   formCsrfMiddleware,
-  getSessionFromCtx,
 } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 import { count, eq, sql } from "drizzle-orm";
@@ -30,6 +29,21 @@ const forGuests = new Set([
   "/passkey/verify-authentication",
 ]);
 
+/**
+ * The session the cookie names, unless it has run out. Not getSessionFromCtx,
+ * which takes a lookup that failed for nobody signed in: here that would let a
+ * guest through, or put a guest's cookie over a real person's.
+ */
+async function sessionOf(ctx: GenericEndpointContext) {
+  const token = await ctx.getSignedCookie(
+    ctx.context.authCookies.sessionToken.name,
+    ctx.context.secret,
+  );
+  if (!token) return null;
+  const found = await ctx.context.internalAdapter.findSession(token);
+  return found && found.session.expiresAt > new Date() ? found : null;
+}
+
 /** One press gives a visitor a sample shop of their own, without signing up. */
 export const guest = () =>
   ({
@@ -42,15 +56,7 @@ export const guest = () =>
           matcher: ({ path = "" }) =>
             !forGuests.has(path) && !path.startsWith("/sign-in/"),
           handler: createAuthMiddleware(async (ctx) => {
-            const token = await ctx.getSignedCookie(
-              ctx.context.authCookies.sessionToken.name,
-              ctx.context.secret,
-            );
-            if (!token) return;
-            // Not getSessionFromCtx, which takes a lookup that failed for
-            // nobody signed in, and nobody is let through.
-            const found = await ctx.context.internalAdapter.findSession(token);
-            if (found?.user.guest)
+            if ((await sessionOf(ctx))?.user.guest)
               throw new APIError("FORBIDDEN", { code: "GUEST" });
           }),
         },
@@ -61,8 +67,7 @@ export const guest = () =>
         "/guest",
         { method: "POST", use: [formCsrfMiddleware] },
         async (ctx) => {
-          if (await getSessionFromCtx(ctx, { disableRefresh: true }))
-            return ctx.json({ ok: true });
+          if (await sessionOf(ctx)) return ctx.json({ ok: true });
           await sweep(new Date()).catch((e) => logError("guest sweep", e));
           const made = await makeShop();
           if (!made)

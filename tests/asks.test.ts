@@ -6,6 +6,7 @@ import { AuthError, type Member } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
 import {
   asks,
+  caseEvents,
   cases,
   decisions,
   executions,
@@ -180,6 +181,18 @@ test("a reason of 1,001 characters is refused, and so is a reply of 5,001", () =
     }).success;
   expect([declined(1000), declined(1001)]).toEqual([true, false]);
   expect([changed(5000), changed(5001)]).toEqual([true, false]);
+  const cited = (clauses: string[]) =>
+    Choice.safeParse({
+      choice: "change",
+      proposal: { ...refundHat, clauses },
+      seenHash: "h1",
+    }).success;
+  const clause = (n: number) => "4".repeat(n);
+  expect([
+    cited(Array(20).fill(clause(20))),
+    cited(Array(21).fill(clause(1))),
+    cited([clause(21)]),
+  ]).toEqual([true, false, false]);
   // The crew's own drafts are held to no such thing.
   expect(
     Proposal.parse({ ...refundHat, reply: "x".repeat(5001) }),
@@ -541,4 +554,45 @@ describe.concurrent("the asks screen", () => {
     const ws = await shop();
     expect(await withWorkspace(ws, (tx) => everAsked(tx))).toBe(false);
   });
+});
+
+/** An approval inside its five seconds, in a shop that already holds 100 undos. */
+async function undone100() {
+  const { ws, p, ask } = await waiting();
+  await answer(ws, approver(ws), ask.id, {
+    choice: "approve",
+    proposalHash: p.hash,
+  });
+  // As 100 rounds of approve and undo leave them.
+  await withWorkspace(ws, (tx) =>
+    tx.insert(caseEvents).values(
+      Array.from({ length: 100 }, (_, i) => ({
+        workspaceId: ws,
+        caseId: "case1",
+        seq: 1000 + i,
+        kind: "undo" as const,
+        data: { askId: `earlier_${i}`, userId: "u1" },
+      })),
+    ),
+  );
+  const undo = (member: Member, askId = ask.id) =>
+    withWorkspace(ws, (tx) => undoDecision(tx, member, askId));
+  const events = () => withWorkspace(ws, (tx) => tx.$count(caseEvents));
+  return { ws, p, ask, undo, events };
+}
+
+test("the 101st undo is refused, and the approval goes out", async () => {
+  const { ws, p, ask, undo, events } = await undone100();
+  const guest: Member = { ...approver(ws), guest: true };
+  const before = await events();
+  expect(await undo(guest)).toBe("forbidden");
+  expect(await events()).toBe(before);
+  expect(await execute(ws, p.id, undefined, ask.id)).toBe("done");
+});
+
+test("a real shop has no such cap on undos", async () => {
+  const { ws, undo } = await undone100();
+  expect(await undo(approver(ws))).toBe("undone");
+  // Asked again, a guest hears what happened, not that there is no room.
+  expect(await undo({ ...approver(ws), guest: true })).toBe("undone");
 });

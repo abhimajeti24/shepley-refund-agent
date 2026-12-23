@@ -16,6 +16,7 @@ import {
   shopOrders,
   shopShipments,
 } from "@/db/schema";
+import { guestLimits } from "@/guest/limits";
 import type { OpenQuestion } from "@/memory/questions";
 import { stopAnswersFrom } from "@/memory/save";
 import {
@@ -25,6 +26,7 @@ import {
   saveProposal,
   settledLines,
 } from "@/shop/actions";
+import { typed } from "./limits";
 
 /** The parts of an order a person's answer rests on. */
 export type Facts = {
@@ -118,8 +120,11 @@ export async function openAsk(
   return { id };
 }
 
-// How much a person may type. Not in Proposal, which is part of the crew's version.
-const Changed = Proposal.extend({ reply: z.string().max(5000) });
+// How much may be sent. Not in Proposal, which is part of the crew's version.
+const Changed = Proposal.extend({
+  reply: z.string().max(typed.reply),
+  clauses: z.array(z.string().max(20)).max(20),
+});
 
 export const Choice = z.discriminatedUnion("choice", [
   z.object({ choice: z.literal("approve"), proposalHash: z.string() }),
@@ -128,7 +133,10 @@ export const Choice = z.discriminatedUnion("choice", [
     proposal: Changed,
     seenHash: z.string(),
   }),
-  z.object({ choice: z.literal("decline"), reason: z.string().max(1000) }),
+  z.object({
+    choice: z.literal("decline"),
+    reason: z.string().max(typed.reason),
+  }),
   z.object({ choice: z.literal("take_over") }),
 ]);
 export type Choice = z.infer<typeof Choice>;
@@ -346,6 +354,16 @@ export async function undoDecision(
     .where(eq(executions.proposalId, approved.proposalId))
     .limit(1);
   if (claimed) return "too_late";
+  // Each undo asks again, so a guest could go round for ever. The screen says
+  // it cannot be undone from here.
+  // ponytail: only the case is locked, so cases undoing at once can pass the
+  // limit by a few.
+  if (
+    member.guest &&
+    (await tx.$count(caseEvents, eq(caseEvents.kind, "undo"))) >=
+      guestLimits.undos
+  )
+    return "forbidden";
   await addLockedEvent(tx, approved.caseId, "undo", {
     askId,
     userId: member.userId,

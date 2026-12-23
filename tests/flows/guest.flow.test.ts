@@ -308,6 +308,30 @@ describe("opening a guest shop", () => {
     expect(await guests()).toEqual([]);
   });
 
+  test("a press while the session cannot be looked up opens nothing and keeps the cookie", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { headers } = await createWorkspace(await signIn(newEmail()), "Tarn");
+    const { internalAdapter } = await auth.$context;
+    vi.spyOn(internalAdapter, "findSession").mockRejectedValueOnce(lost());
+    const res = await post("/guest", {}, headers);
+    expect(res.status).toBe(500);
+    expect(res.headers.getSetCookie()).toEqual([]);
+    expect(await guests()).toEqual([]);
+    expect(log.mock.calls).toEqual([
+      [expect.stringContaining("connection lost")],
+    ]);
+  });
+
+  test("someone whose session ran out gets a shop of their own", async () => {
+    const first = await open();
+    await owner.query(
+      "update auth.session set expires_at = $2 where user_id = $1",
+      [first.member.userId, new Date(Date.now() - 1000)],
+    );
+    const { member } = await open(first.headers);
+    expect(member.userId).not.toBe(first.member.userId);
+  });
+
   test("nobody can make themselves or anyone else a guest", async () => {
     const email = newEmail();
     const link = await requestLink(email);
@@ -625,22 +649,28 @@ describe("what a guest may not do", () => {
     );
     expect(await auth.api.listPasskeys({ headers: real.headers })).toEqual([]);
     const refused: string[] = [];
+    let revoking = false;
     for (const { path, options } of listed) {
       const method = [options.method].flat()[0];
       const url = (path as string).replace(/:\w+/g, "x");
       const res = await web(method, url, guest.headers);
-      // 404 is for an endpoint the library keeps off the web.
-      if (res.status !== 404) {
-        expect([path, res.status, await codeOf(res)]).toEqual([
-          path,
-          403,
-          "GUEST",
-        ]);
-        refused.push(`${method} ${path}`);
+      expect([path, res.status, await codeOf(res)]).toEqual([
+        path,
+        403,
+        "GUEST",
+      ]);
+      refused.push(`${method} ${path}`);
+      // A session that had ended would not be told GUEST either.
+      if (path?.startsWith("/revoke") && !revoking) {
+        revoking = true;
+        expect((await requireMember(real.headers)).workspaceId).toBe(
+          real.workspaceId,
+        );
       }
       const admins = await web(method, url, real.headers);
       expect([path, await codeOf(admins)]).not.toEqual([path, "GUEST"]);
     }
+    expect(revoking).toBe(true);
     expect(refused.length).toBeGreaterThan(30);
     expect(refused).toEqual(
       expect.arrayContaining([

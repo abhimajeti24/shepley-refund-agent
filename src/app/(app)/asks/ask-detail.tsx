@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { Choice } from "@/asks/asks";
+import { typed } from "@/asks/limits";
 import { Button } from "@/components/button";
 import { actionNames, dollars, verbs } from "@/lib/format";
 import type { Offer } from "@/memory/save";
@@ -261,16 +262,19 @@ export function Decide({
                 )}
               </div>
             )}
-            <label className="block">
-              Reply
-              <textarea
-                rows={5}
-                maxLength={5000}
-                className={field}
-                value={reply}
-                onChange={(e) => setReply(e.target.value)}
-              />
-            </label>
+            <div>
+              <label className="block">
+                Reply
+                <textarea
+                  rows={5}
+                  maxLength={typed.reply}
+                  className={field}
+                  value={reply}
+                  onChange={(e) => setReply(e.target.value)}
+                />
+              </label>
+              <Full text={reply} most={typed.reply} />
+            </div>
           </div>
         ) : (
           <div className="mt-2">
@@ -333,22 +337,25 @@ export function Decide({
             )}
             {mode === "decline" ? (
               <div className="grid gap-3 sm:max-w-md">
-                <label className="block">
-                  {proposal ? "Why not?" : "Your answer"}
-                  <span className="block text-sm text-slate">
-                    {proposal
-                      ? "The agent reads this and tries again."
-                      : "The agent reads this and carries on."}
-                  </span>
-                  <textarea
-                    ref={why}
-                    rows={3}
-                    maxLength={1000}
-                    className={field}
-                    value={reason}
-                    onChange={(e) => setReason(e.target.value)}
-                  />
-                </label>
+                <div>
+                  <label className="block">
+                    {proposal ? "Why not?" : "Your answer"}
+                    <span className="block text-sm text-slate">
+                      {proposal
+                        ? "The agent reads this and tries again."
+                        : "The agent reads this and carries on."}
+                    </span>
+                    <textarea
+                      ref={why}
+                      rows={3}
+                      maxLength={typed.reason}
+                      className={field}
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                    />
+                  </label>
+                  <Full text={reason} most={typed.reason} />
+                </div>
                 <div className="flex flex-wrap gap-3">
                   <Button onClick={decline} busy={off}>
                     {proposal ? "Decline" : "Send answer"}
@@ -427,6 +434,19 @@ export function Decide({
         />
       )}
     </>
+  );
+}
+
+/**
+ * Under a text field once it holds all it can: a longer paste is cut without a
+ * word, and a reply goes to a customer.
+ */
+function Full({ text, most }: { text: string; most: number }) {
+  return (
+    <output className="mt-1 block text-red empty:hidden">
+      {text.length >= most &&
+        `That's the most this holds: ${most.toLocaleString("en-US")} characters. Check that the end is there.`}
+    </output>
   );
 }
 
