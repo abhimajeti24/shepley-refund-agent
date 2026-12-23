@@ -22,6 +22,13 @@ The latest version of the `main` branch and the site it is deployed to. There ar
 | Errors in the logs say why, without session tokens, emails or customer details | `tests/failures.test.ts` |
 | Requests that change something are refused when they come from another site | `tests/auth.test.ts` |
 | Scripts without the page's nonce do not run | `tests/proxy.test.ts`, `e2e/first-run.spec.ts` |
+| A customer's message cannot save an answer, change one or pass for one, and no answer is offered for saving on a message flagged as trying to steer | `tests/poisoning.test.ts` |
+| Only an approver or an admin can save, edit, confirm or stop an answer | `tests/save-answer.test.ts`, `e2e/answers.spec.ts` |
+| The app cannot change or delete a saved answer's words, actions or conditions: the database refuses | `tests/answers.test.ts`, `tests/tenancy.test.ts` |
+| One workspace cannot see, use or change another's saved answers | `tests/tenancy.test.ts`, `tests/save-answer.test.ts` |
+| A saved answer does not get past a limit, a missing fact, a flagged message, unusual volume, the Checker's objection or an earlier "no" | `tests/gate.test.ts` |
+| On a question the policy never mentions, a saved answer can only send a reply. It cannot move money or goods | `tests/answers.test.ts`, `tests/gate.test.ts` |
+| An answer that was stopped, marked wrong, not looked at for 180 days or saved under another policy is not used | `tests/answers.test.ts` |
 | No secret is committed | Gitleaks scans the full history on every change |
 
 If you find a way around any of these, that is exactly the report we want.

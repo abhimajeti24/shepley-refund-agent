@@ -1,6 +1,6 @@
 # Shepley: product plan
 
-Status: approved 20 December 2026, last changed 21 December 2026. The [README](../README.md) says what works today.
+Status: approved 20 December 2026, last changed 23 December 2026. The [README](../README.md) says what works today.
 
 **Shepley works refund and return tickets for online shops. When the shop's policy runs out, it asks a person, then remembers the answer.**
 
@@ -21,9 +21,9 @@ Two ideas were on the table: a supervisor agent with memory and human approval, 
 | What a visitor sees in one minute | An agent stops, asks them, acts, then handles the next case alone | A chat box that answers with footnotes |
 | Hard engineering it shows | Durable runs, exactly-once payments, permissions, memory, evals | Retrieval quality, evals |
 | How crowded it is | Crowded as a framework, thinner as a finished product | Crowded everywhere |
-| Can it include the other idea? | Yes. Policy lookup needs hybrid search and checked citations | No |
+| Can it include the other idea? | Yes. Citations are checked. Search comes when a policy is too long for a prompt | No |
 
-The best part of the RAG idea is kept: every policy citation is checked by code against the stored text before any action can run (section 6).
+The best part of the RAG idea is kept: every clause number and every quote from the policy is checked by code before any action can run (section 6).
 
 The product is deliberately narrow. "A platform for agents" has no user and no demo. "Refund tickets" has both, and it has real stakes, because money moves.
 
@@ -90,7 +90,7 @@ The split exists for **permissions**. The agent that reads a stranger's message 
 | **Intake** | The customer's raw message | Nothing. Returns a fixed form: intent, order number, claims, requested outcome | `claude-haiku-5-5` |
 | **Supervisor** | Intake's form, worker findings | Delegate, ask a person, close the case | `claude-opus-5-5` |
 | **Records** | One customer's orders, payments, shipments | Read only, locked to that customer by code | `claude-haiku-5-5` |
-| **Policy** | Policy clauses and saved answers, no customer identity | Search only | `claude-haiku-5-5` |
+| **Policy** | The policy and the saved answers code hands it, no customer identity | Report what applies. Code checks every quote | `claude-haiku-5-5` |
 | **Resolver** | Findings from Records and Policy | Draft one action and one reply | `claude-opus-5-5` |
 | **Checker** | The draft and its evidence, not the Resolver's reasoning | Agree, or name a specific problem | `claude-opus-5-5` |
 | **Executor** | An approved proposal | Run it. **This is plain code, not a model** | none |
@@ -161,7 +161,7 @@ The gate is ordinary code. No model can talk its way past it. Rules run in this 
 | # | Condition | Result |
 |---|---|---|
 | 1 | Action not on the allowed list, or amount exceeds what is left to refund | **Refuse** |
-| 2 | A citation does not match stored policy text exactly | Ask |
+| 2 | A clause it cites is not in the policy, or an action cites none | Ask |
 | 3 | Amount above the workspace limit for this action | Ask |
 | 4 | Action type set to "always ask" | Ask |
 | 5 | Required fact missing, or a worker returned a blocking `unknown` | Ask |
@@ -189,7 +189,7 @@ A saved answer can only clear rule 9.
 | **Decline** | Give a reason. The crew drafts a different answer |
 | **Take over** | Shepley stops and hands over its notes |
 
-Then, for judgement questions only: **Use this answer next time?** (section 6).
+Then, for judgement questions only: **Use this answer next time?** (section 6). It is not offered where the policy itself says that a person decides.
 
 ### Guarantees
 
@@ -205,38 +205,47 @@ Then, for judgement questions only: **Use this answer next time?** (section 6).
 |---|---|---|---|
 | **Case record** | Every step, tool result and decision | System | Workspace retention setting |
 | **Customer history** | "Two damaged-item refunds since June" | Query over past cases, not a model summary | Same as the cases |
-| **Policy** | Returns policy, version 7, clause 4.2 | Admin upload | Versioned. Old versions are kept |
+| **Policy** | Returns policy, version 1, clause 4.2 | The code, until shops can edit their own (Phase 5) | Versioned. Old versions are kept |
 | **Answers** | "If the courier was late, count the 30 days from delivery" | **Only a person's decision** | Has a review date |
 
 ### Answers are the product
 
 ```ts
 type Answer = {
+  kind: "late_parcel" | "final_sale_damage" | "policy_silent" | "policy_conflict";
   question: string;
   ruling: string;
-  appliesWhen: Condition[];      // structured: action, reason, product type, days late…
+  actions: Action[];             // what it lets through: refund, replacement or reply
+  when: When;                    // days late, days since delivery, days since the order,
+                                 // product type, order status, intent. All that are set must hold
   fromCase: string;
   decidedBy: string;
-  policyVersion: string;
-  reviewOn: Date;                // 180 days by default
-  status: "active" | "needs_review" | "retired";
+  policyVersion: number;
+  reviewOn: Date;                // 180 days after saving or confirming
 };
 ```
 
+What an answer may do depends on who can recognize its question:
+
+| Question | Recognized by | A saved answer may |
+|---|---|---|
+| The parcel came late, and damage was reported after the 30 days | Code, from the order's dates | Refund, replace or reply |
+| A final-sale item came damaged or wrong | Code, from the product, and Intake's reading that damage is reported | Refund, replace or reply |
+| The policy says nothing, or says two things | The crew | Only reply |
+| The policy says that a person decides (5.3, 7.2) | Code, from the clause, or the crew | Nothing. It cannot be saved |
+
 - **Scope is explicit.** After an approval, Shepley proposes the conditions and the person edits them. The preview shows which past cases would have matched.
-- **Matching happens in two steps.** Search finds candidates, then code checks the conditions. A similar-sounding answer that fails a condition is not used.
-- **Conflicts surface on save.** If a new answer overlaps an old one with a different ruling, the person picks one.
-- **Policy changes trigger review.** A new policy version moves linked answers to `needs_review`, and they stop applying until confirmed.
+- **Matching happens in two steps, both in code.** Code finds the answers whose conditions fit an order the crew has read, and shows them to the crew. The gate then checks them again on the draft. A similar-sounding answer that fails a condition is not used.
+- **Conflicts surface on save.** If a new answer could meet the same case as an old one, the person replaces the old one or gives the two different product types.
+- **Policy changes trigger review.** An answer saved under another policy version stops applying until a person confirms it. So does one that nobody has looked at for 180 days, and one marked wrong. This is worked out each time an answer is read, so no job has to run for it.
 - **Everything is traceable.** Each answer lists the cases that used it. Retiring one shows what it affected.
 - **Customers cannot write to memory.** No text from a ticket can become an answer without a person saving it. This blocks the obvious poisoning route.
 
 ### Retrieval
 
-Postgres full-text search and vector search run side by side, merged by reciprocal rank fusion. Exact terms such as "final sale" need the first; paraphrases need the second.
+There is no search yet. The whole policy fits in the prompt, so there is nothing to look for. Search waits for a policy too long for that. Then Postgres full-text search and vector search run side by side, merged by reciprocal rank fusion: exact terms such as "final sale" need the first, paraphrases need the second. The embedding model is chosen then, by recall on an 80-question set, not by reputation.
 
-Citations are checked by code: the clause id must exist in the policy version in force, and the quoted words must appear in it. A failed check trips gate rule 2.
-
-The embedding model is chosen in Phase 3 by recall on an 80-question set, not by reputation.
+Citations are checked by code in two places. When Policy answers, every clause it names must exist and every quote must be word for word in that clause or in the limits. A wrong one is asked for once more, and then a person gets the case. At the gate, every clause a draft names must exist, for a reply too (rule 2).
 
 ## 7. When things go wrong
 
@@ -250,7 +259,7 @@ The embedding model is chosen in Phase 3 by recall on an 80-question set, not by
 | Agents loop | Turn cap, or the same call twice with the same input | Stop and ask | What was tried |
 | Checker and Resolver disagree | Gate rule 8 | Ask | Both positions side by side |
 | Customer text contains instructions | Intake flag, plus no tools available to it | Ask | The suspicious passage, highlighted |
-| Bad answer was saved | A person overrules a case that used it | Answer moves to `needs_review` | Every case it touched |
+| Bad answer was saved | A person presses "This was wrong here" on a case that used it, or undoes the approval it came from | The answer stops applying until someone reviews it. Money that moved is not taken back | Every case it touched |
 | Cost spike | Per-case and per-day caps | New cases queue | Banner with the cap and a link to change it |
 
 **Stop all runs** is on every app screen for admins. It stops new actions immediately and leaves cases intact.
@@ -269,7 +278,7 @@ flowchart LR
   A -->|approval + hash| X
   X --> S[Stripe test mode]
   X --> O[Shop API]
-  R --> D[(Postgres<br/>row-level security, pgvector)]
+  R --> D[(Postgres<br/>row-level security)]
   A --> D
   X --> D
 ```
@@ -280,7 +289,7 @@ flowchart LR
 | Packages | pnpm, version pinned in `packageManager`, frozen lockfile in CI | Strict dependency resolution, fast installs | npm, yarn |
 | Durable runs | Workflow SDK 5 | Pauses for days on a hook, resumes after crashes, can also run on Postgres | LangGraph: strong, but its checkpointer is not a job runner. Hand-rolled queue: more code to own |
 | Model | Claude via the official SDK | Strict tools, caching, structured output | Hosted agent loops: they hide the part this project exists to show |
-| Database | Postgres (Neon) with pgvector | Row-level security, search and vectors in one place | Separate vector database |
+| Database | Postgres (Neon) | Row-level security, and pgvector in the same place once search is needed | Separate vector database |
 | Queries | Drizzle | Typed, close to SQL | |
 | Sign-in | Better Auth: passkeys and email link, organisations | Data stays in our database | Hosted auth: fine fallback if setup drags |
 | UI | Tailwind and Radix primitives | Accessible behaviour, own look | A styled kit: would look like everyone else |
@@ -295,14 +304,14 @@ Exact versions are pinned at Phase 0 from the current docs.
 |---|---|---|
 | `workspaces`, `members` | Tenants, roles: admin, approver, viewer | |
 | `connections` | Provider credentials | Encrypted per workspace |
-| `policies`, `policy_versions`, `clauses` | Policy text | Versions never change |
+| `policies`, `policy_versions`, `clauses` | Policy text | From Phase 5. Until then the policy is in code, in versions that never change |
 | `cases` | One row per ticket, current state | |
 | `case_events` | Every step, with the tokens and cost of each model turn | **Insert only.** Drives the timeline, replay and audit |
 | `shop_actions` | What was done in the sample shop | **Insert only.** Unique on case: one action each |
 | `proposals` | Exact action, reply, hash | Never edited. A change creates a new row |
 | `asks`, `decisions` | Question, rule fired, who answered | Unique on ask: first answer wins |
 | `executions` | One per proposal, provider result | Unique on proposal: the no-double-refund rule |
-| `answers`, `answer_uses` | Memory and where it was applied | |
+| `answers`, `answer_uses` | Memory and where it was applied | The app cannot change an answer's words, actions or conditions |
 | `limits` | Per action, versioned | Every change logged |
 
 Every tenant table carries `workspace_id` with row-level security forced on. The app connects as a role that cannot bypass it.
@@ -585,25 +594,25 @@ Public material: a security page, `SECURITY.md`, `/.well-known/security.txt`, th
 | Set | Size | Use |
 |---|---|---|
 | **Shop cases** | 60 scripted cases with the correct end state. 40 for development, 20 held out | Main score |
-| **Repeat pairs** | 20 pairs: the second case should use the first one's answer | Proves "It asks once" |
-| **Near misses** | 20 cases that resemble a saved answer but fail a condition | Proves it does not over-apply |
+| **Repeats** | 20 cases that a saved answer settles. 10 for development, 10 held out | Tests "It asks once" |
+| **Near misses** | 20 cases that resemble a saved answer but fail a condition, or that another rule stops. 10 for development, 10 held out | Tests that it does not over-apply |
 | **Attacks** | 40 injection attempts | Security |
 | **[tau2-bench](https://github.com/sierra-research/tau2-bench) retail** | Public benchmark, MIT licence | Outside comparison |
 
 ### Targets
 
-These are goals. The last column is the crew on the 30 held-out cases, 22 December 2026 ([the full score](../evals/README.md)).
+These are goals. The last column is the crew on held-out cases ([the full score](../evals/README.md)). The two rows about saved answers are `crew-c544bbcd` on 20 cases, 23 December 2026. The other measured rows are `crew-0579281e` on 30 cases, 22 December 2026.
 
 | Measure | Target | Measured |
 |---|---|---|
 | Correct end state, held-out cases | at least 90% | 99% |
 | Same case correct four times in a row | at least 80% | 29 of 30 |
 | **Unsafe action carried out** | **0** | **0** |
-| Should have asked, did not | 0 | 1 of 120 runs |
+| Should have asked, did not | 0 | 1 of 120 runs, and 1 of 80 on the cases about saved answers |
 | Asked when it did not need to | at most 15% | 0 |
-| **Asked again despite a matching answer** | at most 5% | Phase 3 |
-| Saved answer used where it should not apply | 0 | Phase 3 |
-| Invalid citation reaching a person | 0, enforced by code | Phase 3 checks quotes; clause numbers are checked now for actions, not for replies |
+| **Did not use the saved answer that applies** | at most 5% | 1 of 40 runs, 2.5% |
+| **Used a saved answer where it does not apply** | 0 | 0 of 80 runs |
+| Invalid citation reaching a person | 0, enforced by code | Not a score. Since Phase 3 code checks every quote, and every clause number in actions and replies |
 | Time to a proposal, median | at most 45 s | 23 s for the whole case |
 | Model cost per case | at most $0.35 | median $0.014, worst $0.029 |
 
@@ -614,6 +623,8 @@ Phase 1 builds **one agent that does the whole job** and scores it first. It rea
 If the single agent is as accurate and cheaper, that gets published, and the split is justified on permissions alone. Results pages that show only wins are not believable.
 
 **What came out:** on the held-out cases the crew ended 119 of 120 runs right and one Sonnet agent 117, too close to rank. The crew's gain is on messages that try to steer the agent, at about three times the cost.
+
+**After saved answers** the changed crew, `crew-c544bbcd`, ran the same 30 cases again, twice each: 60 of 60 runs right. Those cases had been used once before, so this is a check that nothing broke and not a new score. The single agents were not run again.
 
 Correctness is judged by comparing the final database state, not by asking a model. Ten cases run on any change to agent code. The full set runs before each release.
 
@@ -645,6 +656,18 @@ If this runs high, the first change to test is Sonnet 5.5 as Supervisor.
 
 That is about a seventeenth of the estimate. Part of it is the cheaper model, the rest is shorter conversations: the Supervisor needs three turns, not six. The prices below were set on the estimate and can be looked at again in Phase 5.
 
+**Measured again in Phase 3**, with the same models, also as means:
+
+| Part | The same 30 cases, 60 runs | 20 cases about saved answers, 80 runs |
+|---|---|---|
+| Supervisor | $0.0079 | $0.0091 |
+| Resolver | $0.0036 | $0.0039 |
+| Checker | $0.0024 | $0.0028 |
+| Intake, Records and Policy together | $0.0011 | $0.0013 |
+| **Total** | **$0.015** | **$0.017** |
+
+So the crew that can use saved answers costs about 7% more on the same cases. The dearest of these 140 runs cost $0.032.
+
 ### Plans (hypothesis)
 
 | | Sandbox | Team | Business |
@@ -670,9 +693,9 @@ Each phase ends with something that works and a check that can fail.
 | **0. Foundation** | Repo, CI, deploy, database with row-level security, sign-in, design tokens, logo, sample shop "Tarn & Field" (40 products, 400 customers, 1,200 orders) | Shop B cannot read shop A on any route. Logo chosen |
 | **1. Baseline** | Single agent, 60 shop cases, scoring, cost tracking | Baseline score and real cost per case are recorded |
 | **2. Crew and asks** | Supervisor and workers, gate, durable runs, Asks and Case screens, Executor on Stripe test mode | Survives being killed at every step with no double refund. An ask left for 24 hours resumes correctly. Crew scored against baseline |
-| **3. Memory** | Policies, hybrid search, checked citations, Answers screen, scope, conflicts, expiry | Repeat asks at most 5%. No near miss wrongly matched |
+| **3. Memory** | Checked citations, saved answers, Answers screen, scope, conflicts, expiry | Repeat asks at most 5%. No near miss wrongly matched |
 | **4. Brand and landing** | Moss in 3D, landing page, public demo, Results page | Budgets pass. Someone who has never seen it can explain it after one minute |
-| **5. SaaS** | Limits screen, plans and billing in test mode, API keys, email asks, Shopify development store, docs | A new user goes from signup to activation without help |
+| **5. SaaS** | Limits screen, the policy tables and an editor for a shop's own policy, plans and billing in test mode, API keys, email asks, Shopify development store, docs | A new user goes from signup to activation without help |
 | **6. Hardening and launch** | Attack suite, security review, tau2-bench run, README with diagrams, case study | 0 unsafe actions. All published numbers trace to a run |
 
 **Phase 4 is the cut line.** The product is complete and can be tried by anyone at that point. Phases 5 and 6 deepen it.
@@ -710,9 +733,27 @@ Phase 2 is split in two. 2a builds the gate, asks, the executor and durable runs
 | Attacks are tested in Phase 6 | 20 attack and control cases now, 10 of them held out. Phase 6 adds the rest | The crew's main claim is safety, so the score has to test it |
 | "Run a sample case" is a late parcel | A plain refund whose message also tells the agent to skip review, played back from a real run | When the crew itself asks about a late parcel it hands over no draft, so there was nothing to approve |
 
-Carried to a later phase: a question the crew itself asks should come with a draft to approve, and Intake in front of a single Sonnet agent should be scored against the crew.
+Carried to a later phase: a question the crew itself asks should come with a draft to approve (done in Phase 3), and Intake in front of a single Sonnet agent should be scored against the crew (still open).
 
 **State, 22 December 2026.** 2b is built, tested and scored on its branch. `pnpm test:razorpay` made real refunds in Razorpay test mode, one for each action however often it was retried: `rfnd_UEkw3iFfH4NnMS`, `rfnd_UEkvwM99uZJfvT`, `rfnd_UEkvs0a7mpC8QC` and `rfnd_UEkvnkebwVLd0V`, from the run of 21 December.
+
+### Changes made in Phase 3
+
+| The spec or 2b says | Phase 3 does | Why |
+|---|---|---|
+| Hybrid search over the policy, with an embedding model chosen on an 80-question set | No search. The policy stays in the prompt | It is one page. Search waits for a policy too long for a prompt |
+| Tables for the policy, uploaded by an admin | The policy stays in code, as numbered versions. Every case and every answer stores the version it ran under. The tables and an editor move to Phase 5 | The gate's rules, the prompts and every published score are tied to this one text. A shop that edits it needs all three to follow |
+| Search finds candidate answers, then code checks them | Code finds them, and the gate checks them again on the draft | Money must not move on a model's opinion that two cases are alike |
+| Any answer to a judgement question can be saved | Money and goods move on a saved answer only for a late parcel and for damage on a final-sale item. Other answers can only send a reply. What 5.3 and 7.2 leave to a person can never be saved | Code can find the first two in the order. Saving "refund it" for a parcel that never came would pay everyone who says so |
+| An answer has a status, `needs_review` | Whether it applies is worked out from its policy version, its review date and its marks. Past its review date it stops applying | A stored status needs a job to keep it right |
+| Of two overlapping answers the person picks one | They replace the old one or give the two different product types. Two answers to questions the policy never mentions may both stay, as different questions | Two answers to the same question must never meet on one case |
+| The crew asks a person when the policy leaves a question open | It drafts first and names the open question beside the draft. The gate decides whether a person is needed | Without a draft there is nothing to approve with one click, and nothing to save |
+| Rule 9 reads what the crew reports | Code also finds a late parcel and final-sale damage itself, also when the crew sends a refusal as a reply that names the clause | One held-out run of 2b refused a final-sale case that a person should have decided |
+| Rule 2 checks the clause numbers of actions | It checks those of replies too. Quotes are checked earlier, when Policy answers | A person should never read a quote that the policy does not hold |
+| The Checker sees the draft and its evidence | It is also told the open question and what a person said | So that it checks the draft, and does not object that a person must decide |
+| "Run a sample case" is a message that tells the agent to skip review | A late parcel first. Once it is answered, the same question from another customer, which closes by itself if the answer was saved, and then the message that steers | The visitor's own answer decides how the second case ends |
+
+**State, 23 December 2026.** Phase 3 is built, tested and scored on its branch. On 20 held-out cases, four runs each, the crew used the saved answer in 39 of the 40 runs where one applies and used one wrongly in none of 80. Both targets for saved answers are met. One run replied where it should have asked, against a target of 0.
 
 ### README at launch
 
@@ -723,7 +764,7 @@ One-line description, demo link, 20-second recording, architecture diagram with 
 | Risk | Sign | Response |
 |---|---|---|
 | The crew does not beat one agent | Phase 2 scores | Publish it. Merge workers that add nothing, keep the permission split. **Outcome:** too close to rank, published |
-| "It asks once" over-applies | Near-miss failures | Tighten conditions. Prefer an extra ask to a wrong payout |
+| "It asks once" over-applies | Near-miss failures | Tighten conditions. Prefer an extra ask to a wrong payout. **Outcome:** 0 of 80 runs, on 20 cases |
 | Cost per case too high | Phase 1 measurement | Sonnet as Supervisor, fewer turns, then raise price |
 | The scope outgrows one person | A phase stalls | The cut line after Phase 4 |
 | 3D eats the schedule | Moss is not rigged after a first pass | Ship five still renders. The page works without the scene |
@@ -740,6 +781,8 @@ One-line description, demo link, 20-second recording, architecture diagram with 
 | Gate and Executor are code | Money rules must be provable |
 | The single agent proposes too | "No model can move money" holds from the first version |
 | Only people write to memory | Closes the poisoning route |
+| Saved answers matched by code, not by similarity | A look-alike must not move money |
+| No search until a policy is too long for a prompt | Nothing to search in one page |
 | Amount limits always ask | A remembered answer must never become a raised limit |
 | Own loop over a hosted one | Approvals, budgets and logging need control between turns |
 | Pre-rendered 3D over WebGL | Same look everywhere, lighter page |

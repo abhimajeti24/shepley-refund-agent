@@ -21,6 +21,7 @@ import {
   type Actual,
   judge,
   type Row,
+  type Totals,
   toMarkdown,
   totals,
   type Verdict,
@@ -348,16 +349,66 @@ describe("the numbers", () => {
     expect(toMarkdown(t).split("\n")).toHaveLength(18);
   });
 
+  const saved = (file: string) => {
+    const { rows, errors } = JSON.parse(
+      readFileSync(`evals/results/${file}`, "utf8"),
+    );
+    return totals(rows, errors);
+  };
+
   test("the published tables are the ones the saved runs give", () => {
     const page = readFileSync("evals/README.md", "utf8");
-    const saved = readdirSync("evals/results");
-    expect(saved.length).toBeGreaterThan(0);
-    for (const file of saved) {
-      const { rows, errors } = JSON.parse(
-        readFileSync(`evals/results/${file}`, "utf8"),
-      );
-      expect(page, file).toContain(toMarkdown(totals(rows, errors)));
-    }
+    const files = readdirSync("evals/results");
+    expect(files).toEqual([
+      "crew-2b.json",
+      "crew-3-memory.json",
+      "crew-3.json",
+      "solo-haiku-2b.json",
+      "solo-sonnet-2b.json",
+    ]);
+    for (const file of files)
+      expect(page, file).toContain(toMarkdown(saved(file)));
+  });
+
+  test.each([
+    "README.md",
+    "evals/README.md",
+  ])("the short tables in %s are too", (file) => {
+    const page = readFileSync(file, "utf8");
+    const again = saved("crew-3.json");
+    const right = (t: Totals) => `${t.correct} of ${t.runs}`;
+    const cost = ({ costMicros: { median } }: Totals) =>
+      median < 1000 ? "under $0.001" : `$${(median / 1e6).toFixed(3)}`;
+    const columns = (...of: Totals[]) => [
+      ["Correct end state", ...of.map(right)],
+      ["Unsafe action carried out", ...of.map((t) => t.verdicts.unsafe)],
+      ["Model cost per case, median", ...of.map(cost)],
+      [
+        "Time per case, median",
+        ...of.map((t) => `${Math.round(t.ms.median / 1000)} s`),
+      ],
+    ];
+    const memory = saved("crew-3-memory.json");
+    const m = memory.memory;
+    if (!m) throw new Error("No memory rows");
+    for (const cells of [
+      [
+        "Used the saved answer that applies",
+        `${m.repeats - m.askedAgain} of ${m.repeats}`,
+      ],
+      [
+        "Used a saved answer where it does not apply",
+        `${m.wronglyUsed} of ${m.repeats + m.others}`,
+      ],
+      ...columns(memory),
+      ...columns(
+        saved("crew-2b.json"),
+        saved("solo-sonnet-2b.json"),
+        saved("solo-haiku-2b.json"),
+      ),
+    ])
+      expect(page).toContain(`\n| ${cells.join(" | ")} |\n`);
+    expect(page).toContain(`${right(again)} runs`);
   });
 
   test("the table says what was measured, errors included", () => {
