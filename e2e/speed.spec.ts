@@ -53,6 +53,15 @@ function watch(page: Page) {
   };
 }
 
+/** Opens the front page and makes sure that it is there: an error is fast too. */
+async function open(page: Page) {
+  const answer = await page.goto("/", { waitUntil: "networkidle" });
+  expect(answer?.status()).toBe(200);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "It asks once." }),
+  ).toBeVisible();
+}
+
 /** Slow steps to the end, each waiting for what it set loading. */
 async function scrollToEnd(page: Page, quiet: () => Promise<void>) {
   let end = false;
@@ -73,7 +82,7 @@ test("the largest paint is within 2.0 s", async ({ browser }) => {
     const context = await browser.newContext();
     const page = await context.newPage();
     await slow(page);
-    await page.goto("/", { waitUntil: "networkidle" });
+    await open(page);
     loads.push(
       await page.evaluate(
         () =>
@@ -120,7 +129,7 @@ test("nothing jumps", async ({ page }) => {
   });
   const quiet = watch(page);
   await slow(page);
-  await page.goto("/", { waitUntil: "networkidle" });
+  await open(page);
   await scrollToEnd(page, quiet);
   const jumps = await page.evaluate(
     () => (window as { jumps?: { value: number; what: string }[] }).jumps ?? [],
@@ -130,18 +139,26 @@ test("nothing jumps", async ({ page }) => {
   expect(sum).toBeLessThanOrEqual(LIMIT.jumps);
 });
 
-type Timed = { longest: number; moving?: Promise<unknown> };
+type Timed = {
+  longest: number;
+  /** The press itself has its entry. The finger going down has one of its own. */
+  timed: boolean;
+  moving?: Promise<unknown>;
+};
 
 test("an answer to a press takes at most 200 ms", async ({ page }) => {
   await page.addInitScript(() => {
     const seen = window as unknown as Timed;
     seen.longest = 0;
+    seen.timed = false;
     new PerformanceObserver((list) => {
       for (const e of list.getEntries() as (PerformanceEntry & {
         interactionId?: number;
       })[])
-        if (e.interactionId) seen.longest = Math.max(seen.longest, e.duration);
-      // Shorter ones than 16 ms are not reported, and count as nothing.
+        if (e.interactionId) {
+          seen.longest = Math.max(seen.longest, e.duration);
+          seen.timed ||= e.name === "click";
+        }
     }).observe({
       type: "event",
       durationThreshold: 16,
@@ -165,29 +182,31 @@ test("an answer to a press takes at most 200 ms", async ({ page }) => {
       const seen = window as unknown as Timed;
       await seen.moving;
       for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
-      // The entry follows the picture it times.
-      await new Promise((later) => setTimeout(later, 100));
+      // The entry follows the picture it times. Under 16 ms there is none, so
+      // the wait ends, long after any answer that is over the limit.
+      const end = performance.now() + 2_000;
+      while (!seen.timed && performance.now() < end)
+        await new Promise((later) => setTimeout(later, 20));
       const { longest } = seen;
       seen.longest = 0;
+      seen.timed = false;
       return longest;
     });
     presses.push([name, ms]);
   };
   const button = (name: string) =>
     press(name, page.getByRole("button", { name, exact: true }));
-  const load = () => page.goto("/", { waitUntil: "networkidle" });
-
-  await load();
+  await open(page);
   await button("Approve refund of $95.00");
   await button("Save this answer");
 
-  await load();
+  await open(page);
   await button("Approve refund of $95.00");
   await button("Not this time");
   await button("Go back and save");
   await button("Save this answer");
 
-  await load();
+  await open(page);
   await button("Decline");
   await button("Cancel");
   await button("Decline");
@@ -227,7 +246,7 @@ test("scripts stay within 165,000 bytes", async ({ page }) => {
     bytes += e.encodedDataLength;
     files++;
   });
-  await page.goto("/", { waitUntil: "networkidle" });
+  await open(page);
   await scrollToEnd(page, quiet);
   console.log(
     `scripts: ${bytes} bytes compressed in ${files} files, ${LIMIT.scripts - bytes} left`,
