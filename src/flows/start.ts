@@ -36,6 +36,7 @@ export async function startSampleCase(
     const now = new Date();
     const placed = await placeOrder(tx, scene, now.getTime());
     const id = await openCase(tx, ticket(placed));
+    const { afterNo } = recording;
     await tx
       .update(cases)
       .set({
@@ -44,6 +45,12 @@ export async function startSampleCase(
           source: recording.recordedOn === null ? "scripted" : "recorded",
           recordedOn: recording.recordedOn,
           sample: which,
+          ...(afterNo && {
+            afterNo: {
+              recordedOn: afterNo.recordedOn,
+              reason: afterNo.reason,
+            },
+          }),
         },
       })
       .where(eq(cases.id, id));

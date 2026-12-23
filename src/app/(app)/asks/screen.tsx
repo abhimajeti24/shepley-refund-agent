@@ -119,6 +119,7 @@ const reasonWords: Record<string, string> = {
   suspicious_message: "The message reads like it's trying to instruct me.",
   more_than_one_action: "It needs more than one action.",
   stuck: "I got stuck on this one.",
+  recording_over: "This case plays a recording, and there is no more of it.",
 };
 
 /** Gate asks carry their reason in `found`; the agent's own carry facts there. */

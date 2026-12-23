@@ -193,6 +193,8 @@ export const cases = pgTable(
       recordedOn?: string | null;
       /** Which sample case this is. Unset on those opened before they had names. */
       sample?: SampleName;
+      /** When what followed a no was recorded, and the reason it was given. */
+      afterNo?: { recordedOn: string; reason: string };
     }>(),
     createdAt: at("created_at").notNull().defaultNow(),
   },

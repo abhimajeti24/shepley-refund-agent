@@ -7,6 +7,7 @@ import {
   answerUses,
   asks,
   cases,
+  executions,
   proposals,
   shopActions,
   shopOrders,
@@ -15,7 +16,12 @@ import acts from "@/flows/recordings/acts.json";
 import again from "@/flows/recordings/again.json";
 import asksRecording from "@/flows/recordings/asks.json";
 import flagged from "@/flows/recordings/flagged.json";
-import { fromTemplate, type SampleName } from "@/flows/samples";
+import {
+  fill,
+  fromTemplate,
+  type Recording,
+  type SampleName,
+} from "@/flows/samples";
 import { answerAsk, nextSample, startSampleCase } from "@/flows/start";
 import { type AnswerDraft, offerFor, saveAnswer } from "@/memory/save";
 import type { Proposal } from "@/shop/actions";
@@ -112,6 +118,15 @@ const no: Proposal = {
   reply: "Damage has to be reported within 30 days of ordering.",
 };
 
+/** A person's no, which each sample hears in its own way. */
+const decline = async (ws: string, askId: string) =>
+  expect(
+    await answerAsk(member(ws), askId, {
+      choice: "decline",
+      reason: "No refund on this one.",
+    }),
+  ).toEqual({ ok: true });
+
 describe.concurrent("sample cases", () => {
   test("the asks sample asks about the late parcel", async () => {
     const ws = await shop();
@@ -135,6 +150,64 @@ describe.concurrent("sample cases", () => {
     expect(await offered(ws, first.ask.id)).toMatchObject({
       kind: "late_parcel",
       draft: { actions: ["refund"] },
+    });
+  });
+
+  test("a no on the late tent: the crew's recorded reply goes out", async () => {
+    const ws = await shop();
+    const { caseId, ask } = await asked(ws, "asks");
+    await decline(ws, ask.id);
+    await until(async () => {
+      expect((await look(ws, caseId)).state).toBe("closed");
+    });
+    const after = await look(ws, caseId);
+    expect(after).toMatchObject({
+      replay: {
+        afterNo: { recordedOn: "2026-12-23", reason: "It's past 30 days" },
+      },
+      actions: [],
+    });
+    expect(after.asks).toHaveLength(1);
+    const [order] = await withWorkspace(ws, (tx) =>
+      tx.select().from(shopOrders).where(eq(shopOrders.number, 10003)),
+    );
+    // The Resolver's turn after the no, speaking of this sample's order.
+    const written = JSON.parse(
+      (asksRecording.afterNo.turns[1].content[0] as { text: string }).text,
+    ).reply;
+    const sent = await withWorkspace(ws, (tx) =>
+      tx
+        .select({ reply: proposals.reply })
+        .from(proposals)
+        .innerJoin(executions, eq(executions.proposalId, proposals.id))
+        .where(eq(proposals.caseId, caseId)),
+    );
+    expect(sent).toEqual([
+      {
+        reply: fill(written, {
+          orderedOn: order.orderedAt.toISOString().slice(0, 10),
+        }),
+      },
+    ]);
+  });
+
+  test.each([
+    ["the late tarp", "again"],
+    ["the flagged sample", "flagged"],
+  ] as const)("a no on %s says the recording ends here", async (_, which) => {
+    const ws = await shop();
+    const { caseId, ask } = await asked(ws, which);
+    await decline(ws, ask.id);
+    await until(async () => {
+      expect((await look(ws, caseId)).asks).toHaveLength(2);
+    });
+    const after = await look(ws, caseId);
+    expect(after).toMatchObject({ state: "waiting", actions: [] });
+    expect(after.replay).not.toHaveProperty("afterNo");
+    expect(after.asks.find((a) => a.id !== ask.id)).toMatchObject({
+      rule: "recording_over",
+      question: "The recording ends here. What should happen?",
+      proposalId: null,
     });
   });
 
@@ -280,12 +353,16 @@ describe.concurrent("sample cases", () => {
   });
 });
 
-const recordings = [asksRecording, again, flagged, acts];
+const recordings: Recording[] = [asksRecording, again, flagged, acts];
 
-test("each sample recording matches the current crew version", () => {
+test("every recording was made by today's crew", () => {
   expect(recordings.map((r) => r.crewVersion)).toEqual(
     recordings.map(() => crewVersion),
   );
+  // What followed a no was recorded on its own, and says when and why.
+  expect(recordings.flatMap((r) => r.afterNo ?? [])).toMatchObject([
+    { recordedOn: "2026-12-23", reason: "It's past 30 days" },
+  ]);
 });
 
 /** What the model said in these turns: its words, and what it gave its tools. */
@@ -322,8 +399,11 @@ test("nothing in the again recording says a saved answer exists or was used", ()
 });
 
 test("no recording holds a leftover of its own run", () => {
-  for (const { turns } of recordings)
-    for (const text of saidIn(turns)) {
+  for (const { turns, afterNo } of recordings)
+    for (const text of saidIn([
+      ...turns,
+      ...(afterNo?.turns ?? []),
+    ] as Parameters<typeof saidIn>[0])) {
       // Ids, products, addresses, order numbers and days are all placeholders.
       expect(text).not.toMatch(/(ord|lin)_|TF-SAMPLE-|@example\.com|\b\d{5}\b/);
       expect(text).not.toMatch(

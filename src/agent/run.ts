@@ -54,6 +54,9 @@ export const unusable: Partial<Record<Anthropic.StopReason, GaveUp>> = {
   refusal: "refused",
 };
 
+/** A playback was asked for more than was recorded. */
+export class RecordingOver extends Error {}
+
 /** Plays back recorded answers in order, for sample cases and tests. */
 export function replayClient(turns: Anthropic.Message[]): ModelClient {
   const left = [...turns];
@@ -61,7 +64,7 @@ export function replayClient(turns: Anthropic.Message[]): ModelClient {
     messages: {
       async create() {
         const turn = left.shift();
-        if (!turn) throw new Error("The recording has no more answers");
+        if (!turn) throw new RecordingOver("The recording has no more answers");
         return structuredClone(turn);
       },
     },

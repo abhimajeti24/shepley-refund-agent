@@ -16,6 +16,8 @@ export type Recording = {
   /** Null when the turns are written by hand, not recorded from a real run. */
   recordedOn: string | null;
   turns: unknown[];
+  /** What the crew did when a person then said no, for this reason. */
+  afterNo?: { recordedOn: string; reason: string; turns: unknown[] };
 };
 type Sample = {
   recording: Recording;
@@ -105,13 +107,17 @@ export const samples: Record<SampleName, Sample> = {
   },
 };
 
-/** The recording's turns, speaking of the order this sample placed. */
+/**
+ * The recording's turns, speaking of the order this sample placed. Those after a
+ * no come last: the run only reaches them if a person declines.
+ */
 export function fromTemplate(
   r: Recording,
   p: Placed,
   now: Date,
 ): Anthropic.Message[] {
-  return fill(r.turns, { ...p, today: now.toISOString().slice(0, 10) });
+  const turns = [...r.turns, ...(r.afterNo?.turns ?? [])];
+  return fill(turns, { ...p, today: now.toISOString().slice(0, 10) });
 }
 
 /** A copy with every placeholder, like {{orderNumber}}, replaced by its value. */

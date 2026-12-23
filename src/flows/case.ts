@@ -1,7 +1,12 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { and, count, desc, eq } from "drizzle-orm";
 import { createHook, getStepMetadata, sleep } from "workflow";
-import { type ModelClient, replayClient, runCase } from "@/agent/run";
+import {
+  type ModelClient,
+  RecordingOver,
+  replayClient,
+  runCase,
+} from "@/agent/run";
 import type { Ask } from "@/agent/tools";
 import { changedSince, openAsk } from "@/asks/asks";
 import { type CrewTurn, parse } from "@/crew/call";
@@ -223,9 +228,24 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
   };
   // A case the single agent started keeps it to its end: the crew cannot
   // carry on from its history.
-  const run = found.agentVersion?.startsWith("solo-")
-    ? await runCase({ ...opts, model: MODEL, effort: EFFORT })
-    : await runCrew(opts);
+  let run: { proposalId: string | null };
+  try {
+    run = found.agentVersion?.startsWith("solo-")
+      ? await runCase({ ...opts, model: MODEL, effort: EFFORT })
+      : await runCrew(opts);
+  } catch (e) {
+    // Not a fault to retry: there is nothing more to play, so a person has it.
+    if (!found.replay || !(e instanceof RecordingOver)) throw e;
+    return {
+      ask: {
+        proposalId: null,
+        rule: "recording_over",
+        question: "The recording ends here. What should happen?",
+        found: [],
+        wouldDo: "",
+      },
+    };
+  }
   if (run.proposalId) return { proposalId: run.proposalId };
   const [c] = await withWorkspace(workspaceId, (tx) =>
     tx.select({ ask: cases.ask }).from(cases).where(eq(cases.id, caseId)),

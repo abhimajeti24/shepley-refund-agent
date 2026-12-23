@@ -60,6 +60,7 @@ const askedAbout: Record<string, string> = {
   declined: "a person said no to this before",
   more_than_one_action: "it needs more than one action",
   stuck: "it got stuck",
+  recording_over: "the recording ended",
   checker: "the checker still disagrees",
 };
 
@@ -239,6 +240,7 @@ async function story(tx: Tx, caseId: string, member: Member) {
     entries,
     total,
     openAskId: open?.id ?? null,
+    declined: decided.some(({ decision }) => decision.choice === "decline"),
     stays: stays.join(" "),
   };
 }
@@ -286,6 +288,9 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
           {c.replay.recordedOn
             ? `Replayed from a real crew run on ${day(new Date(c.replay.recordedOn))}. The order number and dates are this sample's. The cost shown is the recorded run's: playing it back spends nothing.`
             : "Sample case. The model's answers are scripted, not from a real run. The gate, the question and the refund are real."}
+          {c.declined &&
+            c.replay.afterNo &&
+            ` What the crew did after your no is recorded too, for the reason “${c.replay.afterNo.reason}”. It did not read yours.`}
         </p>
       )}
       {running && (

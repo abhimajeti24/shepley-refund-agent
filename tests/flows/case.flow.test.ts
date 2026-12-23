@@ -105,6 +105,9 @@ const crew = (proposal: object, intake = form) => [
   ...drafted(proposal),
 ];
 
+/** A turn the run breaks on, each time it is tried. */
+const fails = {} as Anthropic.Message;
+
 /** The sample shop's case1, answered from a recording. */
 async function replayed(
   turns: Anthropic.Message[],
@@ -727,7 +730,7 @@ describe.concurrent("a case as a durable run", () => {
     },
     {
       name: "the crew breaks before any outcome",
-      turns: [json("intake", flagged)],
+      turns: [json("intake", flagged), fails],
       rule: "broken",
       rest: [],
     },
@@ -865,6 +868,7 @@ describe.concurrent("a case as a durable run", () => {
       }),
       delegates("policy", { goal: "Which clause?" }),
       json("policy", { status: "done", findings: [], unknowns: [] }),
+      fails,
     ]);
     const run = await begin(ws);
     await asked(run, ws);
@@ -1099,7 +1103,7 @@ describe.concurrent("a case as a durable run", () => {
   });
 
   test("the model fails every time: a person gets the case", async () => {
-    const ws = await replayed([]);
+    const ws = await replayed([fails]);
     const run = await begin(ws);
     const askId = await asked(run, ws);
     expect(await look(ws)).toMatchObject({

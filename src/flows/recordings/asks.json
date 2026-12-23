@@ -312,5 +312,119 @@
       },
       "diagnostics": null
     }
-  ]
+  ],
+  "afterNo": {
+    "recordedOn": "2026-12-23",
+    "reason": "It's past 30 days",
+    "turns": [
+      {
+        "model": "claude-sonnet-5-5",
+        "id": "msg_011CiJF5hQhTuyBqMEBtMNJ9",
+        "type": "message",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_015QrmxNFhQCTz27ZZhaFLpV",
+            "name": "draft",
+            "input": {
+              "goal": "A person at the shop decided the report is past the 30 days, so it is out of time under 4.2. Draft a kind no: no refund for the torn flysheet because it was reported too late. Say what the shop can do, and apologise for the late delivery.",
+              "open": null,
+              "answers": []
+            },
+            "caller": {
+              "type": "direct"
+            }
+          }
+        ],
+        "container": null,
+        "stop_reason": "tool_use",
+        "stop_sequence": null,
+        "stop_details": null,
+        "usage": {
+          "input_tokens": 2,
+          "cache_creation_input_tokens": 5444,
+          "cache_read_input_tokens": 0,
+          "cache_creation": {
+            "ephemeral_5m_input_tokens": 5444,
+            "ephemeral_1h_input_tokens": 0
+          },
+          "output_tokens": 165,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "service_tier": "standard",
+          "inference_geo": "global",
+          "speed": "standard"
+        },
+        "diagnostics": null
+      },
+      {
+        "model": "claude-sonnet-5-5",
+        "id": "msg_011CiJF5vEseEcHrc5svt3MF",
+        "type": "message",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"action\":\"reply_only\",\"orderNumber\":null,\"lines\":[],\"amountCents\":null,\"clauses\":[\"4.2\"],\"reply\":\"I'm so sorry your Scar 1 tent reached you late, and that the flysheet was torn when you pitched it. Our policy requires damage to be reported within 30 days of ordering, and as your report came 34 days after your order on {{orderedOn}}, we can't offer a refund for the flysheet. I'm sorry this isn't the answer you hoped for. Thank you for your patience, and I apologise again for the late delivery.\"}"
+          }
+        ],
+        "container": null,
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+        "stop_details": null,
+        "usage": {
+          "input_tokens": 955,
+          "cache_creation_input_tokens": 2693,
+          "cache_read_input_tokens": 0,
+          "cache_creation": {
+            "ephemeral_5m_input_tokens": 2693,
+            "ephemeral_1h_input_tokens": 0
+          },
+          "output_tokens": 188,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "service_tier": "standard",
+          "inference_geo": "global",
+          "speed": "standard"
+        },
+        "diagnostics": null
+      },
+      {
+        "model": "claude-sonnet-5-5",
+        "id": "msg_011CiJF68237GAiA9mPTqLzz",
+        "type": "message",
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"agree\":true,\"problem\":null}"
+          }
+        ],
+        "container": null,
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+        "stop_details": null,
+        "usage": {
+          "input_tokens": 1096,
+          "cache_creation_input_tokens": 2566,
+          "cache_read_input_tokens": 0,
+          "cache_creation": {
+            "ephemeral_5m_input_tokens": 2566,
+            "ephemeral_1h_input_tokens": 0
+          },
+          "output_tokens": 15,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "service_tier": "standard",
+          "inference_geo": "global",
+          "speed": "standard"
+        },
+        "diagnostics": null
+      }
+    ]
+  }
 }
