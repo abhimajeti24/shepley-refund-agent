@@ -127,7 +127,12 @@ async function putToPerson(
   return { execute: decided.proposalId as string, askId };
 }
 
-/** Waits out the undo window, then carries the proposal out. */
+/**
+ * Waits out the undo window, then carries the proposal out. What a person
+ * approved stands. What the gate let through alone must pass it again right
+ * before it goes out: a saved answer can be stopped during the wait, which is
+ * five seconds, or days while an admin has stopped all runs.
+ */
 async function carryOut(
   workspaceId: string,
   caseId: string,
@@ -145,10 +150,18 @@ async function carryOut(
   ]);
   undo.dispose();
   // The wake is only quick news: the executor reads the undo from the record.
-  let outcome = undone
-    ? "undone"
-    : await executeStep(workspaceId, proposalId, askId);
-  while (outcome === "paused") {
+  let outcome: Awaited<ReturnType<typeof executeStep>> = "undone";
+  while (!undone) {
+    const question =
+      askId === null
+        ? await gateAgainStep(workspaceId, caseId, proposalId)
+        : null;
+    if (question) return { ask: question };
+    // ponytail: an answer stopped between that look and the executor's claim is
+    // still used once. It held a moment before, as for a case that closed just
+    // then, and the case shows it. The gate inside the claim closes the gap.
+    outcome = await executeStep(workspaceId, proposalId, askId);
+    if (outcome !== "paused") break;
     // An admin stopped all runs: the case waits as it is until they resume.
     // The hook is registered before looking again, so a resume between the
     // two is not missed.
@@ -158,14 +171,6 @@ async function carryOut(
     await resumed.getConflict();
     if (await stoppedStep(workspaceId)) await resumed;
     resumed.dispose();
-    // It can have waited for days. What a person approved stands; what the
-    // gate let through must pass it again.
-    const question =
-      askId === null
-        ? await gateAgainStep(workspaceId, caseId, proposalId)
-        : null;
-    if (question) return { ask: question };
-    outcome = await executeStep(workspaceId, proposalId, askId);
   }
   if (outcome === "undone")
     return { ask: await aboutStep(workspaceId, proposalId, "undone") };
@@ -273,7 +278,7 @@ async function gateStep(
   return withWorkspace(workspaceId, (tx) => gated(tx, caseId, proposalId));
 }
 
-/** The gate once more, for an action that was held while all runs were stopped. */
+/** The gate once more, right before an action nobody approved goes out. */
 async function gateAgainStep(
   workspaceId: string,
   caseId: string,
@@ -281,7 +286,10 @@ async function gateAgainStep(
 ): Promise<Question | null> {
   "use step";
   return withWorkspace(workspaceId, async (tx) => {
-    // Already begun: the shop may have acted, so the executor must finish it.
+    // Already begun: the shop may have acted, so the executor must finish it,
+    // even if runs were stopped or its answer was retired since.
+    // ponytail: that also sends out one that was claimed but never reached the
+    // shop. Asking the provider first would tell the two apart.
     const [begun] = await tx
       .select({ id: executions.id })
       .from(executions)

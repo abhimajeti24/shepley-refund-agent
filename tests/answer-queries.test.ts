@@ -1,7 +1,14 @@
 import { eq, sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { type Tx, withWorkspace } from "@/db/client";
-import { answers, cases, executions, proposals } from "@/db/schema";
+import {
+  answers,
+  asks,
+  cases,
+  decisions,
+  executions,
+  proposals,
+} from "@/db/schema";
 import { recordUses } from "@/memory/answers";
 import { answerDetail, listAnswers, usedOn } from "@/memory/queries";
 import { currentPolicy } from "@/shop/policy";
@@ -96,6 +103,41 @@ test("only a use whose action went out, or may have, is shown and counted", asyn
     expect(await usedOn(tx, "in_doubt")).toHaveLength(1);
     for (const caseId of ["none", "pending", "refused", "undone"])
       expect(await usedOn(tx, caseId)).toEqual([]);
+  });
+});
+
+test("a use does not count once a person approved or changed to that same draft", async () => {
+  const ws = await bareWorkspace();
+  await withWorkspace(ws, async (tx) => {
+    const id = await seedAnswer(tx, lateYes, now);
+    for (const choice of ["approve", "change", "decline"] as const) {
+      await use(tx, id, choice, "done");
+      const proposalId = `p_${choice}`;
+      await tx.insert(asks).values({
+        workspaceId,
+        id: `a_${choice}`,
+        caseId: choice,
+        proposalId,
+        rule: "late_parcel",
+        question: "Go ahead?",
+        found: [],
+        wouldDo: "",
+      });
+      await tx.insert(decisions).values({
+        workspaceId,
+        askId: `a_${choice}`,
+        choice,
+        userId: "u1",
+        ...(choice === "decline"
+          ? { reason: "No." }
+          : { proposalId, proposalHash: choice }),
+      });
+    }
+    const detail = await answerDetail(tx, id, now);
+    expect(detail?.uses.map((u) => u.caseId)).toEqual(["decline"]);
+    expect((await listAnswers(tx, now))[0].uses).toBe(1);
+    expect(await usedOn(tx, "approve")).toEqual([]);
+    expect(await usedOn(tx, "change")).toEqual([]);
   });
 });
 

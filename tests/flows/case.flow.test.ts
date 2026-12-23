@@ -26,6 +26,8 @@ import { caseFlow } from "@/flows/case";
 import { answerAsk, stopAll, undo } from "@/flows/start";
 import { gate } from "@/gate/gate";
 import { recordUses } from "@/memory/answers";
+import { answerDetail, usedOn } from "@/memory/queries";
+import { markWrong, retireAnswer } from "@/memory/save";
 import { sampleShopProvider } from "@/shop/provider";
 import { seedAnswer } from "../../evals/fixture";
 import { lateYes } from "../helpers/answers";
@@ -480,6 +482,82 @@ describe.concurrent("a case as a durable run", () => {
       actions: await tx.select({ kind: shopActions.kind }).from(shopActions),
       executions: await tx.select({ state: executions.state }).from(executions),
     }));
+
+  /** A run in its five seconds, on a saved answer alone. */
+  async function onAnAnswer() {
+    const ws = await replayed(crew(refundHat), { setup: late });
+    const answerId = await withWorkspace(ws, (tx) =>
+      seedAnswer(tx, lateYes, new Date()),
+    );
+    const run = await begin(ws);
+    await waitForSleep(run);
+    return { ws, run, answerId };
+  }
+  const approver = (ws: string) =>
+    ({ userId: "u1", workspaceId: ws, role: "approver" }) as const;
+  /** The ask that comes after the wait, or how the run ended without one. */
+  async function afterWait(run: Run<unknown>, ws: string): Promise<string> {
+    await letItGo(run);
+    for (let tries = 0; tries < 300; tries++) {
+      const [ask] = (await outOf(ws)).asks;
+      if (ask) return ask.id;
+      const status = await run.status;
+      if (status !== "running") return status;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    throw new Error("no ask, and the run did not end");
+  }
+
+  test("the answer is retired during the wait: it asks and nothing goes out, until a person approves", async () => {
+    const { ws, run, answerId } = await onAnAnswer();
+    await withWorkspace(ws, (tx) =>
+      retireAnswer(tx, approver(ws), answerId, new Date()),
+    );
+    const askId = await afterWait(run, ws);
+    expect(askId).toMatch(/^ask_/);
+    expect(await outOf(ws)).toMatchObject({
+      asks: [{ id: askId, rule: "late_parcel", found: [lateLine] }],
+      actions: [],
+      executions: [],
+    });
+
+    // Then a person's word carries it, not the answer.
+    await approve(ws, askId);
+    await letItGo(run);
+    expect(await run.returnValue).toBe("closed");
+    expect(await outOf(ws)).toMatchObject({
+      asks: [{ id: askId }],
+      actions: [{ kind: "refund" }],
+      executions: [{ state: "done" }],
+    });
+    await withWorkspace(ws, async (tx) => {
+      expect(await tx.select().from(answerUses)).toHaveLength(1);
+      expect(await usedOn(tx, "case1")).toEqual([]);
+      const detail = await answerDetail(tx, answerId, new Date());
+      expect(detail?.uses).toEqual([]);
+    });
+  });
+
+  test("the answer is marked wrong on another case during the wait: it asks and nothing goes out", async () => {
+    const { ws, run, answerId } = await onAnAnswer();
+    const marked = await withWorkspace(ws, async (tx) => {
+      const [a] = await tx.select().from(answers);
+      const [p] = await tx
+        .select({ id: proposals.id })
+        .from(proposals)
+        .where(eq(proposals.caseId, a.fromCase));
+      const [use] = await tx.select().from(answerUses);
+      await recordUses(tx, a.fromCase, p.id, [{ answerId, facts: use.facts }]);
+      return markWrong(tx, approver(ws), answerId, a.fromCase, new Date());
+    });
+    expect(marked).toBe("ok");
+    expect(await afterWait(run, ws)).toMatch(/^ask_/);
+    expect(await outOf(ws)).toMatchObject({
+      asks: [{ rule: "late_parcel", found: [lateLine] }],
+      actions: [],
+      executions: [],
+    });
+  });
 
   test("runs stopped, the answer retired, runs resumed: it asks and nothing goes out", async () => {
     const ws = await replayed(crew(refundHat), { setup: late });

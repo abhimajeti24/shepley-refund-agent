@@ -1,6 +1,13 @@
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, notExists } from "drizzle-orm";
 import type { Tx } from "@/db/client";
-import { answers, answerUses, asks, cases, executions } from "@/db/schema";
+import {
+  answers,
+  answerUses,
+  asks,
+  cases,
+  decisions,
+  executions,
+} from "@/db/schema";
 import { type Answer, mayAllow, type Standing, standing } from "./answers";
 import type { Offer } from "./save";
 
@@ -16,6 +23,7 @@ export type UsedCase = {
  * Where these answers were used, newest first. A use is recorded before the
  * action goes out and the action can still be stopped, so only those that went
  * out count, or that may have: a case in doubt is one a person must look at.
+ * Nor does one count whose draft a person then approved: their word carried it.
  */
 async function carriedOut(
   tx: Tx,
@@ -47,10 +55,24 @@ async function carriedOut(
       ),
     )
     .where(
-      which &&
-        ("answerId" in which
-          ? eq(answerUses.answerId, which.answerId)
-          : eq(answerUses.caseId, which.caseId)),
+      and(
+        notExists(
+          tx
+            .select({ askId: decisions.askId })
+            .from(decisions)
+            .where(
+              and(
+                eq(decisions.workspaceId, answerUses.workspaceId),
+                eq(decisions.proposalId, answerUses.proposalId),
+                inArray(decisions.choice, ["approve", "change"]),
+              ),
+            ),
+        ),
+        which &&
+          ("answerId" in which
+            ? eq(answerUses.answerId, which.answerId)
+            : eq(answerUses.caseId, which.caseId)),
+      ),
     )
     .orderBy(desc(answerUses.createdAt), asc(answerUses.caseId));
 }
