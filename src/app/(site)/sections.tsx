@@ -109,8 +109,8 @@ export const Gate = () => (
         yes passes every rule but the first.
       </p>
       <p>
-        The models that write the draft can also ask a person without one, such
-        as when they are stuck.
+        A case can also go to a person before there is a draft, such as when the
+        models get stuck.
       </p>
       <p>
         Some of these rules act on what the models report. What the models miss,
@@ -232,9 +232,9 @@ export const Access = () => (
       </p>
       <p>
         When Intake flags words that give orders, code takes them out of the
-        form the other roles get. Only the gate gets them, to show a person.
-        Intake is told to keep them out of the rest of its form, but it is a
-        model and can slip.
+        form the other roles get. Only code gets them, to show a person. Intake
+        is told to keep them out of the rest of its form, but it is a model and
+        can slip.
       </p>
     </div>
   </Section>

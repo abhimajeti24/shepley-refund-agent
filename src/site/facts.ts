@@ -118,7 +118,7 @@ export const promises: { text: string; file: string; test: string }[] = [
   {
     text: "No customer’s message can save an answer. Only a person who is allowed to approve can.",
     file: "tests/poisoning.test.ts",
-    test: "the only code that writes answers is src/memory/save.ts",
+    test: "saveAnswer without an approver's session is forbidden",
   },
   {
     text: "The button “Stop all runs” holds every action that has not begun to go out.",
