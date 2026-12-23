@@ -126,6 +126,9 @@ export async function execute(
       }
       const checked = await examine(tx, p.caseId, stored);
       if (!checked.ok) {
+        // Perhaps because an overlapping attempt has acted since the claim.
+        const found = fresh ? await provider.lookup(tx, id) : null;
+        if (found) return found;
         await tx
           .update(executions)
           .set({ state: "refused", updatedAt: new Date() })

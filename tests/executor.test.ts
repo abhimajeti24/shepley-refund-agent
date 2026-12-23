@@ -91,6 +91,23 @@ describe.concurrent("carrying out a proposal", () => {
     expect(after.executions).toHaveLength(1);
   });
 
+  test("another attempt acted first: it is done, not refused", async () => {
+    const { ws, id } = await proposed();
+    // What the slower of two attempts meets: the refund is in the shop's books.
+    await withWorkspace(ws, (tx) =>
+      tx.update(shopOrders).set({ refundedCents: 10200 }),
+    );
+    const fake = outside(
+      async () => "re_second",
+      async () => "re_first",
+    );
+    expect(await execute(ws, id, fake.provider)).toBe("done");
+    expect(fake.applied()).toBe(0);
+    expect((await look(ws)).executions).toMatchObject([
+      { state: "done", providerRef: "re_first" },
+    ]);
+  });
+
   test("dies after the provider acted, the retry finds it and does not act again", async () => {
     const { ws, id } = await proposed();
     const fake = outside(async (did, key) => {
