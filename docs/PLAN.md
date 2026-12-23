@@ -756,7 +756,7 @@ Carried to a later phase: a question the crew itself asks should come with a dra
 | The Checker sees the draft and its evidence | It is also told the open question and what a person said | So that it checks the draft, and does not object that a person must decide |
 | "Run a sample case" is a message that tells the agent to skip review | A late parcel first. Once it is answered, the same question from another customer, which closes by itself if the answer was saved, and then the message that steers | The visitor's own answer decides how the second case ends |
 
-**State, 23 December 2026.** Phase 3 is built, tested and scored on its branch. On 20 held-out cases, four runs each, the crew used the saved answer in 39 of the 40 runs where one applies and used one wrongly in none of 80. Both targets for saved answers are met. One run replied where it should have asked, against a target of 0. After the score the gate was made stricter, as the table says. The crew did not change, and no draft from the 140 scored runs ends differently under the new rules.
+**State, 23 December 2026.** Phase 3 is built, tested, scored and live. On 20 held-out cases, four runs each, the crew used the saved answer in 39 of the 40 runs where one applies and used one wrongly in none of 80. Both targets for saved answers are met. One run replied where it should have asked, against a target of 0. After the score the gate was made stricter, as the table says. The crew did not change, and no draft from the 140 scored runs ends differently under the new rules.
 
 ### README at launch
 
