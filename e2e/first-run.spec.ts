@@ -176,6 +176,42 @@ test("a passkey can be added, used to sign in, and removed", async ({
   await expect(page.getByText("No passkeys yet.")).toBeVisible();
 });
 
+// Sent by the browser itself, a form puts what was typed into the address, and
+// so into the host's logs. Scripts that are off stand for scripts not yet ready.
+test("before scripts run, a press sends nothing from sign-in or welcome", async ({
+  page,
+  browser,
+}) => {
+  await signInAsNewPerson(page);
+  for (const [path, field, send, storageState] of [
+    ["/sign-in", "Email", "Send link", undefined],
+    [
+      "/welcome",
+      "Workspace name",
+      "Create workspace",
+      await page.context().storageState(),
+    ],
+  ] as const) {
+    const context = await browser.newContext({
+      javaScriptEnabled: false,
+      storageState,
+    });
+    const bare = await context.newPage();
+    await bare.goto(path);
+    const box = bare.getByLabel(field);
+    await box.fill(newEmail());
+    await expect(bare.getByRole("button", { name: send })).toBeDisabled();
+    const sent: string[] = [];
+    bare.on("request", (r) => sent.push(r.url()));
+    await box.press("Enter");
+    // A sent form would have left by now.
+    await bare.waitForTimeout(1_000);
+    expect(sent, path).toEqual([]);
+    await expect(bare).toHaveURL(path);
+    await context.close();
+  }
+});
+
 async function tabTo(page: Page, target: Locator) {
   for (let i = 0; i < 15; i++) {
     if (await target.evaluate((el) => el === document.activeElement)) return;

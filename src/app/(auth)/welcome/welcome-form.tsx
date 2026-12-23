@@ -5,10 +5,12 @@ import { attempt } from "@/auth/attempt";
 import { authClient } from "@/auth/client";
 import { Button } from "@/components/button";
 import { TextField } from "@/components/text-field";
+import { useBeforeScripts } from "@/components/use-before-scripts";
 
 export function WelcomeForm() {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const off = useBeforeScripts();
 
   async function create(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -53,6 +55,7 @@ export function WelcomeForm() {
           type="submit"
           kind="primary"
           busy={busy}
+          disabled={off}
           className="mt-5 w-full"
         >
           {busy ? "Setting up your sample shop…" : "Create workspace"}

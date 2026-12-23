@@ -5,6 +5,7 @@ import { attempt } from "@/auth/attempt";
 import { authClient } from "@/auth/client";
 import { Button } from "@/components/button";
 import { TextField } from "@/components/text-field";
+import { useBeforeScripts } from "@/components/use-before-scripts";
 import { HOME } from "@/lib/return-path";
 
 const RESEND_AFTER = 60;
@@ -28,6 +29,7 @@ export function SignInForm({
   const [busy, setBusy] = useState<"link" | "passkey" | null>(null);
   const [problem, setProblem] = useState("");
   const [passkeyProblem, setPasskeyProblem] = useState("");
+  const off = useBeforeScripts();
 
   async function send() {
     if (busy) return;
@@ -102,6 +104,7 @@ export function SignInForm({
           type="submit"
           kind="primary"
           busy={busy === "link"}
+          disabled={off}
           className="mt-5 w-full"
         >
           {busy === "link" ? "Sending…" : "Send link"}

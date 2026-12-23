@@ -1,13 +1,9 @@
 "use client";
 
-import {
-  type MouseEvent,
-  type ReactNode,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { type MouseEvent, type ReactNode, useState } from "react";
 import { flushSync } from "react-dom";
 import { Button, buttonLook } from "@/components/button";
+import { useBeforeScripts } from "@/components/use-before-scripts";
 import { product } from "@/lib/product";
 // Its type only: the data comes in as a prop, so no script carries it.
 import type { Demo as Recorded, Told, ToldRow } from "@/site/demo";
@@ -29,11 +25,7 @@ export function Demo({ demo }: { demo: Recorded }) {
   // What the last press decided, for people who cannot see it change.
   const [said, setSaid] = useState("");
   // Until scripts run nothing can answer a press, so the buttons are off.
-  const off = useSyncExternalStore(
-    () => () => {},
-    () => false,
-    () => true,
-  );
+  const off = useBeforeScripts();
 
   /** Changes the one state, then takes the visitor to the heading of what changed. */
   const press =

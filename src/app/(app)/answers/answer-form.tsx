@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import { Button } from "@/components/button";
+import { useBeforeScripts } from "@/components/use-before-scripts";
 import { actionNames, intentWords, plural, statusWords } from "@/lib/format";
 import type { When } from "@/memory/answers";
 import type { Kind } from "@/memory/questions";
@@ -118,6 +119,7 @@ function AnswerForm({
   const [problem, setProblem] = useState<ReactNode>(null);
   const overlap = useRef<HTMLDivElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
+  const unready = useBeforeScripts();
 
   const limits = dayLimits.filter(
     (d) => d.kind === kind || draft.when[d.key] !== null,
@@ -444,6 +446,7 @@ function AnswerForm({
           type="submit"
           kind="primary"
           busy={busy || off}
+          disabled={unready}
         >
           Save answer
         </Button>
