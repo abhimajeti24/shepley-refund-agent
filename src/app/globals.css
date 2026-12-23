@@ -111,6 +111,16 @@
   }
 }
 
+/* Not laid out until it is near the screen. Laying out the whole front page was
+   most of the wait for its first paint. The height is a guess until then, so
+   only for browsers that keep the place when it turns out different. */
+@utility offscreen-later {
+  @supports (overflow-anchor: auto) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 60rem;
+  }
+}
+
 /* Placeholders wait 300 ms before they show, so a fast page never flashes one. */
 @utility late {
   animation: late 1ms 300ms both;

@@ -3,6 +3,15 @@ import { expect, type Page } from "@playwright/test";
 
 /** No serious axe findings, and nothing wider than the window on a small phone. */
 export async function inspect(page: Page, screen: string) {
+  // The front page leaves out what is far off the screen. Colours there do not
+  // finish fading, and axe cannot judge all of them, so here nothing is left out.
+  await page.evaluate(() => {
+    const all = new CSSStyleSheet();
+    all.replaceSync(
+      ".offscreen-later { content-visibility: visible !important }",
+    );
+    document.adoptedStyleSheets.push(all);
+  });
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     // Colours fade when the theme changes. Measure them once they have arrived.

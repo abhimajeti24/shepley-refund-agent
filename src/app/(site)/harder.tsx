@@ -12,6 +12,7 @@ export const Harder = () => (
   <Section
     id="harder"
     title="Give it a harder one"
+    whole
     lead={`These ${harder.length} tickets are replayed from scored runs, in the same made-up shop. All but the last are the first run of their ticket, so nobody picked a good one. The last was picked because it went wrong.`}
   >
     <div className={`mt-8 divide-y divide-line ${panel}`}>

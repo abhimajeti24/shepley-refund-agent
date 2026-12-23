@@ -23,19 +23,30 @@ import { link, longDay, panel } from "./told";
 
 const inline = "text-carbon underline underline-offset-4 hover:no-underline";
 
-/** `lead`: one plain sentence or two that a stranger understands. */
+/**
+ * `lead`: one plain sentence or two that a stranger understands.
+ * `whole`: laid out from the start. A link to something inside it needs that:
+ * without its real height, the jump ends in the wrong place.
+ */
 export const Section = ({
   id,
   title,
   lead,
+  whole = false,
   children,
 }: {
   id: string;
   title: string;
   lead: ReactNode;
+  whole?: boolean;
   children: ReactNode;
 }) => (
-  <section aria-labelledby={id} className="mt-20 lg:mt-28">
+  // As wide as the page and a little longer than what it holds, because what is
+  // drawn beyond its edge, such as a focus ring, is cut off.
+  <section
+    aria-labelledby={id}
+    className={`-mx-4 mt-20 -mb-1 px-4 pb-1 sm:-mx-6 sm:px-6 lg:mt-28 ${whole ? "" : "offscreen-later"}`}
+  >
     <h2
       id={id}
       className="scroll-mt-6 text-3xl font-semibold tracking-tight text-balance"
