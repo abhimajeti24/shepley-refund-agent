@@ -51,7 +51,7 @@ test("the timeline tells the sample case in order", async ({ page }) => {
       /^The supervisor asked Records/,
       /^Records looked up order \d+/,
       /^The supervisor asked Policy/,
-      /^Policy found 4\.2, 4\.1, 4\.4/,
+      /^Policy found 4\.2, 4\.1 and 4\.4/,
       /^The supervisor asked for a draft/,
       /^Drafted a refund of \$95\.00 under 4\.1/,
       /^The checker agreed/,

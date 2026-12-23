@@ -6,9 +6,12 @@ import { ANSWER, quoted } from "@/crew/workers";
 import { dollars } from "@/lib/format";
 import type { Shown } from "@/memory/answers";
 import { Proposal } from "@/shop/actions";
+import { clauseText } from "@/shop/policy";
 
 /** One row of the timeline, with what it rests on under it. */
 export type Row = { text: string; quote?: string; details?: string[] };
+
+const list = new Intl.ListFormat("en-GB");
 
 /** What a proposal would do, after "Proposed" or "Drafted". */
 export function proposed(
@@ -23,10 +26,9 @@ export function proposed(
     cancel_order: `cancelling order ${p.orderNumber} with a refund of ${amount}`,
     reply_only: "a reply without changing anything",
   }[p.action];
-  return p.clauses.length ? `${what} under ${p.clauses.join(" and ")}` : what;
+  return p.clauses.length ? `${what} under ${list.format(p.clauses)}` : what;
 }
 
-const list = new Intl.ListFormat("en-GB");
 const asksFor: Record<string, string> = {
   records: "asked Records",
   policy: "asked Policy",
@@ -108,13 +110,20 @@ export function crewRows() {
               return {
                 text: "Policy's answer didn't match its sources, so it wasn't used",
               };
+            // A finding may rest on an order or one of its lines, which the
+            // records say and the policy does not: its claim shows below.
             const sources = new Set(
-              r.findings.map((f) =>
-                f.sourceId.startsWith(ANSWER) ? "a saved answer" : f.sourceId,
-              ),
+              r.findings.flatMap(({ sourceId: id }) => {
+                if (id.startsWith(ANSWER)) return ["a saved answer"];
+                return id === "Limits" || clauseText(id) !== null ? [id] : [];
+              }),
             );
             return {
-              text: `Policy found ${sources.size ? list.format(sources) : "nothing"}`,
+              text: sources.size
+                ? `Policy found ${list.format(sources)}`
+                : r.findings.length
+                  ? "Policy read the order"
+                  : "Policy found nothing",
               details: worked(r),
             };
           },

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { crewRows } from "@/app/(app)/cases/[id]/crew";
+import { crewRows, proposed } from "@/app/(app)/cases/[id]/crew";
 
 test("Intake's claims read as the customer's words", () => {
   const form = {
@@ -63,4 +63,56 @@ test("an answer of Policy's that was turned down is not shown as something it fo
 test("what an earlier crew's Policy said was used unchecked, and still reads as found", () => {
   const row = crewRows()("model_turn", turn("4.1", "Refund it."));
   expect(row?.text).toBe("Policy found 4.1");
+});
+
+/** Policy's row for findings that rest on these sources. */
+const found = (...sources: string[]) =>
+  crewRows()("model_turn", {
+    role: "policy",
+    content: [
+      {
+        type: "text",
+        text: JSON.stringify({
+          status: "done",
+          findings: sources.map((sourceId) => ({
+            claim: `About ${sourceId}.`,
+            sourceId,
+            quote: null,
+          })),
+          unknowns: [],
+        }),
+      },
+    ],
+  });
+
+test("only a policy source is listed as found, and every claim still shows", () => {
+  expect(found("4.2", "lin_97c0bc73", "10001", "9.9", "Limits")).toEqual({
+    text: "Policy found 4.2 and Limits",
+    details: [
+      "About 4.2.",
+      "About lin_97c0bc73.",
+      "About 10001.",
+      "About 9.9.",
+      "About Limits.",
+    ],
+  });
+  expect(found("lin_97c0bc73", "10001")?.text).toBe("Policy read the order");
+  expect(found()?.text).toBe("Policy found nothing");
+});
+
+test("a list of clauses reads as a list", () => {
+  const under = (...clauses: string[]) =>
+    proposed({
+      action: "reply_only",
+      orderNumber: null,
+      amountCents: null,
+      clauses,
+    });
+  const reply = "a reply without changing anything";
+  expect(under()).toBe(reply);
+  expect(under("4.1")).toBe(`${reply} under 4.1`);
+  expect(under("4.1", "4.2")).toBe(`${reply} under 4.1 and 4.2`);
+  expect(under("4.1", "4.2", "4.4", "1.2")).toBe(
+    `${reply} under 4.1, 4.2, 4.4 and 1.2`,
+  );
 });
