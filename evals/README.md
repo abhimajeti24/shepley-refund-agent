@@ -85,9 +85,9 @@ Each time the crew was then frozen under its version name, and a test fails if i
 
 - A refund or a replacement for reported damage raises the question of a late parcel or a final-sale item whatever clause it cites. Before, it did so only when it cited the clause about damage.
 - A reply about reported damage that cites no clause counts as a refusal, so it asks where one of those two questions comes up.
-- When a person said no on a case while a question was open, any other action on that question asks too, whatever answer is saved.
+- When a person said no on a case while a question was open, a saved answer no longer lets another action through while that question is still open. A different action that leaves no question open, such as a small store credit after a declined refund, can still go out alone within the limits.
 
-Every draft saved from the 140 runs was then put through the new rules, and none ended differently: 77 went out alone and 63 went to a person, as before. This is a check on old drafts and not a new score. None of these runs had an earlier "no", so it says nothing about the third rule. That one has its own tests.
+Every draft saved from the 140 runs was then put through the new rules, and none ended differently: 77 went out alone and 63 went to a person, as before. This is a check on old drafts and not a new score. No draft in these runs met the conditions of any of the three rules, so it shows only that ordinary drafts are not affected. The rules have their own tests.
 
 ## What each role did
 
