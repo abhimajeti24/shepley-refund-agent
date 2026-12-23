@@ -3,7 +3,10 @@ import type { ReactNode } from "react";
 import { guestLimits } from "@/guest/limits";
 import { product } from "@/lib/product";
 
-export const metadata: Metadata = { title: "Privacy" };
+export const metadata: Metadata = {
+  title: "Privacy",
+  description: "What this site keeps about you, and for how long.",
+};
 
 const link = "text-carbon underline underline-offset-4 hover:no-underline";
 // As on the guest button.

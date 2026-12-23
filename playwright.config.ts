@@ -30,6 +30,15 @@ export default defineConfig({
       name: "chromium",
       use: devices["Desktop Chrome"],
       dependencies: ["account"],
+      testIgnore: "speed.spec.ts",
+    },
+    // Alone and last: tests beside it would take the processor it measures.
+    {
+      name: "speed",
+      testMatch: "speed.spec.ts",
+      use: devices["Desktop Chrome"],
+      dependencies: ["chromium"],
+      workers: 1,
     },
   ],
   webServer: {

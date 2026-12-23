@@ -29,6 +29,7 @@ import { seedAnswer } from "../evals/fixture";
 import type { Row } from "../evals/score";
 import Front from "../src/app/(site)/page";
 import Results from "../src/app/(site)/results/page";
+import robots from "../src/app/robots";
 import { lateYes } from "./helpers/answers";
 import { calls, says, scripted } from "./helpers/model";
 import { parcel, shop } from "./helpers/shop";
@@ -197,6 +198,37 @@ describe("the Results page", () => {
       "results/solo-sonnet-2b.json",
     ])
       expect(html).toContain(`/blob/main/evals/${file}"`);
+  });
+});
+
+describe("robots.txt", () => {
+  /** As a crawler reads it: the longest rule that fits the address wins. */
+  const allowed = (path: string) => {
+    const { allow, disallow } = [robots().rules].flat()[0];
+    const fits = [
+      ...[allow ?? []].flat().map((rule) => ({ rule, yes: true })),
+      ...[disallow ?? []].flat().map((rule) => ({ rule, yes: false })),
+    ]
+      .filter(({ rule }) => path.startsWith(rule))
+      .sort((a, b) => b.rule.length - a.rule.length);
+    return fits[0]?.yes ?? true;
+  };
+
+  test("the public pages may be read, and the rest may not", () => {
+    for (const path of ["/", "/results", "/privacy", "/sign-in"])
+      expect(allowed(path), path).toBe(true);
+    for (const path of [
+      "/asks",
+      "/cases/abc",
+      "/answers",
+      "/shop/10482",
+      "/account",
+      "/welcome",
+      "/api/health",
+      // Its address holds a one-time token.
+      "/sign-in/link?token=abc",
+    ])
+      expect(allowed(path), path).toBe(false);
   });
 });
 
