@@ -9,6 +9,18 @@ import { Button, buttonLook } from "./button";
 // Looked up by the limit, so changing it fails the type check until the word does.
 const tries = ({ 5: "five" } as const)[guestLimits.perDay];
 
+let asking: Promise<boolean> | null = null;
+/** Two buttons on one page ask together, once. */
+const someoneIsIn = () => {
+  asking ??= fetch("/api/auth/get-session")
+    .then((r) => (r.ok ? r.json() : null))
+    .then(Boolean)
+    .finally(() => {
+      asking = null;
+    });
+  return asking;
+};
+
 /**
  * The way in. `check` asks after load whether someone is signed in, and then
  * links to their shop. Plain fetch: the sign-in library's client would cost a
@@ -30,9 +42,8 @@ export function OpenShop({
 
   useEffect(() => {
     if (!check) return;
-    fetch("/api/auth/get-session")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((session) => setSignedIn(Boolean(session)))
+    someoneIsIn()
+      .then(setSignedIn)
       // Then the button stays, and pressing it while signed in opens theirs.
       .catch(() => {});
   }, [check]);

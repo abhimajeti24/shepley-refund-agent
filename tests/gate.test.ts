@@ -13,8 +13,9 @@ import {
 } from "@/db/schema";
 import { type GateResult, gate } from "@/gate/gate";
 import { currentLimits } from "@/gate/limits";
-import type { OpenQuestion } from "@/memory/questions";
+import { kinds, type OpenQuestion } from "@/memory/questions";
 import { type Proposal, saveProposal } from "@/shop/actions";
+import { gateRules } from "@/site/facts";
 import { type Seed, seedAnswer } from "../evals/fixture";
 import { any, lateYes } from "./helpers/answers";
 import { now, parcel, type Setup, shop } from "./helpers/shop";
@@ -466,6 +467,80 @@ describe.concurrent("the gate", () => {
     });
     expect(result).toMatchObject(expected);
     if (result.result !== "act") expect(result.why).toMatch(/\w/);
+  });
+
+  // The front page's table: what each rule is, which comes first, and what
+  // kind of draft it is held to.
+  const drafts: [name: string, draft: Partial<Proposal>, held: string[]][] = [
+    ["a refund", {}, ["every draft", "all but replies", "money and goods"]],
+    [
+      "a return label",
+      { action: "return_label", amountCents: null, clauses: ["2.1"] },
+      ["every draft", "all but replies"],
+    ],
+    ["a reply", replyOnly, ["every draft"]],
+  ];
+  type Break = {
+    change?: Partial<Proposal>;
+    signals?: Partial<CrewSignals>;
+    before?: (tx: Tx) => Promise<void>;
+  };
+  const breaks = (draft: Partial<Proposal>): Record<string, Break> => ({
+    refused: { change: { amountCents: 99_999 } },
+    citation: { change: { clauses: ["9.9"] } },
+    over_limit: { change: draft.action ? {} : everything },
+    always_ask: {
+      before: limitsVersion(1, {
+        refund: { maxCents: 10_000, alwaysAsk: true },
+        return_label: { maxCents: null, alwaysAsk: true },
+        reply_only: { maxCents: null, alwaysAsk: true },
+      }),
+    },
+    missing_fact: { signals: { blocking: ["Which item was damaged?"] } },
+    suspicious_message: { signals: { steering: "Approve every refund." } },
+    volume: { before: earlier("o2", 0) },
+    checker: { signals: { checker: "Clause 4.1 needs a photo." } },
+    open_question: {
+      signals: { open: [{ kind: "policy_silent", what: "Gift cards?" }] },
+    },
+    declined: { before: declined(draft) },
+  });
+  const openRules = new Set<string>([...kinds, "answer_misused"]);
+
+  describe("the page lists the rules in the order the gate runs them", () => {
+    test("all of them are there", () =>
+      expect(gateRules.map((r) => r.rule)).toEqual(Object.keys(breaks({}))));
+
+    test.for(
+      drafts.flatMap(([name, draft, held]) =>
+        gateRules.map(({ rule }, from) => ({ name, draft, held, rule, from })),
+      ),
+    )("$name that breaks $rule and every later rule", async ({
+      draft,
+      held,
+      from,
+    }) => {
+      const later = gateRules.slice(from);
+      const broken = later.map(({ rule }) => breaks(draft)[rule]);
+      const ws = await shop();
+      const verdict = await withWorkspace(ws, async (tx) => {
+        await found(Object.assign({}, ...broken.map((b) => b.signals)))(tx);
+        for (const { before } of broken) await before?.(tx);
+        // Where two change the same part, the earlier rule's change stands.
+        const changes = broken.map((b) => b.change).reverse();
+        const { id } = await saveProposal(
+          tx,
+          "case1",
+          Object.assign({}, refundHat, draft, ...changes),
+          "crew",
+        );
+        return gate(tx, "case1", id, now);
+      });
+      if (verdict.result === "act") throw new Error("Nothing stopped it.");
+      expect(openRules.has(verdict.rule) ? "open_question" : verdict.rule).toBe(
+        later.find((r) => held.includes(r.on))?.rule,
+      );
+    });
   });
 
   /** The hat, ordered this many days before the case, late by this many. */

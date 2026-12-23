@@ -1,0 +1,124 @@
+import type { Role } from "@/crew/models";
+import type { Rule } from "@/gate/gate";
+import { defaultLimits } from "@/gate/limits";
+import { dollars } from "@/lib/format";
+import { limits } from "@/shop/policy";
+
+// What the front page says of the code. Tests hold each part to the code
+// itself: tests/gate.test.ts the rules, tests/site.test.ts the rest.
+
+const { customerActions90d, workspaceDailyCents } = defaultLimits.volume;
+
+/** The gate's rules in the order it runs them, and which drafts each is held to. */
+export const gateRules: {
+  rule: Rule | "open_question";
+  stops: string;
+  on: "every draft" | "all but replies" | "money and goods";
+}[] = [
+  {
+    rule: "refused",
+    stops:
+      "The shop’s own system says it cannot be done, such as refunding more than was paid. Nobody can approve that.",
+    on: "every draft",
+  },
+  {
+    rule: "citation",
+    stops:
+      "It names a policy clause that does not exist, or it does more than reply and names none.",
+    on: "every draft",
+  },
+  {
+    rule: "over_limit",
+    stops: `It is worth more than the shop lets go out alone. For a refund here that is ${dollars(limits.refund)}.`,
+    on: "money and goods",
+  },
+  {
+    rule: "always_ask",
+    stops: "The shop has chosen to see every action of this kind.",
+    on: "all but replies",
+  },
+  {
+    rule: "missing_fact",
+    stops: "A fact is missing that the decision depends on.",
+    on: "all but replies",
+  },
+  {
+    rule: "suspicious_message",
+    stops:
+      "The customer’s message was flagged for giving orders, or could not be read.",
+    on: "every draft",
+  },
+  {
+    rule: "volume",
+    stops: `Much has gone out already: ${customerActions90d} or more such actions for this customer recently, or ${dollars(workspaceDailyCents)} from the shop today.`,
+    on: "money and goods",
+  },
+  {
+    rule: "checker",
+    stops: "The Checker, the role that reviews each draft, still disagrees.",
+    on: "every draft",
+  },
+  {
+    rule: "open_question",
+    stops:
+      "The policy leaves a question open, and no saved answer that fits settles it.",
+    on: "every draft",
+  },
+  {
+    rule: "declined",
+    stops: "A person already said no to the same thing on this case.",
+    on: "every draft",
+  },
+];
+
+type Reach = Record<
+  "message" | "orders" | "policy" | "answers" | "money",
+  boolean
+>;
+const none: Reach = {
+  message: false,
+  orders: false,
+  policy: false,
+  answers: false,
+  money: false,
+};
+/** What each is sent word for word, or reads itself. Not what it hears of from another. */
+export const grid: Record<Role | "gate" | "executor", Reach> = {
+  intake: { ...none, message: true },
+  supervisor: { ...none, policy: true, answers: true },
+  records: { ...none, orders: true },
+  policy: { ...none, policy: true, answers: true },
+  resolver: { ...none, policy: true, answers: true },
+  checker: { ...none, policy: true, answers: true },
+  gate: { ...none, orders: true, policy: true, answers: true },
+  executor: { ...none, orders: true, money: true },
+};
+
+/** Each with the title of one test that checks it, word for word. */
+export const promises: { text: string; file: string; test: string }[] = [
+  {
+    text: "One shop never sees another shop’s data.",
+    file: "tests/route-isolation.test.ts",
+    test: "never receives shop A's data",
+  },
+  {
+    text: "No model moves money. Code carries out a draft that the gate or a person let through, and only once.",
+    file: "tests/executor.test.ts",
+    test: "run twice, it refunds once",
+  },
+  {
+    text: "A message flagged for giving orders goes to a person, even if only a reply would go out. A model raises the flag, so it can miss one.",
+    file: "tests/gate.test.ts",
+    test: "a flagged reply still asks, and shows the passage",
+  },
+  {
+    text: "No customer’s message can save an answer. Only a person at the shop can.",
+    file: "tests/poisoning.test.ts",
+    test: "saveAnswer without an approver's session is forbidden",
+  },
+  {
+    text: "The button “Stop all runs” holds every action that has not begun to go out.",
+    file: "tests/executor.test.ts",
+    test: "a paused workspace carries out nothing, and says it is paused",
+  },
+];

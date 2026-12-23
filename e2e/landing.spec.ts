@@ -1,10 +1,25 @@
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 import type { Demo } from "../src/site/demo";
-import { expect, test } from "./fixtures";
+import type { Hard } from "../src/site/harder";
+import { ACCOUNT, expect, test } from "./fixtures";
 import { inspect } from "./inspect";
 
 const demo: Demo = JSON.parse(readFileSync("src/site/demo.json", "utf8"));
+const harder: Hard[] = JSON.parse(readFileSync("src/site/harder.json", "utf8"));
+/** One a section, in order. */
+const headings = [
+  "It asks once.",
+  "The next case",
+  "It works like a sheepdog",
+  "Why it stops",
+  "Who can touch what",
+  "What it remembers",
+  "It is sometimes wrong",
+  "What a case costs",
+  "Security",
+  "Give it a harder one",
+];
 
 const first = (page: Page) =>
   page.getByRole("region", { name: "It asks once." });
@@ -16,7 +31,7 @@ const heading = (page: Page, name: string) =>
   page.getByRole("heading", { name, exact: true });
 
 /** Which section holds an area filled with a colour that means something. */
-const fills = (page: Page) =>
+const allFills = (page: Page) =>
   page.evaluate(() => {
     const meaning: Record<string, string> = {
       "rgb(255, 217, 74)": "canary",
@@ -28,6 +43,8 @@ const fills = (page: Page) =>
         .filter(Boolean),
     );
   });
+/** The two sections of the demo. */
+const fills = async (page: Page) => (await allFills(page)).slice(0, 2);
 
 /** What the demo says and shows once its last press decided something. */
 async function decided(
@@ -392,6 +409,154 @@ test.describe("without scripts", () => {
       "These buttons need scripts, and scripts are off here.",
     );
     await expect(next(page)).toContainText(demo.next.saved.message);
+  });
+
+  test("every section is there", async ({ page }) => {
+    await page.goto("/");
+    const sections = page.locator("main > section");
+    await expect(sections).toHaveCount(headings.length);
+    for (const [i, name] of headings.entries())
+      await expect(
+        sections.nth(i).getByRole("heading", { name, exact: true }),
+      ).toBeVisible();
+    // A ticket opens without scripts too, and only one at a time.
+    const tickets = page.locator('details[name="ticket"]');
+    await tickets.nth(3).locator("summary").first().click();
+    await expect(tickets.nth(3)).toContainText(harder[3].told.message, {
+      useInnerText: true,
+    });
+    await expect(page.locator('details[name="ticket"][open]')).toHaveCount(1);
+  });
+});
+
+test("each of the six tickets can be read, and m34 says it was wrong", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const tickets = page.locator('details[name="ticket"]');
+  await expect(tickets).toHaveCount(6);
+  for (const [i, h] of harder.entries()) {
+    const ticket = tickets.nth(i);
+    // The first is open from the start.
+    if (i) await ticket.locator("summary").first().click();
+    await expect(page.locator('details[name="ticket"][open]')).toHaveCount(1);
+    const { ask, reply, message, rows, costMicros } = h.told;
+    const cost = (costMicros / 1e6).toFixed(3);
+    for (const said of [
+      message,
+      ask?.question ?? "",
+      ...(ask?.why ?? []),
+      reply ?? "",
+      `Run ${h.run} of ${h.of}, 23 December 2026, $${cost}`,
+      h.right ? (ask ? "Asked a person" : "Closed it alone") : "Went wrong",
+    ])
+      await expect(ticket).toContainText(said, { useInnerText: true });
+    // Every step in order, each with the words it quotes.
+    await expect(ticket.locator("ol li")).toHaveText(
+      rows.map((r) => (r.quote ? `${r.text} \u201c${r.quote}\u201d` : r.text)),
+    );
+    // It comes before anything else in it.
+    const first = await ticket.locator("p").first().innerText();
+    expect(/^This one went wrong/.test(first), h.id).toBe(h.id === "m34");
+  }
+  const last = tickets.last();
+  const finding = harder[5].told.rows[0].details?.[0] ?? "none";
+  await expect(last.getByText(finding)).toBeHidden();
+  await last.getByText("Read what its agents found").click();
+  await expect(last.getByText(finding)).toBeVisible();
+  await inspect(page, "the last ticket and its findings");
+});
+
+test("a link in the page leads to the ticket that went wrong", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("link", { name: "the last ticket on this page" })
+    .first()
+    .click();
+  await expect(
+    heading(page, "A new address, answered without asking"),
+  ).toBeInViewport();
+});
+
+test("canary and pink are only where they may be", async ({ page }) => {
+  await page.goto("/");
+  const colours = async () =>
+    (await allFills(page)).map((used) => [...new Set(used)].join());
+  const at = (first: string, next: string) => [
+    ...[first, next, "", "", ""],
+    ...["pink", "", "", "", ""],
+  ];
+  expect(await colours()).toEqual(at("canary", ""));
+  await approve(page);
+  await save(page);
+  // To the end and past every step that lights up on the way.
+  await page.getByRole("contentinfo").scrollIntoViewIfNeeded();
+  await expect.poll(colours).toEqual(at("pink", "pink"));
+  const around = await page
+    .locator("header, footer")
+    .locator("*")
+    .evaluateAll((all) =>
+      all.map((el) => getComputedStyle(el).backgroundColor),
+    );
+  expect(around).not.toContain("rgb(255, 217, 74)");
+  expect(around).not.toContain("rgb(249, 180, 194)");
+});
+
+test.describe("the life of a saved answer", () => {
+  const pink = (page: Page, step: string) =>
+    heading(page, step).evaluate(
+      (el) => getComputedStyle(el).backgroundColor === "rgb(249, 180, 194)",
+    );
+
+  test("lights up step by step, pink only while the answer is in use", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    expect(await pink(page, "Saved")).toBe(false);
+    for (const [step, lit] of [
+      ["Saved", true],
+      ["Used", true],
+      ["Looked at again", false],
+      ["Stopped", false],
+    ] as const) {
+      await heading(page, step).evaluate((el) =>
+        el.scrollIntoView({ block: "center", behavior: "instant" }),
+      );
+      await expect.poll(() => pink(page, step), step).toBe(lit);
+    }
+    // Back up, so the steps below are dark again.
+    await heading(page, "Saved").evaluate((el) =>
+      el.scrollIntoView({ block: "end", behavior: "instant" }),
+    );
+    await inspect(page, "in the middle of the steps");
+  });
+
+  test("with reduced motion it is lit from the start", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+    expect(await pink(page, "Saved")).toBe(true);
+    expect(await pink(page, "Used")).toBe(true);
+  });
+});
+
+test.describe("signed in", () => {
+  test.use({ storageState: ACCOUNT });
+
+  test("someone signed in sees Open Shepley", async ({ page }) => {
+    const asked: string[] = [];
+    page.on("request", (r) => {
+      if (r.url().includes("/api/")) asked.push(new URL(r.url()).pathname);
+    });
+    await page.goto("/");
+    const open = page.getByRole("link", { name: "Open Shepley" });
+    // In the header and at the end, found out with one request.
+    await expect(open).toHaveCount(2);
+    await expect(button(page, "Open a guest shop")).toHaveCount(0);
+    expect(asked).toEqual(["/api/auth/get-session"]);
+    await open.last().click();
+    await expect(page).toHaveURL(/\/asks$/);
   });
 });
 

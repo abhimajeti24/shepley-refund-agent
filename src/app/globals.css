@@ -92,6 +92,25 @@
 }
 /* biome-ignore-end lint/correctness/noUnknownTypeSelector: as above */
 
+/* The life of a saved answer lights up step by step while it is scrolled past.
+   Without motion, or without scroll timelines, all of it is lit from the start. */
+@utility lights {
+  @supports (animation-timeline: view()) {
+    @media (prefers-reduced-motion: no-preference) {
+      animation: unlit 1ms steps(1) both;
+      animation-timeline: view();
+      animation-range: entry 100% cover 30%;
+    }
+  }
+}
+@keyframes unlit {
+  from {
+    background-color: transparent;
+    border-color: var(--color-slate);
+    color: var(--color-slate);
+  }
+}
+
 /* Placeholders wait 300 ms before they show, so a fast page never flashes one. */
 @utility late {
   animation: late 1ms 300ms both;

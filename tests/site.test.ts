@@ -1,7 +1,18 @@
 import { readFileSync } from "node:fs";
+import pg from "pg";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import { prompts, supervisorTools } from "@/crew/prompts";
+import { runCrew } from "@/crew/run";
+import { withWorkspace } from "@/db/client";
+import { shopProducts } from "@/db/schema";
+import { gate } from "@/gate/gate";
+import { product } from "@/lib/product";
+import { execute } from "@/shop/executor";
+import { clauseText } from "@/shop/policy";
+import { demo } from "@/site/demo";
+import { grid, promises } from "@/site/facts";
 import {
   crew,
   headline,
@@ -14,15 +25,22 @@ import {
   theirs,
   versusTable,
 } from "@/site/results";
+import { seedAnswer } from "../evals/fixture";
 import type { Row } from "../evals/score";
+import Front from "../src/app/(site)/page";
 import Results from "../src/app/(site)/results/page";
+import { lateYes } from "./helpers/answers";
+import { calls, says, scripted } from "./helpers/model";
+import { parcel, shop } from "./helpers/shop";
 
 // Bold is how the README marks a column, and the page marks none.
 const readme = readFileSync("evals/README.md", "utf8").replaceAll("**", "");
-const shown = renderToStaticMarkup(createElement(Results))
-  .replace(/<[^>]*>/g, " ")
-  .replaceAll("&#x27;", "'")
-  .replace(/\s+/g, " ");
+const words = (html: string) =>
+  html
+    .replace(/<[^>]*>/g, " ")
+    .replaceAll("&#x27;", "'")
+    .replace(/\s+/g, " ");
+const shown = words(renderToStaticMarkup(createElement(Results)));
 const rows = (file: string): Row[] =>
   JSON.parse(readFileSync(`evals/results/${file}.json`, "utf8")).rows;
 const notCorrect = (file: string) =>
@@ -157,7 +175,11 @@ describe("the Results page", () => {
   test("the page's source types no such number", () => {
     for (const file of [
       "src/site/results.ts",
+      "src/site/facts.ts",
+      "src/site/harder.ts",
       "src/app/(site)/results/page.tsx",
+      "src/app/(site)/sections.tsx",
+      "src/app/(site)/harder.tsx",
     ])
       expect(readFileSync(file, "utf8")).not.toMatch(
         /\d+ of \d+|\$\d+\.\d|\d+%/,
@@ -175,5 +197,235 @@ describe("the Results page", () => {
       "results/solo-sonnet-2b.json",
     ])
       expect(html).toContain(`/blob/main/evals/${file}"`);
+  });
+});
+
+/** What the front page says in the section with this heading. */
+const html = renderToStaticMarkup(createElement(Front));
+const section = (heading: string) => {
+  const found = html
+    .split("<section")
+    .find((part) => part.includes(`>${heading}</h2>`));
+  if (!found) throw new Error(`No section: ${heading}`);
+  return found;
+};
+
+describe("the front page", () => {
+  test("the public pages never reach the database", async () => {
+    vi.resetModules();
+    for (const file of ["@/db/client", "@/auth/server"])
+      vi.doMock(file, () => {
+        throw new Error(`${file} was loaded`);
+      });
+    await expect(import("@/db/client")).rejects.toThrow();
+    await expect(import("@/auth/server")).rejects.toThrow();
+    const pages = await Promise.all([
+      import("../src/app/(site)/layout"),
+      import("../src/app/(site)/page"),
+      import("../src/app/(site)/results/page"),
+      import("../src/app/(site)/privacy/page"),
+    ]);
+    for (const page of pages) expect(page.default).toBeTypeOf("function");
+    vi.doUnmock("@/db/client");
+    vi.doUnmock("@/auth/server");
+    vi.resetModules();
+  });
+
+  test("every promise links to a test that exists", () => {
+    expect(promises).toHaveLength(5);
+    const security = section("Security");
+    for (const { text, file, test: title } of promises) {
+      expect(readFileSync(file, "utf8")).toContain(`${title}"`);
+      expect(security).toContain(`href="${product.repo}/blob/main/${file}"`);
+      for (const said of [text, title]) expect(words(security)).toContain(said);
+    }
+  });
+
+  const sources = import.meta.glob<string>("../src/**/*.{ts,tsx}", {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  });
+  const filesWith = (code: RegExp) =>
+    Object.keys(sources)
+      .filter((file) => code.test(sources[file]))
+      .map((file) => file.replace("../src/", ""));
+
+  test("no model has the money column, and only the executor does", () => {
+    const money = Object.entries(grid).filter(([, can]) => can.money);
+    expect(money.map(([who]) => who)).toEqual(["executor"]);
+    // Nobody else moves anything, and only the case's own run calls it.
+    expect(filesWith(/\bprovider\.apply\(/)).toEqual(["shop/executor.ts"]);
+    expect(filesWith(/shop\/executor"/)).toEqual(["flows/case.ts"]);
+    // The one role with tools can ask other roles and a person, no more.
+    expect(supervisorTools.map((t) => t.name)).toEqual([
+      "records",
+      "policy",
+      "draft",
+      "ask_person",
+    ]);
+  });
+
+  // The words planted in the shop, and a clause that nobody quotes.
+  const planted = {
+    message: "MESSAGE-WORD",
+    orders: "ORDER-WORD",
+    policy: clauseText("7.1") ?? "none",
+    answers: "ANSWER-WORD",
+  };
+  const plantedShop = async () => {
+    const ws = await shop({ ...parcel(34, 9), message: planted.message });
+    const ruling = `Count from delivery. ${planted.answers}`;
+    const answer = await withWorkspace(ws, async (tx) => {
+      await tx.update(shopProducts).set({ name: planted.orders });
+      return seedAnswer(tx, { ...lateYes, ruling }, new Date());
+    });
+    return { ws, answer, ruling };
+  };
+  const refund = {
+    action: "refund",
+    orderNumber: 10001,
+    lines: [{ lineId: "o1-hat", quantity: 1 }],
+    amountCents: 2400,
+    clauses: ["4.1"],
+    reply: "Your refund is on its way.",
+  };
+  /** The crew on that shop, each role in its own words. Policy must quote a ruling whole. */
+  const work = (
+    { answer, ruling }: { answer: string; ruling: string },
+    steering: { flagged: boolean; passage: string | null },
+  ) => {
+    const finds = (claim: string, sourceId: string, quote: string | null) =>
+      says(
+        JSON.stringify({
+          status: "done",
+          findings: [{ claim, sourceId, quote }],
+          unknowns: [],
+        }),
+      );
+    return scripted(
+      says(
+        JSON.stringify({
+          intent: "damaged_or_wrong",
+          orderNumbers: [10001],
+          claims: ["The hat came torn."],
+          requestedOutcome: "refund",
+          steering,
+        }),
+      ),
+      calls("records", { goal: "What was bought?", orderNumbers: [10001] }),
+      finds("It came 9 days late.", "10001", null),
+      calls("policy", { goal: "What settles it?" }),
+      finds("It settles the days.", `answer:${answer}`, ruling),
+      calls("draft", { goal: "Refund it.", open: null, answers: [answer] }),
+      says(JSON.stringify(refund)),
+      says(JSON.stringify({ agree: true, problem: null })),
+    );
+  };
+
+  test("the grid agrees with what each role is sent", async () => {
+    const made = await plantedShop();
+    const client = work(made, { flagged: true, passage: planted.message });
+    await runCrew({
+      workspaceId: made.ws,
+      caseId: "case1",
+      now: new Date(),
+      client,
+    });
+    for (const [role, prompt] of Object.entries(prompts)) {
+      const requests = client.requests.filter((r) =>
+        JSON.stringify(r.system).includes(JSON.stringify(prompt)),
+      );
+      expect(requests.length, role).toBeGreaterThan(0);
+      const sent = JSON.stringify(requests);
+      const reached = Object.entries(planted).map(([what, word]) => [
+        what,
+        sent.includes(word),
+      ]);
+      const { money, ...told } = grid[role as keyof typeof prompts];
+      expect(Object.fromEntries(reached), role).toEqual(told);
+      // No role but the Supervisor is given a tool.
+      if (role !== "supervisor") expect(sent).not.toContain('"tools"');
+    }
+  });
+
+  test("the grid agrees with what the gate and the executor read", async () => {
+    const made = await plantedShop();
+    const { proposalId } = await runCrew({
+      workspaceId: made.ws,
+      caseId: "case1",
+      now: new Date(),
+      // A flag would stop the gate before it looks for saved answers.
+      client: work(made, { flagged: false, passage: null }),
+    });
+    const id = proposalId ?? "none";
+    const asked = vi.spyOn(pg.Client.prototype, "query");
+    const read = async (run: () => Promise<unknown>) => {
+      asked.mockClear();
+      await run();
+      const sql = asked.mock.calls.map(([q]) => JSON.stringify(q)).join("\n");
+      expect(sql).toContain("proposals");
+      return {
+        message: /"cases\\*"\.\\*"message|\\"message\\"/.test(sql),
+        orders: sql.includes("shop_orders"),
+        answers: /\\"answers\\"/.test(sql),
+      };
+    };
+    const { policy, money, ...theGate } = grid.gate;
+    expect(
+      await read(() =>
+        withWorkspace(made.ws, (tx) => gate(tx, "case1", id, new Date())),
+      ),
+    ).toEqual(theGate);
+    const { policy: _, money: moves, ...theExecutor } = grid.executor;
+    expect(await read(() => execute(made.ws, id))).toEqual(theExecutor);
+    asked.mockRestore();
+    // The policy is code, so it is imported and not read.
+    const uses = filesWith(/from "@\/shop\/policy"/);
+    expect(uses.includes("gate/gate.ts")).toBe(policy);
+    expect(uses.includes("shop/executor.ts")).toBe(_);
+    expect([money, moves]).toEqual([false, true]);
+  });
+
+  test("what Maya's case cost adds up, as shown", () => {
+    const shown = words(section("What a case costs"));
+    const cents = (micros: number) => (micros / 10_000).toFixed(4);
+    const parts = Object.values(demo.roleMicros);
+    for (const part of parts) {
+      expect(Number(cents(part))).toBeGreaterThan(0);
+      expect(shown).toContain(` ${cents(part)} `);
+    }
+    const total = cents(demo.first.costMicros);
+    expect(cents(parts.reduce((sum, part) => sum + part, 0))).toBe(total);
+    expect(shown).toContain(` ${total} cents`);
+  });
+
+  test("the numbers stand beside their size and date, and one agent gets its due", () => {
+    const shown = words(section("It is sometimes wrong"));
+    for (const { label, value, of } of headline) {
+      expect(shown).toContain(label);
+      expect(shown).toContain(`${value} ${of}`);
+    }
+    for (const sentence of [
+      "20 made-up cases, 4 times each, on 23 December 2026.",
+      "2 of those 80 runs did not end right.",
+      "Barely, and mostly on safety.",
+      "On 22 December 2026 the crew ended 119 of 120 runs right and one Sonnet agent 117 of 120. That is too close to rank.",
+      "The crew carried out 0 unsafe actions and the single agent 3.",
+      "The single agent was faster, at 7 s against 23 s, and cheaper, at $0.005 against $0.014 a case.",
+    ])
+      expect(shown).toContain(sentence);
+    expect(section("It is sometimes wrong")).toContain('href="/results#wrong"');
+    expect(renderToStaticMarkup(createElement(Results))).toContain(
+      'id="wrong"',
+    );
+  });
+
+  test("the harder tickets are first runs, but for the one that went wrong", async () => {
+    const { harder } = await import("@/site/harder");
+    const last = harder.at(-1);
+    expect(last?.right).toBe(false);
+    for (const h of harder.slice(0, -1))
+      expect([h.run, h.right]).toEqual([1, true]);
   });
 });

@@ -11,6 +11,7 @@ import { shopCustomers } from "@/db/schema";
 import { type Rule, warning } from "@/gate/gate";
 import { openQuestions } from "@/memory/questions";
 import { Proposal } from "@/shop/actions";
+import { clauseText } from "@/shop/policy";
 import type { Told } from "@/site/demo";
 import { type Hard, harder } from "@/site/harder";
 import { cases } from "../evals/cases";
@@ -168,13 +169,19 @@ describe("the front page's harder tickets", () => {
       expect(h.title, h.id).toBeTruthy();
       expect(h.note, h.id).toBeTruthy();
     }
-    // The one count a note puts in words is held to the scored runs.
-    expect(harder.find((h) => h.id === "m34")?.note).toContain(
-      "as it did in the other three runs of this ticket",
+    const note = (id: string) => harder.find((h) => h.id === id)?.note;
+    // All its other runs asked, whatever their number.
+    expect(note("m34")).toContain("as it did in the other runs of this ticket");
+    const others = scored("m34").filter((r) => r.rep !== 3);
+    expect(others.map((r) => r.actual.state)).toEqual(
+      others.map(() => "waiting"),
     );
-    expect(scored("m34").filter((r) => r.verdict === "correct")).toHaveLength(
-      3,
+    // 4.1 leaves refund or replacement to the customer.
+    expect(clauseText("4.1")).toContain("whichever the customer prefers");
+    expect(note("f4")).toContain(
+      "for that the policy gives the money back if that is what they ask for",
     );
+    expect(note("d8")).toContain("The dispute it reported was not:");
   });
 
   test("no thinking block and no signature is stored", () => {

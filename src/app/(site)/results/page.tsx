@@ -101,7 +101,7 @@ export default function Results() {
         </p>
       </Part>
 
-      <Part title="What went wrong">
+      <Part id="wrong" title="What went wrong">
         <p>
           Every run of the crew, on the cases here, that did not end right. The
           single agents&rsquo; wrong runs are under the comparison.
@@ -246,8 +246,16 @@ export default function Results() {
   );
 }
 
-const Part = ({ title, children }: { title: string; children: ReactNode }) => (
-  <section className="mt-12">
+const Part = ({
+  id,
+  title,
+  children,
+}: {
+  id?: string;
+  title: string;
+  children: ReactNode;
+}) => (
+  <section id={id} className="mt-12 scroll-mt-6">
     <h2 className="text-xl font-semibold">{title}</h2>
     <div className="mt-2 space-y-3">{children}</div>
   </section>

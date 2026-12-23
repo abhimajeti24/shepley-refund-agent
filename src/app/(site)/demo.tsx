@@ -11,21 +11,14 @@ import { Button, buttonLook } from "@/components/button";
 import { product } from "@/lib/product";
 // Its type only: the data comes in as a prop, so no script carries it.
 import type { Demo as Recorded, Told, ToldRow } from "@/site/demo";
+import { Findings, inset, link, longDay, Rows, Sent } from "./told";
 
 /** `sure`: the decline shows its fixed reason and waits. */
 type At = "asked" | "sure" | "approved" | "saved" | "not_saved" | "declined";
 
-const inset = "px-4 py-5 sm:px-6";
 const columns = "md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]";
-const link =
-  "inline-flex min-h-11 items-center text-carbon underline underline-offset-4 hover:no-underline";
 const heading = "font-semibold text-balance focus:outline-none";
 
-const longDay = (iso: string) =>
-  new Intl.DateTimeFormat("en-GB", {
-    dateStyle: "long",
-    timeZone: "UTC",
-  }).format(new Date(iso));
 /** The app's button names the amount. Here the recorded question holds it. */
 const amountIn = (question = "") => question.match(/\$[\d,.]+/)?.[0];
 
@@ -327,41 +320,15 @@ function Case({
         <div className={`md:pt-0 ${inset}`}>
           <p className="font-semibold">What Shepley did</p>
           <Rows rows={rows} />
-          <details className="mt-1 text-sm">
-            <summary className={`cursor-pointer ${link}`}>
-              Read what its agents found
-            </summary>
-            <p className="mt-1 text-slate">
-              The agents&rsquo; own words, as recorded. One line is left out: it
-              only names an internal id of the order.
-            </p>
-            {rows.map(
-              (r) =>
-                r.details && (
-                  <div key={r.text} className="mt-3 space-y-1">
-                    <p className="font-semibold">{r.text}</p>
-                    {r.details.map((d) => (
-                      <p key={d}>{d}</p>
-                    ))}
-                  </div>
-                ),
-            )}
-          </details>
+          <Findings
+            rows={rows}
+            left=" One line is left out: it only names an internal id of the order."
+          />
         </div>
       )}
     </div>
   );
 }
-
-const Rows = ({ rows }: { rows: ToldRow[] }) => (
-  <ol className="mt-2 divide-y divide-line text-sm tabular-nums">
-    {rows.map((r) => (
-      <li key={r.text} className="py-1">
-        {r.text}
-      </li>
-    ))}
-  </ol>
-);
 
 const Question = ({ id, ask }: { id?: string; ask: Told["ask"] }) => {
   const H = id ? "h2" : "h3";
@@ -413,13 +380,6 @@ function Outcome({
     </>
   );
 }
-
-const Sent = ({ to, reply }: { to: string; reply: string | null }) => (
-  <>
-    <p className="mt-3 text-sm text-slate">Sent to {to}</p>
-    <blockquote className="mt-1">&ldquo;{reply}&rdquo;</blockquote>
-  </>
-);
 
 /** An answer in the app's words: what it is about, what it says, when it holds. */
 const Ruling = ({ offer }: { offer: Recorded["offer"] }) => (

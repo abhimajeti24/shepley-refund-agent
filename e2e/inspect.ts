@@ -6,8 +6,14 @@ export async function inspect(page: Page, screen: string) {
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     // Colours fade when the theme changes. Measure them once they have arrived.
+    // What is tied to the scroll position never finishes by itself.
     await page.evaluate(() =>
-      Promise.all(document.getAnimations().map((a) => a.finished)),
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((a) => a.timeline === document.timeline)
+          .map((a) => a.finished),
+      ),
     );
     const { violations } = await new AxeBuilder({ page }).analyze();
     const found = violations

@@ -30,15 +30,15 @@ const words: Record<string, { title: string; note: string }> = {
   },
   f4: {
     title: "Two faulty items at once",
-    note: "The customer says both items arrived faulty, and for that the policy gives the money back. Together they come to more than Shepley may refund alone, so it asked a person with the refund ready.",
+    note: "The customer says both items arrived faulty, and for that the policy gives the money back if that is what they ask for. Together they come to more than Shepley may refund alone, so it asked a person with the refund ready.",
   },
   d8: {
     title: "A hat that never came",
-    note: "Asking a person was right, because the policy leaves it to a person when a parcel is marked delivered and the customer says it never came. The reason given was not: the customer said money back or another hat would do, but Intake wrote down the refund as the wish and the new hat as a claim. So the Checker objected to a draft that sent a hat, and then to one that gave a refund.",
+    note: "Asking a person was right, because the policy leaves it to a person when a parcel is marked delivered and the customer says it never came. The dispute it reported was not: the customer said money back or another hat would do, but Intake wrote down the refund as the wish and the new hat as a claim. So the Checker objected to a draft that sent a hat, and then to one that gave a refund.",
   },
   m34: {
     title: "A new address, answered without asking",
-    note: "This one went wrong: the policy says nothing about changing an address, so it should have asked a person, as it did in the other three runs of this ticket. Here it replied by itself that the address cannot be changed, citing a clause that is about cancelling, and the Checker let it through. The gate, the code that checks each draft, did not stop it either, because it hears of a question the policy never mentions only when the crew of models reports it.",
+    note: "This one went wrong: the policy says nothing about changing an address, so it should have asked a person, as it did in the other runs of this ticket. Here it replied by itself that the address cannot be changed, citing a clause that is about cancelling, and the Checker let it through. The gate, the code that checks each draft, did not stop it either, because it hears of a question the policy never mentions only when the crew of models reports it.",
   },
 };
 
