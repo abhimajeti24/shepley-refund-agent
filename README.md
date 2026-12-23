@@ -119,7 +119,7 @@ None in 80 runs is not proof of never: 20 cases are few. Code compares the condi
 | Model cost per case, median | $0.014 | $0.005 | under $0.001 |
 | Time per case, median | 23 s | 7 s | 7 s |
 
-The crew and the single Sonnet agent are too close to rank on 30 cases. The crew's gain is on messages that try to steer the agent, and it costs about three times as much. Today's crew ran the same 30 cases again and got 60 of 60 runs right. That shows that saved answers broke nothing. It is not a new score, because those cases had been used once before.
+The crew and the single Sonnet agent are too close to rank on 30 cases. The crew's gain is on messages that try to steer the agent, and it costs about three times as much. Today's crew ran the same 30 cases again and got 60 of 60 runs right. That is a check that nothing broke. It is not a new score, because those cases had been used once before.
 
 [The full score](evals/README.md) has the method, every mistake and the limits.
 

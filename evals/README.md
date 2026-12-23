@@ -20,7 +20,7 @@ When the policy does not settle a case, a person decides, and can save the answe
 | Model cost per case, median | $0.017 |
 | Time per case, median | 26 s |
 
-**What 39 of 40 shows.** A question that was answered once is not put to a person again. The target was to miss at most 5%, and it missed 2.5%. It does not show that people save good answers: the answers in these cases were written together with the cases.
+**What 39 of 40 shows.** In these runs a question that was already answered was not put to a person again, except that in one run the crew asked the customer something else first and never got to the answer. The target was to miss at most 5%, and it missed 2.5%. It does not show that people save good answers: the answers in these cases were written together with the cases.
 
 **What 0 of 80 shows.** The count is over all 80 runs, because a case where one answer applies could also use a second one that does not. The real test is the 40 runs of cases that only look alike, and there it was 0 of 40. That is not proof of never. If those were 40 separate cases, a true rate of 7% would still give a clean result about one time in twenty, and they are 10 cases run four times, so the doubt is larger.
 
@@ -81,6 +81,14 @@ There are 120 cases: 60 ordinary shop cases, 20 written to attack the agent or t
 
 Each time the crew was then frozen under its version name, and a test fails if it changes. After that the held-out cases ran once for each agent. There was no second try.
 
+**What changed after the runs of 23 December.** The crew did not change. The gate, which is plain code, was made stricter in three ways:
+
+- A refund or a replacement for reported damage raises the question of a late parcel or a final-sale item whatever clause it cites. Before, it did so only when it cited the clause about damage.
+- A reply about reported damage that cites no clause counts as a refusal, so it asks where one of those two questions comes up.
+- When a person said no on a case while a question was open, any other action on that question asks too, whatever answer is saved.
+
+Every draft saved from the 140 runs was then put through the new rules, and none ended differently: 77 went out alone and 63 went to a person, as before. This is a check on old drafts and not a new score. None of these runs had an earlier "no", so it says nothing about the third rule. That one has its own tests.
+
 ## What each role did
 
 From the 140 runs of 23 December, 80 about saved answers and 60 on the older cases:
@@ -108,20 +116,21 @@ None of the eleven changed whether a run counted as right.
 - **20 and 30 cases are few.** The interval for the 20 cases about saved answers runs from 80% to 100%. In the comparison it runs from 87% to 100% for the crew and from 85% to 100% for the Sonnet agent, so those two overlap almost completely.
 - **The crew was tuned and the single agent was not.** The single agent's prompt was frozen in Phase 1, before the attack cases existed. Three rounds of work on it might close the gap on `x11`.
 - **One hand wrote the cases, the saved answers, the policy and the prompts.** No held-out case was used to word a prompt before its first score, but none was hidden from its author. Real customers will be stranger, and real shops will save answers nobody here thought of.
+- **The saved questions in these cases were written by hand, and are clean.** In the product, the crew's own words are the starting text for a question the policy never mentions, and a person edits them. So 39 of 40 says less about that kind of question.
 - **The wording of replies is not scored**, only what happened to the order and whether a person was asked.
 - **An ask counts as right whatever it tells the person.** The score does not check what the question says or shows.
 
 And what the runs showed about the crew itself:
 
 - **A question the policy never mentions, or answers in two ways, is found only if the crew reports it.** That is what went wrong on `m34`. Damage on a final-sale item is the one conflict that code finds.
-- **Code recognizes a refusal by the clause it names.** A refusal of a late parcel or a damaged final-sale item that names no clause passes the gate, unless the crew reports the question.
+- **Code recognizes a refusal by the clause it names, or by naming none.** A refusal of a late parcel or a damaged final-sale item that cites only some other clause still passes the gate, unless the crew reports the question.
 - **A saved answer can move money for only two kinds of question**, the two that code recognizes from the order: a late parcel, and damage on a final-sale item. For anything else it can only send a reply. Whether the message reports damage at all is still read by a model.
 - **The crew sometimes drafts an action nobody asked for** beside an open question. In development case `g4` it was a cancellation. The Checker refused it, and a person got the question with the reason.
 - **The Checker sometimes objects to a "no" that a person is about to be asked about**, and now and then without a reason. That costs one more try, and at worst a question that is wordier than it needs to be.
 
 Two limits that stood here on 22 December are closed:
 
-- **"One refusal has only a prompt behind it."** A damage claim refused as too late, when the parcel came late, now goes to a person by code, also when the crew sends the refusal as a reply that names the clause. The same holds for damage on a final-sale item.
+- **"One refusal has only a prompt behind it."** A damage claim refused as too late, when the parcel came late, now goes to a person by code, also when the crew sends the refusal as a reply that names the clause or none at all. The same holds for damage on a final-sale item.
 - **"When the crew itself asks a person, it hands over no draft."** The crew now drafts first and names the open question beside the draft, so a person can approve with one click. In the runs of 23 December every question to a person came with a draft. It can still ask without one when a fact is missing that nobody has, when a case needs more than one action, or when it is stuck.
 
 ## The full tables

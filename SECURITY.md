@@ -27,8 +27,9 @@ The latest version of the `main` branch and the site it is deployed to. There ar
 | The app cannot change or delete a saved answer's words, actions or conditions: the database refuses | `tests/answers.test.ts`, `tests/tenancy.test.ts` |
 | One workspace cannot see, use or change another's saved answers | `tests/tenancy.test.ts`, `tests/save-answer.test.ts` |
 | A saved answer does not get past a limit, a missing fact, a flagged message, unusual volume, the Checker's objection or an earlier "no" | `tests/gate.test.ts` |
+| After a person's "no" on a case, no other action on the same question goes out alone, whatever answer is saved. Only a reply can | `tests/gate.test.ts` |
 | On a question the policy never mentions, a saved answer can only send a reply. It cannot move money or goods | `tests/answers.test.ts`, `tests/gate.test.ts` |
-| An answer that was stopped, marked wrong, not looked at for 180 days or saved under another policy is not used | `tests/answers.test.ts` |
+| An answer that was stopped, marked wrong, not looked at for 180 days or saved under another policy is not used. This is checked again right before an action goes out that no person approved | `tests/answers.test.ts`, `tests/flows/case.flow.test.ts` |
 | No secret is committed | Gitleaks scans the full history on every change |
 
 If you find a way around any of these, that is exactly the report we want.
