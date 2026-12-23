@@ -6,11 +6,43 @@ Please report it privately: open the **Security** tab of this repository and cho
 
 Say what you did, what happened and what you expected. A request or a short script that shows the problem helps most. You can expect a first reply within a week. This is a project by one person, and there is no bounty.
 
-Please use your own workspace for testing. Do not read other people's data, and do not flood the service or its email.
+Please test in a shop of your own: open a guest shop, or use your own workspace. Do not read other people's data, and do not flood the service or its email.
 
 ## What is covered
 
 The latest version of the `main` branch and the site it is deployed to. There are no older versions with separate support.
+
+## The public entrance
+
+Anyone may open the front page, the Results and Privacy pages and the sign-in screens. One button makes a guest shop with no email: a made-up user, who is the admin of a sample shop of their own. These are its limits.
+
+| Limit | Where it is checked |
+|---|---|
+| A guest shop is closed after 24 hours | `tests/flows/guest.flow.test.ts` |
+| One internet address gets 5 tries a day at opening one, then it is refused | `tests/flows/guest.flow.test.ts` |
+| 100 guest shops can be open at once, also when two are opened at the same moment | `tests/flows/guest.flow.test.ts` |
+| A request to open one that comes from another site is refused | `tests/flows/guest.flow.test.ts` |
+| Only looking at the public pages stores no count of your address | `tests/auth.test.ts` |
+| A shop runs 20 sample cases | `tests/flows/guest.flow.test.ts` |
+| A shop keeps 100 saved answers | `tests/save-answer.test.ts` |
+| A shop takes 100 undos. Cases undone at the same moment can pass this by a few | `tests/asks.test.ts` |
+| A reason holds 1,000 characters, a changed reply 5,000, and it cites 20 clauses of 20 characters at most | `tests/asks.test.ts` |
+| A saved answer's question and ruling hold 300 characters each | `tests/save-answer.test.ts` |
+
+| A guest is refused | Where it is checked |
+|---|---|
+| Every sign-in endpoint that is not on [a short list](src/guest/plugin.ts) or under `/sign-in`, such as adding a passkey, inviting anyone, or renaming or deleting the shop | `tests/flows/guest.flow.test.ts` |
+| Making anyone a guest, or stopping being one | `tests/flows/guest.flow.test.ts` |
+| Another shop's data, on every API route | `tests/route-isolation.test.ts` |
+
+| Deleting a guest shop | Where it is checked |
+|---|---|
+| Its own run deletes it after 24 hours: the guest, the shop, every row and what the runs were told | `tests/flows/guest.flow.test.ts` |
+| The guest can delete it at once on the Account page | `tests/flows/guest.flow.test.ts` |
+| If a run is lost, the next press of the button closes up to five shops that are more than 25 hours old, oldest first | `tests/flows/guest.flow.test.ts` |
+| Closing never touches a real account, or any shop but the one made for that guest | `tests/flows/guest.flow.test.ts` |
+
+Not covered: the 5 tries are counted by IP address, so an office shares them, and someone with many addresses gets round them. Then the 100 open shops are the wall, and someone who fills them shuts other guests out until those shops close. There is no bot check.
 
 ## What to expect from the design
 

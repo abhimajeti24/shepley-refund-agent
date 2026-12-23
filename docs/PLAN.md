@@ -1,6 +1,6 @@
 # Shepley: product plan
 
-Status: approved 20 December 2026, last changed 23 December 2026. The [README](../README.md) says what works today.
+Status: approved 20 December 2026, last changed 24 December 2026. The [README](../README.md) says what works today.
 
 **Shepley works refund and return tickets for online shops. When the shop's policy runs out, it asks a person, then remembers the answer.**
 
@@ -494,6 +494,8 @@ Short, specific, calm. Says what happened and what it needs.
 
 ## 11. Landing page
 
+This section is the plan as it was. What was built differs: see [Changes made in Phase 4](#changes-made-in-phase-4).
+
 **Job:** within one minute a visitor has been asked a question by Shepley, answered it, and watched it handle the next case without them.
 
 **What the reference sites do well:** ElevenLabs puts a playable product directly under its headline. OpenAI's homepage is the product's input box. Both use short nav, near-monochrome pages and one strong object. Shepley takes that structure and none of their styling.
@@ -562,10 +564,12 @@ With reduced motion, section 3 becomes three still images with captions.
 | Largest Contentful Paint, mid-range phone on 4G | 2.0 s |
 | Cumulative Layout Shift | 0.05 |
 | Interaction to Next Paint | 200 ms |
-| Landing page JavaScript, compressed | 150 KB |
+| Landing page JavaScript, compressed | 165,000 bytes. This plan first said 150 KB |
 | Gather scene frames | 1.5 MB, loaded after first paint, large screens only |
 
 ## 12. Security
+
+Phase 4 opened a public entrance, the guest shop. Its limits and their tests are in [SECURITY.md](../SECURITY.md). They replace the "Demo abuse" row below: there is no bot check and no cap on money, because the site calls no model.
 
 **Assume the customer message is hostile and the model can be fooled.** The design must stay safe when that happens.
 
@@ -670,6 +674,8 @@ So the crew that can use saved answers costs about 7% more on the same cases. Th
 
 ### Plans (hypothesis)
 
+None of this is built, and the site shows no price. There is nothing to buy yet.
+
 | | Sandbox | Team | Business |
 |---|---|---|---|
 | Price per month | $0 | $149 | $499 |
@@ -681,6 +687,8 @@ So the crew that can use saved answers costs about 7% more on the same cases. Th
 A case that a person takes over is not charged. Billing runs in Stripe test mode.
 
 ### Public demo cost
+
+Since Phase 4 the site calls no model at all, so a visit costs nothing in model use. The harder tickets are recorded too. The paragraph below is the plan as it was.
 
 The first-screen demo replays recorded runs, with one recording for each choice a visitor can make, so it costs nothing per visit. "Give it a harder one" runs live, capped at $2 a day in total. Past the cap it plays a recording and says so. The worst case is about $62 a month.
 
@@ -758,6 +766,29 @@ Carried to a later phase: a question the crew itself asks should come with a dra
 
 **State, 23 December 2026.** Phase 3 is built, tested, scored and live. On 20 held-out cases, four runs each, the crew used the saved answer in 39 of the 40 runs where one applies and used one wrongly in none of 80. Both targets for saved answers are met. One run replied where it should have asked, against a target of 0. After the score the gate was made stricter, as the table says. The crew did not change, and no draft from the 140 scored runs ends differently under the new rules.
 
+### Changes made in Phase 4
+
+The design for this phase was approved on 23 December 2026. Where it, or the build, differs from the sections above:
+
+| The spec says | Phase 4 does | Why |
+|---|---|---|
+| A public demo without signup | A guest shop: one press, no email, the whole app on the sample shop, deleted after 24 hours | Sign-in mail reaches only the owner until the project has a domain, and a visitor gives it a minute |
+| Per-visitor and daily caps, bot checks | 5 tries a day from one address, 100 shops open at once, and in a shop 20 sample cases, 100 saved answers and 100 undos. No bot check | No model is called and no mail is sent, so the worst an attacker gets is a full house for a day |
+| The sixth try says "You've opened five today." | "Your internet address has used its five tries. Try again tomorrow." | An office shares one address, and a press that opens nothing counts too |
+| The visitor's choice on the first screen is real | The page shows what the crew, gate and executor did on each choice, worked beforehand. A test works it again and fails if the file differs. Nothing is stored for a visitor | The page must not wait for the database, and passers-by must not write to it |
+| Decline, and the crew drafts a different reply | It does, from one more recording, made for Maya's case only | The first recording ended at its draft. Elsewhere a case whose recording is over asks what should happen |
+| "Give it a harder one" runs live, capped at $2 a day | Six tickets replayed from scored runs, one of them a run that went wrong | The live site has no model key |
+| 150 KB of script | 165,000 bytes | The framework alone is about 145 KB |
+| Lenis, GSAP and ScrollTrigger | Neither. CSS, view transitions and a small frame player of our own | Together they are about a third more script for three scenes. What is lost is smoothed scrolling |
+| Three plans and prices | No prices. The page shows the model cost of one recorded case, by role | There is nothing to buy yet |
+| Pages for Product, Security, Results, Pricing, Docs, Changelog, a case study, Privacy and Terms | Results and Privacy. Security is a section of the front page | The rest describe things that are not built |
+| Five Moss poses, each tied to a real state | Built from code by [`art/moss.py`](../art/moss.py), with no rig. Sixty frames for the gather from 1024 px up, three stills on narrower screens and for reduced motion | A script can rebuild the model |
+| Not in this plan | `robots.txt`, a description for each public page and a picture with Moss for shared links | A link that is passed on should say what it is |
+| The four limits of section 11 | They hold. The front page paints first and lays out far sections later, and a visitor who comes back finds the same place | On a slowed phone, laying out the whole page held up the first paint |
+| Not in this plan: serving pages from a cache | They are not served from one | Each carries a fresh nonce for its script policy |
+
+**State, 24 December 2026.** Phase 4 is built on its branch, with 893 unit and database tests (2 of them skipped on purpose, for a route with no single record to ask for), 113 durable-run tests and 130 browser tests, in Chromium only. On the built site on one machine, with the phone slowed as the tests slow it: largest paint 932 ms (limit 2,000), layout shift 0 (limit 0.05), longest press 72 ms (limit 200), script 158,311 bytes (limit 165,000), and the 60 frames 1,297,930 bytes (limit 1,500,000), loaded on wide screens only. These leave out the way to the server and a server that was asleep. Still open from the design: showing the page to two people who have never seen it.
+
 ### README at launch
 
 One-line description, demo link, 20-second recording, architecture diagram with official logos in light and dark, results table, how one case flows, the three hardest problems and how they were solved, and setup steps that work on a clean machine.
@@ -770,7 +801,7 @@ One-line description, demo link, 20-second recording, architecture diagram with 
 | "It asks once" over-applies | Near-miss failures | Tighten conditions. Prefer an extra ask to a wrong payout. **Outcome:** 0 of 80 runs, on 20 cases |
 | Cost per case too high | Phase 1 measurement | Sonnet as Supervisor, fewer turns, then raise price |
 | The scope outgrows one person | A phase stalls | The cut line after Phase 4 |
-| 3D eats the schedule | Moss is not rigged after a first pass | Ship five still renders. The page works without the scene |
+| 3D eats the schedule | Moss is not rigged after a first pass | Ship five still renders. The page works without the scene. **Outcome:** Moss is in, built by a script and never rigged |
 | Looks like a template | Reviewer could swap the name and lose nothing | Colour must mean something, and the demo must lead |
 | Name conflict | Proper trademark search | Rename before launch. The name lives in one config value |
 
@@ -791,3 +822,6 @@ One-line description, demo link, 20-second recording, architecture diagram with 
 | Pre-rendered 3D over WebGL | Same look everywhere, lighter page |
 | GSAP only, no anime.js | One library covers it |
 | Form colours over a dog-themed interface | Colour carries meaning; the mascot stays a guest |
+| A stranger gets a guest shop, not a sign-up | No domain to send mail from, and a visitor gives a minute |
+| CSS and a small frame player, not GSAP or Lenis | The framework alone is about 145 KB of the script a phone has to load |
+| A page test that failed now and then was not run until it passed | The slow load was made to happen on purpose and traced: the first paint waited for the whole page to be laid out ([`e2e/speed.spec.ts`](../e2e/speed.spec.ts), [`src/app/globals.css`](../src/app/globals.css)) |

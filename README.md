@@ -10,7 +10,11 @@
 </p>
 
 <p align="center">
-  <a href="https://shepley-refund-agent.vercel.app">Live site</a> ·
+  <a href="https://shepley-refund-agent.vercel.app"><b>Try it on the live site</b></a><br>
+  One press on <b>Open a guest shop</b> gives you a shop of your own for a day. No email needed.
+</p>
+
+<p align="center">
   <a href="docs/PLAN.md">Product plan</a> ·
   <a href="#decisions-worth-a-look">Decisions</a> ·
   <a href="#run-it">Run it</a> ·
@@ -21,18 +25,18 @@
   <a href="../../actions/workflows/ci.yml"><img src="../../actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
 </p>
 
-> **Status: it asks once, and that has been measured.** When the policy does not settle a case, a person answers and can save the answer. On 20 cases it had never seen, run four times each, Shepley used the saved answer in 39 of the 40 runs where one applied, and never where it did not. [The score](evals/README.md) also has every mistake, and says where one agent does as well as the crew for a third of the price. The live site has no model key: its sample cases play back real recorded runs, and the screen says so. On the live site, sign-in emails reach only the owner until the project has its own domain. To look around, [run it yourself](#run-it).
+> **Status: it asks once, and that has been measured.** When the policy does not settle a case, a person answers and can save the answer. On 20 cases it had never seen, run four times each, Shepley used the saved answer in 39 of the 40 runs where one applied, and never where it did not. [The score](evals/README.md) also has every mistake, and says where one agent does as well as the crew for a third of the price. The live site has no model key. The models' part of its sample cases and of its front page is a recording of real runs, and the screen says so. The gate, the database, the executor, the saved answers and the endings are real. Sign-in emails reach only the owner until the project has its own domain, so the guest shop is the way in.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/order-dark.png">
-  <img src="docs/images/order.png" alt="An order in Shepley: a tent due on 26 November, delivered on 5 December and marked 9 days late." width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/front-dark.png">
+  <img src="docs/images/front.png" alt="The front page of Shepley. Under the headline It asks once, a ticket from Maya R. about a tent that came late with a tear, and the steps Shepley took. Beside it, in yellow, its question: Refund $95.00 on order 10482? Damage must be reported within 30 days of ordering, this is day 34, but the courier was 9 days late. The buttons are Approve refund of $95.00 and Decline, and a note below says it is replayed from a real run on 23 December 2026." width="100%">
 </picture>
 
-This order is the kind that stops a refund queue. The tent came nine days late, and the policy does not say whether a late courier is the shop's fault. Someone has to decide, and next week someone has to decide the same thing again. With Shepley, the first answer can be saved and used again.
+In the front page's case, your choice changes nothing on a server. A test works each choice beforehand through the real gate, database and executor. In a guest shop your choices are carried out as you make them.
 
 ## One question, asked once
 
-These are two of the sample cases. You can play them yourself with the button **Run a sample case**.
+These are two of the sample cases. In a guest shop you play them with the button **Run a sample case**.
 
 **1. It asks.** A customer writes that a $95.00 tent came late, with a tear in it. The policy wants damage reported within 30 days of ordering. This is day 34, but the courier was nine days late. Shepley looks up the order and the clauses, drafts the refund and the reply, and stops.
 
@@ -52,7 +56,7 @@ These are two of the sample cases. You can play them yourself with the button **
 
 **4. A near miss still asks.** Had you said "at least 9 days late", the tarp, at eight, would have come to you. So it does when you save nothing, or press **Stop using**.
 
-The model's part of a sample case is a recording. The ending is not: the recording of the tarp was made with no saved answer, and your own answer, or the lack of one, decides how it ends.
+The ending is not recorded: the recording of the tarp was made with no saved answer, and your own answer, or the lack of one, decides how it ends.
 
 ## What it does
 
@@ -66,7 +70,9 @@ Three rules hold in every version:
 
 ## What works today
 
-- **Two ways in, no passwords.** A link by email that works once and lasts ten minutes, or a passkey.
+- **A front page** that asks you a question, shows six harder tickets replayed from scored runs, one of them wrong, and links to the results.
+- **A guest shop.** The app on the sample shop, with no email, deleted after 24 hours.
+- **Two ways to sign in, no passwords.** A link by email that works once and lasts ten minutes, or a passkey.
 - **A workspace for each shop**, with three roles: viewer, approver and admin.
 - **A sample shop**, "Tarn & Field": 40 products, 400 customers and 1,200 orders, including the awkward ones that make returns hard, such as late parcels and final-sale items.
 - **The gate.** Rules in plain code stand between any proposal and the money. Inside them it acts; outside them it asks.
@@ -75,23 +81,6 @@ Three rules hold in every version:
 - **Runs that survive a crash.** A case can wait days for an answer and pick up where it was, and a refund is never paid twice.
 - **A crew.** A supervisor calls in workers that each do one thing: read the message, read the orders, find the clauses, write the draft, check it. Code compares every quote from the policy with the policy itself. None of them can carry anything out.
 - **Cases.** Every case's timeline in words, step by step, with the model cost of each turn. An admin can stop all runs at once.
-
-<table>
-  <tr>
-    <td width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/orders-dark.png">
-        <img src="docs/images/orders.png" alt="The orders list of the sample shop, with a search by order number.">
-      </picture>
-    </td>
-    <td width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/sign-in-dark.png">
-        <img src="docs/images/sign-in.png" alt="The sign-in screen: an email field, or a passkey.">
-      </picture>
-    </td>
-  </tr>
-</table>
 
 ## How well it works
 
@@ -147,6 +136,10 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 
 **No answer never means yes.** A question waits on a durable hook, at no cost, until a person answers. There is no deadline after which it approves itself.
 
+**The front page cannot say what the product would not.** [`tests/flows/demo.flow.test.ts`](tests/flows/demo.flow.test.ts) plays its case through the real gate, database and executor on each choice a visitor has. The page shows a file made from that run, and the test fails when the product would now say something else.
+
+**A guest is an ordinary account with one more column.** The same screens and row-level security serve a guest, and what a guest may not do is refused on the server. A durable run sleeps for a day and then [deletes the guest and the shop](src/guest/close.ts), with a sweep behind it in case the run is lost.
+
 **Injected scripts do not run.** Every page has a Content Security Policy with a fresh nonce per request. A browser test plants a script and checks that nothing happens.
 
 ## What it is built with
@@ -162,7 +155,7 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 | 2a. Gate and asks | The gate, questions to a person, undo, runs that survive a crash, an executor that never pays twice | Built |
 | 2b. Crew | A supervisor with workers, [scored against the single agent](evals/README.md), refunds proved on Razorpay's test mode | Built |
 | 3. Memory | Saved answers, [scored](evals/README.md), and policy quotes checked by code | Built |
-| 4. Landing page | Moss in 3D and a public demo that needs no account | Planned |
+| 4. Landing page | A front page with Moss in 3D, the guest shop and a Results page | Built |
 | 5. Service | The shop's own policy and limits, plans and billing in test mode, API keys | Planned |
 | 6. Hardening | Attack suite, published results | Planned |
 
@@ -179,7 +172,7 @@ pnpm db:migrate               # creates two limited database roles and the table
 pnpm dev
 ```
 
-Open http://localhost:3000 and enter any email address. Nothing is sent: the message, with its link, is added to `.local/outbox.jsonl`.
+Open http://localhost:3000 and press **Open a guest shop**, or sign in at `/sign-in` with any email address. Nothing is sent: the message, with its link, is added to `.local/outbox.jsonl`.
 
 ## Test it
 
@@ -191,13 +184,15 @@ pnpm test:e2e                               # the real build in a real browser
 pnpm test:razorpay                          # refunds on Razorpay's test mode; needs test keys
 ```
 
-The first two suites use the server in `.env.local` but create their own databases, `shepley_test` and `shepley_e2e`. Your development data is left alone.
+The browser tests run in Chromium only. The last of them fail when the front page gets slow on a slowed phone. The first two suites use the server in `.env.local` but create their own databases, `shepley_test` and `shepley_e2e`. Your development data is left alone.
 
 ## Find your way around
 
 | Folder | Holds |
 |---|---|
 | `src/app` | Pages and API routes |
+| `src/site` | The data behind the front page and the Results page |
+| `src/guest` | Guest shops: how one is opened, limited and deleted |
 | `src/auth` | Sign-in, roles and the check that runs before every request |
 | `src/db` | Tables, connections and the workspace transaction |
 | `src/crew` | The crew: its prompts, its workers, the supervisor's loop and the journal a crashed run resumes from |
@@ -207,6 +202,7 @@ The first two suites use the server in `.env.local` but create their own databas
 | `src/memory` | Saved answers: when one applies, how it is saved and how it is stopped |
 | `src/flows` | Durable runs: a case from ticket to end |
 | `src/shop` | The sample shop, and the executor that carries actions out |
+| `art` | The script that builds Moss in Blender and renders the pictures |
 | `evals` | The test cases, the scoring and [the results](evals/README.md) |
 | `drizzle` | Migrations |
 | `tests`, `e2e` | Database and API tests, browser tests |
