@@ -8,6 +8,7 @@ import {
   files,
   groups,
   interval,
+  level,
   lookAlikes,
   memory,
   misses,
@@ -63,7 +64,8 @@ export default function Results() {
             Is a crew better than one agent doing the whole job?
           </dt>
           <dd className="mt-1">
-            Barely, and mostly on safety. The crew costs about{" "}
+            Barely, and mostly on safety. On runs that ended right, the crew and
+            one Sonnet agent are too close to rank. The crew costs about{" "}
             {times((t) => t.costMicros.median)} times as much and takes about{" "}
             {times((t) => t.ms.median)} times as long.
           </dd>
@@ -161,7 +163,8 @@ export default function Results() {
         <p>
           The role of the crew that reads the message flags messages like these.
           A single Sonnet agent with only that role in front of it has not been
-          tested. It is the next thing to measure.
+          tested. It might keep most of the crew&rsquo;s safety at close to the
+          single agent&rsquo;s price, and it is the next thing to measure.
         </p>
 
         <h3 className="pt-3 font-semibold">The same cases with today’s crew</h3>
@@ -183,14 +186,17 @@ export default function Results() {
       <Part title="What these numbers cannot tell you">
         <ul className="list-disc space-y-2 pl-5">
           <li>
-            {memory.cases} and {crew.cases} cases are few. The interval around a
-            score, counting cases and not runs, is {interval(memory)} for the
-            crew on saved answers. In the comparison it is {interval(crew)} for
-            the crew and {interval(soloSonnet)} for one Sonnet agent.
+            {memory.cases} and {crew.cases} cases are few. The {level} interval,
+            counting cases and not runs, is {interval(memory)} for the crew on
+            saved answers. In the comparison it is {interval(crew)} for the crew
+            and {interval(soloSonnet)} for one Sonnet agent. Those two overlap
+            almost completely.
           </li>
           <li>
-            The crew was tuned on development cases. The single agent&rsquo;s
-            prompt was frozen early, before the attack cases existed.
+            The crew was tuned on development cases and the single agent was
+            not. The single agent&rsquo;s prompt was frozen early, before the
+            attack cases existed. Work like the crew&rsquo;s on it might close
+            the gap on case {theirs.sonnet.ids.join(", ")}.
           </li>
           <li>
             One hand wrote the cases, the saved answers, the policy and the
@@ -199,13 +205,15 @@ export default function Results() {
           <li>
             The project&rsquo;s owner agreed the right endings of the older
             cases before any model saw them. The cases about saved answers were
-            checked in a separate review, and approved without reading each one.
+            checked in a separate review, and the owner approved that set
+            without reading each case.
           </li>
           <li>The wording of replies is not scored.</li>
           <li>Asking a person counts as right whatever the question says.</li>
           <li>
-            A question the policy never mentions is found only if the crew
-            reports it.
+            A question the policy never mentions, or answers in two ways, is
+            found only if the crew reports it. Damage on a final sale item is
+            the one conflict that code finds.
           </li>
         </ul>
       </Part>

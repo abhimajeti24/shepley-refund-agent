@@ -63,6 +63,8 @@ const dollars = (micros: number) => `$${(micros / 1e6).toFixed(3)}`;
 export const cost = ({ costMicros: { median } }: Totals) =>
   median < 1000 ? `under ${dollars(1000)}` : dollars(median);
 export const time = (t: Totals) => `${Math.round(t.ms.median / 1000)} s`;
+// The level wilson() in evals/score.ts works at. It is the method, not a result.
+export const level = `${0.95 * 100}%`;
 export const interval = (t: Totals) => {
   const [low, high] = t.interval.map((share) => `${Math.round(share * 100)}%`);
   return `${low} to ${high}`;
