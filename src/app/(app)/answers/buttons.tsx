@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { unstable_rethrow } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/button";
 import { plural } from "@/lib/format";
@@ -20,6 +21,17 @@ const link =
 export const noReply =
   "No reply came back, so this may or may not have gone through. Reload the page to see.";
 const lost: Changed = { ok: false, problem: noReply };
+
+/**
+ * For `.catch` on a server action: what to make of a lost reply. A redirect also
+ * rejects, and is let through, as nothing was lost.
+ */
+export const ifLost =
+  <T,>(instead: T) =>
+  (e: unknown) => {
+    unstable_rethrow(e);
+    return instead;
+  };
 
 /** What an approver can do with a saved answer. Opens in place, never over it. */
 export function AnswerButtons({
@@ -57,7 +69,7 @@ export function AnswerButtons({
 
   async function run(change: Promise<Changed>, done: string) {
     setBusy(true);
-    const result = await change.catch(() => lost);
+    const result = await change.catch(ifLost(lost));
     setBusy(false);
     if (!result.ok && result.others?.length) {
       setOthers(result.others);
@@ -241,7 +253,7 @@ export function WrongHere({
           setBusy(true);
           setFailed(undefined);
           pressed.current = true;
-          const result = await wrongAction(id, caseId).catch(() => lost);
+          const result = await wrongAction(id, caseId).catch(ifLost(lost));
           setBusy(false);
           if (!result.ok) setFailed(result);
         }}

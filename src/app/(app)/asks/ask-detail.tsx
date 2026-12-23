@@ -8,7 +8,7 @@ import { Button } from "@/components/button";
 import { actionNames, dollars, verbs } from "@/lib/format";
 import type { Offer } from "@/memory/save";
 import { SavePanel } from "../answers/answer-form";
-import { noReply } from "../answers/buttons";
+import { ifLost, noReply } from "../answers/buttons";
 import { decideAction, runSampleAction } from "./actions";
 import { type Going, useDesk } from "./keys";
 
@@ -168,7 +168,7 @@ export function Decide({
     setBusy(true);
     setProblem("");
     setChanges([]);
-    const r = await decideAction(askId, c).catch(() => null);
+    const r = await decideAction(askId, c).catch(ifLost(null));
     setBusy(false);
     return r ? result(r) : setProblem(noReply);
   }
@@ -457,7 +457,7 @@ export function RunSample({ primary = false }: { primary?: boolean }) {
   async function run() {
     if (busy) return;
     setBusy(true);
-    const made = await runSampleAction().catch(() => ({ problem: noReply }));
+    const made = await runSampleAction().catch(ifLost({ problem: noReply }));
     setBusy(false);
     setNote(
       "problem" in made ? (

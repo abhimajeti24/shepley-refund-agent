@@ -42,9 +42,18 @@ export default function Privacy() {
           workspace with what you do in it. Each sign-in records your IP address
           and your browser&rsquo;s name.
         </p>
-        <p>Sign-in links are sent by Resend, which gets your email address.</p>
         <p>
-          To have your account removed, ask privately: open the{" "}
+          Asking for a sign-in link stores your address in our database at once,
+          even if you never use the link. That record is removed at a later
+          clean-up. Resend sends the link, so it gets your address too.
+        </p>
+        <p>
+          An account is kept until you ask for its removal. A sign-in record is
+          deleted when you sign out. Otherwise it can stay, even after it has
+          expired.
+        </p>
+        <p>
+          To ask privately you need a GitHub account: open the{" "}
           <a href={`${product.repo}/security`} className={link}>
             Security tab on GitHub
           </a>{" "}
@@ -58,10 +67,11 @@ export default function Privacy() {
           analytics scripts.
         </p>
         <p>
-          To limit repeated tries, the site counts them by IP address, with the
-          time of the last one. One address gets {tries} tries a day at a guest
-          shop. An old count is removed when someone tries again after about a
-          day, so it can stay longer.
+          To limit repeated tries, the site counts calls to its sign-in service
+          by IP address, with the time of the last one. Only looking at this
+          site is not counted. After {tries} tries at a guest shop, an address
+          must wait a day. An old count is removed when someone tries again
+          after about a day, so it can stay longer.
         </p>
       </Part>
 

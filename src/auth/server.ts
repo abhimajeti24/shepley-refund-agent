@@ -39,6 +39,9 @@ export const auth = betterAuth({
     // Serverless functions do not share memory.
     storage: "database",
     customRules: {
+      // Public pages ask this on load, and a count would store the address of
+      // someone who only looked.
+      "/get-session": false,
       "/sign-in/magic-link": { window: 60, max: 3 },
       "/guest": { window: DAY, max: guestLimits.perDay },
     },

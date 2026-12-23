@@ -7,6 +7,7 @@ import { env } from "@/lib/env";
 import { product } from "@/lib/product";
 import {
   createWorkspace,
+  getSession,
   lastMailTo,
   newAddress,
   newEmail,
@@ -32,6 +33,22 @@ const setRole = (workspaceId: string, role: string) =>
     workspaceId,
     role,
   ]);
+
+test("only looking leaves no count of an address, unlike trying to sign in", async () => {
+  const address = newAddress();
+  const from = new Headers({ "x-forwarded-for": address });
+  const counted = async () => {
+    const { rows } = await owner.query(
+      "select key from auth.rate_limit where key like $1",
+      [`${address}|%`],
+    );
+    return rows.map((r) => r.key);
+  };
+  expect(await (await getSession(from)).json()).toBeNull();
+  expect(await counted()).toEqual([]);
+  await post("/sign-in/magic-link", { email: newEmail() }, from);
+  expect(await counted()).toEqual([`${address}|/sign-in/magic-link`]);
+});
 
 describe("email links", () => {
   test("signs in, and the cookie is locked down", async () => {

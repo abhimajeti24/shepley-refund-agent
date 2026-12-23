@@ -50,6 +50,26 @@ async function deleteShop(id: string) {
 }
 
 /**
+ * Notes if the page ever says a reply was lost, which it must not on the way to
+ * sign-in. Read it with `saidNoReply`: going there keeps the same document.
+ */
+const watchForNoReply = (page: Page) =>
+  page.evaluate(() => {
+    const seen = window as { noReply?: boolean };
+    seen.noReply = false;
+    new MutationObserver(() => {
+      if (document.body.innerText.includes("No reply came back"))
+        seen.noReply = true;
+    }).observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+  });
+const saidNoReply = (page: Page) =>
+  page.evaluate(() => (window as { noReply?: boolean }).noReply);
+
+/**
  * Stops the Asks screen looking again every few seconds, which would send a
  * signed-out person away before they pressed anything.
  */
@@ -176,8 +196,10 @@ test("the shop closes while an ask is open: pressing Approve leads to sign-in", 
   await expect(heading(page)).toHaveText(/^Refund \$95\.00/);
   await stopLooking(page);
   await deleteShop((await who(page))?.user.id ?? "");
+  await watchForNoReply(page);
   await button(page, "Approve refund of $95.00").click();
   await expect(page).toHaveURL(toSignIn);
+  expect(await saidNoReply(page)).toBe(false);
 });
 
 test("signed out under an open screen, the other presses lead to sign-in too", async ({
@@ -190,8 +212,10 @@ test("signed out under an open screen, the other presses lead to sign-in too", a
   async function press(name: string) {
     await stopLooking(page);
     await context.clearCookies();
+    await watchForNoReply(page);
     await button(page, name).click();
     await expect(page).toHaveURL(toSignIn);
+    expect(await saidNoReply(page), name).toBe(false);
     await context.addCookies(cookies);
   }
 
@@ -213,7 +237,18 @@ test("signed out under an open screen, the other presses lead to sign-in too", a
   await expect(page.getByText(/^Matches \d of your last/)).toBeVisible({
     timeout: 20_000,
   });
+  const offered = page.url();
   await press("Save answer");
+
+  // The Answers screen's own buttons meet it too.
+  await page.goto(offered);
+  await button(page, "Save answer").click();
+  await expect(
+    page.getByText("Saved. Shepley will use it from now on."),
+  ).toBeVisible();
+  await page.goto("/answers");
+  await button(page, "Stop using").click();
+  await press("Stop using it");
 });
 
 test("the sixth try says so", async ({ page, context, baseURL }) => {
@@ -253,6 +288,21 @@ test("a full house and a failure say so", async ({ page }) => {
   answer = { status: 500, body: "{}" };
   await open(page).click();
   await expect(said).toHaveText("The shop didn't open. Try again.");
+});
+
+test("coming back to a page after a press finds the button ready again", async ({
+  page,
+}) => {
+  // Never answered: the press stays under way.
+  await page.route("**/api/auth/guest", () => {});
+  await page.goto("/privacy");
+  await open(page).click();
+  await expect(button(page, "Filling a shop with orders…")).toBeVisible();
+  // What a browser says when Back brings a page out of its cache.
+  await page.evaluate(() =>
+    dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
+  );
+  await expect(open(page)).not.toHaveAttribute("aria-disabled");
 });
 
 test("a second tab opens the same shop", async ({ page, context }) => {

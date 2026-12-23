@@ -13,7 +13,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Button } from "@/components/button";
-import { noReply } from "../answers/buttons";
+import { ifLost, noReply } from "../answers/buttons";
 import { undoAction } from "./actions";
 
 /** What waits five seconds after an approval, in words. */
@@ -244,7 +244,7 @@ function Countdown({
     if (busy) return;
     setBusy(true);
     // Said by the desk, so also when the countdown has ended by then.
-    const result = await undoAction(going.askId).catch(() => null);
+    const result = await undoAction(going.askId).catch(ifLost(null));
     onUndone(
       result === null
         ? noReply

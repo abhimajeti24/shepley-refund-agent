@@ -37,6 +37,14 @@ export function OpenShop({
       .catch(() => {});
   }, [check]);
 
+  // Back can bring this page out of the browser's cache with the press that
+  // left it still under way.
+  useEffect(() => {
+    const back = (e: PageTransitionEvent) => e.persisted && setBusy(false);
+    addEventListener("pageshow", back);
+    return () => removeEventListener("pageshow", back);
+  }, []);
+
   async function open() {
     setBusy(true);
     setProblem(null);

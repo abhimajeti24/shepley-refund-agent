@@ -22,6 +22,7 @@ import {
   previewAction,
   saveAnswerAction,
 } from "./actions";
+import { ifLost } from "./buttons";
 import { useSay } from "./said";
 
 const link =
@@ -160,7 +161,7 @@ function AnswerForm({
     let old = false;
     const wait = setTimeout(async () => {
       const { from, when } = JSON.parse(lookup);
-      const found = await previewAction(from, { when }).catch(() => null);
+      const found = await previewAction(from, { when }).catch(ifLost(null));
       if (old) return;
       setPreview(found ?? "failed");
       if (found) setOthers(found.overlaps);
@@ -192,7 +193,7 @@ function AnswerForm({
       from,
       { question, ruling, actions, when },
       choice && { ids: others.map((o) => o.id), choice },
-    ).catch(() => null);
+    ).catch(ifLost(null));
     if (result?.ok) return done(result.id);
     setBusy(false);
     if (result?.others) {
