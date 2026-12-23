@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { waitForHook, waitForSleep } from "@workflow/vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { getRun, type Run, start } from "workflow/api";
 import { getWorld } from "workflow/runtime";
@@ -9,7 +9,8 @@ import type { Choice } from "@/asks/asks";
 import { crewModels, type Role } from "@/crew/models";
 import { runCrew } from "@/crew/run";
 import { crewVersion } from "@/crew/workers";
-import { withWorkspace } from "@/db/client";
+import { organization } from "@/db/auth-schema";
+import { authDb, withWorkspace } from "@/db/client";
 import {
   answers,
   answerUses,
@@ -24,6 +25,7 @@ import {
 } from "@/db/schema";
 import { caseFlow } from "@/flows/case";
 import { answerAsk, stopAll, undo } from "@/flows/start";
+import { wake } from "@/flows/wake";
 import { gate } from "@/gate/gate";
 import { recordUses } from "@/memory/answers";
 import { answerDetail, usedOn } from "@/memory/queries";
@@ -84,6 +86,9 @@ const delegates = (name: string, input: unknown) =>
 const json = (role: Role, value: unknown) =>
   answered(role, { type: "text", text: JSON.stringify(value) });
 
+/** A turn from a model nobody asked: the run breaks on it each time it is tried. */
+const fails = { ...json("intake", {}), model: "some-other-model" };
+
 const form = {
   intent: "damaged_or_wrong",
   orderNumbers: [10001],
@@ -104,9 +109,6 @@ const crew = (proposal: object, intake = form) => [
   json("intake", intake),
   ...drafted(proposal),
 ];
-
-/** A turn the run breaks on, each time it is tried. */
-const fails = {} as Anthropic.Message;
 
 /** The sample shop's case1, answered from a recording. */
 async function replayed(
@@ -1116,6 +1118,99 @@ describe.concurrent("a case as a durable run", () => {
         },
       ],
     });
+  });
+
+  test("a retried agent step, its turns all recorded, gives the stored proposal", async () => {
+    const ws = await replayed(crew(refundHat));
+    // The step's work is stored, and the process dies before the run hears of it.
+    await runCrew({
+      workspaceId: ws,
+      caseId: "case1",
+      now: new Date(),
+      client: replayClient(crew(refundHat)),
+    });
+    const run = await begin(ws);
+    await letItGo(run);
+    expect(await run.returnValue).toBe("closed");
+    expect(await look(ws)).toMatchObject({
+      asks: [],
+      actions: [{ kind: "refund" }],
+    });
+  });
+
+  /** What deleting a guest shop does: one row, and every table goes with it. */
+  const deleteShop = (ws: string) =>
+    authDb.delete(organization).where(eq(organization.id, ws));
+
+  test("a run waiting on a person ends when its shop is deleted and it is woken", async () => {
+    const ws = await replayed(crew(refundHat), { refundLimit: 1000 });
+    const run = await begin(ws);
+    const askId = await asked(run, ws);
+    await deleteShop(ws);
+    await wake(`ask:${askId}`);
+    expect(await run.returnValue).toBe("gone");
+  });
+
+  test("a run in its five seconds ends, and nothing reaches the shop", async () => {
+    const ws = await replayed(crew(refundHat));
+    const run = await begin(ws);
+    await waitForSleep(run);
+    await deleteShop(ws);
+    await letItGo(run);
+    expect(await run.returnValue).toBe("gone");
+    expect(await outOf(ws)).toEqual({
+      asks: [],
+      actions: [],
+      executions: [],
+    });
+  });
+
+  test("a run whose crew is working ends", async () => {
+    const ws = await replayed(crew(refundHat));
+    // Not committed yet, the delete leaves the case there to be read and makes
+    // the crew's first write wait: the shop goes while the crew is at work.
+    const run = await authDb.transaction(async (tx) => {
+      await tx.delete(organization).where(eq(organization.id, ws));
+      const run = await begin(ws);
+      for (let tries = 0; ; tries++) {
+        const { rows } = await tx.execute(
+          sql`select 1 from pg_locks where not granted
+              and pg_backend_pid() = any(pg_blocking_pids(pid))`,
+        );
+        if (rows.length) return run;
+        if (tries === 300) throw new Error("the crew never wrote");
+        await new Promise((done) => setTimeout(done, 100));
+      }
+    });
+    expect(await run.returnValue).toBe("gone");
+  });
+
+  test("a run held by Stop all runs ends", async () => {
+    const ws = await replayed(crew(refundHat));
+    await stopAll(admin(ws), true);
+    const run = await begin(ws);
+    const p = await heldBack(run, ws);
+    await deleteShop(ws);
+    await wake(`resume:${p.id}`);
+    expect(await run.returnValue).toBe("gone");
+  });
+
+  test("a database that is only down for a moment does not end a run", async () => {
+    const ws = await replayed(crew(refundHat));
+    // The gate cannot read these limits, so its step fails every try.
+    await withWorkspace(ws, (tx) =>
+      tx.insert(limits).values({
+        workspaceId: ws,
+        version: 1,
+        values: { refund: null },
+        author: "test",
+      }),
+    );
+    const run = await begin(ws);
+    await approve(ws, await asked(run, ws));
+    await letItGo(run);
+    expect(await run.returnValue).toBe("closed");
+    expect(await look(ws)).toMatchObject({ actions: [{ kind: "refund" }] });
   });
 
   test("with no recording and no model key, a person gets the case", async () => {

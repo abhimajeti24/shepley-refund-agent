@@ -51,7 +51,7 @@ type Next =
   | { ask: Question }
   | { execute: string; askId: string | null }
   | { broken: string | null };
-type End = "closed" | "taken_over" | "in_doubt";
+type End = "closed" | "taken_over" | "in_doubt" | "gone";
 
 /**
  * One case from its ticket to its end. Each step is durable: a crash resumes
@@ -72,6 +72,9 @@ export async function caseFlow(
       next = after;
       failures = 0;
     } catch {
+      // A shop can be deleted under its run: then nothing is left to do. A
+      // look that fails says nothing, so the run goes on.
+      if (await goneStep(workspaceId, caseId).catch(() => false)) return "gone";
       // A step out of retries: a person gets the case, with the proposal in
       // play. If even that fails, wait a minute before each new try.
       if (++failures > 1) await sleep("1m");
@@ -122,6 +125,7 @@ async function putToPerson(
   await answered;
   answered.dispose();
   const decided = await decisionStep(workspaceId, askId);
+  if (decided === "gone") return "gone";
   // Woken without an answer: the order changed under the question.
   if (!decided)
     return { ask: await askAgainStep(workspaceId, caseId, askId, question) };
@@ -429,15 +433,32 @@ async function warningOf(tx: Tx, caseId: string): Promise<string[]> {
   return warning({ steering: form.value.steering.passage ?? "" });
 }
 
+/** The answer to an ask, null when it has none, "gone" with its shop. */
 async function decisionStep(workspaceId: string, askId: string) {
   "use step";
   const [found] = await withWorkspace(workspaceId, (tx) =>
     tx
       .select({ choice: decisions.choice, proposalId: decisions.proposalId })
-      .from(decisions)
-      .where(eq(decisions.askId, askId)),
+      .from(asks)
+      .leftJoin(
+        decisions,
+        and(
+          eq(decisions.workspaceId, asks.workspaceId),
+          eq(decisions.askId, asks.id),
+        ),
+      )
+      .where(eq(asks.id, askId)),
   );
-  return found ?? null;
+  if (!found) return "gone";
+  return found.choice ? found : null;
+}
+
+async function goneStep(workspaceId: string, caseId: string) {
+  "use step";
+  const found = await withWorkspace(workspaceId, (tx) =>
+    tx.select({ id: cases.id }).from(cases).where(eq(cases.id, caseId)),
+  );
+  return found.length === 0;
 }
 
 /**

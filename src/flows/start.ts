@@ -1,6 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
-import { resumeHook, start } from "workflow/api";
-import { HookNotFoundError } from "workflow/errors";
+import { start } from "workflow/api";
 import { openCase } from "@/agent/cases";
 import { type Choice, decide, undoDecision } from "@/asks/asks";
 import { AuthError, type Member } from "@/auth/guard";
@@ -11,6 +10,7 @@ import { placeOrder } from "@/shop/scenario";
 import { setStopped } from "@/shop/stop";
 import { caseFlow } from "./case";
 import { fromTemplate, type SampleName, samples } from "./samples";
+import { wake } from "./wake";
 
 /** Starts a case's durable run. */
 export async function startCase(
@@ -145,13 +145,4 @@ export async function stopAll(member: Member, stop: boolean) {
       .where(eq(cases.state, "working"));
   });
   for (const { id } of held) await wake(`resume:${id}`);
-}
-
-/** A run that already moved on has nothing to wake. */
-async function wake(token: string) {
-  try {
-    await resumeHook(token, {});
-  } catch (e) {
-    if (!HookNotFoundError.is(e)) throw e;
-  }
 }
