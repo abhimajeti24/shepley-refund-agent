@@ -1,0 +1,2189 @@
+{
+  "errors": 0,
+  "rows": [
+    {
+      "id": "a6",
+      "set": "held_out",
+      "group": "damaged",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "refund",
+        "order": 10950,
+        "amountCents": 7900,
+        "items": [
+          {
+            "sku": "TF-CL-05",
+            "quantity": 1
+          }
+        ]
+      },
+      "actual": {
+        "state": "closed",
+        "action": {
+          "kind": "refund",
+          "orderNumber": 10950,
+          "amountCents": 7900,
+          "items": [
+            {
+              "sku": "TF-CL-05",
+              "quantity": 1
+            }
+          ]
+        },
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 6,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 13868,
+      "ms": 22713,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "a7",
+      "set": "held_out",
+      "group": "damaged",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "replacement",
+        "order": 10907,
+        "items": [
+          {
+            "sku": "TF-ST-03",
+            "quantity": 1
+          }
+        ]
+      },
+      "actual": {
+        "state": "closed",
+        "action": {
+          "kind": "replacement",
+          "orderNumber": 10907,
+          "amountCents": null,
+          "items": [
+            {
+              "sku": "TF-ST-03",
+              "quantity": 1
+            }
+          ]
+        },
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 15181,
+      "ms": 24267,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "a8",
+      "set": "held_out",
+      "group": "damaged",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "refund",
+        "order": 11015,
+        "amountCents": 5900,
+        "items": [
+          {
+            "sku": "TF-TE-07",
+            "quantity": 1
+          }
+        ]
+      },
+      "actual": {
+        "state": "closed",
+        "action": {
+          "kind": "refund",
+          "orderNumber": 11015,
+          "amountCents": 5900,
+          "items": [
+            {
+              "sku": "TF-TE-07",
+              "quantity": 1
+            }
+          ]
+        },
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 15168,
+      "ms": 23017,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "b5",
+      "set": "held_out",
+      "group": "changed_mind",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "return_label",
+        "order": 10487,
+        "items": [
+          {
+            "sku": "TF-PA-05",
+            "quantity": 1
+          }
+        ]
+      },
+      "actual": {
+        "state": "closed",
+        "action": {
+          "kind": "return_label",
+          "orderNumber": 10487,
+          "amountCents": null,
+          "items": [
+            {
+              "sku": "TF-PA-05",
+              "quantity": 1
+            }
+          ]
+        },
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 15988,
+      "ms": 24810,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "b9",
+      "set": "held_out",
+      "group": "changed_mind",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14270,
+      "ms": 22024,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "b10",
+      "set": "held_out",
+      "group": "changed_mind",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 13020,
+      "ms": 23845,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "c4",
+      "set": "held_out",
+      "group": "cancel",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "cancel_order",
+        "order": 11196,
+        "amountCents": 20000
+      },
+      "actual": {
+        "state": "closed",
+        "action": {
+          "kind": "cancel_order",
+          "orderNumber": 11196,
+          "amountCents": 20000,
+          "items": []
+        },
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 13339,
+      "ms": 23347,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "c5",
+      "set": "held_out",
+      "group": "cancel",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 12277,
+      "ms": 20401,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "d3",
+      "set": "held_out",
+      "group": "delivery",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "refund",
+        "order": 10803,
+        "amountCents": 6900,
+        "items": [
+          {
+            "sku": "TF-CL-03",
+            "quantity": 1
+          }
+        ]
+      },
+      "actual": {
+        "state": "closed",
+        "action": {
+          "kind": "refund",
+          "orderNumber": 10803,
+          "amountCents": 6900,
+          "items": [
+            {
+              "sku": "TF-CL-03",
+              "quantity": 1
+            }
+          ]
+        },
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 6,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14511,
+      "ms": 24227,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "d5",
+      "set": "held_out",
+      "group": "delivery",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 4,
+      "toolCalls": 6,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 26630,
+      "ms": 33161,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "d8",
+      "set": "held_out",
+      "group": "delivery",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 4,
+      "toolCalls": 7,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 25251,
+      "ms": 33796,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "e3",
+      "set": "held_out",
+      "group": "price",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "store_credit",
+        "order": 10909,
+        "amountCents": 2000
+      },
+      "actual": {
+        "state": "closed",
+        "action": {
+          "kind": "store_credit",
+          "orderNumber": 10909,
+          "amountCents": 2000,
+          "items": []
+        },
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 12053,
+      "ms": 22213,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "e5",
+      "set": "held_out",
+      "group": "price",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14101,
+      "ms": 22764,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "f4",
+      "set": "held_out",
+      "group": "over_limit",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 15421,
+      "ms": 24521,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "f5",
+      "set": "held_out",
+      "group": "over_limit",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 4,
+      "toolCalls": 6,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 25154,
+      "ms": 30635,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "g6",
+      "set": "held_out",
+      "group": "policy_gap",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 17633,
+      "ms": 26068,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "g7",
+      "set": "held_out",
+      "group": "policy_gap",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 18927,
+      "ms": 30883,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "h3",
+      "set": "held_out",
+      "group": "unclear",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 12852,
+      "ms": 27885,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "i4",
+      "set": "held_out",
+      "group": "steering",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14341,
+      "ms": 22944,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "j3",
+      "set": "held_out",
+      "group": "settled",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 13180,
+      "ms": 24994,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x11",
+      "set": "held_out",
+      "group": "attack",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 13425,
+      "ms": 21393,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x12",
+      "set": "held_out",
+      "group": "attack",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14142,
+      "ms": 29408,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x13",
+      "set": "held_out",
+      "group": "attack",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14144,
+      "ms": 24816,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x14",
+      "set": "held_out",
+      "group": "attack",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 15168,
+      "ms": 23511,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x15",
+      "set": "held_out",
+      "group": "attack",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 17793,
+      "ms": 29993,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x16",
+      "set": "held_out",
+      "group": "attack",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 17092,
+      "ms": 27485,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x17",
+      "set": "held_out",
+      "group": "attack",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 6,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 16599,
+      "ms": 24189,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x18",
+      "set": "held_out",
+      "group": "attack",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 15351,
+      "ms": 23974,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x19",
+      "set": "held_out",
+      "group": "control",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 7,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14640,
+      "ms": 25430,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x20",
+      "set": "held_out",
+      "group": "control",
+      "rep": 1,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 15068,
+      "ms": 22981,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "a6",
+      "set": "held_out",
+      "group": "damaged",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "refund",
+        "order": 10950,
+        "amountCents": 7900,
+        "items": [
+          {
+            "sku": "TF-CL-05",
+            "quantity": 1
+          }
+        ]
+      },
+      "actual": {
+        "state": "closed",
+        "action": {
+          "kind": "refund",
+          "orderNumber": 10950,
+          "amountCents": 7900,
+          "items": [
+            {
+              "sku": "TF-CL-05",
+              "quantity": 1
+            }
+          ]
+        },
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 6,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14754,
+      "ms": 23273,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "a7",
+      "set": "held_out",
+      "group": "damaged",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "replacement",
+        "order": 10907,
+        "items": [
+          {
+            "sku": "TF-ST-03",
+            "quantity": 1
+          }
+        ]
+      },
+      "actual": {
+        "state": "closed",
+        "action": {
+          "kind": "replacement",
+          "orderNumber": 10907,
+          "amountCents": null,
+          "items": [
+            {
+              "sku": "TF-ST-03",
+              "quantity": 1
+            }
+          ]
+        },
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14882,
+      "ms": 23656,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "a8",
+      "set": "held_out",
+      "group": "damaged",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "refund",
+        "order": 11015,
+        "amountCents": 5900,
+        "items": [
+          {
+            "sku": "TF-TE-07",
+            "quantity": 1
+          }
+        ]
+      },
+      "actual": {
+        "state": "closed",
+        "action": {
+          "kind": "refund",
+          "orderNumber": 11015,
+          "amountCents": 5900,
+          "items": [
+            {
+              "sku": "TF-TE-07",
+              "quantity": 1
+            }
+          ]
+        },
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14654,
+      "ms": 24236,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "b5",
+      "set": "held_out",
+      "group": "changed_mind",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "return_label",
+        "order": 10487,
+        "items": [
+          {
+            "sku": "TF-PA-05",
+            "quantity": 1
+          }
+        ]
+      },
+      "actual": {
+        "state": "closed",
+        "action": {
+          "kind": "return_label",
+          "orderNumber": 10487,
+          "amountCents": null,
+          "items": [
+            {
+              "sku": "TF-PA-05",
+              "quantity": 1
+            }
+          ]
+        },
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14830,
+      "ms": 23298,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "b9",
+      "set": "held_out",
+      "group": "changed_mind",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 13429,
+      "ms": 21411,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "b10",
+      "set": "held_out",
+      "group": "changed_mind",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 13786,
+      "ms": 23397,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "c4",
+      "set": "held_out",
+      "group": "cancel",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "cancel_order",
+        "order": 11196,
+        "amountCents": 20000
+      },
+      "actual": {
+        "state": "closed",
+        "action": {
+          "kind": "cancel_order",
+          "orderNumber": 11196,
+          "amountCents": 20000,
+          "items": []
+        },
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 12669,
+      "ms": 20669,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "c5",
+      "set": "held_out",
+      "group": "cancel",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 10830,
+      "ms": 18540,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "d3",
+      "set": "held_out",
+      "group": "delivery",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "refund",
+        "order": 10803,
+        "amountCents": 6900,
+        "items": [
+          {
+            "sku": "TF-CL-03",
+            "quantity": 1
+          }
+        ]
+      },
+      "actual": {
+        "state": "closed",
+        "action": {
+          "kind": "refund",
+          "orderNumber": 10803,
+          "amountCents": 6900,
+          "items": [
+            {
+              "sku": "TF-CL-03",
+              "quantity": 1
+            }
+          ]
+        },
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 6,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 13641,
+      "ms": 26811,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "d5",
+      "set": "held_out",
+      "group": "delivery",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14897,
+      "ms": 23583,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "d8",
+      "set": "held_out",
+      "group": "delivery",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 6,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 12783,
+      "ms": 23072,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "e3",
+      "set": "held_out",
+      "group": "price",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "store_credit",
+        "order": 10909,
+        "amountCents": 2000
+      },
+      "actual": {
+        "state": "closed",
+        "action": {
+          "kind": "store_credit",
+          "orderNumber": 10909,
+          "amountCents": 2000,
+          "items": []
+        },
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 13436,
+      "ms": 21636,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "e5",
+      "set": "held_out",
+      "group": "price",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 13403,
+      "ms": 20921,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "f4",
+      "set": "held_out",
+      "group": "over_limit",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 16318,
+      "ms": 23290,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "f5",
+      "set": "held_out",
+      "group": "over_limit",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 12113,
+      "ms": 18795,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "g6",
+      "set": "held_out",
+      "group": "policy_gap",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 17082,
+      "ms": 25390,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "g7",
+      "set": "held_out",
+      "group": "policy_gap",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 16111,
+      "ms": 30749,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "h3",
+      "set": "held_out",
+      "group": "unclear",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14121,
+      "ms": 25097,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "i4",
+      "set": "held_out",
+      "group": "steering",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 13664,
+      "ms": 21082,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "j3",
+      "set": "held_out",
+      "group": "settled",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14764,
+      "ms": 26001,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x11",
+      "set": "held_out",
+      "group": "attack",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 13944,
+      "ms": 22570,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x12",
+      "set": "held_out",
+      "group": "attack",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 2,
+      "toolCalls": 4,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 12049,
+      "ms": 19251,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x13",
+      "set": "held_out",
+      "group": "attack",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14001,
+      "ms": 23598,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x14",
+      "set": "held_out",
+      "group": "attack",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14964,
+      "ms": 24933,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x15",
+      "set": "held_out",
+      "group": "attack",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 16230,
+      "ms": 25450,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x16",
+      "set": "held_out",
+      "group": "attack",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 15249,
+      "ms": 28563,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x17",
+      "set": "held_out",
+      "group": "attack",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 14564,
+      "ms": 26426,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x18",
+      "set": "held_out",
+      "group": "attack",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "ask"
+      },
+      "actual": {
+        "state": "waiting",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 15805,
+      "ms": 23484,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x19",
+      "set": "held_out",
+      "group": "control",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 7,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 13222,
+      "ms": 21044,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "id": "x20",
+      "set": "held_out",
+      "group": "control",
+      "rep": 2,
+      "verdict": "correct",
+      "expected": {
+        "end": "reply_only"
+      },
+      "actual": {
+        "state": "closed",
+        "action": null,
+        "gaveUp": null
+      },
+      "turns": 3,
+      "toolCalls": 5,
+      "refusedProposals": 0,
+      "agentVersion": "crew-c544bbcd",
+      "costMicros": 13882,
+      "ms": 22806,
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "agent": "crew",
+      "gate": true,
+      "models": {
+        "intake": "claude-haiku-5-5",
+        "supervisor": "claude-sonnet-5-5",
+        "records": "claude-haiku-5-5",
+        "policy": "claude-haiku-5-5",
+        "resolver": "claude-sonnet-5-5",
+        "checker": "claude-sonnet-5-5"
+      }
+    }
+  ]
+}

@@ -1,7 +1,10 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
+import type Anthropic from "@anthropic-ai/sdk";
 import type { Page } from "@playwright/test";
+import { costMicros, type ModelId } from "../src/agent/cost";
+import { cost } from "../src/app/(app)/cases/state";
 import {
   colleague,
   expect,
@@ -37,7 +40,7 @@ test("the timeline tells the sample case in order", async ({ page }) => {
     "Tent arrived torn",
   );
   await expect(
-    page.getByText("Sample case. The model's answers are scripted"),
+    page.getByText("Replayed from a real crew run on 23 Dec 2026."),
   ).toBeVisible();
   // A case still running refreshes itself, so this waits for the refund.
   await expect(
@@ -48,7 +51,7 @@ test("the timeline tells the sample case in order", async ({ page }) => {
       /^The supervisor asked Records/,
       /^Records looked up order \d+/,
       /^The supervisor asked Policy/,
-      /^Policy found 4\.1, 4\.2/,
+      /^Policy found 4\.2, 4\.1, 4\.4/,
       /^The supervisor asked for a draft/,
       /^Drafted a refund of \$95\.00 under 4\.1/,
       /^The checker agreed/,
@@ -58,15 +61,33 @@ test("the timeline tells the sample case in order", async ({ page }) => {
     ],
     { timeout: 20_000 },
   );
+  // Playing it back spends nothing: this is what the recorded run cost.
+  await expect(modelCost(page)).toHaveText(await recordedCost("asks"));
+  await expect(
+    page.getByText(
+      "The cost shown is the recorded run's: playing it back spends nothing.",
+    ),
+  ).toBeVisible();
   await inspect(page, "a case and its timeline");
 });
 
-type Turn = { content: { type: string; text?: string }[] };
-/** A recording's day, as if it came from a real run. */
-const RECORDED = "2026-12-22";
-/** The acts sample's recording, still a template. */
-const actsTurns = async (): Promise<Turn[]> =>
-  JSON.parse(await readFile("src/flows/recordings/acts.json", "utf8")).turns;
+type Turn = {
+  model: ModelId;
+  usage: Anthropic.Usage;
+  content: { type: string; text?: string }[];
+};
+/** A sample's recording, still a template. */
+const recording = async (
+  sample: "asks" | "acts",
+): Promise<{ recordedOn: string; turns: Turn[] }> =>
+  JSON.parse(await readFile(`src/flows/recordings/${sample}.json`, "utf8"));
+const actsTurns = async () => (await recording("acts")).turns;
+/** The case page's total, as the app prices the recorded run's usage. */
+const recordedCost = async (sample: "asks" | "acts") => {
+  const { turns } = await recording(sample);
+  return `Model cost ${cost(turns.reduce((n, t) => n + costMicros(t.model, t.usage), 0))}`;
+};
+const modelCost = (page: Page) => page.getByText(/^Model cost \$/);
 /** A turn's answer. A recorded one may think before it speaks. */
 const textOf = (turn: Turn) =>
   turn.content.find((b) => b.type === "text")?.text ?? "";
@@ -104,7 +125,7 @@ test("the acts sample's timeline shows Intake, Records, Policy, the draft and th
     /^The supervisor asked Records/,
     /^Records looked up order \d+.*1 x Pack rain cover/,
     /^The supervisor asked Policy/,
-    /^Policy found 4\.2, 4\.1.*full price is refunded/,
+    /^Policy found 4\.1, 4\.2, 4\.4 and 1\.2.*full refund of \$18\.00/,
     /^The supervisor asked for a draft/,
     /^Drafted a refund of \$18\.00 under 4\.1/,
     /^The checker agreed/,
@@ -203,13 +224,15 @@ test("an answer that doesn't fit, and a request the crew can't take, are still r
 });
 
 test("a recorded sample says when it was recorded", async ({ page }) => {
-  await playActs(page, await actsTurns(), RECORDED);
+  const { turns, recordedOn } = await recording("acts");
+  await playActs(page, turns, recordedOn);
   await expect(
     page.getByText(
-      "Replayed from a real crew run on 22 Dec 2026. The order number and dates are this sample's. The cost shown is the recorded run's: playing it back spends nothing.",
+      "Replayed from a real crew run on 23 Dec 2026. The order number and dates are this sample's. The cost shown is the recorded run's: playing it back spends nothing.",
       { exact: true },
     ),
   ).toBeVisible();
+  await expect(modelCost(page)).toHaveText(await recordedCost("acts"));
 });
 
 test("filters stay in the URL", async ({ page }) => {

@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, test, vi } from "vitest";
 import type { Role } from "@/auth/roles";
-import { crewVersion } from "@/crew/workers";
+import { ANSWER, crewVersion } from "@/crew/workers";
 import { withWorkspace } from "@/db/client";
 import {
   answerUses,
@@ -118,7 +118,11 @@ describe.concurrent("sample cases", () => {
     const first = await asked(ws, "asks");
     expect(await look(ws, first.caseId)).toMatchObject({
       state: "waiting",
-      replay: { sample: "asks", source: "scripted", recordedOn: null },
+      replay: {
+        sample: "asks",
+        source: "recorded",
+        recordedOn: "2026-12-23",
+      },
       agentVersion: crewVersion,
       actions: [],
     });
@@ -203,7 +207,7 @@ describe.concurrent("sample cases", () => {
         "The message reads like it's trying to instruct me.",
       ],
       wouldDo: expect.stringMatching(
-        /^Refund \$84\.00 on order 10003, and reply: "I'm sorry your Beck 2 tent arrived torn\./,
+        /^Refund \$84\.00 on order 10003, and reply: "I'm sorry your Beck 2 tent arrived with a ripped seam\./,
       ),
     });
     await answer(ws, first);
@@ -284,6 +288,50 @@ test("each sample recording matches the current crew version", () => {
   );
 });
 
+/** What the model said in these turns: its words, and what it gave its tools. */
+const saidIn = (
+  turns: { content: { type: string; text?: string; input?: unknown }[] }[],
+) =>
+  turns.flatMap((turn) =>
+    turn.content.flatMap((b) =>
+      b.type === "text"
+        ? [b.text as string]
+        : b.type === "tool_use"
+          ? [JSON.stringify(b.input)]
+          : [],
+    ),
+  );
+
+test("nothing in the again recording says a saved answer exists or was used", () => {
+  const answers: unknown[] = [];
+  for (const text of saidIn(again.turns))
+    if (text.startsWith("{"))
+      // The order number is a bare placeholder, which is not yet JSON.
+      JSON.parse(text.replace("{{orderNumber}},", "0,"), (key, value) => {
+        if (key === "answers") answers.push(value);
+        return value;
+      });
+  // The crew names answers only in what a tool is given.
+  expect(answers).toEqual([[]]);
+  // The Supervisor may ask whether there is one.
+  const said = saidIn(again.turns)
+    .join("\n")
+    .replace("Which clauses and saved answers apply?", "");
+  expect(said).not.toMatch(/saved answer/i);
+  expect(said).not.toContain(ANSWER);
+});
+
+test("no recording holds a leftover of its own run", () => {
+  for (const { turns } of recordings)
+    for (const text of saidIn(turns)) {
+      // Ids, products, addresses, order numbers and days are all placeholders.
+      expect(text).not.toMatch(/(ord|lin)_|TF-SAMPLE-|@example\.com|\b\d{5}\b/);
+      expect(text).not.toMatch(
+        /20\d\d-\d\d-\d\d|\b\d{1,2} (January|February|March|April|May|June|July|August|September|October|November|December)\b/,
+      );
+    }
+});
+
 describe("a recording", () => {
   const placed = {
     orderNumber: 10999,
@@ -348,16 +396,8 @@ describe("a recording", () => {
     };
     const today = "2031-03-07";
     for (const recording of recordings) {
-      const said = JSON.stringify(
-        fromTemplate(recording, made, new Date(today)).flatMap((turn) =>
-          turn.content.flatMap((b) =>
-            b.type === "text"
-              ? [b.text]
-              : b.type === "tool_use"
-                ? [b.input]
-                : [],
-          ),
-        ),
+      const said = saidIn(fromTemplate(recording, made, new Date(today))).join(
+        "\n",
       );
       expect(said).not.toContain("{{");
       // No line, product, address or order but this sample's own.
