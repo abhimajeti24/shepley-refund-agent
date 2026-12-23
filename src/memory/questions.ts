@@ -173,7 +173,8 @@ export function raises(kind: Coded, f: QuestionFacts): boolean {
 
 /**
  * The judgement questions a draft leaves open, each kind once: what code finds
- * in the order and the clauses it cites, then what the crew reported.
+ * in the order, the message's intent and the clauses it cites, then what the
+ * crew reported.
  */
 export async function openQuestions(
   tx: Tx,
@@ -188,10 +189,13 @@ export async function openQuestions(
   };
   const reported = facts.intent === "damaged_or_wrong";
   const cites = (clause: string) => p.clauses.includes(clause);
+  // A draft about reported damage can name the wrong clause, or none.
   const settles =
-    (p.action === "refund" || p.action === "replacement") && cites("4.1");
+    (p.action === "refund" || p.action === "replacement") &&
+    (cites("4.1") || reported);
   const refuses = (clause: string) =>
-    p.action === "reply_only" && cites(clause);
+    p.action === "reply_only" &&
+    (cites(clause) || (reported && !p.clauses.length));
 
   if ((settles || refuses("4.2")) && raises("late_parcel", facts))
     add(

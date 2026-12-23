@@ -294,11 +294,12 @@ function whyOpen({ kind, what, facts, known }: OpenQuestion): string {
 }
 
 /**
- * Rule 9. Every open question needs a saved answer that clears it, unless a
- * person's no on this case already settled it for a reply. For what code finds,
- * every answer that matches must allow the action: a yes and a no together
- * settle nothing. For what only a reader can compare, the crew must have named
- * the answer. And every answer the crew named must fit. Anything else asks.
+ * Rule 9. Every open question needs a saved answer that clears it. A person's no
+ * on this case comes before any answer: it settles the question for a reply, and
+ * leaves it open for every other action. For what code finds, every answer that
+ * matches must allow the action: a yes and a no together settle nothing. For
+ * what only a reader can compare, the crew must have named the answer. And every
+ * answer the crew named must fit. Anything else asks.
  */
 async function judgement(
   tx: Tx,
@@ -311,19 +312,19 @@ async function judgement(
   const named = new Set(crew?.answers);
   if (!open.length && !named.size) return { result: "act" };
   const saved = await inForce(tx, now);
-  const settled =
-    p.action === "reply_only" ? await declinedKinds(tx, caseId) : null;
+  const refused = await declinedKinds(tx, caseId);
   const used = new Map<string, Use>();
   const left: OpenQuestion[] = [];
   const against = new Map<string, string>();
   for (const q of open) {
-    if (settled?.has(q.kind)) continue;
+    const saidNo = refused.has(q.kind);
+    if (saidNo && p.action === "reply_only") continue;
     const about = saved.filter(
       (a) => matches(a, q) && (isCoded(a.kind) || named.has(a.id)),
     );
     const answer = about.find((a) => clears(a, q, p.action));
     const no = about.filter((a) => !allows(a, p.action));
-    if (answer && !(isCoded(q.kind) && no.length))
+    if (answer && !saidNo && !(isCoded(q.kind) && no.length))
       used.set(answer.id, { answerId: answer.id, facts: q.facts });
     else {
       left.push(q);
@@ -370,6 +371,9 @@ async function judgement(
     : "I can't rely on the saved answer the crew used.";
   const found = new Set([
     ...left.map((q) => q.what),
+    ...(left.some((q) => refused.has(q.kind))
+      ? ["You said no on this case while this question was open."]
+      : []),
     ...against.values(),
     ...misused,
   ]);

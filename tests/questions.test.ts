@@ -96,6 +96,71 @@ describe.concurrent("open questions", () => {
     });
   });
 
+  const refund: Proposal = {
+    action: "refund",
+    orderNumber: 10001,
+    lines: [{ lineId: "o1-hat", quantity: 1 }],
+    amountCents: 2400,
+    clauses: ["4.2"],
+    reply: "Your refund is on its way.",
+  };
+  const finalSale = (tx: Tx) =>
+    tx
+      .update(shopProducts)
+      .set({ finalSale: true })
+      .where(eq(shopProducts.id, "hat"));
+
+  test.for([
+    ["refund", ["4.2"]],
+    ["refund", ["1.2"]],
+    ["replacement", ["4.2"]],
+  ] as const)("a %s for reported damage opens its question whatever it cites: %s", async ([
+    action,
+    clauses,
+  ]) => {
+    const p = { ...refund, action, clauses: [...clauses] };
+    const undelivered = {
+      ...naming(10001),
+      form: { intent: "delivery" as const, orderNumbers: [10001] },
+    };
+    await inShop(parcel(34, 9), async (tx) => {
+      expect(await kindsOpen(tx, p, naming(10001))).toEqual(["late_parcel"]);
+      expect(await kindsOpen(tx, p, undelivered)).toEqual([]);
+    });
+    await inShop({}, async (tx) => {
+      await finalSale(tx);
+      expect(await kindsOpen(tx, p, naming(10001))).toEqual([
+        "final_sale_damage",
+      ]);
+      expect(await kindsOpen(tx, p, undelivered)).toEqual([]);
+    });
+  });
+
+  test("a reply about reported damage that cites no clause counts as a refusal", async () => {
+    const silent = { ...refusal, clauses: [], orderNumber: 10001 };
+    const other = {
+      ...naming(10001),
+      form: { intent: "other" as const, orderNumbers: [10001] },
+    };
+    await inShop(parcel(34, 9), async (tx) => {
+      expect(await kindsOpen(tx, silent, naming(10001))).toEqual([
+        "late_parcel",
+      ]);
+      expect(await kindsOpen(tx, silent, other)).toEqual([]);
+      // One that cites some other clause is not taken for one.
+      const settled = { ...silent, clauses: ["4.4"] };
+      expect(await kindsOpen(tx, settled, naming(10001))).toEqual([]);
+    });
+    await inShop({}, async (tx) => {
+      expect(await kindsOpen(tx, silent, naming(10001))).toEqual([]);
+      await finalSale(tx);
+      expect(await kindsOpen(tx, silent, naming(10001))).toEqual([
+        "final_sale_damage",
+      ]);
+      expect(await kindsOpen(tx, silent, other)).toEqual([]);
+    });
+  });
+
   test("a reply that names no order uses the one the form names, and none when it names two", async () => {
     await inShop(parcel(34, 9), async (tx) => {
       const late = ["late_parcel"];

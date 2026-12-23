@@ -737,6 +737,50 @@ describe.concurrent("a saved answer at the gate", () => {
     });
   });
 
+  test("a refund for reported damage that cites only 4.2 or 1.2 asks, and acts with the answer", async () => {
+    for (const clauses of [["4.2"], ["1.2"]]) {
+      const late = { change: { clauses } };
+      expect((await judged([], late)).verdict).toMatchObject({
+        rule: "late_parcel",
+      });
+      expect((await judged([lateYes], late)).verdict).toMatchObject({
+        result: "act",
+        used: [{}],
+      });
+      const sale = { ...late, setup: {}, before: finalSaleHat };
+      expect((await judged([], sale)).verdict).toMatchObject({
+        rule: "final_sale_damage",
+      });
+      expect((await judged([finalSaleYes], sale)).verdict).toMatchObject({
+        result: "act",
+        used: [{}],
+      });
+    }
+  });
+
+  test("a reply to reported damage that cites no clause asks where a question arises, and acts on a saved no", async () => {
+    const change = { ...replyOnly, orderNumber: 10001 };
+    const finalSaleNo: Seed = { ...finalSaleYes, actions: ["reply_only"] };
+    expect((await judged([], { change })).verdict).toMatchObject({
+      rule: "late_parcel",
+      why: lateWhy,
+    });
+    expect((await judged([lateNo], { change })).verdict).toMatchObject({
+      result: "act",
+      used: [{}],
+    });
+    const sale = { change, setup: {}, before: finalSaleHat };
+    expect((await judged([], sale)).verdict).toMatchObject({
+      rule: "final_sale_damage",
+    });
+    expect((await judged([finalSaleNo], sale)).verdict).toMatchObject({
+      result: "act",
+      used: [{}],
+    });
+    const plain = await judged([], { change, setup: {} });
+    expect(plain.verdict).toEqual({ result: "act" });
+  });
+
   test("an answer about silence never lets a refund through, even when named", async () => {
     const { verdict } = await judged([silentNo], {
       setup: {},
@@ -974,5 +1018,26 @@ describe.concurrent("a saved answer at the gate", () => {
     });
     const refund = await judged([], { before });
     expect(refund.verdict).toMatchObject({ rule: "late_parcel" });
+  });
+
+  test("a no while the question was open holds against another action, whatever is saved", async () => {
+    // The refund was over the limit, and its ask told of the late parcel.
+    const both: Seed = { ...lateYes, actions: ["refund", "replacement"] };
+    const change = { action: "replacement" as const, amountCents: null };
+    const before = declined({}, "case1", [lateOpen]);
+    expect((await judged([both], { change })).verdict).toMatchObject({
+      result: "act",
+    });
+    const { verdict } = await judged([both], { change, before });
+    expect(verdict).toMatchObject({
+      rule: "late_parcel",
+      why: lateWhy,
+      found: ["You said no on this case while this question was open."],
+      open: [lateOpen],
+    });
+    // On another case the answer still holds.
+    const elsewhere = declined({}, "case2", [lateOpen]);
+    const other = await judged([both], { change, before: elsewhere });
+    expect(other.verdict).toMatchObject({ result: "act" });
   });
 });
