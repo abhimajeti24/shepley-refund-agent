@@ -716,6 +716,56 @@ test.describe("the gather", () => {
     });
     return asked;
   };
+  const scene = (page: Page) => {
+    const canvas = sheepdog(page).locator("canvas");
+    return {
+      canvas,
+      /** Goes to where this part of the way through the scene is behind. */
+      go: (part: number) =>
+        canvas.evaluate((el, part) => {
+          // The box that stays in the middle of the window, and the way it has.
+          const held = el.parentElement as HTMLElement;
+          const { top, height } = (
+            held.parentElement as HTMLElement
+          ).getBoundingClientRect();
+          const start = top - (innerHeight - held.offsetHeight) / 2;
+          scrollBy({
+            top: start + (height - held.offsetHeight) * part,
+            behavior: "instant",
+          });
+        }, part),
+      /** NaN while nothing is drawn. */
+      frame: async () =>
+        Number.parseInt((await canvas.getAttribute("data-frame")) ?? "", 10),
+      /** Which captions stand out, and which step back. */
+      lit: () =>
+        sheepdog(page)
+          .getByRole("listitem")
+          .evaluateAll((all) =>
+            all.map(
+              (el) =>
+                getComputedStyle(el).color ===
+                getComputedStyle(document.body).color,
+            ),
+          ),
+      /** Whether the picture holds canary: a person is needed. */
+      canary: () =>
+        canvas.evaluate((el: HTMLCanvasElement) => {
+          const { data } = (
+            el.getContext("2d") as CanvasRenderingContext2D
+          ).getImageData(0, 0, el.width, el.height);
+          for (let i = 0; i < data.length; i += 4)
+            if (
+              data[i + 3] === 255 &&
+              data[i] > 240 &&
+              data[i + 1] > 200 &&
+              data[i + 2] < 90
+            )
+              return true;
+          return false;
+        }),
+    };
+  };
 
   test("follows the scroll, and its last frame is the asking pose", async ({
     page,
@@ -723,49 +773,7 @@ test.describe("the gather", () => {
     const asked = countFrames(page);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
-    const canvas = sheepdog(page).locator("canvas");
-    /** Goes to where this part of the way through the scene is behind. */
-    const go = (part: number) =>
-      canvas.evaluate((el, part) => {
-        // The box that stays in the middle of the window, and the way it has.
-        const held = el.parentElement as HTMLElement;
-        const { top, height } = (
-          held.parentElement as HTMLElement
-        ).getBoundingClientRect();
-        const start = top - (innerHeight - held.offsetHeight) / 2;
-        scrollBy({
-          top: start + (height - held.offsetHeight) * part,
-          behavior: "instant",
-        });
-      }, part);
-    const frame = () => canvas.getAttribute("data-frame").then(Number);
-    /** Which captions stand out, and which step back. */
-    const lit = () =>
-      sheepdog(page)
-        .getByRole("listitem")
-        .evaluateAll((all) =>
-          all.map(
-            (el) =>
-              getComputedStyle(el).color ===
-              getComputedStyle(document.body).color,
-          ),
-        );
-    /** Whether the picture holds canary: a person is needed. */
-    const canary = () =>
-      canvas.evaluate((el: HTMLCanvasElement) => {
-        const { data } = (
-          el.getContext("2d") as CanvasRenderingContext2D
-        ).getImageData(0, 0, el.width, el.height);
-        for (let i = 0; i < data.length; i += 4)
-          if (
-            data[i + 3] === 255 &&
-            data[i] > 240 &&
-            data[i + 1] > 200 &&
-            data[i + 2] < 90
-          )
-            return true;
-        return false;
-      });
+    const { canvas, go, frame, lit, canary } = scene(page);
 
     await go(0);
     await expect.poll(() => asked.size).toBe(60);
@@ -798,6 +806,93 @@ test.describe("the gather", () => {
     await go(0.2);
     await expect.poll(frame).toBeLessThan(before);
     await inspect(page, "in the middle of the gather");
+  });
+
+  for (const [held, loaded] of [
+    ["most frames", ["00", "32", "59"]],
+    ["all but the last frame", ["59"]],
+  ] as const)
+    test(`shows no canary before the end while ${held} are still loading`, async ({
+      page,
+    }) => {
+      await page.route("**/moss/gather-*", (route) => {
+        // Never answered: the others go on loading.
+        if (loaded.some((n) => route.request().url().endsWith(`-${n}.webp`)))
+          return route.continue();
+      });
+      await page.setViewportSize({ width: 1280, height: 800 });
+      // The page is not complete until its pictures are.
+      await page.goto("/", { waitUntil: "domcontentloaded" });
+      const { go, frame, lit, canary } = scene(page);
+      await go(1);
+      await expect.poll(frame).toBe(59);
+      expect(await canary()).toBe(true);
+      // Where the caption still says that one stays apart, and just before the end.
+      for (const [part, step] of [
+        [0.659, 1],
+        [0.8, 2],
+      ]) {
+        await go(part);
+        await expect.poll(lit).toEqual([0, 1, 2].map((i) => i === step));
+        await expect.poll(canary).toBe(false);
+        expect(await frame()).toBe(loaded.length > 1 ? 32 : Number.NaN);
+      }
+      await go(1);
+      await expect.poll(canary).toBe(true);
+    });
+
+  test("shows the right frame again after reduced motion was on for a while", async ({
+    page,
+  }) => {
+    const asked = countFrames(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    const { canvas, go, frame } = scene(page);
+    await go(0.55);
+    await expect.poll(() => asked.size).toBe(60);
+    await page.waitForLoadState("networkidle");
+    await expect.poll(frame).toBeGreaterThan(30);
+    /** What a scroll event would draw, though nothing has moved. */
+    const redrawn = async () => {
+      await page.evaluate(async () => {
+        dispatchEvent(new Event("scroll"));
+        for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+      });
+      return frame();
+    };
+    const before = await frame();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(canvas).toBeHidden();
+    expect(await redrawn()).toBe(before);
+
+    // On to another place, 500 px into the scene that comes back.
+    await canvas.evaluate((el) => {
+      const all = el.parentElement?.parentElement as HTMLElement;
+      const { top } = all.getBoundingClientRect();
+      scrollBy({ top: top + 500, behavior: "instant" });
+    });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await expect(canvas).toBeVisible();
+    await page.evaluate(async () => {
+      for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+    });
+    const shown = await frame();
+    expect(await redrawn()).toBe(shown);
+    expect(shown).toBeGreaterThan(0);
+    expect(shown).toBeLessThan(before);
+  });
+
+  test("loads no frame where nothing can be drawn", async ({ page }) => {
+    const asked = countFrames(page);
+    await page.addInitScript(() => {
+      HTMLCanvasElement.prototype.getContext = () => null;
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await expect(scene(page).canvas).toBeVisible();
+    await scene(page).go(0.5);
+    await page.waitForLoadState("networkidle");
+    expect([...asked]).toEqual([]);
   });
 
   for (const [who, size, reducedMotion] of [
@@ -863,6 +958,10 @@ test.describe("Moss", () => {
         await open.scrollIntoViewIfNeeded();
         await expect(pose(main, "working")).toBeHidden();
         if (before) await expect(pose(main, before)).toBeInViewport();
+        // real-heights.tsx is through with a section when it takes its style back.
+        await expect(
+          page.locator('.offscreen-later:not([style=""])'),
+        ).toHaveCount(0);
         await page.waitForLoadState("networkidle");
         const places = await boxes(page);
 
@@ -904,11 +1003,24 @@ test.describe("Moss", () => {
       await expect(moss(place)).toHaveCount(0);
     }
 
+    // The empty Asks screen, when its sample case did not start.
+    await withAsks(page, 0);
+    await expect(pose(page, "resting")).toBeVisible();
+    await page.route("**/asks**", (route) =>
+      route.request().method() === "POST" ? route.abort() : route.fallback(),
+    );
+    await button(page, "Run a sample case").click();
+    await expect(page.getByText(/^No reply came back/)).toBeVisible();
+    await expect(pose(page, "resting")).toBeHidden();
+    // It keeps its place.
+    expect((await pose(page, "resting").boundingBox())?.width).toBe(176);
+    await page.unroute("**/asks**");
+
     // An ask with its buttons, and the log of its case.
-    await withAsks(page);
-    await expect(
-      button(page, "Approve refund of $95.00").first(),
-    ).toBeVisible();
+    await button(page, "Run a sample case").click();
+    await expect(button(page, "Approve refund of $95.00").first()).toBeVisible({
+      timeout: 30_000,
+    });
     await expect(moss(page)).toHaveCount(0);
     await page.goto("/cases");
     await page.getByRole("link", { name: /Maya R\./ }).click();
@@ -941,6 +1053,14 @@ test.describe("Moss", () => {
     expect(headers["content-type"]).toBe("image/webp");
     expect(headers["x-content-type-options"]).toBe("nosniff");
     expect(headers["content-security-policy"]).toBeUndefined();
+    // What is no picture is a page, and a page has the policy.
+    for (const path of ["/moss", "/moss/nope", "/moss/a/b.webp"]) {
+      const page = await request.get(path);
+      expect(page.status(), path).toBe(404);
+      const told = page.headers();
+      expect(told["content-security-policy"], path).toContain("script-src");
+      expect(told["cache-control"], path).not.toContain("max-age=86400");
+    }
   });
 
   test("asks in the picture that a shared link shows", async ({

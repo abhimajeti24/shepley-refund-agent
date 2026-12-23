@@ -32,9 +32,10 @@ export const nextConfig: NextConfig = {
         },
       ],
     },
-    // Their names carry no hash, so a changed picture shows after a day.
+    // The pictures of Moss. Their names carry no hash, so a changed one shows
+    // after a day.
     {
-      source: "/moss/:path*",
+      source: "/moss/:file([^/]+\\.webp)",
       headers: [{ key: "Cache-Control", value: "public, max-age=86400" }],
     },
   ],

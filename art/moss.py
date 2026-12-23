@@ -5,6 +5,11 @@ blender -b --factory-startup -P art/moss.py -- gather <folder> --size 1280 [--fr
 
 Every shape is a signed distance field: rounded parts that melt into each other,
 turned into a mesh. Moss faces -Y, Z is up, and the ground is z = 0.
+
+public/moss/ holds them as WebP (sharp: effort 6, smart subsampling, alpha below
+5 cleared). Poses: 640 x 640, quality 78, alpha 80. The gather: as rendered, 70
+and 60. Stills: frames 0, 30 and 59, 1240 x 620 cut out at (20, 90), then
+960 x 480, 72 and 80.
 """
 
 import argparse
@@ -420,7 +425,7 @@ def sheep(step):
     return made
 
 
-FRAMES = 60  # src/app/(site)/gather.tsx counts on this many.
+FRAMES = 60  # src/app/(site)/gather-scene.tsx counts on this many.
 # Where each sheep starts, where it ends, and which way it looks then.
 FLOCK = [
     ((-2.6, -1.5), (-2.75, 0.35), 20),

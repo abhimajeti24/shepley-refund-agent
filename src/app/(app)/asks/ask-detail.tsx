@@ -461,7 +461,7 @@ export function RunSample({ primary = false }: { primary?: boolean }) {
     setBusy(false);
     setNote(
       "problem" in made ? (
-        made.problem
+        <span data-problem>{made.problem}</span>
       ) : (
         <>
           Started. If it needs a person, it will wait here.{" "}

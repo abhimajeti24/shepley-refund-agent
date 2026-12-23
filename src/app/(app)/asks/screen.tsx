@@ -209,7 +209,7 @@ export function Nothing({
     <>
       <Heading level={1}>Asks</Heading>
       <div
-        className={`mt-6 px-4 py-6 sm:flex sm:items-center sm:justify-between sm:gap-x-10 sm:px-6 ${sheet}`}
+        className={`group mt-6 px-4 py-6 sm:flex sm:items-center sm:justify-between sm:gap-x-10 sm:px-6 ${sheet}`}
       >
         <div>
           {ever ? (
@@ -236,8 +236,8 @@ export function Nothing({
             </>
           )}
         </div>
-        {/* The picture has an empty edge. */}
-        <div className="-mb-6 -ml-9 shrink-0 sm:m-0">
+        {/* The picture has an empty edge. Moss stays out of errors. */}
+        <div className="-mb-6 -ml-9 shrink-0 group-has-[[data-problem]]:invisible sm:m-0">
           <Moss pose="resting" size={176} />
         </div>
       </div>

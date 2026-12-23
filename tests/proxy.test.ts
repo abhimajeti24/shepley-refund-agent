@@ -1,4 +1,7 @@
-import { unstable_doesMiddlewareMatch as goesThrough } from "next/experimental/testing/server";
+import {
+  unstable_doesMiddlewareMatch as goesThrough,
+  unstable_getResponseFromNextConfig as told,
+} from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 import { afterEach, expect, test, vi } from "vitest";
 import { config, proxy } from "@/proxy";
@@ -45,12 +48,33 @@ test("every request gets a new nonce, and the page is told which", () => {
   );
 });
 
-test("pages get the policy, and the pictures of Moss do not pass through here", () => {
+test("only the pictures of Moss go without the policy, and only they keep for a day", async () => {
   const passes = (url: string) => goesThrough({ config, nextConfig, url });
-  for (const page of ["/", "/results", "/sign-in", "/asks", "/moss", "/mossy"])
+  const keeps = async (path: string) => {
+    const url = `http://localhost${path}`;
+    return (await told({ url, nextConfig })).headers.get("cache-control");
+  };
+  for (const page of [
+    "/",
+    "/results",
+    "/sign-in",
+    "/asks",
+    "/moss",
+    "/moss/",
+    "/mossy",
+    "/moss/nope",
+    "/moss/nope.webp.html",
+    "/moss/nopewebp",
+    "/moss/a/b.webp",
+    "/a/moss/b.webp",
+  ]) {
     expect(passes(page), page).toBe(true);
-  for (const file of ["/moss/gather-00.webp", "/moss/stuck.webp"])
+    expect(await keeps(page), page).toBe(null);
+  }
+  for (const file of ["/moss/gather-00.webp", "/moss/stuck.webp"]) {
     expect(passes(file), file).toBe(false);
+    expect(await keeps(file), file).toBe("public, max-age=86400");
+  }
 });
 
 test("the looser rules Next.js needs are for development only", () => {
@@ -83,7 +107,7 @@ test("fixed headers go on every response, and pictures of Moss keep for a day", 
       ],
     },
     {
-      source: "/moss/:path*",
+      source: "/moss/:file([^/]+\\.webp)",
       headers: [{ key: "Cache-Control", value: "public, max-age=86400" }],
     },
   ]);

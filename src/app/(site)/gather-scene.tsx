@@ -27,8 +27,9 @@ function play(
   stage: HTMLElement,
   canvas: HTMLCanvasElement,
 ) {
-  const moves = matchMedia(MOVES);
   const brush = canvas.getContext("2d");
+  if (!brush) return;
+  const moves = matchMedia(MOVES);
   const loaded: Record<string, HTMLImageElement> = {};
   const toLoad = inOrder();
   const left = new AbortController();
@@ -39,15 +40,20 @@ function play(
 
   const draw = () => {
     asked = 0;
+    // Hidden, the scene has no height to measure.
+    if (!moves.matches) return;
     const all = scene.getBoundingClientRect();
     const held = stage.getBoundingClientRect();
     const way = (held.top - all.top) / (all.height - held.height) / (1 - REST);
-    const wanted = Math.min(Math.max(way, 0), 1) * LAST;
+    const wanted = Math.round(Math.min(Math.max(way, 0), 1) * LAST);
     const off = (frame: string) => Math.abs(Number(frame) - wanted);
-    const [nearest] = Object.keys(loaded).sort((a, b) => off(a) - off(b));
-    if (!brush || !nearest || nearest === canvas.dataset.frame) return;
+    // The last one says that a person is needed, so it never stands in.
+    const [nearest = ""] = Object.keys(loaded)
+      .filter((frame) => wanted === LAST || Number(frame) !== LAST)
+      .sort((a, b) => off(a) - off(b));
+    if (nearest === canvas.dataset.frame) return;
     brush.clearRect(0, 0, canvas.width, canvas.height);
-    brush.drawImage(loaded[nearest], 0, -PART.top);
+    if (nearest) brush.drawImage(loaded[nearest], 0, -PART.top);
     canvas.dataset.frame = nearest;
   };
   const ask = () => {
@@ -76,7 +82,12 @@ function play(
     addEventListener("resize", ask, { signal });
     for (let i = 0; i < 6; i++) load();
   };
-  moves.addEventListener("change", start, { signal });
+  const change = () => {
+    start();
+    // Back from being hidden, and maybe somewhere else.
+    ask();
+  };
+  moves.addEventListener("change", change, { signal });
   const eye = new IntersectionObserver(
     (seen) => {
       near = seen[seen.length - 1].isIntersecting;
