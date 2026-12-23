@@ -14,7 +14,7 @@ const look = {
 
 /** For a link that looks like one too. */
 export const buttonLook = (kind: keyof typeof look) =>
-  `min-h-11 cursor-pointer rounded-sm transition-colors aria-disabled:cursor-default aria-disabled:opacity-70 ${look[kind]}`;
+  `min-h-11 cursor-pointer rounded-sm transition-colors aria-disabled:cursor-default aria-disabled:opacity-70 disabled:cursor-default disabled:opacity-70 ${look[kind]}`;
 
 /** A busy button stays focusable, so keyboard users keep their place. */
 export function Button({

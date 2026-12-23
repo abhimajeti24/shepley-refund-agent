@@ -181,7 +181,8 @@ test("close now: back on the front page, and the old address leads to sign-in", 
   const closed = page.waitForResponse((r) => r.request().method() === "POST");
   await button(page, "Close and delete it").click();
   expect((await closed).headers()["x-action-redirect"]).toMatch(/^\/;/);
-  await expect(page).not.toHaveURL(/\/account$/);
+  await expect(heading(page)).toHaveText("It asks once.");
+  await expect(page).toHaveURL("/");
   expect(await who(page)).toBeNull();
   await page.goto("/account");
   await expect(page).toHaveURL(toSignIn);
@@ -341,6 +342,7 @@ test("a public page says where one is, and links to a shop already open", async 
     ["Results", "/results"],
     ["Privacy", "/privacy"],
     ["GitHub", github],
+    ["Sign in", "/sign-in"],
   ]);
   await expect(page.getByRole("contentinfo")).toContainText(
     "Shepley is an independent project. The shop is made up, and no real money moves.",

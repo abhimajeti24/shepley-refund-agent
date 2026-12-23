@@ -53,6 +53,45 @@
   }
 }
 
+/* A fill is as light in the dark theme, so what stands on it keeps the light colours. */
+@utility on-fill {
+  color-scheme: light;
+  color: var(--color-on-fill);
+  --color-paper: #ffffff;
+  --color-sheet: #f3f5f6;
+  --color-line: #d5dae0;
+  --color-slate: #5a6270;
+  --color-carbon: #2340c7;
+  --color-on-carbon: #ffffff;
+}
+
+/* The front page carries a saved answer into the next case. It is pink from
+   the first moment, because what moves is already saved. The page around it
+   fades out before the next one fades in, so no words lie over others. */
+/* biome-ignore-start lint/correctness/noUnknownTypeSelector: "answer" names a transition */
+::view-transition {
+  background: var(--color-sheet);
+}
+::view-transition-old(root) {
+  animation-duration: 150ms;
+}
+::view-transition-new(root) {
+  animation-duration: 250ms;
+  animation-delay: 200ms;
+}
+::view-transition-group(answer) {
+  animation-duration: 550ms;
+  animation-delay: 150ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+::view-transition-old(answer) {
+  display: none;
+}
+::view-transition-new(answer) {
+  animation: none;
+}
+/* biome-ignore-end lint/correctness/noUnknownTypeSelector: as above */
+
 /* Placeholders wait 300 ms before they show, so a fast page never flashes one. */
 @utility late {
   animation: late 1ms 300ms both;

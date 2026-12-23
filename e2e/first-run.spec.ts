@@ -14,7 +14,8 @@ import {
 
 test("a new person reaches a full shop", async ({ page }) => {
   await page.goto("/");
-  await expect(page).toHaveURL(/\/sign-in/);
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/sign-in$/);
   const email = newEmail();
   await askForLink(page, email);
   await expect(page.getByText(email)).toBeVisible();
@@ -292,6 +293,10 @@ test.describe("looking around", () => {
         page.getByRole("heading", { name: "Page not found" }),
       ).toBeVisible();
     }
+    await page.getByRole("link", { name: "Go to the front page" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+      "It asks once.",
+    );
   });
 
   test("fixed headers reach the browser on pages, data and files", async ({

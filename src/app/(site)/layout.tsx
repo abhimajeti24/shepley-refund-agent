@@ -57,6 +57,9 @@ export default function SiteLayout({ children }: LayoutProps<"/">) {
               Privacy
             </Link>
             <GitHub />
+            <Link href="/sign-in" prefetch={false} className={link}>
+              Sign in
+            </Link>
           </nav>
         </div>
       </footer>

@@ -10,9 +10,9 @@ const colours = (block: string) =>
       m[2],
     ]),
   );
-const [lightCss, darkCss = ""] = css.split("prefers-color-scheme: dark");
+const [lightCss, afterDark = ""] = css.split("prefers-color-scheme: dark");
 const light = colours(lightCss);
-const dark = { ...light, ...colours(darkCss) };
+const dark = { ...light, ...colours(afterDark.split("\n}")[0]) };
 
 function luminance(hex: string) {
   const [r, g, b] = [1, 3, 5].map((i) => {
@@ -58,6 +58,13 @@ test("the two themes differ where they should", () => {
   expect(dark.sheet).not.toBe(light.sheet);
   expect(dark.canary).toBe(light.canary);
   expect(dark.pink).toBe(light.pink);
+});
+
+test("what stands on a fill keeps the light theme's colours", () => {
+  const [, onFill = ""] = css.split("@utility on-fill {");
+  const kept = colours(onFill.split("\n}")[0]);
+  expect(Object.keys(kept)).toContain("carbon");
+  expect(light).toMatchObject(kept);
 });
 
 test("no colour is written anywhere else", () => {
