@@ -6,6 +6,7 @@ import { AuthError, type Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
 import { type Tx, withWorkspace } from "@/db/client";
 import { asks, cases, decisions, proposals } from "@/db/schema";
+import { guestLimits } from "@/guest/limits";
 import { placeOrder } from "@/shop/scenario";
 import { setStopped } from "@/shop/stop";
 import { caseFlow } from "./case";
@@ -29,14 +30,23 @@ export async function startCase(
 
 /**
  * Opens a sample case in this shop and starts its run. Its turns are played
- * back, so it needs no key and spends nothing.
+ * back, so it needs no key and spends nothing. "full" when a guest's shop has
+ * had all it may.
  */
 export async function startSampleCase(
   member: Member,
   which: SampleName,
-): Promise<{ caseId: string }> {
+): Promise<{ caseId: string } | "full"> {
   if (!hasRole(member.role, "approver")) throw new AuthError("forbidden");
   const caseId = await withWorkspace(member.workspaceId, async (tx) => {
+    // One at a time in a shop, or two at once would both count the last free
+    // place, or pick one order number.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext('samples:' || ${member.workspaceId}))`,
+    );
+    // A guest's shop has no other cases.
+    if (member.guest && (await tx.$count(cases)) >= guestLimits.samples)
+      return null;
     const { recording, scene, ticket } = samples[which];
     // One moment for both, so the order and the turns agree on the day.
     const now = new Date();
@@ -62,6 +72,7 @@ export async function startSampleCase(
       .where(eq(cases.id, id));
     return id;
   });
+  if (!caseId) return "full";
   await startCase(member.workspaceId, caseId, Boolean(member.guest));
   return { caseId };
 }

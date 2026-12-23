@@ -265,6 +265,7 @@ export function Decide({
               Reply
               <textarea
                 rows={5}
+                maxLength={5000}
                 className={field}
                 value={reply}
                 onChange={(e) => setReply(e.target.value)}
@@ -342,6 +343,7 @@ export function Decide({
                   <textarea
                     ref={why}
                     rows={3}
+                    maxLength={1000}
                     className={field}
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}

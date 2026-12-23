@@ -44,8 +44,7 @@ export async function placeOrder(
   const ordered = now - s.orderedDaysAgo * DAY;
   const after = (days: number) => new Date(ordered + days * DAY);
   const email = `${s.customer.split(" ")[0].toLowerCase()}.${tag}@example.com`;
-  // ponytail: two samples started in the same instant can pick one number and
-  // the second fails on the unique index; a lock is the upgrade if that bites.
+  // Two at once would pick one number: startSampleCase holds a lock over this.
   const [{ next }] = await tx
     .select({
       next: sql<number>`coalesce(max(${shopOrders.number}), 10481) + 1`.mapWith(

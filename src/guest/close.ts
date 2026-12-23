@@ -1,6 +1,6 @@
 import { and, asc, eq, lt, ne } from "drizzle-orm";
 import { createHook, sleep } from "workflow";
-import { member, organization, user } from "@/db/auth-schema";
+import { organization, user } from "@/db/auth-schema";
 import { authDb, authTransaction, type Tx, withWorkspace } from "@/db/client";
 import { asks, cases, proposals } from "@/db/schema";
 import { wake } from "@/flows/wake";
@@ -50,20 +50,21 @@ export async function closeShop(userId: string): Promise<void> {
 const deleteShop = (userId: string) =>
   authTransaction(async (tx) => {
     const [found] = await tx
-      .select({ shop: member.organizationId })
+      .select({ id: user.id })
       .from(user)
-      .leftJoin(member, eq(member.userId, user.id))
       .where(and(eq(user.id, userId), eq(user.guest, true)));
     if (!found) return [];
-    const { shop } = found;
+    // The shop made for them has their id. Whatever else they are a member of
+    // by now is not touched.
+    const shop = userId;
     const hooks = [`close:${userId}`];
-    if (shop) {
-      // No new ask can be stored from here on: its foreign key needs this row.
-      await tx
-        .select({ id: organization.id })
-        .from(organization)
-        .where(eq(organization.id, shop))
-        .for("update");
+    // No new ask can be stored from here on: its foreign key needs this row.
+    const [there] = await tx
+      .select({ id: organization.id })
+      .from(organization)
+      .where(eq(organization.id, shop))
+      .for("update");
+    if (there) {
       hooks.push(...(await withWorkspace(shop, hooksIn)));
       await tx.delete(organization).where(eq(organization.id, shop));
     }

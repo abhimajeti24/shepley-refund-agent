@@ -15,6 +15,7 @@ import {
   proposals,
 } from "@/db/schema";
 import type { Action } from "@/gate/limits";
+import { guestLimits } from "@/guest/limits";
 import { Proposal } from "@/shop/actions";
 import { currentPolicy } from "@/shop/policy";
 import {
@@ -374,6 +375,11 @@ export async function saveAnswer(
   if (!sourceCase) return "not_found";
   await lockCase(tx, sourceCase);
   await lockAnswers(tx);
+  // Every version counts. Under the lock, so two saves cannot both be the last.
+  if (member.guest && (await tx.$count(answers)) >= guestLimits.answers)
+    return refused(
+      `A guest shop keeps ${guestLimits.answers} answers, and this one has them.`,
+    );
   // Read under both locks: only this decides.
   const source = await sourceOf(tx, from, sourceCase, now);
   if (source === "not_found" || "problem" in source) return source;

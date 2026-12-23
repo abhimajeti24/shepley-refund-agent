@@ -7,6 +7,7 @@ import { Choice, type DecideResult } from "@/asks/asks";
 import { AuthError, requireMember } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
 import { answerAsk, nextSample, startSampleCase, undo } from "@/flows/start";
+import { guestLimits } from "@/guest/limits";
 import { logError } from "@/lib/log";
 import { offerFor } from "@/memory/save";
 import { nameOf } from "./screen";
@@ -100,9 +101,13 @@ export async function runSampleAction(): Promise<
   }
   try {
     const which = await withWorkspace(member.workspaceId, nextSample);
-    const { caseId } = await startSampleCase(member, which);
+    const made = await startSampleCase(member, which);
+    if (made === "full")
+      return {
+        problem: `This guest shop has run its ${guestLimits.samples} sample cases. The ones on the front page still work.`,
+      };
     refresh();
-    return { caseId };
+    return made;
   } catch (e) {
     logError("sample", e);
     return { problem: "The sample case didn't start. Try again." };

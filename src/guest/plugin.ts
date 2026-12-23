@@ -3,6 +3,7 @@ import type { BetterAuthPlugin } from "better-auth";
 import {
   APIError,
   createAuthEndpoint,
+  createAuthMiddleware,
   formCsrfMiddleware,
   getSessionFromCtx,
 } from "better-auth/api";
@@ -16,10 +17,45 @@ import { seedSampleShop } from "@/shop/seed";
 import { closeFlow, closeShop, sweep } from "./close";
 import { closesAt, guestLimits } from "./limits";
 
+/**
+ * The sign-in calls a guest may make, and every one under /sign-in. Any other,
+ * and any the library adds later, is refused to them.
+ */
+const forGuests = new Set([
+  "/get-session",
+  "/sign-out",
+  "/guest",
+  "/magic-link/verify",
+  "/passkey/generate-authenticate-options",
+  "/passkey/verify-authentication",
+]);
+
 /** One press gives a visitor a sample shop of their own, without signing up. */
 export const guest = () =>
   ({
     id: "guest",
+    hooks: {
+      before: [
+        {
+          // The endpoint's own path, however the address was written. Calls
+          // from this server run it too, and a few have no path.
+          matcher: ({ path = "" }) =>
+            !forGuests.has(path) && !path.startsWith("/sign-in/"),
+          handler: createAuthMiddleware(async (ctx) => {
+            const token = await ctx.getSignedCookie(
+              ctx.context.authCookies.sessionToken.name,
+              ctx.context.secret,
+            );
+            if (!token) return;
+            // Not getSessionFromCtx, which takes a lookup that failed for
+            // nobody signed in, and nobody is let through.
+            const found = await ctx.context.internalAdapter.findSession(token);
+            if (found?.user.guest)
+              throw new APIError("FORBIDDEN", { code: "GUEST" });
+          }),
+        },
+      ],
+    },
     endpoints: {
       openGuestShop: createAuthEndpoint(
         "/guest",
@@ -32,16 +68,16 @@ export const guest = () =>
           if (!made)
             throw new APIError("SERVICE_UNAVAILABLE", { code: "FULL" });
           // As for a real workspace: the orders page offers to try again.
-          await seedSampleShop(made.shop).catch((e) =>
+          await seedSampleShop(made.id).catch((e) =>
             logError("sample shop", e),
           );
-          const { id, createdAt } = made.user;
+          const { id, createdAt } = made;
           try {
             await start(closeFlow, [id, closesAt(createdAt)], {
               experimental_retention: 0,
             });
             const session = await ctx.context.internalAdapter.createSession(id);
-            await setSessionCookie(ctx, { session, user: made.user });
+            await setSessionCookie(ctx, { session, user: made });
           } catch (e) {
             // Nobody can get into this shop, or nothing would close it.
             await closeShop(id).catch((e) =>
@@ -65,7 +101,7 @@ const makeShop = () =>
       .from(user)
       .where(eq(user.guest, true));
     if (open >= guestLimits.open) return null;
-    const [id, shop, createdAt] = [randomUUID(), randomUUID(), new Date()];
+    const [id, createdAt] = [randomUUID(), new Date()];
     const [made] = await tx
       .insert(user)
       .values({
@@ -76,15 +112,16 @@ const makeShop = () =>
         createdAt,
       })
       .returning();
+    // The shop takes its guest's id, so closing them can delete no other.
     await tx
       .insert(organization)
-      .values({ id: shop, name: "Guest shop", slug: shop, createdAt });
+      .values({ id, name: "Guest shop", slug: id, createdAt });
     await tx.insert(member).values({
       id: randomUUID(),
-      organizationId: shop,
+      organizationId: id,
       userId: id,
       role: "admin",
       createdAt,
     });
-    return { user: made, shop };
+    return made;
   });

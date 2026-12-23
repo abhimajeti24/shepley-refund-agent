@@ -1292,6 +1292,49 @@ describe("a change that waited for another", () => {
   });
 });
 
+test("the 101st answer is refused", async () => {
+  const { ws, askId } = await late();
+  // Asked before there is an answer to clear them.
+  const second = await ask(ws, "case2");
+  const third = await ask(ws, "case3");
+  const draft = await offered(ws, askId);
+  await saved(ws, { askId }, draft);
+  // 99 versions, none in use: every one counts.
+  await withWorkspace(ws, async (tx) => {
+    const [row] = await tx.select().from(answers);
+    const stopped = { retiredAt: new Date(), retiredBy: "u1" };
+    await tx.update(answers).set(stopped);
+    await tx.insert(answers).values(
+      Array.from({ length: 98 }, () => ({
+        ...row,
+        ...stopped,
+        id: undefined,
+      })),
+    );
+  });
+  const guest: Member = { ...approver(ws), guest: true };
+  const two = [second.askId, third.askId];
+  const drafts = await Promise.all(two.map((id) => offered(ws, id)));
+  const both = await Promise.all(
+    two.map((id, i) => save(ws, { askId: id }, drafts[i], undefined, guest)),
+  );
+  const full = {
+    ok: false,
+    why: "refused",
+    problem: "A guest shop keeps 100 answers, and this one has them.",
+  };
+  expect(both.filter((r) => typeof r === "object" && r.ok)).toHaveLength(1);
+  expect(both).toContainEqual(full);
+  expect(await all(ws)).toHaveLength(100);
+
+  // Nor can the 101st be an edit. A real shop goes on.
+  const [last] = await live(ws);
+  const edit = { answerId: last };
+  expect(await save(ws, edit, drafts[0], undefined, guest)).toEqual(full);
+  expect(await save(ws, edit, drafts[0])).toMatchObject({ ok: true });
+  expect(await all(ws)).toHaveLength(101);
+});
+
 /** What a page showed of an answer in force. */
 const fresh: Seen = { standing: "active", wrongAt: null };
 

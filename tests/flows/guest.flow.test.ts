@@ -3,17 +3,21 @@ import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { getHookByToken, getRun, type Run, start } from "workflow/api";
 import { getWorld } from "workflow/runtime";
+import { openCase } from "@/agent/cases";
+import { closeShopAction } from "@/app/(app)/account/actions";
+import { runSampleAction } from "@/app/(app)/asks/actions";
 import { decide } from "@/asks/asks";
 import { type Member, requireMember } from "@/auth/guard";
 import { auth } from "@/auth/server";
 import { authTransaction, withWorkspace } from "@/db/client";
-import { asks, proposals, shopOrders } from "@/db/schema";
+import { asks, cases, proposals, shopOrders } from "@/db/schema";
 import { startCase, startSampleCase, stopAll } from "@/flows/start";
 import { closeShop, sweep } from "@/guest/close";
 import { env } from "@/lib/env";
 import { seedSampleShop } from "@/shop/seed";
 import {
   createWorkspace,
+  getSession,
   newAddress,
   newEmail,
   openLink,
@@ -23,6 +27,10 @@ import {
 } from "../helpers/auth";
 import { owner } from "../helpers/db";
 import { shop } from "../helpers/shop";
+
+// What the browser sent with a press of a button.
+let asking = new Headers();
+vi.mock("next/headers", () => ({ headers: async () => asking }));
 
 // Each works as it is, until a test makes one call of it fail.
 vi.mock("workflow/api", async (real) => {
@@ -137,9 +145,15 @@ async function letItGo(run: Run<unknown>) {
   const sleep = await waitForSleep(run);
   await run.wakeUp({ correlationIds: [sleep] });
 }
+/** A sample case in a shop that has room for one. */
+async function sample(member: Member, which: "asks" | "acts" = "asks") {
+  const made = await startSampleCase(member, which);
+  if (made === "full") throw new Error("the shop is full");
+  return made;
+}
 /** A sample that stops at a person, and its run. */
 async function asked(member: Member) {
-  const { caseId } = await startSampleCase(member, "asks");
+  const { caseId } = await sample(member);
   const [ask] = await until(async () => {
     const found = await withWorkspace(member.workspaceId, (tx) =>
       tx.select().from(asks).where(eq(asks.caseId, caseId)),
@@ -151,7 +165,7 @@ async function asked(member: Member) {
 }
 /** A sample that acts alone, in its five seconds. */
 async function acting(member: Member) {
-  const { caseId } = await startSampleCase(member, "acts");
+  const { caseId } = await sample(member, "acts");
   const [p] = await until(async () => {
     const found = await withWorkspace(member.workspaceId, (tx) =>
       tx.select().from(proposals).where(eq(proposals.caseId, caseId)),
@@ -439,6 +453,34 @@ describe("closing a guest shop", () => {
     await ended(taken.run);
   });
 
+  test("closing a guest deletes only the shop made for them", async () => {
+    const { member } = await open();
+    const real = await createWorkspace(await signIn(newEmail()), "Tarn");
+    const theirs = await requireMember(real.headers);
+    const before = await rowsOf(theirs);
+    await owner.query(
+      "update auth.member set organization_id = $2 where user_id = $1",
+      [member.userId, real.workspaceId],
+    );
+    await closeShop(member.userId);
+    expect(await rowsOf(theirs)).toEqual(before);
+    expect(await rowsOf(member)).toEqual([]);
+  });
+
+  test("a case whose shop is deleted before its run starts still ends", async () => {
+    const { member } = await open();
+    const caseId = await withWorkspace(member.workspaceId, (tx) =>
+      openCase(tx, {
+        fromEmail: "kim@example.com",
+        subject: "Torn hat",
+        message: "It came torn.",
+      }),
+    );
+    await closeShop(member.userId);
+    const { runId } = await startCase(member.workspaceId, caseId, true);
+    await ended(getRun(runId));
+  });
+
   test("closeShop never touches a real account", async () => {
     const { headers } = await createWorkspace(await signIn(newEmail()), "Tarn");
     const member = await requireMember(headers);
@@ -512,5 +554,281 @@ describe("sweeping", () => {
     expect(log.mock.calls).toEqual([
       [expect.stringContaining("connection lost")],
     ]);
+  });
+});
+
+/** Calls a sign-in endpoint over the web, as anyone with this cookie can. */
+const web = (
+  method: string,
+  path: string,
+  headers: Headers,
+  body: unknown = {},
+) => {
+  const h = new Headers(headers);
+  h.set("origin", env.BETTER_AUTH_URL);
+  h.set("x-forwarded-for", newAddress());
+  if (method !== "GET") h.set("content-type", "application/json");
+  return auth.handler(
+    new Request(`${env.BETTER_AUTH_URL}/api/auth${path}`, {
+      method,
+      headers: h,
+      body: method === "GET" ? undefined : JSON.stringify(body),
+    }),
+  );
+};
+const codeOf = async (res: Response) =>
+  (await res.json().catch(() => null))?.code;
+
+/** Everything a sign-in call could have changed. */
+const signInRows = async ({ workspaceId, userId }: Member) => {
+  const { rows } = await owner.query(
+    `select
+       (select name from auth.organization where id = $1) as shop,
+       (select count(*) from auth.invitation where organization_id = $1) as invited,
+       (select count(*) from auth.member where organization_id = $1) as members,
+       (select count(*) from auth.passkey where user_id = $2) as passkeys,
+       (select name from auth."user" where id = $2) as name`,
+    [workspaceId, userId],
+  );
+  return rows[0];
+};
+
+describe("what a guest may not do", () => {
+  const anyones = [
+    "/get-session",
+    "/sign-out",
+    "/guest",
+    "/magic-link/verify",
+    "/passkey/generate-authenticate-options",
+    "/passkey/verify-authentication",
+  ];
+
+  test("a guest is refused every sign-in endpoint that is not on the list", async () => {
+    // What the library says when a call gets as far as its own checks.
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const guest = await open();
+    const real = await createWorkspace(await signIn(newEmail()), "Tarn");
+    const endpoints = Object.values(auth.api) as unknown as {
+      path?: string;
+      options: { method: string | string[] };
+      (input: unknown): Promise<unknown>;
+    }[];
+    const listed = endpoints.filter(
+      ({ path }) =>
+        path && !anyones.includes(path) && !path.startsWith("/sign-in/"),
+    );
+    // Those that end the session go last, or the admin would be nobody after.
+    listed.sort(
+      (a, b) =>
+        Number(a.path?.startsWith("/revoke")) -
+        Number(b.path?.startsWith("/revoke")),
+    );
+    expect(await auth.api.listPasskeys({ headers: real.headers })).toEqual([]);
+    const refused: string[] = [];
+    for (const { path, options } of listed) {
+      const method = [options.method].flat()[0];
+      const url = (path as string).replace(/:\w+/g, "x");
+      const res = await web(method, url, guest.headers);
+      // 404 is for an endpoint the library keeps off the web.
+      if (res.status !== 404) {
+        expect([path, res.status, await codeOf(res)]).toEqual([
+          path,
+          403,
+          "GUEST",
+        ]);
+        refused.push(`${method} ${path}`);
+      }
+      const admins = await web(method, url, real.headers);
+      expect([path, await codeOf(admins)]).not.toEqual([path, "GUEST"]);
+    }
+    expect(refused.length).toBeGreaterThan(30);
+    expect(refused).toEqual(
+      expect.arrayContaining([
+        "GET /passkey/generate-register-options",
+        "POST /organization/invite-member",
+        "POST /organization/update",
+        "POST /organization/delete",
+        "POST /update-user",
+      ]),
+    );
+
+    // The server's own calls run the same hook, those without a path too.
+    const pathless = endpoints.filter(({ path }) => !path);
+    expect(pathless.length).toBeGreaterThan(0);
+    for (const call of pathless)
+      await expect(
+        call({ headers: guest.headers, body: {} }),
+      ).rejects.toMatchObject({ body: { code: "GUEST" } });
+    await expect(
+      auth.api.listPasskeys({ headers: guest.headers }),
+    ).rejects.toMatchObject({ body: { code: "GUEST" } });
+    // And the guard still reads who is asking.
+    expect(await requireMember(guest.headers)).toEqual(guest.member);
+  });
+
+  test.for([
+    {
+      name: "add a passkey",
+      method: "GET",
+      path: "/passkey/generate-register-options",
+      body: () => ({}),
+    },
+    {
+      name: "invite",
+      method: "POST",
+      path: "/organization/invite-member",
+      body: () => ({ email: newEmail(), role: "viewer" }),
+    },
+    {
+      name: "rename the shop",
+      method: "POST",
+      path: "/organization/update",
+      body: () => ({ data: { name: "Mine now" } }),
+    },
+    {
+      name: "delete the shop",
+      method: "POST",
+      path: "/organization/delete",
+      body: (m: Member) => ({ organizationId: m.workspaceId }),
+    },
+  ])("$name", async ({ method, path, body }) => {
+    const { member, headers } = await open();
+    const before = await signInRows(member);
+    const res = await web(method, path, headers, body(member));
+    expect([res.status, await codeOf(res)]).toEqual([403, "GUEST"]);
+    expect(await signInRows(member)).toEqual(before);
+  });
+
+  test("a session that cannot be looked up lets nothing through", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { member, headers } = await open();
+    const before = await signInRows(member);
+    const { internalAdapter } = await auth.$context;
+    vi.spyOn(internalAdapter, "findSession").mockRejectedValueOnce(lost());
+    await expect(
+      web("POST", "/organization/update", headers, {
+        data: { name: "Mine now" },
+      }),
+    ).rejects.toThrow("connection lost");
+    expect(await signInRows(member)).toEqual(before);
+  });
+
+  test.for([
+    "/organization/update/",
+    "//organization/update",
+    "/Organization/Update",
+    "/organization%2Fupdate",
+    "/sign-in/../organization/update",
+    "/sign-in/%2e%2e/organization/update",
+    "/sign-in/..%2Forganization/update",
+  ])("%s gets no further", async (path) => {
+    const { member, headers } = await open();
+    const before = await signInRows(member);
+    const res = await web("POST", path, headers, {
+      data: { name: "Mine now" },
+    });
+    expect([403, 404]).toContain(res.status);
+    expect(await signInRows(member)).toEqual(before);
+  });
+});
+
+/** Sample cases a shop already has, as rows alone. */
+const fill = (member: Member, n: number) =>
+  withWorkspace(member.workspaceId, async (tx) => {
+    for (let i = 0; i < n; i++)
+      await openCase(tx, {
+        fromEmail: "kim@example.com",
+        subject: "Torn hat",
+        message: "It came torn.",
+      });
+  });
+const count = (member: Member) =>
+  withWorkspace(member.workspaceId, async (tx) => ({
+    cases: await tx.$count(cases),
+    orders: await tx.$count(shopOrders),
+  }));
+
+describe("what a guest has only so much of", () => {
+  test("the 21st sample case is refused, also when two are pressed at once", async () => {
+    const { member, headers } = await open();
+    await fill(member, 19);
+    // With two connections ready the two really run side by side.
+    await Promise.all([count(member), count(member)]);
+    const both = await Promise.all([
+      startSampleCase(member, "asks"),
+      startSampleCase(member, "asks"),
+    ]);
+    expect(both.filter((made) => made === "full")).toHaveLength(1);
+    // Nothing was ordered for the one refused.
+    expect(await count(member)).toEqual({ cases: 20, orders: 1201 });
+    expect(await startSampleCase(member, "acts")).toBe("full");
+    asking = headers;
+    expect(await runSampleAction()).toEqual({
+      problem:
+        "This guest shop has run its 20 sample cases. The ones on the front page still work.",
+    });
+    expect(await count(member)).toEqual({ cases: 20, orders: 1201 });
+  });
+
+  test("a real shop has no such cap", async () => {
+    const { headers } = await createWorkspace(await signIn(newEmail()), "Tarn");
+    const member = await requireMember(headers);
+    await fill(member, 20);
+    await sample(member);
+    expect((await count(member)).cases).toBe(21);
+  });
+});
+
+/** Where an action sends the browser. Next.js does that by throwing. */
+const sentTo = (action: Promise<unknown>) =>
+  action.then(
+    (result) => result,
+    (e) => String(e.digest).split(";")[2],
+  );
+
+describe("closing now", () => {
+  test("closing now deletes the shop and the session", async () => {
+    const { member, headers } = await open();
+    const closing = await waitingOn(`close:${member.userId}`);
+    asking = headers;
+    expect(await sentTo(closeShopAction())).toBe("/");
+    await ended(closing);
+    expect(await rowsOf(member)).toEqual([]);
+    // The cookie the browser still has is nobody's: the sign-in screen shows
+    // its form, and the next call for a session takes the cookie away.
+    await expect(requireMember(headers)).rejects.toThrow("signed_out");
+    const res = await getSession(headers);
+    expect(await res.json()).toBeNull();
+    expect(res.headers.getSetCookie().join()).toMatch(
+      /session_token=;[^,]*Max-Age=0/,
+    );
+    // And a second press, from a tab left open, goes to the same place.
+    expect(await sentTo(closeShopAction())).toBe("/");
+  });
+
+  test("closing now refuses a real account", async () => {
+    const { headers } = await createWorkspace(await signIn(newEmail()), "Tarn");
+    const member = await requireMember(headers);
+    const before = await rowsOf(member);
+    asking = headers;
+    expect(await sentTo(closeShopAction())).toEqual({
+      problem: "Only a guest shop can be closed.",
+    });
+    expect(await rowsOf(member)).toEqual(before);
+  });
+
+  test("closing that fails says so, and the shop stays", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { member, headers } = await open();
+    const before = await rowsOf(member);
+    asking = headers;
+    vi.mocked(authTransaction).mockRejectedValueOnce(lost());
+    expect(await sentTo(closeShopAction())).toEqual({
+      problem: "The shop didn't close. Try again.",
+    });
+    expect(log.mock.calls).toEqual([
+      [expect.stringContaining("connection lost")],
+    ]);
+    expect(await rowsOf(member)).toEqual(before);
   });
 });

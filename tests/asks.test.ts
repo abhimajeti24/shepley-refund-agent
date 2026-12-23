@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
-import { type Choice, decide, openAsk, undoDecision } from "@/asks/asks";
+import { Choice, decide, openAsk, undoDecision } from "@/asks/asks";
 import { askDetail, everAsked, openAsks } from "@/asks/queries";
 import { AuthError, type Member } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
@@ -13,7 +13,7 @@ import {
   shopActions,
   shopOrders,
 } from "@/db/schema";
-import { type Proposal, saveProposal } from "@/shop/actions";
+import { Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { setStopped, stopped } from "@/shop/stop";
 import { shop } from "./helpers/shop";
@@ -168,6 +168,23 @@ const stored = (ws: string) =>
     proposals: await tx.select().from(proposals),
     state: (await tx.select({ state: cases.state }).from(cases))[0].state,
   }));
+
+test("a reason of 1,001 characters is refused, and so is a reply of 5,001", () => {
+  const declined = (n: number) =>
+    Choice.safeParse({ choice: "decline", reason: "x".repeat(n) }).success;
+  const changed = (n: number) =>
+    Choice.safeParse({
+      choice: "change",
+      proposal: { ...refundHat, reply: "x".repeat(n) },
+      seenHash: "h1",
+    }).success;
+  expect([declined(1000), declined(1001)]).toEqual([true, false]);
+  expect([changed(5000), changed(5001)]).toEqual([true, false]);
+  // The crew's own drafts are held to no such thing.
+  expect(
+    Proposal.parse({ ...refundHat, reply: "x".repeat(5001) }),
+  ).toBeTruthy();
+});
 
 describe.concurrent("answering an ask", () => {
   test("opening an ask parks the case and notes the order as it stands", async () => {

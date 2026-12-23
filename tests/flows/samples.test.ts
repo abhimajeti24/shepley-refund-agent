@@ -59,9 +59,15 @@ const look = (ws: string, caseId: string) =>
 const until = (check: () => Promise<void>) =>
   vi.waitFor(check, { timeout: 30_000, interval: 200 });
 
+/** A sample case in a real shop, which is never full. */
+async function sample(m: ReturnType<typeof member>, which: SampleName) {
+  const made = await startSampleCase(m, which);
+  if (made === "full") throw new Error("the shop is full");
+  return made;
+}
 /** Starts a sample that stops, and gives its one ask. */
 const asked = async (ws: string, which: SampleName) => {
-  const { caseId } = await startSampleCase(member(ws), which);
+  const { caseId } = await sample(member(ws), which);
   await until(async () => {
     expect((await look(ws, caseId)).asks).toHaveLength(1);
   });
@@ -225,7 +231,7 @@ describe.concurrent("sample cases", () => {
     const first = await asked(ws, "asks");
     await answer(ws, first);
     const answerId = await save(ws, first.ask.id);
-    const { caseId } = await startSampleCase(member(ws), "again");
+    const { caseId } = await sample(member(ws), "again");
     await until(async () => {
       expect((await look(ws, caseId)).state).toBe("closed");
     });
@@ -313,7 +319,7 @@ describe.concurrent("sample cases", () => {
 
   test("the acts sample refunds and closes", async () => {
     const ws = await shop();
-    const { caseId } = await startSampleCase(member(ws), "acts");
+    const { caseId } = await sample(member(ws), "acts");
     await until(async () => {
       expect((await look(ws, caseId)).state).toBe("closed");
     });
@@ -325,7 +331,7 @@ describe.concurrent("sample cases", () => {
 
   test("a sample works in an empty shop", async () => {
     const ws = await bareWorkspace();
-    const { caseId } = await startSampleCase(member(ws), "asks");
+    const { caseId } = await sample(member(ws), "asks");
     await until(async () => {
       expect((await look(ws, caseId)).asks).toHaveLength(1);
     });

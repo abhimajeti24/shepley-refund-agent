@@ -118,14 +118,17 @@ export async function openAsk(
   return { id };
 }
 
+// How much a person may type. Not in Proposal, which is part of the crew's version.
+const Changed = Proposal.extend({ reply: z.string().max(5000) });
+
 export const Choice = z.discriminatedUnion("choice", [
   z.object({ choice: z.literal("approve"), proposalHash: z.string() }),
   z.object({
     choice: z.literal("change"),
-    proposal: Proposal,
+    proposal: Changed,
     seenHash: z.string(),
   }),
-  z.object({ choice: z.literal("decline"), reason: z.string() }),
+  z.object({ choice: z.literal("decline"), reason: z.string().max(1000) }),
   z.object({ choice: z.literal("take_over") }),
 ]);
 export type Choice = z.infer<typeof Choice>;

@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { requireMember } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
 import { shopCustomers, shopOrders } from "@/db/schema";
 import { createWorkspace, newEmail, signIn } from "./helpers/auth";
+import { owner } from "./helpers/db";
 
 type Shop = { workspaceId: string; headers: Headers; canaryId: string };
 type Case = {
@@ -66,13 +68,29 @@ const call = (
 
 let a: Shop;
 let b: Shop;
+/** A third shop, whose user is a guest. */
+let guest: Shop;
+const others = [
+  ["shop B", () => b],
+  ["a guest", () => guest],
+] as const;
+/** Set in the database: opening a guest shop needs a workflow, and none runs here. */
+const setGuest = async (shop: Shop, to: boolean) => {
+  const { userId } = await requireMember(shop.headers);
+  await owner.query(`update auth."user" set guest = $2 where id = $1`, [
+    userId,
+    to,
+  ]);
+};
 beforeAll(async () => {
-  [a, b] = await Promise.all(
-    ["Shop A", "Shop B"].map(async (name) => ({
+  [a, b, guest] = await Promise.all(
+    ["Shop A", "Shop B", "Guest shop to be"].map(async (name) => ({
       ...(await createWorkspace(await signIn(newEmail()), name)),
       canaryId: `canary-${randomUUID()}`,
     })),
   );
+  await setGuest(guest, true);
+  expect((await requireMember(guest.headers)).guest).toBe(true);
   // Both shops come from the same generator, so ordinary rows look alike.
   // This one exists only in shop A.
   await withWorkspace(a.workspaceId, async (tx) => {
@@ -96,6 +114,9 @@ beforeAll(async () => {
   });
 });
 
+// Guests are counted, and pnpm test runs the guest tests on this database next.
+afterAll(() => setGuest(guest, false));
+
 test("every route and method is listed", () =>
   expect(Object.keys(handlers).sort()).toEqual(Object.keys(routes).sort()));
 
@@ -112,8 +133,8 @@ describe.concurrent.each(tenant)("%s", (key, route) => {
     expect(await res.text()).toContain("Isolation Canary");
   });
 
-  test("shop B never receives shop A's data", async () => {
-    const res = await call(key, route.url(a), route.params?.(a), b.headers);
+  test.for(others)("%s never receives shop A's data", async ([, as]) => {
+    const res = await call(key, route.url(a), route.params?.(a), as().headers);
     expect(res.status).toBe(route.missing ? 404 : 200);
     const body = await res.text();
     expect(body).not.toContain("Isolation Canary");
@@ -122,16 +143,16 @@ describe.concurrent.each(tenant)("%s", (key, route) => {
     expect(res.headers.get("cache-control")).toBe("private, no-store");
   });
 
-  test.runIf(route.missing)(
-    "shop A's record looks exactly like one that does not exist",
-    async () => {
+  test.runIf(route.missing).for(others)(
+    "%s finds shop A's record exactly like one that does not exist",
+    async ([, as]) => {
       const [foreign, missing] = await Promise.all([
-        call(key, route.url(a), route.params?.(a), b.headers),
+        call(key, route.url(a), route.params?.(a), as().headers),
         call(
           key,
           route.missing?.url as string,
           route.missing?.params,
-          b.headers,
+          as().headers,
         ),
       ]);
       expect(foreign.status).toBe(404);
