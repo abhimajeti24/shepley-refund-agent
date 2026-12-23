@@ -29,7 +29,7 @@ type Used = {
 type Entry = Row & { at: Date; cost?: string; used?: Used };
 
 /** Why it asked, short enough to follow "Asked:". */
-const askedAbout: Record<string, string> = {
+export const askedAbout: Record<string, string> = {
   over_limit: "over the refund limit",
   always_ask: "the shop asks to see all of these",
   refused: "the shop would refuse it",
@@ -56,7 +56,9 @@ const askedAbout: Record<string, string> = {
 };
 
 /** What a proposal did, once the shop carried it out. */
-function done(p: Proposal) {
+export function done(
+  p: Pick<Proposal, "action" | "amountCents" | "orderNumber">,
+) {
   const amount = dollars(p.amountCents ?? 0);
   return {
     refund: `Refunded ${amount}`,

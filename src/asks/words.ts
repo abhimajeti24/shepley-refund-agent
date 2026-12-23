@@ -52,6 +52,13 @@ function reasons(ask: AskDetail["ask"]) {
   };
 }
 
+/** The clauses a draft cites, each once, with what the policy says in it. */
+export const citedWords = (clauses: string[] | undefined): string[] =>
+  [...new Set(clauses)].flatMap((id) => {
+    const words = clauseText(id);
+    return words ? [`${id} ${words}`] : [];
+  });
+
 /**
  * What an ask says beside its question: why it stopped, what it found, with the
  * order's days first, and the clauses its draft cites.
@@ -78,9 +85,9 @@ export function askWords(d: AskDetail): {
       late > 0 ? `, ${late} ${late === 1 ? "day" : "days"} late` : "";
     days.push(`Due ${day(shipment.dueAt)}, ${arrived}${after}`);
   }
-  const cited = [...new Set(proposal?.clauses)].flatMap((id) => {
-    const words = clauseText(id);
-    return words ? [`${id} ${words}`] : [];
-  });
-  return { why, found: [...days, ...found], cited };
+  return {
+    why,
+    found: [...days, ...found],
+    cited: citedWords(proposal?.clauses),
+  };
 }

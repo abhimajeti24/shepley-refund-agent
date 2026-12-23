@@ -426,8 +426,10 @@ describe.concurrent("the five workers", () => {
     const ws = await shop(parcel(34, 9));
     const ids = await withWorkspace(ws, async (tx) => {
       const made: string[] = [];
+      // One look at the clock, so a slow insert cannot tie or swap two rows.
+      const now = Date.now();
       for (const [i, s] of seeds.entries())
-        made.push(await seedAnswer(tx, s, new Date(Date.now() - i * 1000)));
+        made.push(await seedAnswer(tx, s, new Date(now - i * 1000)));
       return made;
     });
     return { ws, ids };

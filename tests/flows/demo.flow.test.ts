@@ -42,6 +42,12 @@ async function told(member: Member, caseId: string, askId?: string) {
       .where(eq(cases.id, caseId));
     const d = askId ? await askDetail(tx, askId) : null;
     if (!c?.customer || (askId && !d?.proposal)) throw new Error("not told");
+    // Each case has one such line, so a new recording cannot lose another
+    // without this failing.
+    const leftOut = c.entries
+      .flatMap((e) => e.details ?? [])
+      .filter((d) => passing.test(d));
+    expect(leftOut, c.subject).toHaveLength(1);
     return {
       customer: c.customer,
       subject: c.subject,
@@ -238,6 +244,16 @@ describe("the front page's cases", () => {
       ]);
       expect(demo.next.unsaved.ask).not.toBeNull();
       expect(demo.declined.reply).not.toBe(demo.approved.reply);
+      // How each path ends.
+      expect(
+        [demo.approved, demo.declined, demo.next.saved].map(
+          (path) => path.rows.at(-1)?.text,
+        ),
+      ).toEqual([
+        "Refunded $95.00",
+        "Replied without changing anything",
+        "Refunded $54.00",
+      ]);
       expect(Object.values(demo.roleMicros).reduce((a, b) => a + b)).toBe(
         demo.first.costMicros,
       );

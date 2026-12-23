@@ -9,6 +9,7 @@ import {
 } from "@/agent/run";
 import type { Ask } from "@/agent/tools";
 import { changedSince, openAsk } from "@/asks/asks";
+import { inWords, type Question, questionFor } from "@/asks/question";
 import { type CrewTurn, parse } from "@/crew/call";
 import { IntakeForm } from "@/crew/forms";
 import { type Note, noted } from "@/crew/noted";
@@ -22,10 +23,8 @@ import {
   executions,
   proposals,
 } from "@/db/schema";
-import { type GateResult, gate, UNREAD, warning } from "@/gate/gate";
+import { gate, UNREAD, warning } from "@/gate/gate";
 import { recordUses } from "@/memory/answers";
-import { kinds, type OpenQuestion } from "@/memory/questions";
-import type { Proposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { stopped } from "@/shop/stop";
 
@@ -35,15 +34,6 @@ const EFFORT = "medium";
 /** How long a person has to stop an action before it goes out. */
 const UNDO = "5s";
 
-/** A question for a person, before it is stored. */
-type Question = {
-  proposalId: string | null;
-  rule: string;
-  question: string;
-  found: string[];
-  wouldDo: string;
-  open?: OpenQuestion[];
-};
 /** What the run does next. */
 type Next =
   | { work: true }
@@ -340,39 +330,6 @@ async function gated(
   return questionFor(p, verdict, []);
 }
 
-/** Rule 9 says itself what is open, and after it nothing is. */
-const fromRule9 = new Set<string>([...kinds, "answer_misused", "declined"]);
-
-/** The gate's verdict on a proposal as a question for a person. */
-function questionFor(
-  p: Proposal & { id: string },
-  verdict: GateResult,
-  found: string[],
-): Question {
-  const open = verdict.result === "ask" ? verdict.open : undefined;
-  return {
-    proposalId: p.id,
-    rule: verdict.result === "act" ? "facts_changed" : verdict.rule,
-    question:
-      verdict.result === "refuse"
-        ? "The shop would refuse this. What should happen?"
-        : `${act(p)}?`,
-    found:
-      verdict.result === "act"
-        ? found
-        : [
-            ...found,
-            ...(verdict.result === "ask" ? (verdict.found ?? []) : []),
-            ...(fromRule9.has(verdict.rule) ? [] : (open ?? [])).map(
-              (q) => q.what,
-            ),
-            verdict.why,
-          ],
-    wouldDo: inWords(p),
-    open,
-  };
-}
-
 /** A question about a proposal that was stopped or could not be carried out. */
 async function aboutStep(
   workspaceId: string,
@@ -517,20 +474,3 @@ async function stoppedStep(workspaceId: string) {
   "use step";
   return withWorkspace(workspaceId, stopped);
 }
-
-const dollars = (cents: number | null) => `$${((cents ?? 0) / 100).toFixed(2)}`;
-/** What a proposal would do to the order, like "Refund $84.00 on order 10482". */
-function act(p: Proposal): string {
-  const order = `order ${p.orderNumber}`;
-  return {
-    refund: `Refund ${dollars(p.amountCents)} on ${order}`,
-    store_credit: `Give ${dollars(p.amountCents)} in store credit`,
-    replacement: `Send a replacement for ${order}`,
-    return_label: `Send a return label for ${order}`,
-    cancel_order: `Cancel ${order} and refund ${dollars(p.amountCents)}`,
-    reply_only: "Reply without changing anything",
-  }[p.action];
-}
-
-/** What a proposal would do, for the person deciding. */
-const inWords = (p: Proposal) => `${act(p)}, and reply: "${p.reply}"`;
