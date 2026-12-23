@@ -5,13 +5,13 @@ import { headers } from "next/headers";
 import { z } from "zod";
 import { Choice, type DecideResult } from "@/asks/asks";
 import { requireMember } from "@/auth/guard";
+import { nameOf } from "@/auth/names";
 import { turnAway } from "@/auth/page";
 import { withWorkspace } from "@/db/client";
 import { answerAsk, nextSample, startSampleCase, undo } from "@/flows/start";
 import { guestLimits } from "@/guest/limits";
 import { logError } from "@/lib/log";
 import { offerFor } from "@/memory/save";
-import { nameOf } from "./screen";
 
 /**
  * A person answers an ask. The session decides the workspace and the role;

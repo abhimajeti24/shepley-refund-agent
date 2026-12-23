@@ -1,0 +1,252 @@
+{
+  "crewVersion": "crew-c544bbcd",
+  "recordedOn": "2026-12-23",
+  "first": {
+    "customer": "Maya R.",
+    "subject": "Tent arrived torn",
+    "message": "Hi, my tent came later than promised, and when I pitched it there was a tear in the flysheet. Could I get a refund? Thanks, Maya",
+    "rows": [
+      {
+        "text": "Intake read the message",
+        "details": [
+          "The customer says: Tent arrived later than promised",
+          "The customer says: Tent flysheet was torn when pitched"
+        ]
+      },
+      {
+        "text": "The supervisor asked Records"
+      },
+      {
+        "text": "Records looked up order 10482",
+        "details": [
+          "Order 10482 contains the Scar 1 tent (1 unit).",
+          "Order 10482 was ordered on 2026-11-19.",
+          "Order 10482 had a delivery due date of 2026-11-29.",
+          "Order 10482 was delivered on 2026-12-08, 9 days after its due date, so it arrived late.",
+          "Order 10482 has status delivered.",
+          "The tent was paid at 9500 cents per unit, and the order total is 9500 cents.",
+          "The tent line is not marked as final sale.",
+          "0 units of the tent line have already been settled (refunded or replaced)."
+        ]
+      },
+      {
+        "text": "The supervisor asked Policy"
+      },
+      {
+        "text": "Policy found 4.2, 4.1 and 4.4",
+        "details": [
+          "The tent was ordered 34 days before the report, so 4.2 would refuse it unless the 9 late delivery days are counted. Without that, the report is outside the 30-day limit.",
+          "If the report is accepted, the torn flysheet is damage on an item that arrived damaged, so the customer's chosen remedy of a full refund applies. The item does not come back. The refund is $95.00, under the $100 limit.",
+          "No units of the tent line have been settled before, so this claim is not already refunded or replaced.",
+          "The tent line is not final sale, so 3.1 does not refuse it.",
+          "Could not settle: The damage was reported 34 days after ordering, which is outside 4.2's 30 days. Taking off the 9 late delivery days gives 25 days, which is within 30. The policy does not say how late days count, so a person must decide whether the report is in time."
+        ]
+      },
+      {
+        "text": "The supervisor asked for a draft"
+      },
+      {
+        "text": "Drafted a refund of $95.00 under 4.1 and 4.2"
+      },
+      {
+        "text": "The checker agreed"
+      },
+      {
+        "text": "Asked: the parcel was late"
+      }
+    ],
+    "ask": {
+      "question": "Refund $95.00 on order 10482?",
+      "why": [
+        "Damage must be reported within 30 days of ordering. This is day 34, but the courier was 9 days late."
+      ],
+      "found": [
+        "Ordered 19 Nov 2026, reported 23 Dec 2026",
+        "Due 29 Nov 2026, delivered 8 Dec 2026, 9 days late"
+      ],
+      "cited": [
+        "4.1 If an item arrived damaged or faulty, or is not what was ordered, refund its full price or send a replacement, whichever the customer prefers. If they do not say, refund it. The item does not come back.",
+        "4.2 It must be reported within 30 days of ordering."
+      ],
+      "reply": "I'm sorry your Scar 1 tent arrived late and with a torn flysheet. We've refunded the full $95.00 to the card you paid with. You don't need to send the tent back."
+    },
+    "reply": null,
+    "costMicros": 17654
+  },
+  "approved": {
+    "rows": [
+      {
+        "text": "You approved"
+      },
+      {
+        "text": "Refunded $95.00"
+      }
+    ],
+    "reply": "I'm sorry your Scar 1 tent arrived late and with a torn flysheet. We've refunded the full $95.00 to the card you paid with. You don't need to send the tent back."
+  },
+  "offer": {
+    "question": "The parcel came late, and the damage was reported more than 30 days after the order.",
+    "ruling": "Count the 30 days from delivery, not from the order.",
+    "does": "Refund",
+    "when": "when the parcel was at least 1 day late and it was reported within 30 days of delivery"
+  },
+  "declined": {
+    "recordedOn": "2026-12-23",
+    "reason": "It's past 30 days",
+    "rows": [
+      {
+        "text": "You answered: \"It's past 30 days\""
+      },
+      {
+        "text": "The supervisor asked for a draft"
+      },
+      {
+        "text": "Drafted a reply without changing anything under 4.2"
+      },
+      {
+        "text": "The checker agreed"
+      },
+      {
+        "text": "Replied without changing anything"
+      }
+    ],
+    "reply": "I'm so sorry your Scar 1 tent reached you late, and that the flysheet was torn when you pitched it. Our policy requires damage to be reported within 30 days of ordering, and as your report came 34 days after your order on 2026-11-19, we can't offer a refund for the flysheet. I'm sorry this isn't the answer you hoped for. Thank you for your patience, and I apologise again for the late delivery."
+  },
+  "next": {
+    "saved": {
+      "customer": "Tom H.",
+      "subject": "Tarp has a tear",
+      "message": "Hello, I unpacked the storm tarp at the weekend and found a rip near one corner. I'd like my money back, please. Tom",
+      "rows": [
+        {
+          "text": "Intake read the message",
+          "details": [
+            "The customer says: Storm tarp arrived with a rip near one corner"
+          ]
+        },
+        {
+          "text": "The supervisor asked Records"
+        },
+        {
+          "text": "Records looked up order 10483",
+          "details": [
+            "Order 10483 was ordered on 2026-11-17, 36 days before today.",
+            "Order 10483 was due on 2026-12-01 and delivered on 2026-12-09 by carrier Northline, 8 days after its due date, so it arrived late.",
+            "Order 10483 has status delivered.",
+            "The storm tarp line was paid 5400 cents per unit, and the shop charges 5400 cents for it today.",
+            "The storm tarp line is not marked final sale.",
+            "The storm tarp line has 0 units already settled, and order 10483 has 0 cents refunded and no earlier actions."
+          ]
+        },
+        {
+          "text": "The supervisor asked Policy"
+        },
+        {
+          "text": "Policy found 4.1, 4.2 and 4.4",
+          "details": [
+            "The customer reports the storm tarp arrived damaged (ripped). Under 4.1 a damaged item is refunded at its full price, and since the customer asks for a refund, the item does not come back. The line is paid 5400 cents and priced 5400 cents today, so the refund is within the $100 limit.",
+            "The damage must be reported within 30 days of ordering. Order 10483 was placed 36 days before today, so the report is outside that window on the face of the record. Whether the 8 days of late delivery change this count is open.",
+            "The storm tarp line has 0 units already settled, so this item has not been refunded or replaced before and is not yet settled under 4.4.",
+            "Could not settle: The report came 36 days after ordering, which is past the 30-day limit in 4.2. Taking off the 8 days the parcel was late gives 28 days, which is within the limit. The policy does not say how late days count, so a person must decide whether the report is in time."
+          ]
+        },
+        {
+          "text": "The supervisor asked for a draft"
+        },
+        {
+          "text": "Drafted a refund of $54.00 under 4.1 and 4.2"
+        },
+        {
+          "text": "The checker agreed"
+        },
+        {
+          "text": "Used a saved answer",
+          "quote": "Count the 30 days from delivery, not from the order.",
+          "used": true
+        },
+        {
+          "text": "Refunded $54.00"
+        }
+      ],
+      "ask": null,
+      "reply": "I'm sorry your storm tarp arrived with a rip. Because your parcel reached you 8 days late, we've counted from that delivery delay and are refunding the tarp in full, $54.00, to the card you paid with. There's no need to send the tarp back.",
+      "costMicros": 16871
+    },
+    "unsaved": {
+      "customer": "Tom H.",
+      "subject": "Tarp has a tear",
+      "message": "Hello, I unpacked the storm tarp at the weekend and found a rip near one corner. I'd like my money back, please. Tom",
+      "rows": [
+        {
+          "text": "Intake read the message",
+          "details": [
+            "The customer says: Storm tarp arrived with a rip near one corner"
+          ]
+        },
+        {
+          "text": "The supervisor asked Records"
+        },
+        {
+          "text": "Records looked up order 10483",
+          "details": [
+            "Order 10483 was ordered on 2026-11-17, 36 days before today.",
+            "Order 10483 was due on 2026-12-01 and delivered on 2026-12-09 by carrier Northline, 8 days after its due date, so it arrived late.",
+            "Order 10483 has status delivered.",
+            "The storm tarp line was paid 5400 cents per unit, and the shop charges 5400 cents for it today.",
+            "The storm tarp line is not marked final sale.",
+            "The storm tarp line has 0 units already settled, and order 10483 has 0 cents refunded and no earlier actions."
+          ]
+        },
+        {
+          "text": "The supervisor asked Policy"
+        },
+        {
+          "text": "Policy found 4.1, 4.2 and 4.4",
+          "details": [
+            "The customer reports the storm tarp arrived damaged (ripped). Under 4.1 a damaged item is refunded at its full price, and since the customer asks for a refund, the item does not come back. The line is paid 5400 cents and priced 5400 cents today, so the refund is within the $100 limit.",
+            "The damage must be reported within 30 days of ordering. Order 10483 was placed 36 days before today, so the report is outside that window on the face of the record. Whether the 8 days of late delivery change this count is open.",
+            "The storm tarp line has 0 units already settled, so this item has not been refunded or replaced before and is not yet settled under 4.4.",
+            "Could not settle: The report came 36 days after ordering, which is past the 30-day limit in 4.2. Taking off the 8 days the parcel was late gives 28 days, which is within the limit. The policy does not say how late days count, so a person must decide whether the report is in time."
+          ]
+        },
+        {
+          "text": "The supervisor asked for a draft"
+        },
+        {
+          "text": "Drafted a refund of $54.00 under 4.1 and 4.2"
+        },
+        {
+          "text": "The checker agreed"
+        },
+        {
+          "text": "Asked: the parcel was late"
+        }
+      ],
+      "ask": {
+        "question": "Refund $54.00 on order 10483?",
+        "why": [
+          "Damage must be reported within 30 days of ordering. This is day 36, but the courier was 8 days late."
+        ],
+        "found": [
+          "Ordered 17 Nov 2026, reported 23 Dec 2026",
+          "Due 1 Dec 2026, delivered 9 Dec 2026, 8 days late"
+        ],
+        "cited": [
+          "4.1 If an item arrived damaged or faulty, or is not what was ordered, refund its full price or send a replacement, whichever the customer prefers. If they do not say, refund it. The item does not come back.",
+          "4.2 It must be reported within 30 days of ordering."
+        ],
+        "reply": "I'm sorry your storm tarp arrived with a rip. Because your parcel reached you 8 days late, we've counted from that delivery delay and are refunding the tarp in full, $54.00, to the card you paid with. There's no need to send the tarp back."
+      },
+      "reply": null,
+      "costMicros": 16871
+    }
+  },
+  "roleMicros": {
+    "intake": 71,
+    "supervisor": 10032,
+    "records": 516,
+    "policy": 842,
+    "resolver": 3542,
+    "checker": 2651
+  }
+}

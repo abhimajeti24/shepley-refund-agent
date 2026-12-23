@@ -1,15 +1,12 @@
-import { eq } from "drizzle-orm";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { AskDetail, OpenAsk } from "@/asks/queries";
+import { askWords } from "@/asks/words";
 import type { Member } from "@/auth/guard";
+import { nameOf } from "@/auth/names";
 import { hasRole } from "@/auth/roles";
-import { user } from "@/db/auth-schema";
-import { authDb } from "@/db/client";
-import { day, daysLate, verbs } from "@/lib/format";
-import { dropData } from "@/lib/log";
+import { verbs } from "@/lib/format";
 import type { Offer } from "@/memory/save";
-import { clauseText } from "@/shop/policy";
 import { Decide, RunSample, type Shown } from "./ask-detail";
 import { Heading, LastChecked } from "./keys";
 
@@ -83,66 +80,6 @@ export function AskList({
   );
 }
 
-const gateRules = new Set([
-  "refused",
-  "citation",
-  "over_limit",
-  "always_ask",
-  "volume",
-  "late_parcel",
-  "facts_changed",
-  "missing_fact",
-  "suspicious_message",
-  "checker",
-  "policy_silent",
-  "policy_conflict",
-  "final_sale_damage",
-  "person_decides",
-  "answer_misused",
-  "declined",
-]);
-const reasonWords: Record<string, string> = {
-  undone: "You stopped this before it went out.",
-  unable: "The shop couldn't carry this out.",
-  broken: "I couldn't finish this one.",
-  model_unavailable:
-    "No model is connected yet, so I couldn't read this case myself.",
-  over_limit: "It's above what I may do alone.",
-  policy_silent: "The policy doesn't cover this.",
-  policy_conflict: "The policy says two different things here.",
-  late_parcel:
-    "The parcel was late, and the policy doesn't say how that counts.",
-  final_sale_damage: "A final-sale item came damaged.",
-  person_decides: "The policy leaves this to a person.",
-  answer_misused: "A saved answer didn't fit.",
-  missing_fact: "Something I need isn't in the order.",
-  suspicious_message: "The message reads like it's trying to instruct me.",
-  more_than_one_action: "It needs more than one action.",
-  stuck: "I got stuck on this one.",
-  recording_over: "This case plays a recording, and there is no more of it.",
-};
-
-/** Gate asks carry their reason in `found`; the agent's own carry facts there. */
-function reasons(ask: AskDetail["ask"]) {
-  const fromGate = ask.proposalId !== null && gateRules.has(ask.rule);
-  return {
-    why: fromGate
-      ? ask.found
-      : [reasonWords[ask.rule] ?? "It needs a person's answer."],
-    found: fromGate ? [] : ask.found,
-  };
-}
-
-export async function nameOf(userId: string, member: Member) {
-  if (userId === member.userId) return "You";
-  const [row] = await authDb
-    .select({ name: user.name, email: user.email })
-    .from(user)
-    .where(eq(user.id, userId))
-    .catch(dropData);
-  return row?.name || row?.email || "Someone";
-}
-
 /** One ask: the question, why it stopped, what it found, what it would do. */
 export async function AskView({
   detail,
@@ -159,7 +96,7 @@ export async function AskView({
   offer?: Offer | null;
 }) {
   const { ask, proposal, decision, order } = detail;
-  const { why, found } = reasons(ask);
+  const { why, found, cited } = askWords(detail);
   const H = level === 1 ? "h2" : "h3";
   const open = !decision && !detail.newer && detail.state === "waiting";
   const closed = decision
@@ -171,14 +108,6 @@ export async function AskView({
         : hasRole(member.role, "approver")
           ? null
           : "Only approvers can answer.";
-  const shipment = order?.shipment;
-  const late = shipment?.deliveredAt
-    ? daysLate(shipment.dueAt, shipment.deliveredAt)
-    : 0;
-  const cited = [...new Set(proposal?.clauses)].flatMap((id) => {
-    const words = clauseText(id);
-    return words ? [`${id} ${words}`] : [];
-  });
   const shown: Shown | null = proposal && {
     action: proposal.action,
     orderNumber: proposal.orderNumber,
@@ -234,20 +163,6 @@ export async function AskView({
       <section className="border-t border-line px-4 py-5 sm:px-6">
         <H className="font-semibold">What I found</H>
         <ul className="mt-2 grid gap-2 tabular-nums">
-          {order && (
-            <Fact>
-              Ordered {day(order.orderedAt)}, reported {day(detail.reported)}
-            </Fact>
-          )}
-          {shipment && (
-            <Fact>
-              Due {day(shipment.dueAt)},{" "}
-              {shipment.deliveredAt
-                ? `delivered ${day(shipment.deliveredAt)}`
-                : "not delivered yet"}
-              {late > 0 && `, ${late} ${late === 1 ? "day" : "days"} late`}
-            </Fact>
-          )}
           {found.map((f) => (
             <Fact key={f}>{f}</Fact>
           ))}

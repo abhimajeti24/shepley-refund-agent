@@ -30,8 +30,15 @@ export type CaseDetail = Ticket & {
 /** The workspace this transaction runs in, as set by withWorkspace. */
 const workspaceId = sql<string>`current_setting('app.workspace_id', true)`;
 
-/** Stores a ticket. The customer is whoever has exactly this address, or nobody. */
-export async function openCase(tx: Tx, ticket: Ticket): Promise<string> {
+/**
+ * Stores a ticket. The customer is whoever has exactly this address, or nobody.
+ * It arrives at `at`, or now.
+ */
+export async function openCase(
+  tx: Tx,
+  ticket: Ticket,
+  at?: Date,
+): Promise<string> {
   const senders = await tx
     .select({ id: shopCustomers.id })
     .from(shopCustomers)
@@ -47,6 +54,7 @@ export async function openCase(tx: Tx, ticket: Ticket): Promise<string> {
     subject: ticket.subject,
     message: ticket.message,
     state: "working",
+    createdAt: at,
   });
   return id;
 }

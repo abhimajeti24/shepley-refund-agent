@@ -4,6 +4,7 @@ import { refresh } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
 import { type Member, requireMember } from "@/auth/guard";
+import { nameOf } from "@/auth/names";
 import { turnAway } from "@/auth/page";
 import { type Tx, withWorkspace } from "@/db/client";
 import { actionsInWords, day, whenInWords } from "@/lib/format";
@@ -23,7 +24,6 @@ import {
   type Source,
   saveAnswer,
 } from "@/memory/save";
-import { nameOf } from "../asks/screen";
 
 /** Another saved answer, as the screens show it. */
 export type Other = { id: string; ruling: string; covers: string; by: string };

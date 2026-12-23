@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { nameOf } from "@/auth/names";
 import { pageMember } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
 import { day } from "@/lib/format";
 import { answerDetail, editOf } from "@/memory/queries";
-import { nameOf, sheet } from "../../asks/screen";
+import { sheet } from "../../asks/screen";
 import { StateWord } from "../../cases/state";
 import { EditAnswer } from "../answer-form";
 import { AnswerButtons } from "../buttons";

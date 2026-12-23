@@ -14,7 +14,8 @@
       "e2e/**",
       "scripts/**",
       "*.ts",
-      "*.json"
+      "*.json",
+      "!src/site/*.json"
     ]
   },
   "formatter": {

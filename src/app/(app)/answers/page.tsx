@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { nameOf } from "@/auth/names";
 import { pageMember } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
 import { type Listed, listAnswers } from "@/memory/queries";
-import { nameOf, sheet } from "../asks/screen";
+import { sheet } from "../asks/screen";
 import { AnswerButtons, SeeCases } from "./buttons";
 import { needsReview, Terms, WhyReview } from "./parts";
 

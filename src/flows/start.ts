@@ -31,11 +31,12 @@ export async function startCase(
 /**
  * Opens a sample case in this shop and starts its run. Its turns are played
  * back, so it needs no key and spends nothing. "full" when a guest's shop has
- * had all it may.
+ * had all it may. `now` is the day of the order and of the case.
  */
 export async function startSampleCase(
   member: Member,
   which: SampleName,
+  now = new Date(),
 ): Promise<{ caseId: string } | "full"> {
   if (!hasRole(member.role, "approver")) throw new AuthError("forbidden");
   const caseId = await withWorkspace(member.workspaceId, async (tx) => {
@@ -49,9 +50,8 @@ export async function startSampleCase(
       return null;
     const { recording, scene, ticket } = samples[which];
     // One moment for both, so the order and the turns agree on the day.
-    const now = new Date();
     const placed = await placeOrder(tx, scene, now.getTime());
-    const id = await openCase(tx, ticket(placed));
+    const id = await openCase(tx, ticket(placed), now);
     const { afterNo } = recording;
     await tx
       .update(cases)
