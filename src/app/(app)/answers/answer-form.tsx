@@ -71,6 +71,8 @@ function daysIn(text: string, min: number): number | null | undefined {
   return /^\d{1,3}$/.test(t) && n >= min && n <= 365 ? n : undefined;
 }
 
+const row = "grid gap-1.5 sm:grid-cols-[6rem_minmax(0,1fr)] sm:gap-x-4";
+
 /** A saved answer's words, what it allows and when it holds. */
 function AnswerForm({
   from,
@@ -97,6 +99,7 @@ function AnswerForm({
   instead: ReactNode;
 }) {
   const ids = useId();
+  const [question, setQuestion] = useState(draft.question);
   const [ruling, setRuling] = useState(draft.ruling);
   const [actions, setActions] = useState(draft.actions);
   const [days, setDays] = useState<Record<Days, string>>({
@@ -149,14 +152,14 @@ function AnswerForm({
 
   // As text, so the effect runs again only when what it says has changed.
   const about = "askId" in from ? from : { answerId: from.answerId };
-  const question = wrongDays.length
+  const lookup = wrongDays.length
     ? null
     : JSON.stringify({ from: about, when });
   useEffect(() => {
-    if (!question || hold) return;
+    if (!lookup || hold) return;
     let old = false;
     const wait = setTimeout(async () => {
-      const { from, when } = JSON.parse(question);
+      const { from, when } = JSON.parse(lookup);
       const found = await previewAction(from, { when }).catch(() => null);
       if (old) return;
       setPreview(found ?? "failed");
@@ -166,7 +169,7 @@ function AnswerForm({
       old = true;
       clearTimeout(wait);
     };
-  }, [question, hold]);
+  }, [lookup, hold]);
   // Pressing Save again leads there again.
   useEffect(() => {
     if (asked) overlap.current?.focus();
@@ -176,16 +179,18 @@ function AnswerForm({
     if (busy || off) return;
     setProblem(null);
     setTried(true);
-    const first = !ruling.trim()
-      ? `${ids}-ruling`
-      : !actions.length
-        ? `${ids}-${choices?.[0]}`
-        : wrongDays.length && `${ids}-${wrongDays[0].key}`;
+    const first = !question.trim()
+      ? `${ids}-question`
+      : !ruling.trim()
+        ? `${ids}-ruling`
+        : !actions.length
+          ? `${ids}-${choices?.[0]}`
+          : wrongDays.length && `${ids}-${wrongDays[0].key}`;
     if (first) return document.getElementById(first)?.focus();
     setBusy(true);
     const result = await saveAnswerAction(
       from,
-      { question: draft.question, ruling, actions, when },
+      { question, ruling, actions, when },
       choice && { ids: others.map((o) => o.id), choice },
     ).catch(() => null);
     if (result?.ok) return done(result.id);
@@ -218,8 +223,6 @@ function AnswerForm({
   }
 
   const H = `h${level}` as const;
-  const row = "grid gap-1.5 sm:grid-cols-[6rem_minmax(0,1fr)] sm:gap-x-4";
-  const noRuling = tried && !ruling.trim();
   const noAction = tried && !actions.length;
   const many = others.length > 1;
   return (
@@ -240,35 +243,29 @@ function AnswerForm({
         {title}
       </H>
       <div className="mt-4 grid gap-5">
-        <div className={row}>
-          <span className="text-slate">Question</span>
-          <p className="break-words">{draft.question}</p>
-        </div>
-        <div className={row}>
-          <label htmlFor={`${ids}-ruling`} className="text-slate sm:pt-2.5">
-            Answer
-          </label>
-          <div>
-            <textarea
-              id={`${ids}-ruling`}
-              rows={3}
-              maxLength={300}
-              value={ruling}
-              onChange={(e) => setRuling(e.target.value)}
-              aria-invalid={noRuling || undefined}
-              aria-describedby={`${ids}-ruling-note`}
-              className={`${box} block w-full py-2.5`}
-            />
-            <p
-              id={`${ids}-ruling-note`}
-              className={`mt-1.5 text-sm ${noRuling ? "text-red" : "text-slate"}`}
-            >
-              {noRuling
-                ? "Write your answer first."
-                : "Up to 300 characters. Shepley follows these words."}
-            </p>
+        {reader ? (
+          <Words
+            id={`${ids}-question`}
+            name="Question"
+            value={question}
+            onChange={setQuestion}
+            missing={tried && "Write the question first."}
+            note="Shepley compares new cases with these words. Leave out names and order numbers."
+          />
+        ) : (
+          <div className={row}>
+            <span className="text-slate">Question</span>
+            <p className="break-words">{draft.question}</p>
           </div>
-        </div>
+        )}
+        <Words
+          id={`${ids}-ruling`}
+          name="Answer"
+          value={ruling}
+          onChange={setRuling}
+          missing={tried && "Write your answer first."}
+          note="Up to 300 characters. Shepley follows these words."
+        />
         {/* biome-ignore lint/a11y/useSemanticElements: a fieldset's legend cannot sit in the grid. */}
         <div role="group" aria-labelledby={`${ids}-do`} className={row}>
           <span id={`${ids}-do`} className="text-slate sm:pt-2.5">
@@ -452,6 +449,52 @@ function AnswerForm({
         {instead}
       </div>
     </form>
+  );
+}
+
+/** Words a person must write, with what they are for under them. */
+function Words({
+  id,
+  name,
+  value,
+  onChange,
+  missing,
+  note,
+}: {
+  id: string;
+  name: string;
+  value: string;
+  onChange: (value: string) => void;
+  /** What to say while there are none, once a save was tried. */
+  missing: string | false;
+  note: string;
+}) {
+  const problem = !value.trim() && missing;
+  return (
+    <div className={row}>
+      <label htmlFor={id} className="text-slate sm:pt-2.5">
+        {name}
+      </label>
+      <div>
+        <textarea
+          id={id}
+          rows={3}
+          required
+          maxLength={300}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={`${id}-note`}
+          className={`${box} block w-full py-2.5`}
+        />
+        <p
+          id={`${id}-note`}
+          className={`mt-1.5 text-sm ${problem ? "text-red" : "text-slate"}`}
+        >
+          {problem || note}
+        </p>
+      </div>
+    </div>
   );
 }
 

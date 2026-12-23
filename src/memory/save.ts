@@ -307,6 +307,7 @@ async function sourceOf(tx: Tx, from: From, caseId: string, now: Date) {
     return {
       // Nothing is offered for a kind that cannot be saved.
       kind: offer.kind as Answer["kind"],
+      question: offer.draft.question,
       facts: offer.facts,
       caseId,
       askId: from.askId,
@@ -330,6 +331,7 @@ async function sourceOf(tx: Tx, from: From, caseId: string, now: Date) {
     );
   return {
     kind: old.kind,
+    question: old.question,
     facts,
     caseId,
     askId: old.fromAsk,
@@ -384,6 +386,9 @@ export async function saveAnswer(
     );
   const { question, ruling, when } = parsed.data;
   const actions = [...new Set(parsed.data.actions)];
+  // Code asks it, so other words would say what the answer does not cover.
+  if (isCoded(kind) && question !== source.question)
+    return refused("The words of this question cannot be changed.");
   const problem = problemWith(kind, { ...parsed.data, actions }, facts);
   if (problem) return refused(problem);
 

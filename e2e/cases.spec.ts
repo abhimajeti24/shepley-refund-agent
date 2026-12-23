@@ -1,16 +1,15 @@
-import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
-import { promisify } from "node:util";
-import type Anthropic from "@anthropic-ai/sdk";
 import type { Page } from "@playwright/test";
-import { costMicros, type ModelId } from "../src/agent/cost";
+import { costMicros } from "../src/agent/cost";
 import { cost } from "../src/app/(app)/cases/state";
 import {
+  actsTurns,
   colleague,
   expect,
-  nameWorkspace,
-  signInAsNewPerson,
+  playActs,
+  recording,
+  saying,
   test,
+  textOf,
   withAsks,
 } from "./fixtures";
 import { inspect } from "./inspect";
@@ -71,48 +70,12 @@ test("the timeline tells the sample case in order", async ({ page }) => {
   await inspect(page, "a case and its timeline");
 });
 
-type Turn = {
-  model: ModelId;
-  usage: Anthropic.Usage;
-  content: { type: string; text?: string }[];
-};
-/** A sample's recording, still a template. */
-const recording = async (
-  sample: "asks" | "acts",
-): Promise<{ recordedOn: string; turns: Turn[] }> =>
-  JSON.parse(await readFile(`src/flows/recordings/${sample}.json`, "utf8"));
-const actsTurns = async () => (await recording("acts")).turns;
 /** The case page's total, as the app prices the recorded run's usage. */
 const recordedCost = async (sample: "asks" | "acts") => {
   const { turns } = await recording(sample);
   return `Model cost ${cost(turns.reduce((n, t) => n + costMicros(t.model, t.usage), 0))}`;
 };
 const modelCost = (page: Page) => page.getByText(/^Model cost \$/);
-/** A turn's answer. A recorded one may think before it speaks. */
-const textOf = (turn: Turn) =>
-  turn.content.find((b) => b.type === "text")?.text ?? "";
-/** A recorded answer with another text in it. */
-const saying = (turn: Turn, text: string): Turn => ({
-  ...turn,
-  content: [{ type: "text", text }],
-});
-
-/** A new shop plays the acts sample with these turns, and opens its case. */
-async function playActs(
-  page: Page,
-  turns: Turn[],
-  recordedOn: string | null = null,
-) {
-  const email = await signInAsNewPerson(page);
-  await nameWorkspace(page);
-  const { stdout } = await promisify(execFile)(process.execPath, [
-    "--import",
-    "tsx",
-    "e2e/play.ts",
-    JSON.stringify({ email, turns, recordedOn }),
-  ]);
-  await page.goto(`/cases/${stdout.trim().split("\n").at(-1)}`);
-}
 const rows = (page: Page) =>
   page.getByRole("list", { name: "What happened" }).getByRole("listitem");
 

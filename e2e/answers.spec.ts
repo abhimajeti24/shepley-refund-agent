@@ -1,11 +1,15 @@
 import type { Page } from "@playwright/test";
 import {
+  actsTurns,
   colleague,
   expect,
   inDoubt,
   nameWorkspace,
+  playActs,
+  saying,
   signInAsNewPerson,
   test,
+  textOf,
   withAsks,
 } from "./fixtures";
 import { inspect } from "./inspect";
@@ -85,6 +89,11 @@ test("answer, save, and the next case closes by itself and shows the answer", as
     page.getByRole("heading", { name: "Use this answer next time?" }),
   ).toBeFocused();
   await expect(answerBox(page)).toHaveValue(YES);
+  // Code asks this question, so its words are fixed.
+  await expect(panel(page).getByRole("textbox")).toHaveCount(3);
+  await expect(
+    panel(page).getByRole("textbox", { name: "Question" }),
+  ).toHaveCount(0);
   await expect(page.getByLabel("Refund", { exact: true })).toBeChecked();
   await expect(page.getByLabel("Replacement")).not.toBeChecked();
   await expect(page.getByLabel("Late by at least")).toHaveValue("1");
@@ -408,6 +417,91 @@ test("a save whose reply was lost says it cannot tell", async ({ page }) => {
   await said.getByRole("link", { name: "Answers" }).click();
   await expect(
     (await looked).getByRole("heading", { name: "Refund it." }),
+  ).toBeVisible();
+});
+
+/** A shop where the crew left something the policy never mentions to a person. */
+async function withSilence(page: Page, what: string) {
+  const turns = await actsTurns();
+  const form = { ...JSON.parse(textOf(turns[0])), intent: "other" };
+  const reply = {
+    action: "reply_only",
+    orderNumber: null,
+    lines: [],
+    amountCents: null,
+    clauses: [],
+    reply: "Sorry, we don't wrap gifts.",
+  };
+  const asksDraft = {
+    ...turns[5],
+    content: [
+      {
+        type: "tool_use",
+        id: "toolu_silent",
+        name: "draft",
+        input: {
+          goal: "Say no to gift wrapping.",
+          open: { kind: "policy_silent", what },
+          answers: [],
+        },
+      },
+    ],
+  };
+  await playActs(page, [
+    saying(turns[0], JSON.stringify(form)),
+    ...turns.slice(1, 5),
+    asksDraft,
+    saying(turns[6], JSON.stringify(reply)),
+    turns[7],
+  ]);
+}
+
+test("a person words the question of an answer about what the policy never mentions", async ({
+  page,
+}) => {
+  const what = "Sam K. asks to have order 11201 wrapped as a gift.";
+  await withSilence(page, what);
+  await page.goto("/asks");
+  await button(page, "Approve reply").click();
+  await expect(panel(page).getByRole("heading")).toBeFocused();
+  const question = page.getByRole("textbox", { name: "Question" });
+  await expect(question).toHaveValue(what);
+  await expect(question).toHaveAccessibleDescription(
+    "Shepley compares new cases with these words. Leave out names and order numbers.",
+  );
+  await expect(question).toHaveAttribute("maxlength", "300");
+  await page.keyboard.press("Tab");
+  await expect(question).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(answerBox(page)).toBeFocused();
+  await expect(page.getByText(/^Matches/)).toBeVisible(afterUndo);
+  await inspect(page, "a question to word");
+
+  // The first thing that is missing takes focus.
+  await question.fill(" ");
+  await button(page, "Save answer").click();
+  await expect(question).toBeFocused();
+  await expect(question).toHaveAttribute("aria-invalid", "true");
+  await expect(question).toHaveAccessibleDescription(
+    "Write the question first.",
+  );
+  await inspect(page, "a question left empty");
+  await question.fill("Do we wrap gifts?");
+  await button(page, "Save answer").click();
+  await expect(answerBox(page)).toBeFocused();
+  await answerBox(page).fill("We don't wrap gifts.");
+  await save(page);
+
+  await openAnswers(page);
+  await main(page).getByRole("link", { name: "Edit" }).click();
+  await expect(question).toHaveValue("Do we wrap gifts?");
+  await question.fill("Do we wrap gifts or add a card?");
+  await button(page, "Save answer").click();
+  await expect(
+    page.getByText("Saved. Shepley will use it from now on."),
+  ).toBeFocused();
+  await expect(
+    main(page).getByText("Do we wrap gifts or add a card?"),
   ).toBeVisible();
 });
 

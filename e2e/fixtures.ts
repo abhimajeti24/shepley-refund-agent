@@ -1,5 +1,8 @@
+import { execFile } from "node:child_process";
 import { randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { promisify } from "node:util";
+import type Anthropic from "@anthropic-ai/sdk";
 import {
   type Browser,
   test as base,
@@ -7,6 +10,7 @@ import {
   type Page,
 } from "@playwright/test";
 import pg from "pg";
+import type { ModelId } from "../src/agent/cost";
 
 export { expect };
 
@@ -90,6 +94,43 @@ export async function withAsks(page: Page, count = 1) {
     ).toHaveCount(i + 1, { timeout: 30_000 });
   }
   return email;
+}
+
+export type Turn = {
+  model: ModelId;
+  usage: Anthropic.Usage;
+  content: { type: string; text?: string }[];
+};
+/** A sample's recording, still a template. */
+export const recording = async (
+  sample: "asks" | "acts",
+): Promise<{ recordedOn: string; turns: Turn[] }> =>
+  JSON.parse(await readFile(`src/flows/recordings/${sample}.json`, "utf8"));
+export const actsTurns = async () => (await recording("acts")).turns;
+/** A turn's answer. A recorded one may think before it speaks. */
+export const textOf = (turn: Turn) =>
+  turn.content.find((b) => b.type === "text")?.text ?? "";
+/** A recorded answer with another text in it. */
+export const saying = (turn: Turn, text: string): Turn => ({
+  ...turn,
+  content: [{ type: "text", text }],
+});
+
+/** A new shop plays the acts sample with these turns, and opens its case. */
+export async function playActs(
+  page: Page,
+  turns: Turn[],
+  recordedOn: string | null = null,
+) {
+  const email = await signInAsNewPerson(page);
+  await nameWorkspace(page);
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    "--import",
+    "tsx",
+    "e2e/play.ts",
+    JSON.stringify({ email, turns, recordedOn }),
+  ]);
+  await page.goto(`/cases/${stdout.trim().split("\n").at(-1)}`);
 }
 
 /** Leaves it unknown whether a closed case's action went out. */

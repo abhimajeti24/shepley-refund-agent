@@ -597,6 +597,59 @@ describe.concurrent("saving", () => {
     expect(await all(ws)).toEqual([]);
   });
 
+  test("the question code asks keeps its words, on a save and on an edit", async () => {
+    const { ws, askId } = await late();
+    const draft = await offered(ws, askId);
+    const other = { ...draft, question: "Is anything late ever fine?" };
+    const refusal = {
+      ok: false,
+      why: "refused",
+      problem: "The words of this question cannot be changed.",
+    };
+    expect(await save(ws, { askId }, other)).toEqual(refusal);
+    const id = await saved(ws, { askId }, draft);
+    expect(await save(ws, { answerId: id }, other)).toEqual(refusal);
+    expect(await live(ws)).toEqual([id]);
+    // One saved before the words were changed in code keeps those it has.
+    const question = "The parcel was late.";
+    const row = await one(ws, id);
+    await retire(ws, id);
+    const [older] = await withWorkspace(ws, (tx) =>
+      tx
+        .insert(answers)
+        .values({ ...row, id: undefined, question })
+        .returning({ id: answers.id }),
+    );
+    const edit = (question: string) =>
+      save(ws, { answerId: older.id }, { ...draft, question });
+    expect(await edit(draft.question)).toEqual(refusal);
+    expect(await edit(question)).toMatchObject({ ok: true });
+  });
+
+  test.each([
+    "policy_silent",
+    "policy_conflict",
+  ] as const)("a person words the question of %s, on a save and on an edit", async (kind) => {
+    const { ws, askId } = await quiet({
+      draft: reply,
+      signals: {
+        form: asking,
+        open: [{ kind, what: "Sam K. asks to send back a gift card, 10001." }],
+      },
+    });
+    const draft = await offered(ws, askId, { question: ` ${gift} ` });
+    const first = await saved(ws, { askId }, draft);
+    expect(await one(ws, first)).toMatchObject({ kind, question: gift });
+    const question = "Can a gift card be sent back or exchanged?";
+    const second = await saved(ws, { answerId: first }, { ...draft, question });
+    expect(await one(ws, second)).toMatchObject({ question, replaces: first });
+    // Its conditions say which cases it meets, and not its words.
+    const looked = await withWorkspace(ws, (tx) =>
+      preview(tx, { answerId: second }, { ...draft, question }),
+    );
+    expect(looked).toMatchObject({ matches: [{ caseId: "case1" }] });
+  });
+
   test("refused: an ask with no offer", async () => {
     const { ws, askId } = await late({ choice: null });
     const draft: AnswerDraft = {
@@ -692,7 +745,7 @@ describe.concurrent("answers that would collide", () => {
   test("two silent questions can be kept as different questions", async () => {
     const { ws, a, b } = await twoQuiet();
     const old = await saved(ws, { askId: a }, await offered(ws, a));
-    const draft = await offered(ws, b);
+    const draft = await offered(ws, b, { question: "May a gift card be new?" });
     expect(await save(ws, { askId: b }, draft)).toMatchObject({
       why: "overlap",
       with: [{ id: old }],

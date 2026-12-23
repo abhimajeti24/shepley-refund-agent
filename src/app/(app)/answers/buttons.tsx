@@ -17,11 +17,9 @@ import { NewestVersion, useSay } from "./said";
 
 const link =
   "inline-flex min-h-11 items-center text-carbon underline underline-offset-4 hover:no-underline";
-const lost: Changed = {
-  ok: false,
-  problem:
-    "No reply came back, so this may or may not have gone through. Reload the page to see.",
-};
+export const noReply =
+  "No reply came back, so this may or may not have gone through. Reload the page to see.";
+const lost: Changed = { ok: false, problem: noReply };
 
 /** What an approver can do with a saved answer. Opens in place, never over it. */
 export function AnswerButtons({

@@ -71,6 +71,26 @@ test("the approve button names the action and amount", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("when the reply to a decision is lost, it says so and the buttons work again", async ({
+  page,
+}) => {
+  await withAsks(page);
+  let cut = true;
+  await page.route("**/asks**", (route) =>
+    cut && route.request().method() === "POST"
+      ? route.abort()
+      : route.fallback(),
+  );
+  await approve(page).click();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(
+    "No reply came back, so this may or may not have gone through. Reload the page to see.",
+  );
+  await expect(approve(page)).not.toHaveAttribute("aria-disabled");
+  cut = false;
+  await approve(page).click();
+  await expect(page.getByText(/^Refunding \$95\.00 in \d s$/)).toBeVisible();
+});
+
 test("undo within five seconds", async ({ page }) => {
   await withAsks(page);
   await approve(page).click();
