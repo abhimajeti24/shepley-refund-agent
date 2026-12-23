@@ -13,6 +13,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Button } from "@/components/button";
+import { noReply } from "../answers/buttons";
 import { undoAction } from "./actions";
 
 /** What waits five seconds after an approval, in words. */
@@ -205,13 +206,15 @@ export function Desk({ children }: { children: ReactNode }) {
         </output>
         {going && (
           <Countdown
+            key={going.askId}
             going={going}
             onEnd={() => setGoing(null)}
             onUndone={(text) => {
-              setGoing(null);
+              // A late reply leaves a newer Undo open, and a person typing alone.
+              setGoing((g) => (g?.askId === going.askId ? null : g));
               setSaid({ text, extra: "" });
               // The Undo button is gone, and the panel may go with it.
-              status.current?.focus();
+              if (!typing(document.activeElement)) status.current?.focus();
             }}
           />
         )}
@@ -244,13 +247,16 @@ function Countdown({
   async function undo() {
     if (busy) return;
     setBusy(true);
-    const result = await undoAction(going.askId);
+    // Said by the desk, so also when the countdown has ended by then.
+    const result = await undoAction(going.askId).catch(() => null);
     onUndone(
-      result === "undone"
-        ? `Stopped. ${going.stopped}`
-        : result === "too_late"
-          ? "Too late to undo: it is already being carried out."
-          : "That can't be undone from here.",
+      result === null
+        ? noReply
+        : result === "undone"
+          ? `Stopped. ${going.stopped}`
+          : result === "too_late"
+            ? "Too late to undo: it is already being carried out."
+            : "That can't be undone from here.",
     );
   }
 

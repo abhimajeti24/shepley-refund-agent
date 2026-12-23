@@ -1032,7 +1032,7 @@ describe.concurrent("a saved answer at the gate", () => {
     expect(verdict).toMatchObject({
       rule: "late_parcel",
       why: lateWhy,
-      found: ["You said no on this case while this question was open."],
+      found: ["A person said no on this case while this question was open."],
       open: [lateOpen],
     });
     // On another case the answer still holds.

@@ -435,7 +435,7 @@ export function RunSample({ primary = false }: { primary?: boolean }) {
   async function run() {
     if (busy) return;
     setBusy(true);
-    const made = await runSampleAction();
+    const made = await runSampleAction().catch(() => ({ problem: noReply }));
     setBusy(false);
     setNote(
       "problem" in made ? (

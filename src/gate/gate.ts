@@ -372,7 +372,7 @@ async function judgement(
   const found = new Set([
     ...left.map((q) => q.what),
     ...(left.some((q) => refused.has(q.kind))
-      ? ["You said no on this case while this question was open."]
+      ? ["A person said no on this case while this question was open."]
       : []),
     ...against.values(),
     ...misused,

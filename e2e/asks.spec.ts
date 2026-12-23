@@ -17,6 +17,8 @@ const asks = (page: Page) =>
   page.getByRole("navigation", { name: "Asks" }).getByRole("link");
 const approve = (page: Page) =>
   page.getByRole("button", { name: "Approve refund of $95.00" });
+const noReply =
+  "No reply came back, so this may or may not have gone through. Reload the page to see.";
 
 test("answer the sample ask with the keyboard", async ({ page }) => {
   await withAsks(page, 2);
@@ -82,9 +84,7 @@ test("when the reply to a decision is lost, it says so and the buttons work agai
       : route.fallback(),
   );
   await approve(page).click();
-  await expect(page.getByRole("main").getByRole("alert")).toHaveText(
-    "No reply came back, so this may or may not have gone through. Reload the page to see.",
-  );
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(noReply);
   await expect(approve(page)).not.toHaveAttribute("aria-disabled");
   cut = false;
   await approve(page).click();
@@ -103,6 +103,63 @@ test("undo within five seconds", async ({ page }) => {
   );
   await page.goto("/shop/11201");
   await expect(page.getByText("Refunded")).toHaveCount(0);
+});
+
+test("an undo whose reply was lost says so, and leaves the next Undo open", async ({
+  page,
+}) => {
+  await withAsks(page, 2);
+  await asks(page).first().click();
+  await expect(heading(page)).toHaveText("Refund $95.00 on order 11201?");
+  await approve(page).click();
+  await expect(
+    page.getByRole("heading", { name: "Use this answer next time?" }),
+  ).toBeFocused();
+
+  // Only the undo gets no reply, and only once the next ask was approved.
+  let lose = () => {};
+  const lost = new Promise<void>((resolve) => {
+    lose = resolve;
+  });
+  let undo = true;
+  await page.route("**/asks**", async (route) => {
+    if (!undo || route.request().method() !== "POST") return route.fallback();
+    undo = false;
+    await lost;
+    await route.abort();
+  });
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => undo).toBe(false);
+  await page.getByRole("button", { name: "Just this once" }).click();
+  await expect(heading(page)).toHaveText("Refund $95.00 on order 11202?");
+  await approve(page).click();
+  await expect(
+    page.getByRole("heading", { name: "Use this answer next time?" }),
+  ).toBeFocused();
+
+  lose();
+  await expect(page.getByText(noReply)).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click({ timeout: 3_000 });
+  await expect(page.getByText("Stopped. Nothing was refunded.")).toBeVisible();
+});
+
+test("a sample case whose reply was lost says so, and the button works again", async ({
+  page,
+}) => {
+  await signInAsNewPerson(page);
+  await nameWorkspace(page);
+  let cut = true;
+  await page.route("**/asks**", (route) =>
+    cut && route.request().method() === "POST"
+      ? route.abort()
+      : route.fallback(),
+  );
+  const run = page.getByRole("button", { name: "Run a sample case" });
+  await run.click();
+  await expect(page.getByText(noReply)).toBeVisible();
+  cut = false;
+  await run.click();
+  await expect(asks(page)).toHaveCount(1, { timeout: 30_000 });
 });
 
 test("a half-made change stays with its own ask", async ({ page, browser }) => {
