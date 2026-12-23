@@ -1,3 +1,4 @@
+import { Moss } from "@/components/moss";
 import { OpenShop } from "@/components/open-shop";
 import { guestLimits } from "@/guest/limits";
 import { harder } from "@/site/harder";
@@ -80,15 +81,29 @@ export const Harder = () => (
       })}
     </div>
 
-    <h3 className="mt-14 text-xl font-semibold">Or run a shop yourself</h3>
-    <p className="mt-2 max-w-prose">
-      A guest shop is full of made-up orders, needs no email and is deleted
-      after {guestLimits.hours} hours. The agent&rsquo;s answers in it are
-      recorded. Everything after them is real: the gate, your decisions and what
-      it remembers.
-    </p>
-    <div className="mt-5 sm:w-64">
-      <OpenShop check />
+    <div className="group mt-14 flex flex-col gap-x-10 gap-y-4 sm:flex-row sm:justify-between">
+      <div>
+        <h3 className="text-xl font-semibold">Or run a shop yourself</h3>
+        <p className="mt-2 max-w-prose">
+          A guest shop is full of made-up orders, needs no email and is deleted
+          after {guestLimits.hours} hours. The agent&rsquo;s answers in it are
+          recorded. Everything after them is real: the gate, your decisions and
+          what it remembers.
+        </p>
+        <div className="mt-5 sm:w-64">
+          <OpenShop check />
+        </div>
+      </div>
+      {/* Both in one place, so nothing moves. The button says when it is busy.
+          Moss stays out of errors. */}
+      <div className="grid shrink-0 self-center *:[grid-area:1/1] sm:self-start">
+        <div className="group-has-[[aria-disabled],[role=alert]]:invisible">
+          <Moss pose="done" size={208} />
+        </div>
+        <div className="invisible group-has-[[aria-disabled]]:visible">
+          <Moss pose="working" size={208} />
+        </div>
+      </div>
     </div>
   </Section>
 );

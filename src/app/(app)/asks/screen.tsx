@@ -5,6 +5,7 @@ import { askWords } from "@/asks/words";
 import type { Member } from "@/auth/guard";
 import { nameOf } from "@/auth/names";
 import { hasRole } from "@/auth/roles";
+import { Moss } from "@/components/moss";
 import { verbs } from "@/lib/format";
 import type { Offer } from "@/memory/save";
 import { Decide, RunSample, type Shown } from "./ask-detail";
@@ -207,30 +208,38 @@ export function Nothing({
   return (
     <>
       <Heading level={1}>Asks</Heading>
-      <div className={`mt-6 px-4 py-6 sm:px-6 ${sheet}`}>
-        {ever ? (
-          <>
-            <p className="text-lg font-semibold">Nothing needs you.</p>
-            <p className="mt-1 text-slate">
-              <LastChecked />
-            </p>
-            {approver && <RunSample />}
-          </>
-        ) : (
-          <>
-            <p className="text-lg font-semibold">No asks yet.</p>
-            <p className="mt-1 max-w-prose text-slate">
-              When a case needs a person, it waits here. The sample case shows
-              how: a torn tent that came late, and a policy that doesn't say how
-              that counts.
-            </p>
-            {approver ? (
-              <RunSample primary />
-            ) : (
-              <p className="mt-4">An approver can run a sample case.</p>
-            )}
-          </>
-        )}
+      <div
+        className={`mt-6 px-4 py-6 sm:flex sm:items-center sm:justify-between sm:gap-x-10 sm:px-6 ${sheet}`}
+      >
+        <div>
+          {ever ? (
+            <>
+              <p className="text-lg font-semibold">Nothing needs you.</p>
+              <p className="mt-1 text-slate">
+                <LastChecked />
+              </p>
+              {approver && <RunSample />}
+            </>
+          ) : (
+            <>
+              <p className="text-lg font-semibold">No asks yet.</p>
+              <p className="mt-1 max-w-prose text-slate">
+                When a case needs a person, it waits here. The sample case shows
+                how: a torn tent that came late, and a policy that doesn't say
+                how that counts.
+              </p>
+              {approver ? (
+                <RunSample primary />
+              ) : (
+                <p className="mt-4">An approver can run a sample case.</p>
+              )}
+            </>
+          )}
+        </div>
+        {/* The picture has an empty edge. */}
+        <div className="-mb-6 -ml-9 shrink-0 sm:m-0">
+          <Moss pose="resting" size={176} />
+        </div>
       </div>
     </>
   );

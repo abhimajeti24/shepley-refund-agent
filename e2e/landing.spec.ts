@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
 import type { Demo } from "../src/site/demo";
 import type { Hard } from "../src/site/harder";
-import { ACCOUNT, expect, test } from "./fixtures";
+import { ACCOUNT, expect, test, withAsks } from "./fixtures";
 import { inspect } from "./inspect";
 
 const demo: Demo = JSON.parse(readFileSync("src/site/demo.json", "utf8"));
@@ -443,6 +443,11 @@ test.describe("without scripts", () => {
     });
     await expect(page.locator('details[name="ticket"][open]')).toHaveCount(1);
   });
+
+  test("the captions are there without scripts", async ({ page }) => {
+    await page.goto("/");
+    await expectStills(page);
+  });
 });
 
 test("each of the six tickets can be read, and m34 says it was wrong", async ({
@@ -672,6 +677,302 @@ test.describe("signed in", () => {
     expect(asked).toEqual(["/api/auth/get-session"]);
     await open.last().click();
     await expect(page).toHaveURL(/\/asks$/);
+  });
+});
+
+const captions = [
+  "The sheep are the tickets. Moss gathers them without help.",
+  "One stays apart, because the policy does not say where it belongs.",
+  "Moss does not guess. It stops, sits down and looks at you.",
+];
+const sheepdog = (page: Page) =>
+  page.getByRole("region", { name: "It works like a sheepdog" });
+/** Pictures of Moss in this place, whether or not they can be seen. */
+const moss = (place: Page | Locator) => place.locator('img[src*="/moss/"]');
+
+/** Three pictures, each with its caption, and no moving scene. */
+async function expectStills(page: Page) {
+  const steps = sheepdog(page).getByRole("listitem");
+  await expect(steps).toHaveText(captions);
+  for (const [i, step] of (await steps.all()).entries()) {
+    await step.scrollIntoViewIfNeeded();
+    const still = step.locator(`img[src="/moss/still-${i + 1}.webp"]`);
+    await expect(still).toBeInViewport();
+    await expect(still).toHaveAttribute("alt", "");
+    // Really loaded, and not only its place.
+    await expect
+      .poll(() => still.evaluate((el: HTMLImageElement) => el.naturalWidth))
+      .toBe(960);
+  }
+  await expect(sheepdog(page).locator("canvas")).toBeHidden();
+}
+
+test.describe("the gather", () => {
+  /** Counts the frames that the page asks for. */
+  const countFrames = (page: Page) => {
+    const asked = new Set<string>();
+    page.on("request", (r) => {
+      if (r.url().includes("/moss/gather-")) asked.add(r.url());
+    });
+    return asked;
+  };
+
+  test("follows the scroll, and its last frame is the asking pose", async ({
+    page,
+  }) => {
+    const asked = countFrames(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    const canvas = sheepdog(page).locator("canvas");
+    /** Goes to where this part of the way through the scene is behind. */
+    const go = (part: number) =>
+      canvas.evaluate((el, part) => {
+        // The box that stays in the middle of the window, and the way it has.
+        const held = el.parentElement as HTMLElement;
+        const { top, height } = (
+          held.parentElement as HTMLElement
+        ).getBoundingClientRect();
+        const start = top - (innerHeight - held.offsetHeight) / 2;
+        scrollBy({
+          top: start + (height - held.offsetHeight) * part,
+          behavior: "instant",
+        });
+      }, part);
+    const frame = () => canvas.getAttribute("data-frame").then(Number);
+    /** Which captions stand out, and which step back. */
+    const lit = () =>
+      sheepdog(page)
+        .getByRole("listitem")
+        .evaluateAll((all) =>
+          all.map(
+            (el) =>
+              getComputedStyle(el).color ===
+              getComputedStyle(document.body).color,
+          ),
+        );
+    /** Whether the picture holds canary: a person is needed. */
+    const canary = () =>
+      canvas.evaluate((el: HTMLCanvasElement) => {
+        const { data } = (
+          el.getContext("2d") as CanvasRenderingContext2D
+        ).getImageData(0, 0, el.width, el.height);
+        for (let i = 0; i < data.length; i += 4)
+          if (
+            data[i + 3] === 255 &&
+            data[i] > 240 &&
+            data[i + 1] > 200 &&
+            data[i + 2] < 90
+          )
+            return true;
+        return false;
+      });
+
+    await go(0);
+    await expect.poll(() => asked.size).toBe(60);
+    await expect(canvas).toBeInViewport({ ratio: 1 });
+    await expect(sheepdog(page).getByRole("listitem")).toHaveText(captions);
+    await expect(moss(sheepdog(page)).first()).toBeHidden();
+    await expect.poll(frame).toBe(0);
+    await expect.poll(lit).toEqual([true, false, false]);
+    expect(await canary()).toBe(false);
+
+    let before = 0;
+    for (const [part, step] of [
+      [0.2, 0],
+      [0.55, 1],
+      [0.75, 2],
+    ]) {
+      await go(part);
+      await expect.poll(frame).toBeGreaterThan(before);
+      await expect.poll(lit).toEqual([0, 1, 2].map((i) => i === step));
+      await expect(canvas).toBeInViewport({ ratio: 1 });
+      expect(await canary()).toBe(false);
+      before = await frame();
+    }
+    await go(1);
+    await expect.poll(frame).toBe(59);
+    await expect.poll(lit).toEqual([false, false, true]);
+    await expect(canvas).toBeInViewport({ ratio: 1 });
+    expect(await canary()).toBe(true);
+    // And back, because the scroll moves it and not the time.
+    await go(0.2);
+    await expect.poll(frame).toBeLessThan(before);
+    await inspect(page, "in the middle of the gather");
+  });
+
+  for (const [who, size, reducedMotion] of [
+    ["on a phone", { width: 375, height: 700 }, "no-preference"],
+    ["with reduced motion", { width: 1280, height: 800 }, "reduce"],
+  ] as const)
+    test(`${who} there are three stills and no frame is loaded`, async ({
+      page,
+    }) => {
+      const asked = countFrames(page);
+      await page.emulateMedia({ reducedMotion });
+      await page.setViewportSize(size);
+      await page.goto("/");
+      await expectStills(page);
+      await page.getByRole("contentinfo").scrollIntoViewIfNeeded();
+      await page.waitForLoadState("networkidle");
+      expect([...asked]).toEqual([]);
+    });
+
+  test("a window made wide enough gets the scene after all", async ({
+    page,
+  }) => {
+    const asked = countFrames(page);
+    await page.setViewportSize({ width: 900, height: 800 });
+    await page.goto("/");
+    await expectStills(page);
+    expect(asked.size).toBe(0);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const canvas = sheepdog(page).locator("canvas");
+    await expect(canvas).toBeVisible();
+    await expect(canvas).toHaveAttribute("data-frame", /^\d+$/);
+  });
+});
+
+test.describe("Moss", () => {
+  const pose = (place: Page | Locator, name: string) =>
+    place.locator(`img[src="/moss/${name}.webp"]`);
+  /** Where everything is that could move when a picture comes or goes. */
+  const boxes = (page: Page) =>
+    page
+      .locator("main :is(h1, h2, h3, p, button, a, input)")
+      .evaluateAll((all) =>
+        all.map((el) => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return [x, y + scrollY, width, height].map(Math.round).join(" ");
+        }),
+      );
+
+  for (const [path, before] of [
+    ["/", "done"],
+    ["/sign-in", null],
+  ] as const)
+    test(`works while a shop is filling, on ${path}, and nothing moves`, async ({
+      page,
+    }) => {
+      // Never answered: the shop goes on filling.
+      await page.route("**/api/auth/guest", () => {});
+      for (const width of [1280, 375]) {
+        await page.setViewportSize({ width, height: 700 });
+        await page.goto(path);
+        const main = page.getByRole("main");
+        const open = main.getByRole("button", { name: "Open a guest shop" });
+        await open.scrollIntoViewIfNeeded();
+        await expect(pose(main, "working")).toBeHidden();
+        if (before) await expect(pose(main, before)).toBeInViewport();
+        await page.waitForLoadState("networkidle");
+        const places = await boxes(page);
+
+        await open.click();
+        await expect(pose(main, "working")).toBeInViewport({ ratio: 1 });
+        if (before) await expect(pose(main, before)).toBeHidden();
+        expect(await boxes(page)).toEqual(places);
+      }
+      // The header has its own button, and no room for a dog.
+      await expect(moss(page.getByRole("banner"))).toHaveCount(0);
+    });
+
+  test("is not on money buttons, errors, Security or logs", async ({
+    page,
+  }) => {
+    await page.route("**/api/auth/guest", (route) =>
+      route.fulfill({ status: 500, body: "{}" }),
+    );
+    for (const path of ["/", "/sign-in"]) {
+      await page.goto(path);
+      const main = page.getByRole("main");
+      await main.getByRole("button", { name: "Open a guest shop" }).click();
+      const error = main.getByRole("alert");
+      await expect(error).toHaveText("The shop didn't open. Try again.");
+      await expect(moss(error)).toHaveCount(0);
+      for (const name of ["done", "working"])
+        for (const picture of await pose(main, name).all())
+          await expect(picture).toBeHidden();
+      await expect(moss(page.getByRole("button"))).toHaveCount(0);
+    }
+    await page.goto("/");
+    await expect(moss(page).first()).toBeAttached();
+    for (const place of [
+      page.getByRole("region", { name: "Security" }),
+      first(page),
+      next(page),
+    ]) {
+      await expect(place).toHaveCount(1);
+      await expect(moss(place)).toHaveCount(0);
+    }
+
+    // An ask with its buttons, and the log of its case.
+    await withAsks(page);
+    await expect(
+      button(page, "Approve refund of $95.00").first(),
+    ).toBeVisible();
+    await expect(moss(page)).toHaveCount(0);
+    await page.goto("/cases");
+    await page.getByRole("link", { name: /Maya R\./ }).click();
+    await expect(
+      page.getByRole("list", { name: "What happened" }),
+    ).toBeVisible();
+    await expect(moss(page)).toHaveCount(0);
+  });
+
+  test("rests when nothing is waiting, and is stuck where no page is", async ({
+    page,
+  }) => {
+    await withAsks(page, 0);
+    await expect(page.getByText("No asks yet.")).toBeVisible();
+    await expect(pose(page, "resting")).toBeInViewport();
+    await expect(moss(page)).toHaveCount(1);
+    await page.goto("/nothing-here");
+    await expect(heading(page, "Page not found")).toBeVisible();
+    await expect(pose(page, "stuck")).toBeInViewport({ ratio: 1 });
+    await expect(moss(page)).toHaveCount(1);
+  });
+
+  test("the pictures are kept for a day and need no policy", async ({
+    request,
+  }) => {
+    const picture = await request.get("/moss/gather-00.webp");
+    expect(picture.status()).toBe(200);
+    const { "cache-control": keeps, ...headers } = picture.headers();
+    expect(keeps).toBe("public, max-age=86400");
+    expect(headers["content-type"]).toBe("image/webp");
+    expect(headers["x-content-type-options"]).toBe("nosniff");
+    expect(headers["content-security-policy"]).toBeUndefined();
+  });
+
+  test("asks in the picture that a shared link shows", async ({
+    page,
+    request,
+    baseURL,
+  }) => {
+    const told = (name: string) =>
+      page.locator(`meta[property="${name}"], meta[name="${name}"]`);
+    for (const path of ["/", "/results", "/privacy", "/sign-in"]) {
+      await page.goto(path);
+      await expect(told("og:title")).toHaveAttribute(
+        "content",
+        await page.title(),
+      );
+      await expect(told("og:description")).toHaveAttribute(
+        "content",
+        (await told("description").getAttribute("content")) ?? "none",
+      );
+      await expect(told("og:image:alt")).toHaveAttribute("content", /Shepley/);
+      await expect(told("og:image:width")).toHaveAttribute("content", "1200");
+      await expect(told("og:image:height")).toHaveAttribute("content", "630");
+      await expect(told("twitter:card")).toHaveAttribute(
+        "content",
+        "summary_large_image",
+      );
+      const url = (await told("og:image").getAttribute("content")) ?? "";
+      expect(url.startsWith(`${baseURL}/`), url).toBe(true);
+      const picture = await request.get(url);
+      expect(picture.status()).toBe(200);
+      expect(picture.headers()["content-type"]).toBe("image/png");
+    }
   });
 });
 

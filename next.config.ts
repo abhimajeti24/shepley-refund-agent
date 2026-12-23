@@ -32,6 +32,11 @@ export const nextConfig: NextConfig = {
         },
       ],
     },
+    // Their names carry no hash, so a changed picture shows after a day.
+    {
+      source: "/moss/:path*",
+      headers: [{ key: "Cache-Control", value: "public, max-age=86400" }],
+    },
   ],
 };
 

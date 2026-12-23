@@ -32,6 +32,7 @@ export function proxy(request: NextRequest) {
 }
 
 // Durable runs talk to themselves under /.well-known/workflow/: no session there.
+// A picture runs nothing, and the front page can ask for 60 of Moss.
 export const config = {
-  matcher: "/((?!_next/static|_next/image|.well-known/workflow/).*)",
+  matcher: "/((?!_next/static|_next/image|.well-known/workflow/|moss/).*)",
 };

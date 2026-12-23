@@ -5,7 +5,13 @@ import { expect, test } from "./fixtures";
 // cannot see: the way to the server, and a server that was asleep.
 
 /** What a limit is over gets fixed in the page. The limit stays. */
-const LIMIT = { paint: 2_000, jumps: 0.05, press: 200, scripts: 165_000 };
+const LIMIT = {
+  paint: 2_000,
+  jumps: 0.05,
+  press: 200,
+  scripts: 165_000,
+  frames: 1_500_000,
+};
 
 test.use({
   viewport: { width: 412, height: 823 },
@@ -253,4 +259,75 @@ test("scripts stay within 165,000 bytes", async ({ page }) => {
   );
   expect(bytes).toBeGreaterThan(0);
   expect(bytes).toBeLessThanOrEqual(LIMIT.scripts);
+});
+
+test.describe("in a wide window", () => {
+  test.use({
+    viewport: { width: 1280, height: 800 },
+    deviceScaleFactor: 1,
+    isMobile: false,
+    hasTouch: false,
+  });
+
+  test("no frame of the gather is asked for before it is near, and all are at most 1,500,000 bytes", async ({
+    page,
+  }) => {
+    // Low, so that the page begins far from the scene.
+    await page.setViewportSize({ width: 1280, height: 500 });
+    const quiet = watch(page);
+    const cdp = await slow(page);
+    const frames = new Set<string>();
+    let bytes = 0;
+    cdp.on("Network.requestWillBeSent", (e) => {
+      if (e.request.url.includes("/moss/gather-")) frames.add(e.requestId);
+    });
+    cdp.on("Network.loadingFinished", (e) => {
+      if (frames.has(e.requestId)) bytes += e.encodedDataLength;
+    });
+    await open(page);
+    await quiet();
+    /** How far below the window the scene begins, in windows. */
+    const away = () =>
+      page
+        .getByRole("region", { name: "It works like a sheepdog" })
+        .evaluate(
+          (el) =>
+            (el.lastElementChild as Element).getBoundingClientRect().top /
+              innerHeight -
+            1,
+        );
+    // Down in small steps, to the last place from which it is not near.
+    let steps = 0;
+    for (; (await away()) > 1.1; steps++) {
+      expect(frames.size).toBe(0);
+      await page.evaluate(() => scrollBy({ top: 50, behavior: "instant" }));
+      await quiet();
+    }
+    expect(steps).toBeGreaterThan(0);
+    await scrollToEnd(page, quiet);
+    console.log(`frames: ${bytes} bytes in ${frames.size}`);
+    expect(frames.size).toBe(60);
+    expect(bytes).toBeGreaterThan(0);
+    expect(bytes).toBeLessThanOrEqual(LIMIT.frames);
+  });
+
+  test("where the gather is near from the start, the page is painted before it asks for a frame", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 1600 });
+    const quiet = watch(page);
+    await slow(page);
+    await open(page);
+    await quiet();
+    const { painted, asked } = await page.evaluate(() => ({
+      painted: performance.getEntriesByName("first-contentful-paint")[0]
+        .startTime,
+      asked: performance
+        .getEntriesByType("resource")
+        .filter((e) => e.name.includes("/moss/gather-"))
+        .map((e) => e.startTime),
+    }));
+    expect(asked).toHaveLength(60);
+    expect(Math.min(...asked)).toBeGreaterThan(painted);
+  });
 });

@@ -1,7 +1,5 @@
-import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import icon from "@/app/icon.svg";
 import type { Role } from "@/crew/models";
 import { product } from "@/lib/product";
 import { REVIEW_DAYS } from "@/memory/answers";
@@ -19,7 +17,7 @@ import {
 } from "@/site/results";
 import { link, longDay, panel } from "./told";
 
-// Sections 3 to 9. Words by hand, numbers from the code and the stored runs.
+// Sections 4 to 9. Words by hand, numbers from the code and the stored runs.
 
 const inline = "text-carbon underline underline-offset-4 hover:no-underline";
 
@@ -56,36 +54,6 @@ export const Section = ({
     <p className="mt-3 max-w-prose sm:text-lg">{lead}</p>
     {children}
   </section>
-);
-
-const captions = [
-  "The sheep are the tickets. Moss gathers them without help.",
-  "One stays apart, because the policy does not say where it belongs.",
-  "Moss does not guess. It stops, sits down and looks at you.",
-];
-export const Sheepdog = () => (
-  <Section
-    id="sheepdog"
-    title="It works like a sheepdog"
-    lead={`${product.mascot} is the dog in the logo, and ${product.name} does the job the same way.`}
-  >
-    <div className="mt-8 grid gap-8 md:grid-cols-[14rem_minmax(0,1fr)] md:items-center md:gap-14">
-      <Image
-        src={icon}
-        alt=""
-        width={224}
-        height={224}
-        className="size-32 md:size-56"
-      />
-      <ol className="space-y-5 text-xl tracking-tight text-balance sm:text-2xl">
-        {captions.map((caption) => (
-          <li key={caption} className="last:font-semibold">
-            {caption}
-          </li>
-        ))}
-      </ol>
-    </div>
-  </Section>
 );
 
 const heldTo: Record<(typeof gateRules)[number]["on"], string> = {

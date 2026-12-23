@@ -111,6 +111,75 @@
   }
 }
 
+/* The gather is a scene that follows the scroll where there is room for it, scripts
+   can draw it and nobody asked for stillness. Everywhere else it is three
+   stills. gather-scene.tsx asks the same before it loads anything. */
+@custom-variant moves {
+  @media (min-width: 1024px) and (prefers-reduced-motion: no-preference) and (
+      scripting: enabled
+    ) {
+    @slot;
+  }
+}
+/* How wide its picture is, how tall that is with the captions, and what is left
+   of the window above and below. */
+@utility gather {
+  --wide: min(80rem, 100vw - 3rem);
+  --tall: min(100svh, 12rem + var(--wide) * 7 / 16);
+  --edge: calc((100svh - var(--tall)) / 2);
+  view-timeline: --gather;
+  view-timeline-inset: var(--edge);
+}
+/* The caption of what is on the screen stands out, and the other two step back.
+   One stays apart from frame 27 on, and Moss stops at frame 47. The percentages
+   say when that is, with the last frame reached at 85 %. Without scroll
+   timelines all three stand out. */
+@utility in-step {
+  @variant moves {
+    @supports (animation-timeline: view()) {
+      animation: step-1 1ms both;
+      animation-timeline: --gather;
+      animation-range: contain;
+      &:nth-child(2) {
+        animation-name: step-2;
+      }
+      &:nth-child(3) {
+        animation-name: step-3;
+      }
+    }
+  }
+}
+@keyframes step-1 {
+  37% {
+    color: var(--color-ink);
+  }
+  40%,
+  to {
+    color: var(--color-slate);
+  }
+}
+@keyframes step-2 {
+  from,
+  37%,
+  69%,
+  to {
+    color: var(--color-slate);
+  }
+  40%,
+  66% {
+    color: var(--color-ink);
+  }
+}
+@keyframes step-3 {
+  from,
+  66% {
+    color: var(--color-slate);
+  }
+  69% {
+    color: var(--color-ink);
+  }
+}
+
 /* Not laid out until it is near the screen. Laying out the whole front page was
    most of the wait for its first paint. The height is a guess until then, so
    only for browsers that keep the place when it turns out different. Someone

@@ -1,6 +1,7 @@
+import { unstable_doesMiddlewareMatch as goesThrough } from "next/experimental/testing/server";
 import { NextRequest } from "next/server";
 import { afterEach, expect, test, vi } from "vitest";
-import { proxy } from "@/proxy";
+import { config, proxy } from "@/proxy";
 import { nextConfig } from "../next.config";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -44,6 +45,14 @@ test("every request gets a new nonce, and the page is told which", () => {
   );
 });
 
+test("pages get the policy, and the pictures of Moss do not pass through here", () => {
+  const passes = (url: string) => goesThrough({ config, nextConfig, url });
+  for (const page of ["/", "/results", "/sign-in", "/asks", "/moss", "/mossy"])
+    expect(passes(page), page).toBe(true);
+  for (const file of ["/moss/gather-00.webp", "/moss/stuck.webp"])
+    expect(passes(file), file).toBe(false);
+});
+
 test("the looser rules Next.js needs are for development only", () => {
   vi.stubEnv("NODE_ENV", "production");
   const live = policy();
@@ -56,7 +65,7 @@ test("the looser rules Next.js needs are for development only", () => {
   expect(dev["style-src"]).toBe("'self' 'unsafe-inline'");
 });
 
-test("fixed headers go on every response", async () => {
+test("fixed headers go on every response, and pictures of Moss keep for a day", async () => {
   expect(await nextConfig.headers?.()).toEqual([
     {
       source: "/:path*",
@@ -72,6 +81,10 @@ test("fixed headers go on every response", async () => {
           value: "camera=(), microphone=(), geolocation=()",
         },
       ],
+    },
+    {
+      source: "/moss/:path*",
+      headers: [{ key: "Cache-Control", value: "public, max-age=86400" }],
     },
   ]);
 });
