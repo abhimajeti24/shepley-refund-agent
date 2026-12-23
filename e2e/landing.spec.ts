@@ -45,6 +45,7 @@ async function decided(
 }
 
 const waiting = "Same question. What happens here depends on your answer.";
+const replayed = "This case is replayed from a real run too.";
 
 async function approve(page: Page) {
   await button(page, "Approve refund of $95.00").click();
@@ -76,6 +77,7 @@ async function save(page: Page) {
   await expect(next(page).getByText("Refunded $54.00")).toBeVisible();
   await expect(next(page)).toContainText(demo.next.saved.reply ?? "none");
   await expect(next(page)).not.toContainText("so it asks");
+  await expect(next(page)).toContainText(replayed);
   await expect(page.getByText("Refunded $95.00")).toHaveCount(1);
 }
 
@@ -85,6 +87,7 @@ async function asksAgain(page: Page, why: string) {
   await expect(heading(page, "Refund $54.00 on order 10483?")).toBeVisible();
   await expect(next(page)).not.toContainText("Used a saved answer");
   await expect(page.getByText("Refunded $54.00")).toHaveCount(0);
+  await expect(next(page)).toContainText(replayed);
 }
 
 type Counted = { moves?: number };
@@ -129,6 +132,9 @@ test("the first screen asks, before any press", async ({ page }) => {
   expect(await fills(page)).toEqual([["canary"], []]);
   await expect(next(page)).toContainText(demo.next.saved.message);
   await expect(next(page)).toContainText(waiting);
+  await expect(next(page)).toContainText(
+    "This ticket is replayed from a real run too.",
+  );
   await expect(next(page)).not.toContainText("Used a saved answer");
   await next(page).getByRole("link", { name: "Go up to the question" }).click();
   await expect(heading(page, "Refund $95.00 on order 10482?")).toBeInViewport();
@@ -178,6 +184,8 @@ test("approve, not this time: the next case asks and says why; go back and save,
 
   await button(page, "Go back and save").click();
   await expect(heading(page, "Use this answer next time?")).toBeFocused();
+  // Nothing was approved again, so nothing says so.
+  await expect(page.getByRole("status")).toHaveText("");
   await expect(next(page)).toContainText(waiting);
   await save(page);
 });
@@ -220,6 +228,31 @@ test("decline: another reply goes out, and the next case asks; go back and appro
     colours: [["canary"], []],
   });
   await expect(first(page)).not.toContainText(demo.declined.reply);
+  await approve(page);
+  await save(page);
+});
+
+test("the browser's Back after See the next case keeps the decline, and the buttons still work", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await button(page, "Decline").click();
+  await button(page, "Decline").click();
+  const on = first(page).getByRole("link", { name: "See the next case" });
+  await on.click();
+  await expect(page).toHaveURL("/#next");
+  await expect(on).not.toBeInViewport();
+
+  await page.goBack();
+  await expect(page).toHaveURL("/");
+  // Long enough for a router that wanted to load the page again.
+  await page.waitForLoadState("networkidle");
+  await expect(on).toBeInViewport();
+  await expect(first(page)).toContainText(demo.declined.reply);
+  await asksAgain(page, "A no isn’t saved, so it asks.");
+
+  await button(page, "Go back and approve").click();
+  await expect(heading(page, "Refund $95.00 on order 10482?")).toBeFocused();
   await approve(page);
   await save(page);
 });
@@ -309,6 +342,12 @@ test("at 375 px the question comes before what led to it", async ({ page }) => {
   await seen("Cancel");
   await button(page, "Cancel").click();
   await approve(page);
+  await seen("Save this answer");
+  // The question that waits is now the second one, so the link leads there.
+  await next(page).getByRole("link", { name: "Go up to the question" }).click();
+  await expect(heading(page, "Use this answer next time?")).toBeInViewport({
+    ratio: 1,
+  });
   await seen("Save this answer");
   await button(page, "Not this time").click();
   await seen("Go back and save");

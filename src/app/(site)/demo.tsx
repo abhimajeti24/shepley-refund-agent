@@ -15,14 +15,6 @@ import type { Demo as Recorded, Told, ToldRow } from "@/site/demo";
 /** `sure`: the decline shows its fixed reason and waits. */
 type At = "asked" | "sure" | "approved" | "saved" | "not_saved" | "declined";
 
-/** What each press is answered with, for people who cannot see it change. */
-const said: Partial<Record<At, string>> = {
-  approved: "Approved.",
-  saved: "Saved. Shepley will use it from now on.",
-  not_saved: "Not saved.",
-  declined: "Declined.",
-};
-
 const inset = "px-4 py-5 sm:px-6";
 const columns = "md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]";
 const link =
@@ -41,6 +33,8 @@ const amountIn = (question = "") => question.match(/\$[\d,.]+/)?.[0];
 export function Demo({ demo }: { demo: Recorded }) {
   const { first, approved, offer, declined, next } = demo;
   const [at, setAt] = useState<At>("asked");
+  // What the last press decided, for people who cannot see it change.
+  const [said, setSaid] = useState("");
   // Until scripts run nothing can answer a press, so the buttons are off.
   const off = useSyncExternalStore(
     () => () => {},
@@ -49,32 +43,39 @@ export function Demo({ demo }: { demo: Recorded }) {
   );
 
   /** Changes the one state, then takes the visitor to the heading of what changed. */
-  const press = (to: At, id: string) => (e: MouseEvent) => {
-    // The rest of a double click can land on a button that has just appeared.
-    if (e.detail > 1) return;
-    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const carry = to === "saved" && !calm && "startViewTransition" in document;
-    const show = () => {
-      flushSync(() => setAt(to));
-      const changed = document.getElementById(id);
-      changed?.focus({ preventScroll: true });
-      // Its buttons too: on a phone they are further down than the heading.
-      const part = changed?.closest("[data-part]");
-      (part ?? changed)?.scrollIntoView({
-        block: part ? "nearest" : "start",
-        behavior: calm || carry ? "instant" : "smooth",
-      });
+  const press =
+    (to: At, id: string, says = "") =>
+    (e: MouseEvent) => {
+      // The rest of a double click can land on a button that has just appeared.
+      if (e.detail > 1) return;
+      const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const carry =
+        to === "saved" && !calm && "startViewTransition" in document;
+      const show = () => {
+        flushSync(() => {
+          setAt(to);
+          setSaid(says);
+        });
+        const changed = document.getElementById(id);
+        changed?.focus({ preventScroll: true });
+        // Its buttons too: on a phone they are further down than the heading.
+        const part = changed?.closest("[data-part]");
+        (part ?? changed)?.scrollIntoView({
+          block: part ? "nearest" : "start",
+          behavior: calm || carry ? "instant" : "smooth",
+        });
+      };
+      if (!carry) return show();
+      // It is refused in a hidden tab, for one. The change is made all the same.
+      document.startViewTransition(show).ready.catch(() => {});
     };
-    if (!carry) return show();
-    // It is refused in a hidden tab, for one. The change is made all the same.
-    document.startViewTransition(show).ready.catch(() => {});
-  };
 
   const asking = at === "asked" || at === "sure";
+  const undecided = asking || at === "approved";
   const uses = next.saved.rows.findIndex((r) => r.used);
   return (
     <>
-      <output className="sr-only">{said[at]}</output>
+      <output className="sr-only">{said}</output>
       <section aria-labelledby="asks-once">
         <div className={`grid gap-y-3 md:items-end ${columns}`}>
           <h1
@@ -102,7 +103,7 @@ export function Demo({ demo }: { demo: Recorded }) {
                     <Button
                       kind="primary"
                       disabled={off}
-                      onClick={press("approved", "outcome")}
+                      onClick={press("approved", "outcome", "Approved.")}
                     >
                       Approve refund of {amountIn(first.ask?.question)}
                     </Button>
@@ -128,7 +129,7 @@ export function Demo({ demo }: { demo: Recorded }) {
                     answers that one.
                   </p>
                   <div className="mt-4 flex flex-wrap gap-3">
-                    <Button onClick={press("declined", "outcome")}>
+                    <Button onClick={press("declined", "outcome", "Declined.")}>
                       Decline
                     </Button>
                     <Button kind="quiet" onClick={press("asked", "question")}>
@@ -170,16 +171,27 @@ export function Demo({ demo }: { demo: Recorded }) {
               {at === "approved" ? (
                 <div data-part className="scroll-my-4 border-t border-line">
                   <div className={`[view-transition-name:answer] ${inset}`}>
-                    <h3 id="offer" tabIndex={-1} className={heading}>
+                    <h3
+                      id="offer"
+                      tabIndex={-1}
+                      className={`scroll-mt-6 ${heading}`}
+                    >
                       Use this answer next time?
                     </h3>
                     <Ruling offer={offer} />
                   </div>
                   <div className="flex flex-wrap gap-3 px-4 pb-5 sm:px-6">
-                    <Button kind="primary" onClick={press("saved", "next")}>
+                    <Button
+                      kind="primary"
+                      onClick={press(
+                        "saved",
+                        "next",
+                        "Saved. Shepley will use it from now on.",
+                      )}
+                    >
                       Save this answer
                     </Button>
-                    <Button onClick={press("not_saved", "next")}>
+                    <Button onClick={press("not_saved", "next", "Not saved.")}>
                       Not this time
                     </Button>
                   </div>
@@ -265,17 +277,18 @@ export function Demo({ demo }: { demo: Recorded }) {
               <p className="text-xl font-semibold text-balance">
                 Same question. What happens here depends on your answer.
               </p>
-              <a href="#asks-once" className={`mt-2 ${link}`}>
+              <a
+                href={at === "approved" ? "#offer" : "#asks-once"}
+                className={`mt-2 ${link}`}
+              >
                 Go up to the question
               </a>
             </div>
           </Case>
         )}
-        {!asking && at !== "approved" && (
-          <p className="mt-3 text-sm text-slate">
-            This case is replayed from a real run too.
-          </p>
-        )}
+        <p className="mt-3 text-sm text-slate">
+          This {undecided ? "ticket" : "case"} is replayed from a real run too.
+        </p>
       </section>
     </>
   );
