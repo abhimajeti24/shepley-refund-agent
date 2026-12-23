@@ -113,11 +113,15 @@
 
 /* Not laid out until it is near the screen. Laying out the whole front page was
    most of the wait for its first paint. The height is a guess until then, so
-   only for browsers that keep the place when it turns out different. */
+   only for browsers that keep the place when it turns out different. Someone
+   who comes back needs the real heights at once: see real-heights.tsx. */
 @utility offscreen-later {
   @supports (overflow-anchor: auto) {
     content-visibility: auto;
-    contain-intrinsic-size: auto 60rem;
+    contain-intrinsic-block-size: auto 60rem;
+    [data-whole] ~ & {
+      content-visibility: visible;
+    }
   }
 }
 

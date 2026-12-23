@@ -34,6 +34,9 @@ import { lateYes } from "./helpers/answers";
 import { calls, says, scripted } from "./helpers/model";
 import { parcel, shop } from "./helpers/shop";
 
+// There is no request here. The front page asks for its nonce.
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+
 // Bold is how the README marks a column, and the page marks none.
 const readme = readFileSync("evals/README.md", "utf8").replaceAll("**", "");
 const words = (html: string) =>
@@ -233,7 +236,7 @@ describe("robots.txt", () => {
 });
 
 /** What the front page says in the section with this heading. */
-const html = renderToStaticMarkup(createElement(Front));
+const html = renderToStaticMarkup(await Front());
 const section = (heading: string) => {
   const found = html
     .split("<section")

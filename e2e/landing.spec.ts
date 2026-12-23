@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { Demo } from "../src/site/demo";
 import type { Hard } from "../src/site/harder";
 import { ACCOUNT, expect, test } from "./fixtures";
@@ -512,6 +512,88 @@ test("a link in the page leads to the ticket that went wrong", async ({
   await page.keyboard.press("Tab");
   await expect(last.getByText("Read what its agents found")).toBeFocused();
 });
+
+// Sections far off the screen are laid out late. Nobody may lose their place by it.
+for (const [width, height] of [
+  [1280, 800],
+  [412, 823],
+])
+  test.describe(`the place on the page, ${width} px wide`, () => {
+    test.use({ viewport: { width, height } });
+    /** The heading nearest the top of the window, and how far it is from there. */
+    const place = (page: Page) =>
+      page.evaluate(
+        () =>
+          [...document.querySelectorAll("h1, h2")]
+            .map((h) => ({
+              heading: h.textContent,
+              top: h.getBoundingClientRect().top,
+            }))
+            .sort((a, b) => Math.abs(a.top) - Math.abs(b.top))[0],
+      );
+    /** It gets there, and is still there once the page has come to rest. */
+    async function expectPlace(page: Page, heading: string, top: number) {
+      const off = async () => {
+        const now = await place(page);
+        // A few pixels are nothing, and a round number is easier to read.
+        return Math.abs(now.top - top) <= 4 && now.heading === heading
+          ? "there"
+          : `${now.heading} at ${Math.round(now.top)}, not ${heading} at ${Math.round(top)}`;
+      };
+      await expect.poll(off).toBe("there");
+      await page.waitForTimeout(1_000);
+      expect(await off()).toBe("there");
+    }
+
+    for (const [way, leave] of [
+      [
+        "Back after a link",
+        async (page: Page, link: Locator) => {
+          await link.click();
+          await expect(heading(page, "Results")).toBeVisible();
+          await page.goBack();
+        },
+      ],
+      [
+        "Back after a full load",
+        async (page: Page) => {
+          await page.goto("/privacy");
+          await page.goBack();
+        },
+      ],
+      ["a reload", (page: Page) => page.reload()],
+    ] as const)
+      test(`${way} keeps it`, async ({ page }) => {
+        await page.goto("/");
+        await page.waitForLoadState("networkidle");
+        const link = page.locator('a[href="/results#wrong"]');
+        // Down as a person goes, until the link is well on the screen.
+        await expect(async () => {
+          await page.mouse.wheel(0, 300);
+          const box = await link.boundingBox();
+          expect(box?.y).toBeLessThan(height * 0.6);
+        }).toPass({ intervals: [50] });
+        await page.waitForTimeout(500);
+        const before = await place(page);
+        expect(before.heading).toBe("It is sometimes wrong");
+        await leave(page, link);
+        await expectPlace(page, "It is sometimes wrong", before.top);
+      });
+
+    for (const from of ["/", "/results"])
+      test(`the header's Security link leads there from ${from}`, async ({
+        page,
+      }) => {
+        await page.goto(from);
+        await page.waitForLoadState("networkidle");
+        await page
+          .getByRole("banner")
+          .getByRole("link", { name: "Security" })
+          .click();
+        await expect(page).toHaveURL("/#security");
+        await expectPlace(page, "Security", 24);
+      });
+  });
 
 test("canary and pink are only where they may be", async ({ page }) => {
   await page.goto("/");
