@@ -3,7 +3,8 @@
 import { refresh } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
-import { AuthError, type Member, requireMember } from "@/auth/guard";
+import { type Member, requireMember } from "@/auth/guard";
+import { turnAway } from "@/auth/page";
 import { type Tx, withWorkspace } from "@/db/client";
 import { actionsInWords, day, whenInWords } from "@/lib/format";
 import { logError } from "@/lib/log";
@@ -59,8 +60,8 @@ async function approver(): Promise<Member | null> {
   try {
     return await requireMember(await headers(), "approver");
   } catch (e) {
-    if (e instanceof AuthError) return null;
-    throw e;
+    turnAway(e);
+    return null;
   }
 }
 

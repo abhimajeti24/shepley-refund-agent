@@ -1,11 +1,16 @@
 import Link from "next/link";
-import { currentWorkspace } from "@/auth/page";
+import { currentUser, currentWorkspace } from "@/auth/page";
+import { GuestLine } from "@/components/guest-line";
 import { StopAll } from "@/components/stop-all";
+import { closesAt } from "@/guest/limits";
 import { product } from "@/lib/product";
 import { NavLink } from "./nav-link";
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
-  const workspace = await currentWorkspace();
+  const [workspace, user] = await Promise.all([
+    currentWorkspace(),
+    currentUser(),
+  ]);
   return (
     <>
       <a
@@ -35,6 +40,9 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
           <StopAll />
         </div>
       </header>
+      {user?.guest && (
+        <GuestLine closes={closesAt(user.createdAt)} now={Date.now()} />
+      )}
       <main
         id="content"
         tabIndex={-1}

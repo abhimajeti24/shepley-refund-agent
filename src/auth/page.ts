@@ -35,6 +35,15 @@ export async function pageMember(path: string): Promise<Member> {
   notFound();
 }
 
+/**
+ * For an action that was refused. Someone signed out since the screen loaded, as
+ * when a guest shop closes, goes to sign-in. Too small a role returns.
+ */
+export function turnAway(e: unknown): void {
+  if (!(e instanceof AuthError)) throw e;
+  if (e.code === "signed_out") redirect("/sign-in");
+}
+
 /** The member, or null. The page itself does the sending away. */
 export const currentMember = cache(async () => {
   const found = await lookup();

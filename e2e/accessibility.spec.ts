@@ -10,6 +10,9 @@ import {
 import { inspect } from "./inspect";
 
 test("signed-out screens and welcome", async ({ page }) => {
+  await page.goto("/privacy");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Privacy");
+  await inspect(page, "/privacy");
   await page.goto("/sign-in?error=INVALID_TOKEN");
   await inspect(page, "sign-in with a message");
   const email = newEmail();
@@ -19,6 +22,17 @@ test("signed-out screens and welcome", async ({ page }) => {
   await inspect(page, "the mailed link");
   await signInAsNewPerson(page);
   await inspect(page, "welcome");
+});
+
+test("a guest's screens", async ({ page }) => {
+  await page.goto("/sign-in");
+  await page.getByRole("button", { name: "Open a guest shop" }).click();
+  await expect(page).toHaveURL(/\/asks$/, { timeout: 30_000 });
+  await inspect(page, "a guest on /asks");
+  await page.goto("/account");
+  await inspect(page, "a guest on /account");
+  await page.getByRole("button", { name: "Close this shop now" }).click();
+  await inspect(page, "a guest about to close the shop");
 });
 
 test.describe("signed in", () => {

@@ -4,7 +4,8 @@ import { refresh } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
 import { Choice, type DecideResult } from "@/asks/asks";
-import { AuthError, requireMember } from "@/auth/guard";
+import { requireMember } from "@/auth/guard";
+import { turnAway } from "@/auth/page";
 import { withWorkspace } from "@/db/client";
 import { answerAsk, nextSample, startSampleCase, undo } from "@/flows/start";
 import { guestLimits } from "@/guest/limits";
@@ -25,8 +26,8 @@ export async function decideAction(
   try {
     member = await requireMember(await headers(), "approver");
   } catch (e) {
-    if (e instanceof AuthError) return "forbidden";
-    throw e;
+    turnAway(e);
+    return "forbidden";
   }
   const id = z.string().min(1).safeParse(askId);
   const choice = Choice.safeParse(c);
@@ -74,8 +75,8 @@ export async function undoAction(
   try {
     member = await requireMember(await headers(), "approver");
   } catch (e) {
-    if (e instanceof AuthError) return "forbidden";
-    throw e;
+    turnAway(e);
+    return "forbidden";
   }
   const id = z
     .string()
@@ -95,9 +96,8 @@ export async function runSampleAction(): Promise<
   try {
     member = await requireMember(await headers(), "approver");
   } catch (e) {
-    if (e instanceof AuthError)
-      return { problem: "Only approvers can run a sample case." };
-    throw e;
+    turnAway(e);
+    return { problem: "Only approvers can run a sample case." };
   }
   try {
     const which = await withWorkspace(member.workspaceId, nextSample);

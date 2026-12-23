@@ -443,7 +443,7 @@ export function Decide({
  */
 function Full({ text, most }: { text: string; most: number }) {
   return (
-    <output className="mt-1 block text-red empty:hidden">
+    <output className="mt-1 block text-red empty:mt-0">
       {text.length >= most &&
         `That's the most this holds: ${most.toLocaleString("en-US")} characters. Check that the end is there.`}
     </output>
@@ -484,7 +484,7 @@ export function RunSample({ primary = false }: { primary?: boolean }) {
       >
         Run a sample case
       </Button>
-      <output className="mt-2 block text-slate empty:hidden">{note}</output>
+      <output className="mt-2 block text-slate empty:mt-0">{note}</output>
     </div>
   );
 }

@@ -1,0 +1,36 @@
+"use client";
+
+import { useSyncExternalStore } from "react";
+
+const never = () => () => {};
+
+/** "14:05 tomorrow", by the calendar of `zone`, or of the visitor without one. */
+function when(closes: Date, now: number, zone?: string) {
+  const time = new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: zone,
+  }).format(closes);
+  const date = new Intl.DateTimeFormat("en-GB", { timeZone: zone });
+  const day = date.format(closes) === date.format(now) ? "today" : "tomorrow";
+  return `${time}${zone ? ` ${zone}` : ""} ${day}`;
+}
+
+/** Under the app's header, for guests. */
+export function GuestLine({ closes, now }: { closes: Date; now: number }) {
+  // The server cannot know the visitor's zone, so it says UTC and the browser
+  // puts it right once it has taken over.
+  const at = useSyncExternalStore(
+    never,
+    () => when(closes, Date.now()),
+    () => when(closes, now, "UTC"),
+  );
+  return (
+    <p className="mx-auto max-w-5xl px-4 pt-3 text-sm text-slate sm:px-6">
+      Guest shop. Closes at <time dateTime={closes.toISOString()}>{at}</time>.
+      The agent&rsquo;s answers here are recorded; everything after them is
+      real.
+    </p>
+  );
+}

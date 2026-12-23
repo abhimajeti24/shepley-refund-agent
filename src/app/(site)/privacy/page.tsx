@@ -1,0 +1,103 @@
+import type { Metadata } from "next";
+import type { ReactNode } from "react";
+import { guestLimits } from "@/guest/limits";
+import { product } from "@/lib/product";
+
+export const metadata: Metadata = { title: "Privacy" };
+
+const link = "text-carbon underline underline-offset-4 hover:no-underline";
+// As on the guest button.
+const tries = ({ 5: "five" } as const)[guestLimits.perDay];
+
+// Every sentence here rests on the code or on the host's own documentation.
+export default function Privacy() {
+  return (
+    <div className="max-w-prose">
+      <h1 className="text-3xl font-semibold">Privacy</h1>
+      <p className="mt-3">
+        What this site keeps about you. The shop in it is made up: its
+        customers, orders and messages too.
+      </p>
+
+      <Part title="A guest shop">
+        <p>Opening one asks for no name and no email address.</p>
+        <p>
+          It holds a sample shop, what you do in it, and your sign-in. The
+          sign-in records your internet (IP) address and your browser&rsquo;s
+          name.
+        </p>
+        <p>
+          It also holds what you type, such as a reply you change or why you
+          decline. Don&rsquo;t type anything personal.
+        </p>
+        <p>
+          It is deleted after {guestLimits.hours} hours, or at once when you
+          close it on its Account page.
+        </p>
+      </Part>
+
+      <Part title="An account">
+        <p>
+          An account holds your email address, the passkeys you add, and your
+          workspace with what you do in it. Each sign-in records your IP address
+          and your browser&rsquo;s name.
+        </p>
+        <p>Sign-in links are sent by Resend, which gets your email address.</p>
+        <p>
+          To have your account removed, ask privately: open the{" "}
+          <a href={`${product.repo}/security`} className={link}>
+            Security tab on GitHub
+          </a>{" "}
+          and choose Report a vulnerability.
+        </p>
+      </Part>
+
+      <Part title="Cookies and counting">
+        <p>
+          Cookies here are only for signing in. The site has no advertising or
+          analytics scripts.
+        </p>
+        <p>
+          To limit repeated tries, the site counts them by IP address, with the
+          time of the last one. One address gets {tries} tries a day at a guest
+          shop. An old count is removed when someone tries again after about a
+          day, so it can stay longer.
+        </p>
+      </Part>
+
+      <Part title="What the hosts keep">
+        <p>
+          The site calls no AI model. What the agent says in the shop was
+          recorded earlier.
+        </p>
+        <p>
+          The database is with Neon. A deleted shop or account can still be
+          restored by the site&rsquo;s owner for up to 6 hours.
+        </p>
+        <p>
+          Each case is worked by a run at Vercel, which keeps what the run was
+          told and found, encrypted, while the run is going or waiting. For a
+          guest shop that is deleted when the run ends. For an account it is
+          deleted within 66 days after.
+        </p>
+        <p>
+          Vercel keeps the ids and times of runs for up to a year. It also logs
+          requests, which can include the address asked for, your IP address and
+          your browser&rsquo;s name. The site&rsquo;s owner can read those logs
+          for 1 hour.{" "}
+          <a href="https://vercel.com/legal/privacy-notice" className={link}>
+            Vercel&rsquo;s privacy notice
+          </a>{" "}
+          covers what Vercel does with them.
+        </p>
+      </Part>
+    </div>
+  );
+}
+
+const Part = ({ title, children }: { title: string; children: ReactNode }) => (
+  <section className="mt-10">
+    <h2 className="text-xl font-semibold">{title}</h2>
+    <div className="mt-2 space-y-3">{children}</div>
+  </section>
+);

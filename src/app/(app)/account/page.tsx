@@ -7,6 +7,7 @@ import { auth } from "@/auth/server";
 import { SignOut } from "@/components/sign-out";
 import { day } from "@/lib/format";
 import { dropData } from "@/lib/log";
+import { CloseShop } from "./close-shop";
 import { Passkeys } from "./passkeys";
 
 export const metadata: Metadata = { title: "Account" };
@@ -22,36 +23,46 @@ export default async function Account() {
   const [user, workspace, passkeys] = await Promise.all([
     currentUser(),
     currentWorkspace(),
-    auth.api.listPasskeys({ headers: await headers() }).catch(dropData),
+    // Refused to a guest, who can have none.
+    member.guest
+      ? []
+      : auth.api.listPasskeys({ headers: await headers() }).catch(dropData),
   ]);
   return (
     <div className="max-w-xl">
       <h1 className="text-2xl font-semibold">Account</h1>
       <dl className="mt-6 space-y-3">
-        <Row name="Email">{user?.email}</Row>
+        {!member.guest && <Row name="Email">{user?.email}</Row>}
         <Row name="Workspace">{workspace?.name}</Row>
         <Row name="Role">{roleWords[member.role]}</Row>
       </dl>
-      <section
-        aria-labelledby="passkeys"
-        className="mt-10 border-t border-line pt-8"
-      >
-        <h2 id="passkeys" className="text-xl font-semibold">
-          Passkeys
-        </h2>
-        <p className="mt-2">
-          Sign in with your fingerprint, face or device PIN. No email needed.
-        </p>
-        <Passkeys
-          items={passkeys.map(({ id, createdAt }) => ({
-            id,
-            added: day(new Date(createdAt)),
-          }))}
-        />
-      </section>
-      <div className="mt-10 border-t border-line pt-8">
-        <SignOut />
-      </div>
+      {member.guest ? (
+        <CloseShop />
+      ) : (
+        <>
+          <section
+            aria-labelledby="passkeys"
+            className="mt-10 border-t border-line pt-8"
+          >
+            <h2 id="passkeys" className="text-xl font-semibold">
+              Passkeys
+            </h2>
+            <p className="mt-2">
+              Sign in with your fingerprint, face or device PIN. No email
+              needed.
+            </p>
+            <Passkeys
+              items={passkeys.map(({ id, createdAt }) => ({
+                id,
+                added: day(new Date(createdAt)),
+              }))}
+            />
+          </section>
+          <div className="mt-10 border-t border-line pt-8">
+            <SignOut />
+          </div>
+        </>
+      )}
     </div>
   );
 }

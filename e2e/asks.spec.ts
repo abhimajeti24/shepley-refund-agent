@@ -225,3 +225,16 @@ test("no axe violations in each state", async ({ page }) => {
   });
   await inspect(page, "nothing waiting");
 });
+
+// Some screen readers never announce what appears in a region that was hidden.
+test("an empty live region stays in the accessibility tree", async ({
+  page,
+}) => {
+  await withAsks(page);
+  await page.getByRole("button", { name: "Change" }).click();
+  // The desk's status line, the sample button's note and the reply's limit.
+  const empty = page.locator("main output:empty");
+  await expect(empty).toHaveCount(3);
+  for (const output of await empty.all())
+    await expect(output).toHaveCSS("display", "block");
+});

@@ -196,11 +196,7 @@ export function Desk({ children }: { children: ReactNode }) {
             nothing is saved meanwhile.
           </p>
         )}
-        <output
-          ref={status}
-          tabIndex={-1}
-          className="block empty:hidden focus:outline-none"
-        >
+        <output ref={status} tabIndex={-1} className="block focus:outline-none">
           {said.text}
           {said.extra && <span className="sr-only">{said.extra}</span>}
         </output>
