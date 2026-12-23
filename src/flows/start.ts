@@ -12,12 +12,18 @@ import { caseFlow } from "./case";
 import { fromTemplate, type SampleName, samples } from "./samples";
 import { wake } from "./wake";
 
-/** Starts a case's durable run. */
+/**
+ * Starts a case's durable run. With `forget`, what the run was told and what it
+ * found is deleted when it ends.
+ */
 export async function startCase(
   workspaceId: string,
   caseId: string,
+  forget = false,
 ): Promise<{ runId: string }> {
-  const run = await start(caseFlow, [workspaceId, caseId]);
+  const run = await start(caseFlow, [workspaceId, caseId], {
+    experimental_retention: forget ? 0 : "default",
+  });
   return { runId: run.runId };
 }
 
@@ -56,7 +62,7 @@ export async function startSampleCase(
       .where(eq(cases.id, id));
     return id;
   });
-  await startCase(member.workspaceId, caseId);
+  await startCase(member.workspaceId, caseId, Boolean(member.guest));
   return { caseId };
 }
 

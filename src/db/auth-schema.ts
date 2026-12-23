@@ -35,6 +35,8 @@ export const user = auth.table("user", {
   email: text("email").notNull().unique(),
   emailVerified: boolean("email_verified").notNull().default(false),
   image: text("image"),
+  /** Opened a shop with one press and never signed up: deleted a day later. */
+  guest: boolean("guest").notNull().default(false),
   createdAt: at("created_at").notNull().defaultNow(),
   updatedAt: at("updated_at").notNull().defaultNow(),
 });

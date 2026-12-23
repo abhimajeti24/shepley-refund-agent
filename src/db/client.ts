@@ -22,11 +22,43 @@ const pool = (connectionString: string) => {
 
 // Not exported: withWorkspace is the only way to shop data.
 const shopPool = pool(env.DATABASE_URL);
+const authPool = pool(env.AUTH_DATABASE_URL);
 
 /** Sign-in tables only. This role has no rights on shop data. */
-export const authDb = drizzle(pool(env.AUTH_DATABASE_URL), {
-  schema: authSchema,
-});
+export const authDb = drizzle(authPool, { schema: authSchema });
+
+/**
+ * Lends one connection. Given a pool, Drizzle never returns a connection whose
+ * "begin" failed, so a few of those would leave every later request waiting.
+ * This one is always returned, and thrown away if it was lost.
+ */
+async function connected<T>(
+  from: pg.Pool,
+  fn: (client: pg.PoolClient) => Promise<T>,
+): Promise<T> {
+  const client = await from.connect();
+  let lost: Error | undefined;
+  const onLost = (e: Error) => {
+    lost = e;
+  };
+  // Without a listener, losing the connection halfway would end the process.
+  client.on("error", onLost);
+  try {
+    return await fn(client);
+  } finally {
+    client.release(lost);
+    client.off("error", onLost);
+  }
+}
+
+type AuthDb = NodePgDatabase<typeof authSchema>;
+type AuthTx = Parameters<Parameters<AuthDb["transaction"]>[0]>[0];
+
+/** A transaction on the sign-in tables. Use this, not authDb.transaction. */
+export const authTransaction = <T>(fn: (tx: AuthTx) => Promise<T>) =>
+  connected(authPool, (client) =>
+    drizzle(client, { schema: authSchema }).transaction(fn),
+  );
 
 type ShopDb = NodePgDatabase<typeof schema>;
 export type Tx = Parameters<Parameters<ShopDb["transaction"]>[0]>[0];
@@ -41,27 +73,12 @@ export async function withWorkspace<T>(
   fn: (tx: Tx) => Promise<T>,
 ): Promise<T> {
   if (!workspaceId) throw new Error("withWorkspace needs a workspace id");
-  // Given a pool, Drizzle never returns a connection whose "begin" failed, so
-  // a few of those would leave every later request waiting. This one is always
-  // returned, and thrown away if it was lost.
-  const client = await shopPool.connect();
-  let lost: Error | undefined;
-  const onLost = (e: Error) => {
-    lost = e;
-  };
-  // Without a listener, losing the connection halfway would end the process.
-  client.on("error", onLost);
-  try {
-    return await drizzle(client, { schema }).transaction(async (tx) => {
+  return connected(shopPool, (client) =>
+    drizzle(client, { schema }).transaction(async (tx) => {
       await tx.execute(
         sql`select set_config('app.workspace_id', ${workspaceId}, true)`,
       );
       return fn(tx);
-    });
-  } catch (e) {
-    return dropData(e);
-  } finally {
-    client.release(lost);
-    client.off("error", onLost);
-  }
+    }),
+  ).catch(dropData);
 }

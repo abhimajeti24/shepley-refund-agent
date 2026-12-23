@@ -6,7 +6,7 @@ import pg from "pg";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { requireMember } from "@/auth/guard";
 import { currentUser, currentWorkspace, pageMember } from "@/auth/page";
-import { withWorkspace } from "@/db/client";
+import { authTransaction, withWorkspace } from "@/db/client";
 import { shopCustomers } from "@/db/schema";
 import { getSession, newEmail, post, signIn } from "./helpers/auth";
 import { bareWorkspace } from "./helpers/db";
@@ -41,7 +41,17 @@ describe("lost database connections", () => {
     expect(await countCustomers(ws)).toBe(0);
   });
 
-  test("failing at the very start leaves the next ones working", async () => {
+  test.for([
+    { name: "a shop", use: (ws: string) => countCustomers(ws) },
+    {
+      name: "the sign-in tables",
+      use: () =>
+        authTransaction(async (tx) => {
+          await tx.execute(sql`select 1`);
+          return 0;
+        }),
+    },
+  ])("failing at the very start leaves the next ones working: $name", async (c) => {
     const ws = await bareWorkspace();
     const query = pg.Client.prototype.query as (...args: unknown[]) => unknown;
     const spy = vi.spyOn(pg.Client.prototype, "query");
@@ -52,10 +62,9 @@ describe("lost database connections", () => {
         ? Promise.reject(new Error("connection lost"))
         : query.apply(this, args);
     } as never);
-    for (let i = 0; i < 6; i++)
-      await expect(countCustomers(ws)).rejects.toThrow();
+    for (let i = 0; i < 6; i++) await expect(c.use(ws)).rejects.toThrow();
     spy.mockRestore();
-    expect(await countCustomers(ws)).toBe(0);
+    expect(await c.use(ws)).toBe(0);
   });
 });
 

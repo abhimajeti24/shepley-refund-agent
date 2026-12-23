@@ -5,7 +5,13 @@ import { dropData } from "@/lib/log";
 import { hasRole, type Role } from "./roles";
 import { auth } from "./server";
 
-export type Member = { userId: string; workspaceId: string; role: Role };
+export type Member = {
+  userId: string;
+  workspaceId: string;
+  role: Role;
+  /** Set only for a guest. */
+  guest?: true;
+};
 
 const status = { signed_out: 401, no_workspace: 403, forbidden: 403 } as const;
 
@@ -42,5 +48,9 @@ export async function requireMember(
     .catch(dropData);
   if (!row) throw new AuthError("no_workspace");
   if (!hasRole(row.role, min)) throw new AuthError("forbidden");
-  return { userId: current.user.id, ...row };
+  return {
+    userId: current.user.id,
+    ...row,
+    ...(current.user.guest && { guest: true }),
+  };
 }

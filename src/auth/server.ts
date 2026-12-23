@@ -5,6 +5,8 @@ import { APIError } from "better-auth/api";
 import { magicLink, organization } from "better-auth/plugins";
 import * as schema from "@/db/auth-schema";
 import { authDb } from "@/db/client";
+import { guestLimits } from "@/guest/limits";
+import { guest } from "@/guest/plugin";
 import { env } from "@/lib/env";
 import { logError } from "@/lib/log";
 import { sendMail } from "@/lib/mail";
@@ -21,11 +23,25 @@ export const auth = betterAuth({
   secret: env.BETTER_AUTH_SECRET,
   database: drizzleAdapter(authDb, { provider: "pg", schema }),
   session: { expiresIn: 7 * DAY, updateAge: DAY },
+  user: {
+    additionalFields: {
+      // Only the guest plugin sets it: no request can.
+      guest: {
+        type: "boolean",
+        required: false,
+        defaultValue: false,
+        input: false,
+      },
+    },
+  },
   rateLimit: {
     enabled: true,
     // Serverless functions do not share memory.
     storage: "database",
-    customRules: { "/sign-in/magic-link": { window: 60, max: 3 } },
+    customRules: {
+      "/sign-in/magic-link": { window: 60, max: 3 },
+      "/guest": { window: DAY, max: guestLimits.perDay },
+    },
   },
   telemetry: { enabled: false },
   // Its own messages include whole queries, with session tokens and emails.
@@ -82,5 +98,6 @@ export const auth = betterAuth({
       rpName: product.name,
       origin: new URL(env.BETTER_AUTH_URL).origin,
     }),
+    guest(),
   ],
 });

@@ -1,0 +1,516 @@
+import { waitForHook, waitForSleep } from "@workflow/vitest";
+import { eq, sql } from "drizzle-orm";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { getHookByToken, getRun, type Run, start } from "workflow/api";
+import { getWorld } from "workflow/runtime";
+import { decide } from "@/asks/asks";
+import { type Member, requireMember } from "@/auth/guard";
+import { auth } from "@/auth/server";
+import { authTransaction, withWorkspace } from "@/db/client";
+import { asks, proposals, shopOrders } from "@/db/schema";
+import { startCase, startSampleCase, stopAll } from "@/flows/start";
+import { closeShop, sweep } from "@/guest/close";
+import { env } from "@/lib/env";
+import { seedSampleShop } from "@/shop/seed";
+import {
+  createWorkspace,
+  newAddress,
+  newEmail,
+  openLink,
+  post,
+  requestLink,
+  signIn,
+} from "../helpers/auth";
+import { owner } from "../helpers/db";
+import { shop } from "../helpers/shop";
+
+// Each works as it is, until a test makes one call of it fail.
+vi.mock("workflow/api", async (real) => {
+  const it = await real<typeof import("workflow/api")>();
+  return { ...it, start: vi.fn(it.start) };
+});
+vi.mock("@/shop/seed", async (real) => {
+  const it = await real<typeof import("@/shop/seed")>();
+  return { ...it, seedSampleShop: vi.fn(it.seedSampleShop) };
+});
+vi.mock("@/guest/close", async (real) => {
+  const it = await real<typeof import("@/guest/close")>();
+  return { ...it, sweep: vi.fn(it.sweep) };
+});
+vi.mock("@/db/client", async (real) => {
+  const it = await real<typeof import("@/db/client")>();
+  return { ...it, authTransaction: vi.fn(it.authTransaction) };
+});
+const lost = () => new Error("connection lost");
+
+/** Whoever is a guest now, oldest first. */
+const guests = async () => {
+  const { rows } = await owner.query<{ id: string }>(
+    `select id from auth."user" where guest order by created_at`,
+  );
+  return rows.map((r) => r.id);
+};
+const guestShops = async () => {
+  const { rows } = await owner.query<{ id: string }>(
+    "select id from auth.organization where name = 'Guest shop'",
+  );
+  return rows.map((r) => r.id);
+};
+/** The limits count every guest there is, so each test starts from none. */
+const removeGuests = async () => {
+  await owner.query("delete from auth.organization where name = 'Guest shop'");
+  await owner.query(`delete from auth."user" where guest`);
+};
+beforeAll(removeGuests);
+afterEach(async () => {
+  vi.resetAllMocks();
+  vi.restoreAllMocks();
+  await removeGuests();
+});
+
+/** Guests without a shop, the first of them this many hours old and each next one a minute younger. */
+const crowd = (n: number, hours = 0) =>
+  owner.query(
+    `insert into auth."user" (id, name, email, guest, created_at)
+     select 'crowd-' || i, 'Guest', 'crowd-' || i || '@guest.invalid', true,
+       now() - make_interval(hours => $2) + make_interval(mins => i - 1)
+     from generate_series(1, $1) i`,
+    [n, hours],
+  );
+/** By this machine's clock, as the app does: the database's may be a little off. */
+const age = (userId: string, hours: number) =>
+  owner.query(`update auth."user" set created_at = $2 where id = $1`, [
+    userId,
+    new Date(Date.now() - hours * 3_600_000),
+  ]);
+
+/** The session the browser is left with: the last cookie of a name wins. */
+const sessionOf = (res: Response) => {
+  const cookie = res.headers
+    .getSetCookie()
+    .findLast((c) => c.includes("session_token"))
+    ?.split(";")[0];
+  return new Headers(cookie ? { cookie } : {});
+};
+/** One press, and who the visitor then is. */
+async function open(headers?: Headers) {
+  const res = await post("/guest", {}, headers);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ ok: true });
+  const session = sessionOf(res);
+  return { headers: session, member: await requireMember(session) };
+}
+
+/** Every table that holds a row of this workspace, or of this person. */
+async function rowsOf({ workspaceId, userId }: Member) {
+  const { rows: columns } = await owner.query<{ name: string; col: string }>(
+    `select format('%I.%I', table_schema, table_name) as name, column_name as col
+     from information_schema.columns
+     where table_schema in ('public', 'auth')
+       and column_name in ('workspace_id', 'organization_id', 'user_id')`,
+  );
+  const places = [
+    { name: "auth.organization", col: "id" },
+    { name: `auth."user"`, col: "id" },
+    ...columns,
+  ];
+  const { rows } = await owner.query<{ name: string }>(
+    places
+      .map(
+        ({ name, col }) =>
+          `select '${name}' as name from ${name} where ${col} in ($1, $2) group by 1`,
+      )
+      .join(" union "),
+    [workspaceId, userId],
+  );
+  return rows.map((r) => r.name).sort();
+}
+
+const until = <T>(check: () => Promise<T>) =>
+  vi.waitFor(check, { timeout: 30_000, interval: 200 });
+/** The run that waits on this hook, once it does. */
+const waitingOn = (token: string) =>
+  until(async () => getRun((await getHookByToken(token)).runId));
+const ended = (run: Run<unknown>) =>
+  until(async () => expect(await run.status).toBe("completed"));
+async function letItGo(run: Run<unknown>) {
+  const sleep = await waitForSleep(run);
+  await run.wakeUp({ correlationIds: [sleep] });
+}
+/** A sample that stops at a person, and its run. */
+async function asked(member: Member) {
+  const { caseId } = await startSampleCase(member, "asks");
+  const [ask] = await until(async () => {
+    const found = await withWorkspace(member.workspaceId, (tx) =>
+      tx.select().from(asks).where(eq(asks.caseId, caseId)),
+    );
+    expect(found).toHaveLength(1);
+    return found;
+  });
+  return { caseId, askId: ask.id, run: await waitingOn(`ask:${ask.id}`) };
+}
+/** A sample that acts alone, in its five seconds. */
+async function acting(member: Member) {
+  const { caseId } = await startSampleCase(member, "acts");
+  const [p] = await until(async () => {
+    const found = await withWorkspace(member.workspaceId, (tx) =>
+      tx.select().from(proposals).where(eq(proposals.caseId, caseId)),
+    );
+    expect(found).toHaveLength(1);
+    return found;
+  });
+  return { proposalId: p.id, run: await waitingOn(`undo:${p.id}`) };
+}
+
+describe("opening a guest shop", () => {
+  test("one press makes a guest, their shop with its orders, and a session", async () => {
+    const { member } = await open();
+    expect(member).toEqual({
+      userId: expect.any(String),
+      workspaceId: expect.any(String),
+      role: "admin",
+      guest: true,
+    });
+    const orders = await withWorkspace(member.workspaceId, (tx) =>
+      tx.$count(shopOrders),
+    );
+    expect(orders).toBe(1200);
+    const { rows } = await owner.query(
+      `select u.name, u.email, u.guest, o.name as shop
+       from auth."user" u, auth.organization o where u.id = $1 and o.id = $2`,
+      [member.userId, member.workspaceId],
+    );
+    expect(rows).toEqual([
+      {
+        name: "Guest",
+        email: expect.stringMatching(/^guest-[0-9a-f-]{36}@guest\.invalid$/),
+        guest: true,
+        shop: "Guest shop",
+      },
+    ]);
+  });
+
+  test("someone signed in keeps their session and nothing is made", async () => {
+    const { workspaceId, headers } = await createWorkspace(
+      await signIn(newEmail()),
+      "Tarn",
+    );
+    const before = await requireMember(headers);
+    const res = await post("/guest", {}, headers);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(res.headers.getSetCookie()).toEqual([]);
+    expect(await guests()).toEqual([]);
+    // And they are no guest: the field is not even there.
+    expect(before).toEqual({
+      userId: expect.any(String),
+      workspaceId,
+      role: "admin",
+    });
+    expect(await requireMember(headers)).toEqual(before);
+  });
+
+  test("someone whose guest shop is gone gets a new one, whatever cookie they still have", async () => {
+    const first = await open();
+    await closeShop(first.member.userId);
+    const { member } = await open(first.headers);
+    expect(member.guest).toBe(true);
+    expect(await guests()).toEqual([member.userId]);
+  });
+
+  test("the sixth from one address is refused with 429, another address is not", async () => {
+    const address = newAddress();
+    const from = (headers?: Headers) => {
+      const h = new Headers(headers);
+      h.set("x-forwarded-for", address);
+      return h;
+    };
+    // The first opens a shop. The next four come from inside it, so they count
+    // but open nothing.
+    const { headers } = await open(from());
+    for (let i = 0; i < 4; i++)
+      expect((await post("/guest", {}, from(headers))).status).toBe(200);
+    expect((await post("/guest", {}, from())).status).toBe(429);
+    expect(await guests()).toHaveLength(1);
+    expect((await post("/guest", {}, headers)).status).toBe(200);
+
+    // It holds for a day, not for a minute.
+    const later = (hours: number) =>
+      owner.query(
+        `update auth.rate_limit set last_request = last_request - $2::int * 3600000::bigint
+         where key like $1 || '%guest'`,
+        [address, hours],
+      );
+    expect((await later(23)).rowCount).toBe(1);
+    expect((await post("/guest", {}, from(headers))).status).toBe(429);
+    await later(1);
+    expect((await post("/guest", {}, from(headers))).status).toBe(200);
+  });
+
+  test("with 100 open the next is refused with FULL, and leaves no user behind", async () => {
+    await crowd(100);
+    const res = await post("/guest", {});
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ code: "FULL" });
+    expect(sessionOf(res).has("cookie")).toBe(false);
+    expect(await guests()).toHaveLength(100);
+    expect(await guestShops()).toEqual([]);
+  });
+
+  test("with 99 open, two at once make one", async () => {
+    await crowd(99);
+    // With two connections ready the two really run side by side, not one while
+    // the other still connects.
+    await Promise.all(
+      [1, 2].map(() => authTransaction((tx) => tx.execute(sql`select 1`))),
+    );
+    const both = await Promise.all([post("/guest", {}), post("/guest", {})]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 503]);
+    expect(await guests()).toHaveLength(100);
+    expect(await guestShops()).toHaveLength(1);
+  });
+
+  test("a request from another site is refused", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const from = (headers: Record<string, string>) =>
+      auth.handler(
+        new Request(`${env.BETTER_AUTH_URL}/api/auth/guest`, {
+          method: "POST",
+          headers: { "x-forwarded-for": newAddress(), ...headers },
+        }),
+      );
+    const evil = { origin: "https://evil.example" };
+    expect((await from(evil)).status).toBe(403);
+    expect(
+      (
+        await from({
+          ...evil,
+          "sec-fetch-site": "cross-site",
+          "sec-fetch-mode": "navigate",
+          "sec-fetch-dest": "document",
+        })
+      ).status,
+    ).toBe(403);
+    expect(await guests()).toEqual([]);
+  });
+
+  test("nobody can make themselves or anyone else a guest", async () => {
+    const email = newEmail();
+    const link = await requestLink(email);
+    const asked = await post("/sign-in/magic-link", {
+      email,
+      guest: true,
+      callbackURL: "/shop",
+    });
+    expect(asked.status).toBe(200);
+    expect((await openLink(link)).status).toBe(302);
+    const headers = await signIn(email);
+    for (const body of [{ guest: true }, { name: "Me", guest: true }])
+      await post("/update-user", body, headers);
+    expect(await guests()).toEqual([]);
+
+    // Nor can a guest stop being one, which would keep the shop for ever.
+    const guest = await open();
+    await post("/update-user", { name: "Me", guest: false }, guest.headers);
+    expect(await guests()).toEqual([guest.member.userId]);
+  });
+});
+
+describe("when opening fails halfway", () => {
+  test.for([
+    {
+      name: "the run that closes the shop does not start",
+      fail: async () => {
+        vi.mocked(start).mockRejectedValueOnce(lost());
+      },
+    },
+    {
+      name: "the session cannot be made",
+      fail: async () => {
+        const { internalAdapter } = await auth.$context;
+        vi.spyOn(internalAdapter, "createSession").mockRejectedValueOnce(
+          lost(),
+        );
+      },
+    },
+  ])("$name: an error, and nothing is left", async ({ fail }) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await fail();
+    const res = await post("/guest", {});
+    expect(res.status).toBe(500);
+    expect(sessionOf(res).has("cookie")).toBe(false);
+    expect(await guests()).toEqual([]);
+    expect(await guestShops()).toEqual([]);
+    expect(log.mock.calls).toEqual([
+      [expect.stringContaining("connection lost")],
+    ]);
+  });
+
+  test("the shop cannot be filled: it opens empty", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(seedSampleShop).mockRejectedValueOnce(lost());
+    const { member } = await open();
+    expect(log.mock.calls).toEqual([["sample shop: connection lost"]]);
+    const orders = await withWorkspace(member.workspaceId, (tx) =>
+      tx.$count(shopOrders),
+    );
+    expect(orders).toBe(0);
+  });
+
+  test("the sweep fails: the next guest gets a shop all the same", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(sweep).mockRejectedValueOnce(lost());
+    const { member } = await open();
+    expect(member.guest).toBe(true);
+    expect(log.mock.calls).toEqual([
+      [expect.stringContaining("connection lost")],
+    ]);
+  });
+});
+
+describe("closing a guest shop", () => {
+  test("after the wait it is all gone", async () => {
+    const { member } = await open();
+    const closing = await waitingOn(`close:${member.userId}`);
+    const waiting = await asked(member);
+    const refund = await acting(member);
+    expect(await rowsOf(member)).toEqual(
+      expect.arrayContaining([
+        "auth.member",
+        "auth.organization",
+        "auth.session",
+        'auth."user"',
+        "public.asks",
+        "public.case_events",
+        "public.proposals",
+        "public.shop_orders",
+      ]),
+    );
+
+    await letItGo(closing);
+    for (const run of [closing, waiting.run, refund.run]) await ended(run);
+    expect(await rowsOf(member)).toEqual([]);
+    // What the runs were told is gone with them.
+    const world = await getWorld();
+    for (const { runId } of [closing, waiting.run, refund.run]) {
+      const { input } = await world.runs.get(runId);
+      expect(input).toBeUndefined();
+    }
+  });
+
+  test("a case in a real shop keeps its run's history", async () => {
+    const { runId } = await startCase(await shop(), "case1");
+    const { attributes } = await (await getWorld()).runs.get(runId);
+    expect(attributes ?? {}).not.toHaveProperty("$retention");
+  });
+
+  test("closed early, its own run ends too", async () => {
+    const { member } = await open();
+    const closing = await waitingOn(`close:${member.userId}`);
+    await closeShop(member.userId);
+    await ended(closing);
+    expect(await rowsOf(member)).toEqual([]);
+  });
+
+  test("a run held by Stop all runs ends", async () => {
+    const { member } = await open();
+    await stopAll(member, true);
+    const { run, proposalId } = await acting(member);
+    await letItGo(run);
+    await waitForHook(run, { token: `resume:${proposalId}` });
+    await closeShop(member.userId);
+    await ended(run);
+  });
+
+  test("a run whose person answered but was never woken ends", async () => {
+    const { member } = await open();
+    const [declined, taken] = [await asked(member), await asked(member)];
+    // What answerAsk leaves when the wake after it is lost.
+    await withWorkspace(member.workspaceId, async (tx) => {
+      const no = { choice: "decline", reason: "No." } as const;
+      expect(await decide(tx, member, declined.askId, no)).toEqual({
+        ok: true,
+      });
+      const mine = { choice: "take_over" } as const;
+      expect(await decide(tx, member, taken.askId, mine)).toEqual({ ok: true });
+    });
+    await closeShop(member.userId);
+    await ended(declined.run);
+    await ended(taken.run);
+  });
+
+  test("closeShop never touches a real account", async () => {
+    const { headers } = await createWorkspace(await signIn(newEmail()), "Tarn");
+    const member = await requireMember(headers);
+    const before = await rowsOf(member);
+    expect(before).toContain("public.shop_orders");
+    await closeShop(member.userId);
+    expect(await rowsOf(member)).toEqual(before);
+    expect(await requireMember(headers)).toEqual(member);
+  });
+
+  test("closing twice at once is quiet", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { member } = await open();
+    await waitingOn(`close:${member.userId}`);
+    await Promise.all([closeShop(member.userId), closeShop(member.userId)]);
+    await closeShop(member.userId);
+    expect(await rowsOf(member)).toEqual([]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  test("someone is answering at that moment: Postgres stops one of the two, and the shop still closes", async () => {
+    const { member } = await open();
+    const { caseId } = await asked(member);
+    // The person's transaction holds the case, as decide does. Once the closing
+    // waits for it, it needs the shop's row, which the closing holds. The
+    // closing has waited longer, so it is the one that is stopped.
+    const answering = owner.query(
+      `do $$ begin
+         perform 1 from cases where id = '${caseId}' for update;
+         for i in 1..500 loop
+           exit when exists (select 1 from pg_locks where not granted
+             and pg_backend_pid() = any(pg_blocking_pids(pid)));
+           perform pg_sleep(0.02);
+         end loop;
+         perform pg_sleep(0.3);
+         insert into limits (workspace_id, version, "values", author)
+           values ('${member.workspaceId}', 9, '{}', 'test');
+       end $$`,
+    );
+    await until(async () => {
+      const { rows: free } = await owner.query(
+        "select 1 from cases where id = $1 for update skip locked",
+        [caseId],
+      );
+      expect(free).toEqual([]);
+    });
+    vi.mocked(authTransaction).mockClear();
+    await closeShop(member.userId);
+    await answering;
+    expect(authTransaction).toHaveBeenCalledTimes(2);
+    expect(await rowsOf(member)).toEqual([]);
+  });
+});
+
+describe("sweeping", () => {
+  test("a shop 25 hours old is swept by the next guest, one 24 hours old is not", async () => {
+    const [old, young] = [await open(), await open()];
+    await age(old.member.userId, 25);
+    await age(young.member.userId, 24);
+    const next = await open();
+    expect(await guests()).toEqual([young.member.userId, next.member.userId]);
+    expect(await rowsOf(old.member)).toEqual([]);
+  });
+
+  test("it closes five at most, oldest first, and one that will not close stops no other", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await crowd(7, 30);
+    vi.mocked(authTransaction).mockRejectedValueOnce(lost());
+    await sweep(new Date());
+    expect(await guests()).toEqual(["crowd-1", "crowd-6", "crowd-7"]);
+    expect(log.mock.calls).toEqual([
+      [expect.stringContaining("connection lost")],
+    ]);
+  });
+});
