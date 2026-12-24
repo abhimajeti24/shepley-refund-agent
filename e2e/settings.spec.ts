@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Browser, Page } from "@playwright/test";
 import {
   ACCOUNT,
   askForLink,
@@ -235,12 +235,134 @@ test("a save by someone else is told, however this page came to hear of it", asy
     "Refund: $100 to $50",
     "Store credit: $30 to $20",
   ]);
+  // The first press only leads there.
+  await button(page, "Save limits").click();
+  await expect(said).toBeFocused();
   await save(page);
   await expect(said).toHaveCount(0);
   await expect(versions(page).first()).toContainText(
     /^Version 3, in useRefund: \$50 to \$80You/,
   );
   await other.context().close();
+});
+
+test.describe("on a low window, a save by someone else is seen before it can be undone", () => {
+  test.use({ viewport: { width: 1280, height: 720 } });
+  /** This admin has typed 80, and another one has saved 50. */
+  async function both(page: Page, browser: Browser) {
+    const other = await colleague(browser, await newShop(page), "admin");
+    await page.goto("/limits");
+    await amount(page, "Refund").fill("80");
+    await other.goto("/limits");
+    await amount(other, "Refund").fill("50");
+    await save(other);
+    return other;
+  }
+  /** What the other one saved still holds, well after the last press. */
+  async function holds(page: Page, other: Page) {
+    await page.waitForTimeout(1_500);
+    await other.reload();
+    await expect(amount(other, "Refund")).toHaveValue("50");
+    await other.context().close();
+    const said = main(page).getByRole("alert");
+    await expect(said).toBeFocused();
+    await expect(said).toBeInViewport({ ratio: 1 });
+    await expect(said).toContainText("Refund: $100 to $50");
+    await expect(said).toContainText(
+      "Your changes are not saved. Save again to keep them.",
+    );
+    await expect(button(page, "Save limits")).toBeInViewport({ ratio: 1 });
+    // Meant this time.
+    await save(page);
+    await expect(versions(page).first()).toContainText(
+      /^Version 2, in useRefund: \$50 to \$80You/,
+    );
+  }
+
+  test("Enter twice", async ({ page, browser }) => {
+    const other = await both(page, browser);
+    await amount(page, "Refund").press("Enter");
+    await expect(main(page).getByRole("alert")).toContainText(CHANGED);
+    await page.keyboard.press("Enter");
+    await holds(page, other);
+  });
+
+  test("Stop all runs, then Enter", async ({ page, browser }) => {
+    const other = await both(page, browser);
+    await page.getByRole("button", { name: "Stop all runs" }).click();
+    const said = main(page).getByRole("alert");
+    await expect(said).toContainText(CHANGED);
+    // Into view, and nobody is taken away from what they were doing.
+    await expect(said).toBeInViewport({ ratio: 1 });
+    await expect(said).not.toBeFocused();
+    await amount(page, "Refund").press("Enter");
+    await holds(page, other);
+  });
+});
+
+test("what someone else changed stays on the screen until a save goes through", async ({
+  page,
+  browser,
+}) => {
+  const email = await newShop(page);
+  const other = await colleague(browser, email, "admin");
+  await page.goto("/limits");
+  await other.goto("/limits");
+  await amount(other, "Refund").fill("50");
+  await save(other);
+  await other.context().close();
+  await page.getByRole("button", { name: "Stop all runs" }).click();
+  const said = main(page).getByRole("alert");
+  const list = said.getByRole("listitem");
+  await expect(list).toHaveText(["Refund: $100 to $50"]);
+
+  await amount(page, "Refund").fill("100,50");
+  await button(page, "Save limits").click();
+  await expect(amount(page, "Refund")).toBeFocused();
+  await expect(list).toHaveText(["Refund: $100 to $50"]);
+
+  await signedInADayAgo(email);
+  await amount(page, "Refund").fill("80");
+  await expect(said).toContainText(OLD);
+  await button(page, "Save limits").click();
+  await button(page, "Save limits").click();
+  await expect(said).toContainText(OLD);
+  await expect(said).toBeFocused();
+  await expect(list).toHaveText(["Refund: $100 to $50"]);
+
+  await page.route("**/limits", (route) =>
+    route.request().method() === "POST" ? route.abort() : route.fallback(),
+  );
+  await button(page, "Save limits").click();
+  await expect(said).toContainText("No reply came back");
+  await expect(list).toHaveText(["Refund: $100 to $50"]);
+});
+
+test("a form of one shop saves nothing in another", async ({ page }) => {
+  await newShop(page);
+  await page.goto("/limits");
+  // Someone else's shop, in the same browser. Both have saved nothing yet.
+  await page.context().clearCookies();
+  const tab = await page.context().newPage();
+  await newShop(tab);
+  await tab.goto("/limits");
+
+  const said = main(page).getByRole("alert");
+  const ELSEWHERE =
+    "You are signed in to another workspace now. Reload the page to see its limits.";
+  await amount(page, "Refund").fill("50");
+  // Said at the first change, by what counts the drafts.
+  await expect(said).toHaveText(ELSEWHERE);
+  await button(page, "Save limits").click();
+  await expect(said).toBeFocused();
+  await expect(said).toHaveText(ELSEWHERE);
+  // Up to date, the page is the other shop's, and so is its form.
+  await page.getByRole("button", { name: "Stop all runs" }).click();
+  await expect(said).toHaveCount(0);
+  await expect(amount(page, "Refund")).toHaveValue("100");
+  await tab.reload();
+  await expect(amount(tab, "Refund")).toHaveValue("100");
+  await expect(versions(tab)).toHaveCount(0);
 });
 
 test("the preview is asked for again once others changed the limits", async ({
@@ -363,6 +485,44 @@ test("what is changed while a save is under way stays, back to the old values to
   await expect(versions(page).first()).toContainText(
     "Refund: $50 to $100Refund: no longer always askStore credit: $30 to $20You",
   );
+});
+
+test("a save's own version is not taken for someone else's when it comes before the reply", async ({
+  page,
+}) => {
+  await newShop(page);
+  await page.goto("/limits");
+  await amount(page, "Refund").fill("50");
+  // Nothing else is on its way when Save is pressed.
+  await expect(
+    main(page).getByText("There are no drafts to compare with yet."),
+  ).toBeVisible();
+  const [written, reply] = [
+    Promise.withResolvers<void>(),
+    Promise.withResolvers<void>(),
+  ];
+  await page.route("**/limits", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const response = await route.fetch();
+    written.resolve();
+    await reply.promise;
+    await route.fulfill({ response });
+  });
+  await button(page, "Save limits").click();
+  await written.promise;
+  await amount(page, "Refund").fill("100");
+  // Going to a page does not wait for a reply.
+  await page
+    .getByRole("navigation", { name: "Settings" })
+    .getByRole("link", { name: "Limits" })
+    .click();
+  await expect(versions(page)).toHaveCount(1);
+  await expect(main(page).getByRole("alert")).toHaveCount(0);
+  await expect(amount(page, "Refund")).toHaveValue("100");
+  reply.resolve();
+  await expect(main(page).getByText(SAVED)).toBeVisible();
+  await expect(main(page).getByRole("alert")).toHaveCount(0);
+  await expect(amount(page, "Refund")).toHaveValue("100");
 });
 
 test("a viewer sees the limits and no form", async ({ page, browser }) => {

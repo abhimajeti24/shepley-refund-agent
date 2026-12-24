@@ -11,10 +11,12 @@ import { guestLimits } from "@/guest/limits";
 import { logError } from "@/lib/log";
 
 /**
- * "changed": someone else saved since. "stale": the sign-in is a day old. Both
- * times the form stays, and says so.
+ * Why nobody here may save now. "stale": the sign-in is a day old. "elsewhere":
+ * it is for another workspace than the form.
  */
-export type Saved = "ok" | "changed" | "stale" | { problem: string };
+export type Barred = "stale" | "elsewhere";
+/** "changed": someone else saved since. */
+export type Saved = "ok" | "changed" | Barred | { problem: string };
 export type Preview = Awaited<ReturnType<typeof previewLimits>>;
 
 const refused = {
@@ -26,10 +28,18 @@ const refused = {
 };
 const no = (why: keyof typeof refused): Saved => ({ problem: refused[why] });
 
-/** The admin asking, or why it is none. */
-async function admin(): Promise<Member | "forbidden" | "stale"> {
+/**
+ * The admin asking, or why it is none. The form says which workspace it was made
+ * for, which is only compared: the sign-in alone decides where anything is saved.
+ */
+async function admin(
+  workspace: unknown,
+): Promise<Member | "forbidden" | Barred> {
   try {
-    return await requireMember(await headers(), "admin", { fresh: true });
+    const member = await requireMember(await headers(), "admin", {
+      fresh: true,
+    });
+    return member.workspaceId === workspace ? member : "elsewhere";
   } catch (e) {
     turnAway(e);
     return e instanceof AuthError && e.code === "stale" ? "stale" : "forbidden";
@@ -38,12 +48,13 @@ async function admin(): Promise<Member | "forbidden" | "stale"> {
 
 /** Saves the limits as a new version, if the one they were made from is still the newest. */
 export async function saveLimitsAction(
+  workspace: unknown,
   next: unknown,
   basedOn: unknown,
 ): Promise<Saved> {
-  const member = await admin();
-  if (member === "stale") return member;
+  const member = await admin(workspace);
   if (member === "forbidden") return no(member);
+  if (typeof member === "string") return member;
   const limits = LimitsForm.safeParse(next);
   const version = z.int().min(0).safeParse(basedOn);
   if (!limits.success || !version.success) return no("unread");
@@ -65,15 +76,17 @@ export async function saveLimitsAction(
 
 /**
  * What these limits would have meant for recent drafts. Null when that cannot be
- * said. It is the first to hear of a change, so it tells of an old sign-in too.
+ * said. It is the first to hear of a change, so it tells why none can be saved.
  */
 export async function previewLimitsAction(
+  workspace: unknown,
   next: unknown,
-): Promise<Preview | "stale" | null> {
-  const member = await admin();
-  if (member === "stale") return member;
+): Promise<Preview | Barred | null> {
+  const member = await admin(workspace);
+  if (member === "forbidden") return null;
+  if (typeof member === "string") return member;
   const limits = LimitsForm.safeParse(next);
-  if (member === "forbidden" || !limits.success) return null;
+  if (!limits.success) return null;
   try {
     return await withWorkspace(member.workspaceId, (tx) =>
       previewLimits(tx, limits.data, new Date()),

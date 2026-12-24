@@ -30,8 +30,16 @@ export default async function LimitsPage() {
       <p className="mt-1 text-slate">A saved answer never lifts a limit.</p>
       {admin ? (
         <KeepOpen
+          // What was typed for one shop is not carried into another.
+          key={member.workspaceId}
           fresh={await signedInLately()}
-          form={<EditLimits limits={limits} version={version} />}
+          form={
+            <EditLimits
+              workspace={member.workspaceId}
+              limits={limits}
+              version={version}
+            />
+          }
           instead={
             <>
               <div className={`${note} py-1`}>
