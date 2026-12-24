@@ -8,6 +8,7 @@ import type { Limits } from "@/gate/limits";
 import { limitChanges, limited, limitNames } from "@/lib/changes";
 import { centsIn, plural, shortDollars } from "@/lib/format";
 import { ifLost, noReply } from "../../answers/buttons";
+import { SignInAgain } from "../sign-in-again";
 import { type Preview, previewLimitsAction, saveLimitsAction } from "./actions";
 
 const amounts = [
@@ -19,6 +20,12 @@ const amounts = [
 /** The fields one types in, in the order of the screen. */
 const fields = [...amounts, "customer", "day"] as const;
 type Field = (typeof fields)[number];
+const names: Record<Field, string> = {
+  ...limitNames,
+  customer: "One customer",
+  day: "The whole shop",
+};
+const list = new Intl.ListFormat("en-GB");
 
 const each = <K extends string, V>(keys: readonly K[], of: (key: K) => V) =>
   Object.fromEntries(keys.map((key) => [key, of(key)])) as Record<K, V>;
@@ -57,17 +64,26 @@ const problemIn = (field: Field) =>
     ? `Use a whole number from 0 to ${mostIn(field)}.`
     : `Use an amount like 42.50, up to ${shortDollars(mostIn(field))}.`;
 
-const textsOf = (l: Limits) => each(fields, (f) => written(f, savedIn(l, f)));
-const switchesOf = (l: Limits) => each(limited, (a) => l[a].alwaysAsk);
-/** Takes over what is saved now wherever nobody changed anything. */
-const merged = <K extends string, V>(
-  form: Record<K, V>,
-  before: Record<K, V>,
-  now: Record<K, V>,
-) =>
-  each(Object.keys(now) as K[], (k) =>
-    form[k] === before[k] ? now[k] : form[k],
-  );
+/** What the form holds: the text of each field, and each "Always ask". */
+const formOf = (l: Limits) => ({
+  texts: each(fields, (f) => written(f, savedIn(l, f))),
+  always: each(limited, (a) => l[a].alwaysAsk),
+});
+type Form = ReturnType<typeof formOf>;
+/** Takes over what is saved now, wherever the form still holds what it did before. */
+function merged(form: Form, before: Form, now: Form): Form {
+  const taken = <K extends string, V>(
+    held: Record<K, V>,
+    was: Record<K, V>,
+    is: Record<K, V>,
+  ) =>
+    each(Object.keys(is) as K[], (k) => (held[k] === was[k] ? is[k] : held[k]));
+  return {
+    texts: taken(form.texts, before.texts, now.texts),
+    always: taken(form.always, before.always, now.always),
+  };
+}
+const changed = "The limits changed since you opened this page.";
 
 const box =
   "min-h-11 w-full rounded-sm border border-slate bg-paper px-3 text-ink tabular-nums caret-carbon aria-invalid:border-red";
@@ -75,9 +91,8 @@ const row =
   "grid grid-cols-[8.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-1 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_8.5rem_10rem] sm:px-6";
 
 /**
- * The limits, for an admin to change. Saving is refused when someone else saved
- * since this page was read. Then it shows what they changed, and keeps what was
- * typed here.
+ * The limits, for an admin to change. When someone else saves while this is
+ * open, it shows what they changed and keeps what was typed here.
  */
 export function EditLimits({
   limits,
@@ -88,29 +103,38 @@ export function EditLimits({
   version: number;
 }) {
   const ids = useId();
-  const [from, setFrom] = useState({ limits, version });
-  const [texts, setTexts] = useState(textsOf(limits));
-  const [always, setAlways] = useState(switchesOf(limits));
-  /** The fields whose problem is shown: those one has left, or tried to save. */
-  const [checked, setChecked] = useState<Field[]>([]);
+  /** The limits this form was made from, which a save replaces. */
+  const [base, setBase] = useState({ limits, version });
+  const [form, setForm] = useState(formOf(limits));
+  // Problems show once a save was tried. A line that came when a field is left
+  // would move whatever is being pressed below it.
+  const [tried, setTried] = useState(false);
   const [found, setFound] = useState<{ of: string; preview: Preview | null }>();
   const [busy, setBusy] = useState(false);
-  /** What came of the last save, and the limits it was made from. */
-  const [came, setCame] = useState<{ problem: string | null; from: Limits }>();
+  const [stale, setStale] = useState(false);
+  /** What to say of the last save, or of someone else's since these limits. */
+  const [came, setCame] = useState<{
+    saved?: number;
+    problem?: string;
+    since?: Limits;
+  }>({});
   const unready = useBeforeScripts();
 
-  // A newer version came in, by a save here or by someone else's.
-  if (from.version !== version) {
-    setFrom({ limits, version });
-    setTexts(merged(texts, textsOf(from.limits), textsOf(limits)));
-    setAlways(merged(always, switchesOf(from.limits), switchesOf(limits)));
+  // Someone else saved, however the page came to hear of it. While a save of
+  // this form is under way it may be that one, so its reply comes first.
+  if (!busy && version > base.version) {
+    setBase({ limits, version });
+    setForm(merged(form, formOf(base.limits), formOf(limits)));
+    setCame({ problem: changed, since: came.since ?? base.limits });
   }
 
-  const values = each(fields, (f) => read(f, texts[f]));
+  const values = each(fields, (f) => read(f, form.texts[f]));
   const wrong = fields.filter((f) => values[f] === null);
+  const { always } = form;
   const touched =
-    fields.some((f) => values[f] !== savedIn(limits, f)) ||
-    limited.some((a) => always[a] !== limits[a].alwaysAsk);
+    fields.some((f) => values[f] !== savedIn(base.limits, f)) ||
+    limited.some((a) => always[a] !== base.limits[a].alwaysAsk);
+  // Limits only while no field is wrong, and nothing is sent before that.
   const next = {
     ...each(amounts, (a) => ({ maxCents: values[a], alwaysAsk: always[a] })),
     return_label: { maxCents: null, alwaysAsk: always.return_label },
@@ -119,18 +143,24 @@ export function EditLimits({
       customerActions90d: values.customer,
       workspaceDailyCents: values.day,
     },
-  };
+  } as Limits;
 
-  // As text, so the effect runs again only when what it says has changed.
-  const lookup = touched && !wrong.length ? JSON.stringify(next) : null;
+  // As text, so the effect runs again only when what it says has changed. The
+  // version is in it because the preview compares with the limits in force.
+  const lookup =
+    touched && !wrong.length
+      ? JSON.stringify({ next, version: base.version })
+      : null;
   useEffect(() => {
     if (!lookup) return;
     let old = false;
     const wait = setTimeout(async () => {
-      const preview = await previewLimitsAction(JSON.parse(lookup)).catch(
+      const preview = await previewLimitsAction(JSON.parse(lookup).next).catch(
         ifLost(null),
       );
-      if (!old) setFound({ of: lookup, preview });
+      if (old) return;
+      setStale(preview === "stale");
+      setFound({ of: lookup, preview: preview === "stale" ? null : preview });
     }, 400);
     return () => {
       old = true;
@@ -140,34 +170,35 @@ export function EditLimits({
 
   async function save() {
     if (busy) return;
-    setCame(undefined);
-    setChecked([...fields]);
+    setCame({});
+    setTried(true);
     if (wrong.length)
       return document.getElementById(`${ids}-${wrong[0]}`)?.focus();
     setBusy(true);
-    const result = await saveLimitsAction(next, version).catch(
-      ifLost({ ok: false as const, problem: noReply }),
+    setStale(false);
+    const result = await saveLimitsAction(next, base.version).catch(
+      ifLost({ problem: noReply }),
     );
     setBusy(false);
-    setCame({ problem: result.ok ? null : result.problem, from: limits });
-    // Written as the saved ones are. What was typed since the press stays.
-    if (result.ok)
-      setTexts((now) =>
-        each(fields, (f) =>
-          now[f] === texts[f] ? written(f, values[f]) : now[f],
-        ),
-      );
+    if (result === "stale") return setStale(true);
+    if (result === "changed") return setCame({ problem: changed });
+    if (result !== "ok") return setCame(result);
+    const saved = base.version + 1;
+    setBase({ limits: next, version: saved });
+    // Against what was sent, so whatever was changed since the press stays.
+    setForm((now) => merged(now, form, formOf(next)));
+    setTried(false);
+    setCame({ saved });
   }
 
   const field = (f: Field) => ({
-    value: texts[f],
+    value: form.texts[f],
     money: f !== "customer",
-    problem:
-      checked.includes(f) && values[f] === null ? problemIn(f) : undefined,
-    onChange: (text: string) => setTexts({ ...texts, [f]: text }),
-    onLeave: () => setChecked([...checked, f]),
+    problem: tried && values[f] === null ? problemIn(f) : undefined,
+    onChange: (text: string) =>
+      setForm({ ...form, texts: { ...form.texts, [f]: text } }),
   });
-  const newer = came?.problem ? limitChanges(came.from, limits) : [];
+  const newer = came.since ? limitChanges(came.since, base.limits) : [];
   return (
     <form
       aria-label="Limits"
@@ -195,7 +226,9 @@ export function EditLimits({
               <AlwaysAsk
                 id={`${ids}-${action}`}
                 on={always[action]}
-                onSwitch={(on) => setAlways({ ...always, [action]: on })}
+                onSwitch={(on) =>
+                  setForm({ ...form, always: { ...always, [action]: on } })
+                }
               />
             </Row>
           ))}
@@ -206,32 +239,40 @@ export function EditLimits({
         </div>
         <Row
           id={`${ids}-customer`}
-          name="One customer"
+          name={names.customer}
           field={field("customer")}
           unit="actions in 90 days"
         />
         <Row
           id={`${ids}-day`}
-          name="The whole shop"
+          name={names.day}
           field={field("day")}
           unit="in a day"
         />
         <div className="mt-2 border-t border-line px-4 py-5 sm:px-6">
-          <output className="block tabular-nums">
-            {wrong.length
-              ? "Fix the fields above to see what this would have meant."
-              : !touched
-                ? "Change a limit to see what it would have meant."
-                : found?.of !== lookup
-                  ? "Checking the last 90 days…"
-                  : found.preview
-                    ? inWords(found.preview)
-                    : "The last 90 days couldn't be checked just now."}
-          </output>
-          <p className="text-sm text-slate">
-            Only the amounts and Always ask are counted here.
-          </p>
-          {came?.problem && (
+          {/* Room for two lines on a phone, whatever it says, so Save stays put. */}
+          <div className="min-h-17 sm:min-h-0">
+            <output className="block tabular-nums">
+              {wrong.length
+                ? `Fix ${list.format(wrong.map((f) => names[f]))} to see what this would have meant.`
+                : !touched
+                  ? "Change a limit to see what it would have meant."
+                  : found?.of !== lookup
+                    ? "Checking the last 90 days…"
+                    : found.preview
+                      ? inWords(found.preview)
+                      : "The last 90 days couldn't be checked just now."}
+            </output>
+            <p className="text-sm text-slate">
+              Only the amounts and Always ask are counted here.
+            </p>
+          </div>
+          {stale && (
+            <div role="alert" className="mt-4">
+              <SignInAgain what="limits" path="/limits" newTab />
+            </div>
+          )}
+          {came.problem && (
             <div role="alert" className="mt-4 text-red">
               <p>{came.problem}</p>
               {newer.length > 0 && (
@@ -244,21 +285,12 @@ export function EditLimits({
             </div>
           )}
           <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <Button
-              type="submit"
-              kind="primary"
-              busy={busy}
-              disabled={unready}
-              // A press leaves the field first. Its problem would then appear and
-              // move this button away from under the pointer.
-              onMouseDown={(e) => e.preventDefault()}
-            >
+            <Button type="submit" kind="primary" busy={busy} disabled={unready}>
               Save limits
             </Button>
             <output>
-              {came?.problem === null &&
-                !touched &&
-                "Saved. They hold from now on, for open cases too."}
+              {came.saved &&
+                `Version ${came.saved} is saved. It holds from now on, for open cases too.`}
             </output>
           </div>
         </div>
@@ -291,7 +323,6 @@ function Row({
     money: boolean;
     problem?: string;
     onChange: (text: string) => void;
-    onLeave: () => void;
   } | null;
   /** What the field counts, in words after it. */
   unit?: string;
@@ -327,7 +358,6 @@ function Row({
             autoComplete="off"
             value={field.value}
             onChange={(e) => field.onChange(e.target.value)}
-            onBlur={field.onLeave}
             aria-labelledby={unit && `${id}-name ${id}-unit`}
             aria-invalid={field.problem ? true : undefined}
             aria-describedby={about.filter(Boolean).join(" ") || undefined}

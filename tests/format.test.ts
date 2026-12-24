@@ -28,6 +28,10 @@ test.each([
   // Never $10,050, and never $0.
   ["100,50", null],
   ["1,00", null],
+  // Nobody groups thousands like this, so it is a slip.
+  ["0,500", null],
+  ["0,050", null],
+  ["0,500,000", null],
   ["1000,000", null],
   ["1,000.5,0", null],
   ["1e3", null],

@@ -26,7 +26,7 @@ export function SignInForm({
   ownerOnly,
 }: {
   next: string;
-  /** Signed in already: a link that failed must lead to this form all the same. */
+  /** Signed in already, too long ago. A link that failed leads back to this. */
   again: boolean;
   linkFailed: boolean;
   /** The host's mail reaches nobody else, so a stranger is told before trying. */
@@ -88,6 +88,11 @@ export function SignInForm({
   return (
     <>
       <h1 className="text-2xl font-semibold">Sign in</h1>
+      {again && (
+        <p className="mt-3">
+          To change this, sign in again. It has been more than a day.
+        </p>
+      )}
       {linkFailed && (
         // The sign-in library gives used and expired links the same code.
         <p className="mt-3 text-red">
@@ -108,8 +113,8 @@ export function SignInForm({
           autoComplete="email"
           hint={
             ownerOnly
-              ? "For now these links only reach the owner of this site. Everyone else can open a guest shop below."
-              : "We'll send a link that signs you in. If you're new, it also makes your account."
+              ? `For now these links only reach the owner of this site.${again ? "" : " Everyone else can open a guest shop below."}`
+              : `We'll send a link that signs you in.${again ? "" : " If you're new, it also makes your account."}`
           }
           problem={problem}
           value={email}

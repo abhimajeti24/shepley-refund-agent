@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { pageMember, signedInLately, signInAgain } from "@/auth/page";
+import { pageMember, signedInLately } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
 import { defaultLimits, type Limits, limitVersions } from "@/gate/limits";
@@ -8,10 +7,13 @@ import { limitChanges, limited, limitNames } from "@/lib/changes";
 import { plural, shortDollars } from "@/lib/format";
 import { builtIn } from "@/shop/policy";
 import { sheet } from "../../asks/screen";
+import { KeepOpen, SignInAgain } from "../sign-in-again";
 import { Versions } from "../versions";
 import { EditLimits } from "./limits-form";
 
 export const metadata: Metadata = { title: "Limits" };
+
+const note = "mt-6 rounded-sm border border-slate bg-paper px-4";
 
 export default async function LimitsPage() {
   const member = await pageMember("/limits");
@@ -26,26 +28,22 @@ export default async function LimitsPage() {
         What Shepley may do alone. Above these amounts, a person decides.
       </p>
       <p className="mt-1 text-slate">A saved answer never lifts a limit.</p>
-      {admin && (await signedInLately()) ? (
-        <EditLimits limits={limits} version={version} />
+      {admin ? (
+        <KeepOpen
+          fresh={await signedInLately()}
+          form={<EditLimits limits={limits} version={version} />}
+          instead={
+            <>
+              <div className={`${note} py-1`}>
+                <SignInAgain what="limits" path="/limits" />
+              </div>
+              <Values limits={limits} />
+            </>
+          }
+        />
       ) : (
         <>
-          <div className="mt-6 flex flex-wrap items-center gap-x-4 rounded-sm border border-slate bg-paper px-4 py-1">
-            <p className="py-2">
-              {admin
-                ? "To change limits, sign in again. It has been more than a day."
-                : "Only an admin can change limits."}
-            </p>
-            {admin && (
-              <Link
-                href={signInAgain("/limits")}
-                prefetch={false}
-                className="inline-flex min-h-11 items-center text-carbon underline underline-offset-4 hover:no-underline"
-              >
-                Sign in again
-              </Link>
-            )}
-          </div>
+          <p className={`${note} py-3`}>Only an admin can change limits.</p>
           <Values limits={limits} />
         </>
       )}

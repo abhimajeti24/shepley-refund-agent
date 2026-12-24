@@ -5,7 +5,6 @@ import { cache } from "react";
 import { organization } from "@/db/auth-schema";
 import { authDb } from "@/db/client";
 import { dropData } from "@/lib/log";
-import { HOME } from "@/lib/return-path";
 import { AuthError, isFresh, type Member, requireMember } from "./guard";
 import { auth } from "./server";
 
@@ -29,9 +28,6 @@ export async function signedInLately(): Promise<boolean> {
   const current = await currentSession();
   return current !== null && isFresh(current.session);
 }
-/** Where someone signs in once more, and comes back to this page. */
-export const signInAgain = (path: string) =>
-  `/sign-in?next=${encodeURIComponent(path)}&again=1`;
 
 /** The member looking at a page. Anyone else is sent to the screen that helps them. */
 export async function pageMember(path: string): Promise<Member> {
@@ -45,13 +41,11 @@ export async function pageMember(path: string): Promise<Member> {
 
 /**
  * For an action that was refused. Someone signed out since the screen loaded, as
- * when a guest shop closes, goes to sign-in. So does someone who signed in too
- * long ago, and comes back to `path`. Too small a role returns.
+ * when a guest shop closes, goes to sign-in. Too small a role returns.
  */
-export function turnAway(e: unknown, path = HOME): void {
+export function turnAway(e: unknown): void {
   if (!(e instanceof AuthError)) throw e;
   if (e.code === "signed_out") redirect("/sign-in");
-  if (e.code === "stale") redirect(signInAgain(path));
 }
 
 /** The member, or null. The page itself does the sending away. */

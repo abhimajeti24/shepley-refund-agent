@@ -26,8 +26,9 @@ export function centsIn(text: string): number | null {
   const [, plain] =
     text
       .trim()
-      .match(/^\$?((?:\d{1,7}|\d{1,3},\d{3}|\d,\d{3},\d{3})(?:\.\d{1,2})?)$/) ??
-    [];
+      .match(
+        /^\$?((?:\d{1,7}|[1-9]\d{0,2},\d{3}|[1-9],\d{3},\d{3})(?:\.\d{1,2})?)$/,
+      ) ?? [];
   return plain === undefined
     ? null
     : Math.round(Number(plain.replaceAll(",", "")) * 100);

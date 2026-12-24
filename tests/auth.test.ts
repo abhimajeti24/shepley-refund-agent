@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { AuthError, requireMember } from "@/auth/guard";
-import { turnAway } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { auth } from "@/auth/server";
 import { env } from "@/lib/env";
@@ -300,15 +299,6 @@ describe.concurrent("workspaces and roles", () => {
         403,
         "forbidden",
       ]);
-    });
-
-    test("they are sent to sign in again, and come back to the page", () => {
-      const sent = () => turnAway(new AuthError("stale"), "/limits");
-      expect(sent).toThrow(
-        expect.objectContaining({
-          digest: expect.stringContaining(";/sign-in?next=%2Flimits&again=1;"),
-        }),
-      );
     });
   });
 

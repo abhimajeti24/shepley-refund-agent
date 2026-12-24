@@ -10,6 +10,7 @@ import {
   signedInADayAgo,
   signInAsNewPerson,
   test,
+  withAsks,
 } from "./fixtures";
 import { inspect } from "./inspect";
 
@@ -29,7 +30,9 @@ const versions = (page: Page) =>
     .getByRole("region", { name: "Earlier versions" })
     .getByRole("listitem")
     .filter({ has: page.getByRole("heading") });
-const SAVED = "Saved. They hold from now on, for open cases too.";
+const SAVED =
+  /^Version \d+ is saved\. It holds from now on, for open cases too\.$/;
+const CHANGED = "The limits changed since you opened this page.";
 
 async function newShop(page: Page) {
   const email = await signInAsNewPerson(page);
@@ -127,6 +130,15 @@ test("an odd amount is refused beside its field, and nothing is sent", async ({
   await page.goto("/limits");
   const sent = countSent(page);
   const refund = amount(page, "Refund");
+  // Before Save is pressed, a line below the fields names them.
+  await refund.fill("100,50");
+  await amount(page, "The whole shop in a day").fill("");
+  await expect(
+    main(page).getByText(
+      "Fix Refund and The whole shop to see what this would have meant.",
+    ),
+  ).toBeVisible();
+  await amount(page, "The whole shop in a day").fill("500");
   for (const text of ["100,50", "1e3", "-5", "", "42.505", "10,001"]) {
     await refund.fill(text);
     await button(page, "Save limits").click();
@@ -144,7 +156,6 @@ test("an odd amount is refused beside its field, and nothing is sent", async ({
   await inspect(page, "limits with three problems");
   await button(page, "Save limits").click();
   await expect(refund).toBeFocused();
-  // Said when a field is left, so nobody has to press Save to hear of it.
   await refund.fill("$1,000");
   await button(page, "Save limits").click();
   await expect(customer).toBeFocused();
@@ -170,17 +181,88 @@ test("an odd amount is refused beside its field, and nothing is sent", async ({
   await expect(shop).toHaveValue("750.50");
 });
 
-test("a press on Save counts, though it is what leaves the wrong field", async ({
+test.describe("a press counts, though it is what leaves a wrong field", () => {
+  // Tall enough not to scroll: the browser cannot hold the page in its place.
+  test.use({ hasTouch: true, viewport: { width: 1280, height: 1800 } });
+  for (const how of ["click", "tap"] as const)
+    test(`by ${how}`, async ({ page }) => {
+      await newShop(page);
+      await page.goto("/limits");
+      const wrong = async (name: string) => {
+        await page.reload();
+        await amount(page, name).fill("100,50");
+      };
+      await wrong("Refund");
+      await alwaysAsk(page, "Store credit")[how]();
+      await expect(alwaysAsk(page, "Store credit")).toBeChecked();
+      await wrong("Refund");
+      await alwaysAsk(page, "Return labels")[how]();
+      await expect(alwaysAsk(page, "Return labels")).toBeChecked();
+      await wrong("Refund");
+      await amount(page, "Store credit")[how]();
+      await expect(amount(page, "Store credit")).toBeFocused();
+      await wrong("Refund");
+      await button(page, "Save limits")[how]();
+      await expect(amount(page, "Refund")).toBeFocused();
+      await expect(amount(page, "Refund")).toHaveAccessibleDescription(
+        "Use an amount like 42.50, up to $10,000.",
+      );
+    });
+});
+
+test("a save by someone else is told, however this page came to hear of it", async ({
   page,
+  browser,
 }) => {
-  // Tall enough not to scroll: the browser cannot hold the button in its place.
-  await page.setViewportSize({ width: 1280, height: 1800 });
-  await newShop(page);
+  const other = await colleague(browser, await newShop(page), "admin");
   await page.goto("/limits");
-  await amount(page, "Refund").fill("100,50");
+  await amount(page, "Refund").fill("80");
+  await other.goto("/limits");
+  await amount(other, "Refund").fill("50");
+  await save(other);
+
+  // The header's button brings the whole page up to date.
+  await page.getByRole("button", { name: "Stop all runs" }).click();
+  const said = main(page).getByRole("alert");
+  await expect(said).toContainText(CHANGED);
+  await expect(said.getByRole("listitem")).toHaveText(["Refund: $100 to $50"]);
+  await expect(amount(page, "Refund")).toHaveValue("80");
+  // Not read yet when the next one comes: both are told.
+  await amount(other, "Store credit").fill("20");
+  await save(other);
+  await page.getByRole("button", { name: "Runs stopped. Resume" }).click();
+  await expect(said.getByRole("listitem")).toHaveText([
+    "Refund: $100 to $50",
+    "Store credit: $30 to $20",
+  ]);
+  await save(page);
+  await expect(said).toHaveCount(0);
+  await expect(versions(page).first()).toContainText(
+    /^Version 3, in useRefund: \$50 to \$80You/,
+  );
+  await other.context().close();
+});
+
+test("the preview is asked for again once others changed the limits", async ({
+  page,
+  browser,
+}) => {
+  // One draft, a refund of $95.
+  const other = await colleague(browser, await withAsks(page), "admin");
+  await page.goto("/limits");
+  await other.goto("/limits");
+  const preview = (more: string) =>
+    main(page).getByText(
+      `In the last 90 days, ${more} would have stopped at a limit, and 0 fewer.`,
+    );
+  await amount(page, "Refund").fill("50");
+  await expect(preview("1 more draft")).toBeVisible();
+  await amount(other, "Refund").fill("60");
+  await save(other);
   await button(page, "Save limits").click();
-  await expect(amount(page, "Refund")).toHaveAttribute("aria-invalid", "true");
-  await expect(amount(page, "Refund")).toBeFocused();
+  await expect(main(page).getByRole("alert")).toContainText(CHANGED);
+  await expect(preview("0 more drafts")).toBeVisible();
+  await other.context().close();
 });
 
 test("a second tab is told that the limits changed, shows them, and keeps what was typed", async ({
@@ -200,9 +282,7 @@ test("a second tab is told that the limits changed, shows them, and keeps what w
 
   await button(other, "Save limits").click();
   const said = main(other).getByRole("alert");
-  await expect(said).toContainText(
-    "The limits changed since you opened this page.",
-  );
+  await expect(said).toContainText(CHANGED);
   await expect(said.getByRole("listitem")).toHaveText([
     "Refund: $100 to $50",
     "Replacement: $150 to $80",
@@ -235,21 +315,54 @@ test("a second tab is told that the limits changed, shows them, and keeps what w
   await expect(amount(other, "Refund")).toHaveValue("60");
 });
 
-test("what is typed while a save is under way stays", async ({ page }) => {
-  await newShop(page);
-  await page.goto("/limits");
-  await page.route("**/limits", async (route) => {
+/** Makes each reply to this page come two seconds late. */
+const slowly = (page: Page) =>
+  page.route("**/limits", async (route) => {
     if (route.request().method() === "POST")
       await new Promise((done) => setTimeout(done, 2_000));
     await route.fallback();
   });
-  await amount(page, "Refund").fill("50.0");
+
+test("a save is told, though another field was changed since the press", async ({
+  page,
+}) => {
+  await newShop(page);
+  await page.goto("/limits");
+  await slowly(page);
+  await amount(page, "Refund").fill("50");
   await button(page, "Save limits").click();
   await amount(page, "Store credit").fill("20");
-  await expect(versions(page)).toHaveCount(1);
-  await expect(versions(page)).not.toContainText("Store credit");
-  await expect(amount(page, "Refund")).toHaveValue("50");
+  await expect(main(page).getByText(SAVED)).toBeVisible();
   await expect(amount(page, "Store credit")).toHaveValue("20");
+});
+
+test("what is changed while a save is under way stays, back to the old values too", async ({
+  page,
+}) => {
+  await newShop(page);
+  await page.goto("/limits");
+  await slowly(page);
+  await amount(page, "Refund").fill("50");
+  await amount(page, "Replacement").fill("90.0");
+  await alwaysAsk(page, "Refund").check();
+  await button(page, "Save limits").click();
+  // Two go back to what they were, and one is new.
+  await amount(page, "Refund").fill("100");
+  await alwaysAsk(page, "Refund").uncheck();
+  await amount(page, "Store credit").fill("20");
+  await expect(versions(page)).toContainText(
+    "Refund: $100 to $50Refund: always askReplacement: $150 to $90You",
+  );
+  await expect(amount(page, "Replacement")).toHaveValue("90");
+  await expect(amount(page, "Store credit")).toHaveValue("20");
+  await expect(amount(page, "Refund")).toHaveValue("100");
+  await expect(alwaysAsk(page, "Refund")).not.toBeChecked();
+  await expect(main(page).getByRole("alert")).toHaveCount(0);
+
+  await button(page, "Save limits").click();
+  await expect(versions(page).first()).toContainText(
+    "Refund: $50 to $100Refund: no longer always askStore credit: $30 to $20You",
+  );
 });
 
 test("a viewer sees the limits and no form", async ({ page, browser }) => {
@@ -277,39 +390,94 @@ test("a viewer sees the limits and no form", async ({ page, browser }) => {
   await viewer.context().close();
 });
 
+const toSignIn = /\/sign-in\?next=%2Flimits&again=1$/;
+const OLD = "To change limits, sign in again. It has been more than a day.";
+
 test("a sign-in from a day ago signs in again, and comes back", async ({
   page,
 }) => {
   const email = await newShop(page);
-  await page.goto("/limits");
   await signedInADayAgo(email);
-  const toSignIn = /\/sign-in\?next=%2Flimits&again=1$/;
-  // The page was opened before: what is saved from it is refused all the same.
-  await amount(page, "Refund").fill("50");
-  await button(page, "Save limits").click();
-  await expect(page).toHaveURL(toSignIn);
-
   await page.goto("/limits");
-  await expect(main(page)).toContainText(
-    "To change limits, sign in again. It has been more than a day.",
-  );
+  await expect(main(page)).toContainText(OLD);
   await expect(main(page).getByRole("textbox")).toHaveCount(0);
   await expect(main(page)).toContainText("Up to $100");
   await inspect(page, "limits after a day");
   await main(page).getByRole("link", { name: "Sign in again" }).click();
   await expect(page).toHaveURL(toSignIn);
+  const why = page.getByText(
+    "To change this, sign in again. It has been more than a day.",
+  );
+  await expect(why).toBeVisible();
+  // They have a shop, so none is offered.
+  await expect(page.getByRole("button")).toHaveText([
+    "Send link",
+    "Use a passkey",
+  ]);
+  await expect(page.getByLabel("Email")).toHaveAccessibleDescription(
+    "We'll send a link that signs you in.",
+  );
+  await inspect(page, "sign-in once more");
   await askForLink(page, email);
   const link = await linkFor(email);
+
+  // Signed in, and still told that a link does not work.
+  await followLink(page, link.replace(/token=[^&]+/, "token=none"));
+  await expect(
+    page.getByText("This link has expired or was already used."),
+  ).toBeVisible();
+  await expect(why).toBeVisible();
+
   await followLink(page, link);
   await expect(page).toHaveURL(/\/limits$/);
   await amount(page, "Refund").fill("50");
   await save(page);
+  // Nothing to do there any more.
+  await page.goto("/sign-in?next=%2Flimits&again=1");
+  await expect(page).toHaveURL(/\/limits$/);
+});
 
-  // Signed in, and still told that a link was used already.
-  await followLink(page, link);
+test("a form left open for a day keeps what was typed, and saves after a sign-in in another tab", async ({
+  page,
+}) => {
+  const email = await newShop(page);
+  await page.goto("/limits");
+  await signedInADayAgo(email);
+  // Said at the first change, before anyone has typed much.
+  await amount(page, "Refund").fill("50");
+  const said = main(page).getByRole("alert");
+  await expect(said).toContainText(OLD);
+  await amount(page, "Store credit").fill("20");
+  await button(page, "Save limits").click();
+  await expect(said).toContainText(OLD);
+  await expect(page).toHaveURL(/\/limits$/);
+  await inspect(page, "limits left open for a day");
+  // This brings the page up to date, which would now open without a form.
+  await page.getByRole("button", { name: "Stop all runs" }).click();
   await expect(
-    page.getByText("This link has expired or was already used."),
+    page.getByRole("button", { name: "Runs stopped. Resume" }),
   ).toBeVisible();
+  await expect(amount(page, "Refund")).toHaveValue("50");
+  await expect(versions(page)).toHaveCount(0);
+
+  const opened = page.waitForEvent("popup");
+  await said.getByRole("link", { name: "Sign in again in a new tab" }).click();
+  const tab = await opened;
+  await expect(tab).toHaveURL(toSignIn);
+  await askForLink(tab, email);
+  await followLink(tab, await linkFor(email));
+  await expect(tab).toHaveURL(/\/limits$/);
+
+  await save(page);
+  await expect(said).toHaveCount(0);
+  await expect(versions(page)).toContainText(
+    "Refund: $100 to $50Store credit: $30 to $20You",
+  );
+
+  // Signed out altogether: there is no form to come back to.
+  await page.context().clearCookies();
+  await amount(page, "Refund").fill("60");
+  await expect(page).toHaveURL(/\/sign-in$/);
 });
 
 test("by keyboard alone", async ({ page }) => {
