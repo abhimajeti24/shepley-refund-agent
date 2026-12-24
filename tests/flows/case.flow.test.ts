@@ -214,15 +214,29 @@ describe.concurrent("a case as a durable run", () => {
     });
   });
 
-  test("stopped again at every resume: after ten a person has it, and nothing went out", async () => {
+  test.each([
+    ["nothing went out", "taken_over", []],
+    ["what had begun is in doubt", "in_doubt", [{ state: "in_doubt" }]],
+  ] as const)("stopped again at every resume: after ten a person has it, and %s", async (_, end, left) => {
     const ws = await replayed(crew(refundHat));
     const admin = { userId: "a1", workspaceId: ws, role: "admin" } as const;
     await stopAll(admin, true);
     const run = await begin(ws);
-    await letItGo(run);
+    await waitForSleep(run);
     const [p] = await withWorkspace(ws, (tx) =>
       tx.select({ id: proposals.id }).from(proposals),
     );
+    // What a process that died right after its claim leaves behind.
+    if (end === "in_doubt")
+      await withWorkspace(ws, (tx) =>
+        tx.insert(executions).values({
+          workspaceId: ws,
+          id: "exe_begun",
+          proposalId: p.id,
+          state: "pending",
+        }),
+      );
+    await letItGo(run);
     let held = 0;
     let last = "";
     const ended = async () => (await run.status) !== "running";
@@ -237,13 +251,13 @@ describe.concurrent("a case as a durable run", () => {
       await new Promise((done) => setTimeout(done, 100));
     }
     expect(held).toBe(10);
-    expect(await run.returnValue).toBe("taken_over");
+    expect(await run.returnValue).toBe(end);
     expect(await look(ws)).toMatchObject({
-      state: "taken_over",
+      state: end,
       refunded: 0,
       asks: [],
       actions: [],
-      executions: [],
+      executions: left,
     });
   });
 

@@ -596,17 +596,17 @@ describe.concurrent("the asks screen", () => {
   });
 });
 
-/** An approval inside its five seconds, in a shop that already holds 100 undos. */
-async function undone100() {
+/** An approval inside its five seconds, in a shop that has used all its undos. */
+async function noUndosLeft() {
   const { ws, p, ask } = await waiting();
   await answer(ws, approver(ws), ask.id, {
     choice: "approve",
     proposalHash: p.hash,
   });
-  // As 100 rounds of approve and undo leave them.
+  // As that many rounds of approve and undo leave them.
   await withWorkspace(ws, (tx) =>
     tx.insert(caseEvents).values(
-      Array.from({ length: 100 }, (_, i) => ({
+      Array.from({ length: 20 }, (_, i) => ({
         workspaceId: ws,
         caseId: "case1",
         seq: 1000 + i,
@@ -621,8 +621,8 @@ async function undone100() {
   return { ws, p, ask, undo, events };
 }
 
-test("the 101st undo is refused, and the approval goes out", async () => {
-  const { ws, p, ask, undo, events } = await undone100();
+test("the 21st undo is refused, and the approval goes out", async () => {
+  const { ws, p, ask, undo, events } = await noUndosLeft();
   const guest: Member = { ...approver(ws), guest: true };
   const before = await events();
   expect(await undo(guest)).toBe("forbidden");
@@ -631,7 +631,7 @@ test("the 101st undo is refused, and the approval goes out", async () => {
 });
 
 test("a real shop has no such cap on undos", async () => {
-  const { ws, undo } = await undone100();
+  const { ws, undo } = await noUndosLeft();
   expect(await undo(approver(ws))).toBe("undone");
   // Asked again, a guest hears what happened, not that there is no room.
   expect(await undo({ ...approver(ws), guest: true })).toBe("undone");

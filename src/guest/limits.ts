@@ -9,7 +9,7 @@ export const guestLimits = {
   open: 100,
   samples: 10,
   answers: 100,
-  undos: 100,
+  undos: 20,
 } as const;
 
 export const closesAt = (createdAt: Date) =>

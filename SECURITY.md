@@ -27,7 +27,7 @@ Anyone may open the front page, the Results and Privacy pages and the sign-in sc
 | Where nothing can carry a case on, its question offers only taking over, so no answer makes it ask again | `tests/asks.test.ts`, `tests/flows/samples.test.ts` |
 | A run that **Stop all runs** has held 10 times hands its case to a person at the next stop | `tests/flows/case.flow.test.ts` |
 | A shop keeps 100 saved answers | `tests/save-answer.test.ts` |
-| A shop takes 100 undos. Cases undone at the same moment can pass this by a few | `tests/asks.test.ts` |
+| A shop takes 20 undos. Cases undone at the same moment can pass this by a few | `tests/asks.test.ts` |
 | A reason holds 1,000 characters, a changed reply 5,000, and it cites 20 clauses of 20 characters at most | `tests/asks.test.ts` |
 | A saved answer's question and ruling hold 300 characters each | `tests/save-answer.test.ts` |
 
@@ -39,7 +39,7 @@ Anyone may open the front page, the Results and Privacy pages and the sign-in sc
 
 | Deleting a guest shop | Where it is checked |
 |---|---|
-| Its own run deletes it after 24 hours: the guest, the shop, every row and what the runs were told | `tests/flows/guest.flow.test.ts` |
+| Its own run deletes it after 24 hours: the guest, the shop, every row and what the runs were told. The host's own encrypted backups can hold a copy for a short time after that | `tests/flows/guest.flow.test.ts` |
 | The guest can delete it at once on the Account page | `tests/flows/guest.flow.test.ts` |
 | If a run is lost, the next new guest closes up to five shops that are more than 25 hours old, oldest first | `tests/flows/guest.flow.test.ts` |
 | Closing never touches a real account, or any shop but the one made for that guest | `tests/flows/guest.flow.test.ts` |

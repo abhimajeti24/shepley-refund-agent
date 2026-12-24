@@ -21,7 +21,11 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       </a>
       <header className="border-b border-line bg-paper">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-6 px-4 sm:px-6">
-          <Link href="/asks" className="py-4 text-xl leading-6 font-semibold">
+          <Link
+            href="/asks"
+            prefetch={false}
+            className="py-4 text-xl leading-6 font-semibold"
+          >
             {product.name}
           </Link>
           <p className="hidden min-w-0 flex-1 truncate text-slate sm:block">

@@ -13,8 +13,11 @@ export function NavLink({
 }) {
   const here = usePathname().startsWith(href);
   return (
+    // Not loaded ahead: each time a page asks for news, all of these would be
+    // asked for again.
     <Link
       href={href}
+      prefetch={false}
       aria-current={here ? "page" : undefined}
       className="flex h-14 items-center border-y-2 border-transparent text-slate transition-colors hover:text-ink aria-[current]:border-b-carbon aria-[current]:font-semibold aria-[current]:text-ink"
     >

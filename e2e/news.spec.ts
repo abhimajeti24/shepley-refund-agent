@@ -53,6 +53,7 @@ test("a page asks for news fast, then slowly, then not at all, until someone is 
 }) => {
   await page.clock.install();
   await withAsks(page);
+  await expect(page.getByText("Checked just now.")).toBeVisible();
   // Held at its action, the case keeps running for as long as this takes.
   await page.getByRole("button", { name: "Stop all runs" }).click();
   await expect(

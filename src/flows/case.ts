@@ -493,6 +493,11 @@ async function handOverStep(
       .from(executions)
       .where(eq(executions.proposalId, proposalId));
     const state = begun ? "in_doubt" : "taken_over";
+    if (begun)
+      await tx
+        .update(executions)
+        .set({ state: "in_doubt", updatedAt: new Date() })
+        .where(eq(executions.id, begun.id));
     await tx.update(cases).set({ state }).where(eq(cases.id, caseId));
     return state;
   });

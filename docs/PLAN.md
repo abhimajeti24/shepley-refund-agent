@@ -773,7 +773,7 @@ The design for this phase was approved on 23 December 2026. Where it, or the bui
 | The spec says | Phase 4 does | Why |
 |---|---|---|
 | A public demo without signup | A guest shop: one press, no email, the whole app on the sample shop, deleted after 24 hours | Sign-in mail reaches only the owner until the project has a domain, and a visitor gives it a minute |
-| Per-visitor and daily caps, bot checks | 5 tries from one address, then none until a day after the last one, 100 shops open at once, and in a shop 10 sample cases, 100 saved answers and 100 undos. No bot check | A guest shop calls no model and sends no mail. Someone with many addresses can keep all 100 shops taken |
+| Per-visitor and daily caps, bot checks | 5 tries from one address, then none until a day after the last one, 100 shops open at once, and in a shop 10 sample cases, 100 saved answers and 20 undos. No bot check | A guest shop calls no model and sends no mail. Someone with many addresses can keep all 100 shops taken |
 | The sixth try says "You've opened five today." | "Your internet address has used its five tries. Try again tomorrow." | An office shares one address, and a press that opens nothing counts too |
 | The visitor's choice on the first screen is real | The page shows what the crew, gate and executor did on each choice, worked beforehand. A test works it again and fails if the file differs. Nothing is stored for a visitor | The page must not wait for the database, and passers-by must not write to it |
 | Decline, and the crew drafts a different reply | It does, from one more recording, made for Maya's case only | The first recording ended at its draft. Elsewhere a case whose recording is over goes to a person |

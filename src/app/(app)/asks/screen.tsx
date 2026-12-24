@@ -77,6 +77,11 @@ export function AskList({
           <p className="px-4 py-3 text-slate">Nothing else needs you.</p>
         )}
       </nav>
+      {asks.length > 0 && (
+        <p className="mt-3 px-4 text-sm text-slate">
+          <LastChecked />
+        </p>
+      )}
       {approver && <RunSample />}
     </>
   );

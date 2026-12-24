@@ -45,7 +45,8 @@ export function useNews(fast: number, ask: () => void) {
       document.visibilityState === "visible" ? alive() : plan();
 
     plan();
-    const signs = ["keydown", "click", "scroll"] as const;
+    // Not "click": Safari on a phone sends none for a tap on plain text.
+    const signs = ["keydown", "pointerup", "scroll"] as const;
     // Captured, so that a list scrolled inside the page counts too.
     for (const sign of signs) document.addEventListener(sign, alive, true);
     document.addEventListener("visibilitychange", turned);

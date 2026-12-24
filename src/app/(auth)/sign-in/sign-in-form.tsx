@@ -10,12 +10,14 @@ import { HOME } from "@/lib/return-path";
 
 const RESEND_AFTER = 60;
 
-const linkProblem = (status?: number) =>
+const linkProblem = (status: number | undefined, ownerOnly: boolean) =>
   status === 429
     ? "Too many tries. Wait a minute, then send it again."
     : status === 400
       ? "That doesn't look like an email address. Check it and send again."
-      : "The link wasn't sent. The problem is on our side, not your address. Try again.";
+      : ownerOnly
+        ? "The link wasn't sent. For now these links only reach the owner of this site."
+        : "The link wasn't sent. The problem is on our side, not your address. Try again.";
 
 export function SignInForm({
   next,
@@ -47,7 +49,7 @@ export function SignInForm({
       }),
     );
     setBusy(null);
-    if (failure) setProblem(linkProblem(failure.status));
+    if (failure) setProblem(linkProblem(failure.status, ownerOnly));
     else setSent((n) => n + 1);
   }
 
