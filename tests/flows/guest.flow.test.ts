@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { getHookByToken, getRun, type Run, start } from "workflow/api";
 import { getWorld } from "workflow/runtime";
 import { openCase } from "@/agent/cases";
-import { closeShopAction } from "@/app/(app)/account/actions";
+import { closeShopAction } from "@/app/(app)/(settings)/account/actions";
 import { runSampleAction } from "@/app/(app)/asks/actions";
 import { decide } from "@/asks/asks";
 import { type Member, requireMember } from "@/auth/guard";

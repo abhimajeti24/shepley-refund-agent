@@ -21,10 +21,13 @@ const linkProblem = (status: number | undefined, ownerOnly: boolean) =>
 
 export function SignInForm({
   next,
+  again,
   linkFailed,
   ownerOnly,
 }: {
   next: string;
+  /** Signed in already: a link that failed must lead to this form all the same. */
+  again: boolean;
   linkFailed: boolean;
   /** The host's mail reaches nobody else, so a stranger is told before trying. */
   ownerOnly: boolean;
@@ -40,12 +43,15 @@ export function SignInForm({
     if (busy) return;
     setBusy("link");
     setProblem("");
-    const query = next === HOME ? "" : `?next=${encodeURIComponent(next)}`;
+    const query = new URLSearchParams({
+      ...(next !== HOME && { next }),
+      ...(again && { again: "1" }),
+    });
     const failure = await attempt(() =>
       authClient.signIn.magicLink({
         email,
         callbackURL: next,
-        errorCallbackURL: `/sign-in${query}`,
+        errorCallbackURL: `/sign-in${query.size ? `?${query}` : ""}`,
       }),
     );
     setBusy(null);

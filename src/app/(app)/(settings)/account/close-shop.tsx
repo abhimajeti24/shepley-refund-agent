@@ -3,7 +3,7 @@
 import { unstable_rethrow } from "next/navigation";
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/button";
-import { noReply } from "../answers/buttons";
+import { noReply } from "../../answers/buttons";
 import { closeShopAction } from "./actions";
 
 /** A guest ends their shop now. The first press asks, in place. */

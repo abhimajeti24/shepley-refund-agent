@@ -30,6 +30,7 @@ import { caseFlow } from "@/flows/case";
 import { answerAsk, stopAll, undo } from "@/flows/start";
 import { wake } from "@/flows/wake";
 import { gate } from "@/gate/gate";
+import { defaultLimits, saveLimits } from "@/gate/limits";
 import { recordUses } from "@/memory/answers";
 import { answerDetail, usedOn } from "@/memory/queries";
 import { markWrong, retireAnswer } from "@/memory/save";
@@ -614,6 +615,33 @@ describe.concurrent("a case as a durable run", () => {
       asks: [],
       actions: [{ kind: "refund" }],
       executions: [{ state: "done" }],
+    });
+  });
+
+  test("the refund limit is lowered during the wait: it asks and nothing goes out", async () => {
+    const ws = await replayed(crew(refundHat));
+    const run = await begin(ws);
+    await waitForSleep(run);
+    // Let through, and on its way.
+    expect((await outOf(ws)).asks).toEqual([]);
+    const lower = {
+      ...defaultLimits,
+      refund: { maxCents: 2399, alwaysAsk: false },
+    };
+    expect(
+      await withWorkspace(ws, (tx) => saveLimits(tx, admin(ws), lower, 0)),
+    ).toBe("ok");
+    const askId = await afterWait(run, ws);
+    expect(await outOf(ws)).toMatchObject({
+      asks: [
+        {
+          id: askId,
+          rule: "over_limit",
+          found: ["$24.00 is above the $23.99 limit for refunds."],
+        },
+      ],
+      actions: [],
+      executions: [],
     });
   });
 

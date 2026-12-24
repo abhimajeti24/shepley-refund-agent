@@ -13,7 +13,13 @@ export type Member = {
   guest?: true;
 };
 
-const status = { signed_out: 401, no_workspace: 403, forbidden: 403 } as const;
+const status = {
+  signed_out: 401,
+  no_workspace: 403,
+  forbidden: 403,
+  /** Signed in too long ago for what they asked. */
+  stale: 401,
+} as const;
 
 export class AuthError extends Error {
   readonly status: 401 | 403;
@@ -25,13 +31,22 @@ export class AuthError extends Error {
 }
 
 /**
+ * Whether someone signed in within the last 24 hours. Renewing a session moves
+ * its other dates and never this one.
+ */
+export const isFresh = (session: { createdAt: Date | string }) =>
+  Date.now() - new Date(session.createdAt).getTime() < 24 * 3_600_000;
+
+/**
  * Who is asking, and for which workspace. The membership row is read on every
  * call, so removing someone or changing their role applies to their next request.
  * The session only says which workspace they prefer; membership decides.
+ * `fresh` is for the settings: it takes a sign-in from the last 24 hours.
  */
 export async function requireMember(
   headers: Headers,
   min: Role = "viewer",
+  { fresh = false }: { fresh?: boolean } = {},
 ): Promise<Member> {
   const current = await auth.api.getSession({ headers }).catch(dropData);
   if (!current) throw new AuthError("signed_out");
@@ -48,6 +63,7 @@ export async function requireMember(
     .catch(dropData);
   if (!row) throw new AuthError("no_workspace");
   if (!hasRole(row.role, min)) throw new AuthError("forbidden");
+  if (fresh && !isFresh(current.session)) throw new AuthError("stale");
   return {
     userId: current.user.id,
     ...row,

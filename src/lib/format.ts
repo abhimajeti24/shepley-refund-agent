@@ -14,6 +14,24 @@ const date = new Intl.DateTimeFormat("en-GB", {
 const DAY = 86_400_000;
 
 export const dollars = (cents: number) => money.format(cents / 100);
+/** Without the cents when there are none, as in "$1,000" and "$12.50". */
+export const shortDollars = (cents: number) =>
+  dollars(cents).replace(/\.00$/, "");
+/**
+ * An amount a person typed, in cents: "42", "42.5", "$42" or "1,000.50". Null
+ * for anything else. A comma only ever groups thousands, so "100,50" is never
+ * read as $10,050.
+ */
+export function centsIn(text: string): number | null {
+  const [, plain] =
+    text
+      .trim()
+      .match(/^\$?((?:\d{1,7}|\d{1,3},\d{3}|\d,\d{3},\d{3})(?:\.\d{1,2})?)$/) ??
+    [];
+  return plain === undefined
+    ? null
+    : Math.round(Number(plain.replaceAll(",", "")) * 100);
+}
 
 /** What a person's answer did, as in "Sam approved this". */
 export const verbs = {

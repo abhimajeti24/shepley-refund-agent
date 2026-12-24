@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   actionsInWords,
+  centsIn,
   day,
   daysLate,
   dollars,
@@ -13,6 +14,34 @@ test("money keeps its cents", () => {
   expect(dollars(8400)).toBe("$84.00");
   expect(dollars(123456)).toBe("$1,234.56");
 });
+
+test.each([
+  ["42", 4200],
+  ["42.5", 4250],
+  ["42.50", 4250],
+  ["$42", 4200],
+  ["1,000", 100_000],
+  ["$1,234,567.89", 123_456_789],
+  [" 50 ", 5000],
+  ["0", 0],
+  ["0.07", 7],
+  // Never $10,050, and never $0.
+  ["100,50", null],
+  ["1,00", null],
+  ["1000,000", null],
+  ["1,000.5,0", null],
+  ["1e3", null],
+  ["-5", null],
+  ["", null],
+  ["  ", null],
+  ["$", null],
+  ["42.505", null],
+  ["42.", null],
+  ["4 2", null],
+  ["€42", null],
+  ["12345678", null],
+])("an amount typed as %j is %j cents", (text, cents) =>
+  expect(centsIn(text)).toBe(cents));
 
 test("days are read in UTC, whatever the server's clock is set to", () => {
   expect(day(new Date("2026-12-03T23:59:00Z"))).toBe("3 Dec 2026");

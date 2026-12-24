@@ -43,8 +43,7 @@ export const gateRules: {
   },
   {
     rule: "always_ask",
-    stops:
-      "The shop has chosen to see every action of this kind. No screen sets this yet.",
+    stops: "The shop has chosen to see every action of this kind.",
     on: "all but replies",
   },
   {

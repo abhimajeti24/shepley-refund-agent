@@ -177,6 +177,13 @@ export const savePolicy = (owner: string, version: number, reportDays = 30) =>
       }),
     ],
   );
+/** Makes this person's one sign-in a day old. By this machine's clock, as the app does. */
+export const signedInADayAgo = (email: string) =>
+  changeOne(
+    `update auth.session set created_at = $2
+     where user_id = (select id from auth."user" where email = $1)`,
+    [email, new Date(Date.now() - 24 * 3_600_000)],
+  );
 /** Changes the one answer of this person's shop. */
 export const changeAnswer = (owner: string, set: string) =>
   changeOne(`update answers set ${set} where workspace_id = (${shopOf})`, [

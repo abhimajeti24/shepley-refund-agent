@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { Choice } from "@/asks/asks";
 import { typed } from "@/asks/limits";
 import { Button } from "@/components/button";
-import { actionNames, dollars, verbs } from "@/lib/format";
+import { actionNames, centsIn, dollars, verbs } from "@/lib/format";
 import type { Offer } from "@/memory/save";
 import { SavePanel } from "../answers/answer-form";
 import { ifLost, noReply } from "../answers/buttons";
@@ -76,12 +76,6 @@ function going(askId: string, p: Shown): Going {
   return { askId, doing, stopped };
 }
 
-/** "42", "42.5" or "42.50" in cents, or null. */
-const cents = (text: string) =>
-  /^\d{1,7}(\.\d{1,2})?$/.test(text.trim())
-    ? Math.round(Number(text.trim()) * 100)
-    : null;
-
 const field =
   "mt-1 block w-full rounded-sm border border-slate bg-paper px-3 py-2.5 text-ink";
 
@@ -140,7 +134,8 @@ export function Decide({
     lines: ["refund", "replacement", "return_label"].includes(action)
       ? proposal.lines
       : [],
-    amountCents: movesMoney(action) ? cents(amount) : null,
+    // Nobody is sent $0: that is refused beside the field, like any odd amount.
+    amountCents: movesMoney(action) ? centsIn(amount) || null : null,
     reply,
   };
   const changed =

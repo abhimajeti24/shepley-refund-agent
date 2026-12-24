@@ -12,7 +12,7 @@ import {
   shopProducts,
 } from "@/db/schema";
 import { type GateResult, gate } from "@/gate/gate";
-import { currentLimits } from "@/gate/limits";
+import { atLimit, currentLimits, defaultLimits } from "@/gate/limits";
 import { kinds, type OpenQuestion } from "@/memory/questions";
 import { type Proposal, saveProposal } from "@/shop/actions";
 import { gateRules } from "@/site/facts";
@@ -671,6 +671,48 @@ describe.concurrent("the gate", () => {
       volume: { customerActions90d: 3, workspaceDailyCents: 50_000 },
     });
   });
+});
+
+describe("an action against its limit", () => {
+  const refunds = (maxCents: number, alwaysAsk = false) => ({
+    ...defaultLimits,
+    refund: { maxCents, alwaysAsk },
+  });
+  const labels = {
+    ...defaultLimits,
+    return_label: { maxCents: null, alwaysAsk: true },
+  };
+
+  test("exactly the limit passes, and one cent above does not", () => {
+    expect(atLimit(refunds(5000), "refund", 5000)).toBeNull();
+    expect(atLimit(refunds(5000), "refund", 5001)).toEqual({
+      rule: "over_limit",
+      why: "$50.01 is above the $50.00 limit for refunds.",
+    });
+  });
+
+  test("a limit of 0 stops a cent", () =>
+    expect(atLimit(refunds(0), "refund", 1)).toEqual({
+      rule: "over_limit",
+      why: "$0.01 is above the $0.00 limit for refunds.",
+    }));
+
+  test("always ask stops what is under the limit, and what has none", () => {
+    expect(atLimit(refunds(5000, true), "refund", 1)).toEqual({
+      rule: "always_ask",
+      why: "The shop asks to see all refunds.",
+    });
+    expect(atLimit(labels, "return_label", 0)).toEqual({
+      rule: "always_ask",
+      why: "The shop asks to see all return labels.",
+    });
+    expect(atLimit(defaultLimits, "return_label", 0)).toBeNull();
+  });
+
+  test("above the limit is said before always ask", () =>
+    expect(atLimit(refunds(5000, true), "refund", 5001)?.rule).toBe(
+      "over_limit",
+    ));
 });
 
 const finalSaleYes: Seed = {

@@ -1,0 +1,18 @@
+import { NavLink } from "../nav-link";
+
+export default function SettingsLayout({ children }: LayoutProps<"/">) {
+  return (
+    <>
+      <nav aria-labelledby="settings" className="border-b border-line">
+        <h2 id="settings" className="text-slate">
+          Settings
+        </h2>
+        <div className="flex gap-x-6">
+          <NavLink href="/account">Account</NavLink>
+          <NavLink href="/limits">Limits</NavLink>
+        </div>
+      </nav>
+      <div className="mt-8">{children}</div>
+    </>
+  );
+}

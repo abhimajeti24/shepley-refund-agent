@@ -8,7 +8,6 @@ import {
   decisions,
   proposals,
   shopActions,
-  shopOrderLines,
   shopOrders,
 } from "@/db/schema";
 import {
@@ -30,7 +29,13 @@ import {
 import { type CaseState, checkProposal, type Proposal } from "@/shop/actions";
 import { bookOf } from "@/shop/book";
 import { type Book, builtIn, clauseText } from "@/shop/policy";
-import { type Action, currentLimits } from "./limits";
+import {
+  type Action,
+  atLimit,
+  currentLimits,
+  dollars,
+  valuesOf,
+} from "./limits";
 
 export type Rule =
   | "refused"
@@ -70,15 +75,6 @@ const moneyActions = [
 ] as const;
 const movesMoney = (a: Action): a is (typeof moneyActions)[number] =>
   (moneyActions as readonly string[]).includes(a);
-const words: Record<Action, string> = {
-  refund: "refunds",
-  store_credit: "store credit",
-  replacement: "replacements",
-  return_label: "return labels",
-  cancel_order: "cancellations",
-  reply_only: "replies",
-};
-const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const list = new Intl.ListFormat("en-GB");
 const ask = (rule: Rule, why: string, found?: string[]): GateResult => ({
   result: "ask",
@@ -171,22 +167,11 @@ async function rules(
       `It rests on the shop's own clause${own.length > 1 ? "s" : ""} ${list.format(own)}, so a person decides.`,
     );
 
-  // 3. Above the limit. A replacement counts what was paid for the items.
+  // 3 and 4. Above the limit, or the shop wants to see every one of these.
   const limits = await currentLimits(tx);
-  const { maxCents, alwaysAsk } = limits[p.action];
-  const value =
-    p.action === "replacement"
-      ? await paidFor(tx, p.lines)
-      : (p.amountCents ?? 0);
-  if (maxCents !== null && value > maxCents)
-    return ask(
-      "over_limit",
-      `${dollars(value)} is above the ${dollars(maxCents)} limit for ${words[p.action]}.`,
-    );
-
-  // 4. The shop wants to see every one of these.
-  if (alwaysAsk)
-    return ask("always_ask", `The shop asks to see all ${words[p.action]}.`);
+  const [value] = await valuesOf(tx, [p]);
+  const stop = atLimit(limits, p.action, value);
+  if (stop) return ask(stop.rule, stop.why);
 
   // 5. A worker could not find a fact the answer hangs on.
   if (crew?.blocking.length)
@@ -470,22 +455,4 @@ async function declined(
     )
     .limit(1);
   return no ? ask("declined", "You said no to this before.") : null;
-}
-
-/** What the customer paid for these lines. */
-async function paidFor(tx: Tx, lines: Proposal["lines"]): Promise<number> {
-  const rows = await tx
-    .select({ id: shopOrderLines.id, unitCents: shopOrderLines.unitCents })
-    .from(shopOrderLines)
-    .where(
-      inArray(
-        shopOrderLines.id,
-        lines.map((l) => l.lineId),
-      ),
-    );
-  return lines.reduce(
-    (sum, l) =>
-      sum + (rows.find((r) => r.id === l.lineId)?.unitCents ?? 0) * l.quantity,
-    0,
-  );
 }

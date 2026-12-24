@@ -160,7 +160,8 @@ test("a passkey can be added, used to sign in, and removed", async ({
   });
   const email = await signInAsNewPerson(page);
   await nameWorkspace(page);
-  await page.getByRole("link", { name: "Account" }).click();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page).toHaveURL(/\/account$/);
   await expect(page.getByText("No passkeys yet.")).toBeVisible();
   await page.getByRole("button", { name: "Add a passkey" }).click();
   await expect(page.getByText(/^Added \d/)).toBeVisible();

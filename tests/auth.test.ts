@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { AuthError, requireMember } from "@/auth/guard";
+import { turnAway } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { auth } from "@/auth/server";
 import { env } from "@/lib/env";
@@ -251,6 +252,64 @@ describe.concurrent("workspaces and roles", () => {
       403,
       "forbidden",
     ]);
+  });
+
+  describe("changing settings needs a sign-in from the last 24 hours", () => {
+    /** An admin who signed in this long ago. */
+    async function signedIn(hoursAgo: number) {
+      const email = newEmail();
+      const { workspaceId, headers } = await createWorkspace(
+        await signIn(email),
+        "Tarn",
+      );
+      // By this machine's clock: the database's may be ahead of it.
+      const { rowCount } = await owner.query(
+        `update auth.session set created_at = $2, expires_at = $3
+         where user_id = (select id from auth."user" where email = $1)`,
+        [
+          email,
+          new Date(Date.now() - hoursAgo * 3_600_000),
+          // Old enough for the library to renew it when it is next used.
+          new Date(Date.now() + 5 * 24 * 3_600_000),
+        ],
+      );
+      expect(rowCount).toBe(1);
+      return { workspaceId, headers };
+    }
+    const fresh = { fresh: true } as const;
+
+    test("23 hours will do, and 24 will not, however often it was renewed", async () => {
+      const lately = await signedIn(23);
+      expect(await requireMember(lately.headers, "admin", fresh)).toMatchObject(
+        { workspaceId: lately.workspaceId },
+      );
+      const { headers } = await signedIn(24);
+      // Everything else still works, and using the session renews it.
+      for (let i = 0; i < 2; i++)
+        expect((await requireMember(headers, "admin")).role).toBe("admin");
+      expect(await refusal(requireMember(headers, "admin", fresh))).toEqual([
+        401,
+        "stale",
+      ]);
+    });
+
+    test("too small a role is told so, whenever they signed in", async () => {
+      const { workspaceId, headers } = await signedIn(24);
+      await setRole(workspaceId, "approver");
+      expect(await refusal(requireMember(headers, "admin", fresh))).toEqual([
+        403,
+        "forbidden",
+      ]);
+    });
+
+    test("they are sent to sign in again, and come back to the page", () => {
+      const sent = () => turnAway(new AuthError("stale"), "/limits");
+      expect(sent).toThrow(
+        expect.objectContaining({
+          digest: expect.stringContaining(";/sign-in?next=%2Flimits&again=1;"),
+        }),
+      );
+    });
   });
 
   test("a role the app does not know is refused by the database", async () => {

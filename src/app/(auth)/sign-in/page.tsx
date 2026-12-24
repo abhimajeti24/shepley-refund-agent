@@ -14,11 +14,14 @@ export const metadata: Metadata = { title: "Sign in" };
 export default async function SignIn({ searchParams }: PageProps<"/sign-in">) {
   const query = await searchParams;
   const next = safeReturnPath([query.next].flat()[0]);
-  if (await currentUser()) redirect(next as "/asks");
+  // Someone sent here to sign in once more is signed in already.
+  const again = query.again !== undefined;
+  if (!again && (await currentUser())) redirect(next as "/asks");
   return (
     <>
       <SignInForm
         next={next}
+        again={again}
         linkFailed={query.error !== undefined}
         ownerOnly={onlyReachesOwner()}
       />

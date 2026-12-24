@@ -6,12 +6,16 @@ import type { ReactNode } from "react";
 
 export function NavLink({
   href,
+  pages = [href],
   children,
 }: {
-  href: "/asks" | "/cases" | "/answers" | "/shop" | "/account";
+  href: "/asks" | "/cases" | "/answers" | "/shop" | "/account" | "/limits";
+  /** Where it is current, when it leads to one of several pages. */
+  pages?: string[];
   children: ReactNode;
 }) {
-  const here = usePathname().startsWith(href);
+  const path = usePathname();
+  const here = pages.some((page) => path.startsWith(page));
   return (
     // Not loaded ahead: each time a page asks for news, all of these would be
     // asked for again.
