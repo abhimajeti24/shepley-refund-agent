@@ -43,7 +43,7 @@ export default async function LimitsPage() {
           instead={
             <>
               <div className={`${note} py-1`}>
-                <SignInAgain what="limits" path="/limits" />
+                <SignInAgain what="limits" />
               </div>
               <Values limits={limits} />
             </>

@@ -336,6 +336,8 @@ test("what someone else changed stays on the screen until a save goes through", 
   await button(page, "Save limits").click();
   await expect(said).toContainText("No reply came back");
   await expect(list).toHaveText(["Refund: $100 to $50"]);
+  // They may be saved after all.
+  await expect(said).not.toContainText("Your changes are not saved.");
 });
 
 test("a form of one shop saves nothing in another", async ({ page }) => {

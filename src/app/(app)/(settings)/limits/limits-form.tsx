@@ -1,20 +1,14 @@
 "use client";
 
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { Button } from "@/components/button";
 import { useBeforeScripts } from "@/components/use-before-scripts";
 import { most } from "@/gate/bounds";
 import type { Limits } from "@/gate/limits";
 import { limitChanges, limited, limitNames } from "@/lib/changes";
 import { centsIn, plural, shortDollars } from "@/lib/format";
-import { ifLost, noReply } from "../../answers/buttons";
-import { SignInAgain } from "../sign-in-again";
-import {
-  type Barred,
-  type Preview,
-  previewLimitsAction,
-  saveLimitsAction,
-} from "./actions";
+import { SaveMessage, usePreview, useSaving } from "../use-saving";
+import { type Preview, previewLimitsAction, saveLimitsAction } from "./actions";
 
 const amounts = [
   "refund",
@@ -93,11 +87,7 @@ const box =
 const row =
   "grid grid-cols-[8.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-1 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_8.5rem_10rem] sm:px-6";
 
-/**
- * The limits, for an admin to change. When someone else saves while this is
- * open, it shows what they changed and keeps what was typed here. Nothing is
- * saved over that before it was shown.
- */
+/** The limits, for an admin to change. */
 export function EditLimits({
   workspace,
   limits,
@@ -110,45 +100,24 @@ export function EditLimits({
   version: number;
 }) {
   const ids = useId();
-  /** The limits this form was made from, which a save replaces. */
-  const [base, setBase] = useState({ limits, version });
   const [form, setForm] = useState(formOf(limits));
-  // Problems show once a save was tried. A line that came when a field is left
-  // would move whatever is being pressed below it.
-  const [tried, setTried] = useState(false);
-  const [found, setFound] = useState<{ of: string; preview: Preview | null }>();
-  const [busy, setBusy] = useState(false);
-  const [barred, setBarred] = useState<Barred | null>(null);
-  /**
-   * What came of the last save. `since` are the limits this person last knew, and
-   * stays until a save goes through.
-   */
-  const [came, setCame] = useState<{
-    saved?: number;
-    problem?: string;
-    since?: Limits;
-  }>({});
-  /** The newest version the message told of while it was in focus. */
-  const [told, setTold] = useState(version);
-  /** How often a press led to the message. */
-  const [asked, setAsked] = useState(0);
-  const said = useRef<HTMLDivElement>(null);
+  const saving = useSaving({
+    workspace,
+    value: limits,
+    version,
+    send: saveLimitsAction,
+    takeOver: (before, now) =>
+      setForm(merged(form, formOf(before), formOf(now))),
+  });
+  const { base, tried } = saving;
   const unready = useBeforeScripts();
-
-  // Someone else saved, however the page came to hear of it. While a save of
-  // this form is under way it may be that one, so its reply comes first.
-  if (!busy && version > base.version) {
-    setBase({ limits, version });
-    setForm(merged(form, formOf(base.limits), formOf(limits)));
-    setCame({ since: came.since ?? base.limits });
-  }
 
   const values = each(fields, (f) => read(f, form.texts[f]));
   const wrong = fields.filter((f) => values[f] === null);
   const { always } = form;
   const touched =
-    fields.some((f) => values[f] !== savedIn(base.limits, f)) ||
-    limited.some((a) => always[a] !== base.limits[a].alwaysAsk);
+    fields.some((f) => values[f] !== savedIn(base.value, f)) ||
+    limited.some((a) => always[a] !== base.value[a].alwaysAsk);
   // Limits only while no field is wrong, and nothing is sent before that.
   const next = {
     ...each(amounts, (a) => ({ maxCents: values[a], alwaysAsk: always[a] })),
@@ -159,74 +128,11 @@ export function EditLimits({
       workspaceDailyCents: values.day,
     },
   } as Limits;
-
-  // As text, so the effect runs again only when what it says has changed. The
-  // version is in it because the preview compares with the limits in force.
-  const lookup =
-    touched && !wrong.length
-      ? JSON.stringify({ next, version: base.version })
-      : null;
-  useEffect(() => {
-    if (!lookup) return;
-    let old = false;
-    const wait = setTimeout(async () => {
-      const preview = await previewLimitsAction(
-        workspace,
-        JSON.parse(lookup).next,
-      ).catch(ifLost(null));
-      if (old) return;
-      const no = typeof preview === "string";
-      setBarred(no ? preview : null);
-      setFound({ of: lookup, preview: no ? null : preview });
-    }, 400);
-    return () => {
-      old = true;
-      clearTimeout(wait);
-    };
-  }, [lookup, workspace]);
-
-  // Pressing Save again leads there again.
-  useEffect(() => {
-    if (asked) said.current?.focus();
-  }, [asked]);
-  // What someone else changed comes into view, and the focus stays where it is.
-  // Where that is the message itself, this is told, and one line more is shown.
-  const { since } = came;
-  useEffect(() => {
-    const message = said.current;
-    if (!since || !message) return;
-    if (told !== base.version && message.contains(document.activeElement))
-      setTold(base.version);
-    else message.scrollIntoView({ block: "nearest" });
-  }, [since, base.version, told]);
-
-  async function save() {
-    if (busy) return;
-    setTried(true);
-    if (wrong.length)
-      return document.getElementById(`${ids}-${wrong[0]}`)?.focus();
-    // The first press after someone else's save shows it, and saves nothing.
-    if (since && told !== base.version) return setAsked((n) => n + 1);
-    setBusy(true);
-    setBarred(null);
-    setCame({ since });
-    const result = await saveLimitsAction(workspace, next, base.version).catch(
-      ifLost({ problem: noReply }),
-    );
-    setBusy(false);
-    if (result !== "ok") {
-      if (result === "stale" || result === "elsewhere") setBarred(result);
-      else if (result === "changed") setCame({ since: since ?? base.limits });
-      else setCame({ ...result, since });
-      return setAsked((n) => n + 1);
-    }
-    const saved = base.version + 1;
-    setBase({ limits: next, version: saved });
-    // Against what was sent, so whatever was changed since the press stays.
-    setForm((now) => merged(now, form, formOf(next)));
-    setTried(false);
-    setCame({ saved });
-  }
+  const preview = usePreview(
+    saving,
+    touched && !wrong.length ? next : null,
+    previewLimitsAction,
+  );
 
   const field = (f: Field) => ({
     value: form.texts[f],
@@ -242,7 +148,10 @@ export function EditLimits({
       className="mt-6"
       onSubmit={(e) => {
         e.preventDefault();
-        save();
+        saving.save(next, wrong.length ? `${ids}-${wrong[0]}` : undefined, () =>
+          // Against what was sent, so whatever was changed since the press stays.
+          setForm((now) => merged(now, form, formOf(next))),
+        );
       }}
     >
       <div className="-mx-4 border-y border-line bg-paper sm:mx-0 sm:rounded-sm sm:border-x">
@@ -293,61 +202,34 @@ export function EditLimits({
                 ? `Fix ${list.format(wrong.map((f) => names[f]))} to see what this would have meant.`
                 : !touched
                   ? "Change a limit to see what it would have meant."
-                  : found?.of !== lookup
+                  : preview === undefined
                     ? "Checking the last 90 days…"
-                    : found.preview
-                      ? inWords(found.preview)
+                    : preview
+                      ? inWords(preview)
                       : "The last 90 days couldn't be checked just now."}
             </output>
             <p className="text-sm text-slate">
               Only the amounts and Always ask are counted here.
             </p>
           </div>
-          {(barred || came.problem || since) && (
-            <div
-              ref={said}
-              role="alert"
-              tabIndex={-1}
-              onFocus={() => setTold(base.version)}
-              // In view together with Save, which stands below it.
-              className="-mx-2 mt-3 grid scroll-mt-4 scroll-mb-20 gap-3 rounded-sm px-2 py-1"
-            >
-              {barred === "stale" && (
-                <SignInAgain what="limits" path="/limits" newTab />
-              )}
-              {barred === "elsewhere" && (
-                <p className="text-red">
-                  You are signed in to another workspace now. Reload the page to
-                  see its limits.
-                </p>
-              )}
-              {came.problem && <p className="text-red">{came.problem}</p>}
-              {since && (
-                <div>
-                  <p className="text-red">
-                    The limits changed since you opened this page.
-                  </p>
-                  <ul className="mt-1 list-disc pl-5 tabular-nums">
-                    {limitChanges(since, base.limits).map((change) => (
-                      <li key={change}>{change}</li>
-                    ))}
-                  </ul>
-                  {touched && !barred && told === base.version && (
-                    <p className="mt-1">
-                      Your changes are not saved. Save again to keep them.
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
+          <SaveMessage
+            what="limits"
+            message={saving.message}
+            changes={limitChanges}
+            touched={touched}
+          />
           <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <Button type="submit" kind="primary" busy={busy} disabled={unready}>
+            <Button
+              type="submit"
+              kind="primary"
+              busy={saving.busy}
+              disabled={unready}
+            >
               Save limits
             </Button>
             <output>
-              {came.saved &&
-                `Version ${came.saved} is saved. It holds from now on, for open cases too.`}
+              {saving.saved &&
+                `Version ${saving.saved} is saved. It holds from now on, for open cases too.`}
             </output>
           </div>
         </div>
