@@ -73,7 +73,19 @@ export async function startSampleCase(
     return id;
   });
   if (!caseId) return "full";
-  await startCase(member.workspaceId, caseId, Boolean(member.guest));
+  try {
+    await startCase(member.workspaceId, caseId, Boolean(member.guest));
+  } catch (e) {
+    // No run works on it, so it must not say "working" for ever. The app may
+    // not delete a case, so this one stays, and counts.
+    await withWorkspace(member.workspaceId, (tx) =>
+      tx
+        .update(cases)
+        .set({ state: "taken_over" })
+        .where(and(eq(cases.id, caseId), eq(cases.state, "working"))),
+    );
+    throw e;
+  }
   return { caseId };
 }
 

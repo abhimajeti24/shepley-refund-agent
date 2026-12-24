@@ -779,9 +779,9 @@ const count = (member: Member) =>
   }));
 
 describe("what a guest has only so much of", () => {
-  test("the 21st sample case is refused, also when two are pressed at once", async () => {
+  test("the 11th sample case is refused, also when two are pressed at once", async () => {
     const { member, headers } = await open();
-    await fill(member, 19);
+    await fill(member, 9);
     // With two connections ready the two really run side by side.
     await Promise.all([count(member), count(member)]);
     const both = await Promise.all([
@@ -790,22 +790,39 @@ describe("what a guest has only so much of", () => {
     ]);
     expect(both.filter((made) => made === "full")).toHaveLength(1);
     // Nothing was ordered for the one refused.
-    expect(await count(member)).toEqual({ cases: 20, orders: 1201 });
+    expect(await count(member)).toEqual({ cases: 10, orders: 1201 });
     expect(await startSampleCase(member, "acts")).toBe("full");
     asking = headers;
     expect(await runSampleAction()).toEqual({
       problem:
-        "This guest shop has run its 20 sample cases. The ones on the front page still work.",
+        "This guest shop has run its 10 sample cases. The ones on the front page still work.",
     });
-    expect(await count(member)).toEqual({ cases: 20, orders: 1201 });
+    expect(await count(member)).toEqual({ cases: 10, orders: 1201 });
   });
 
   test("a real shop has no such cap", async () => {
     const { headers } = await createWorkspace(await signIn(newEmail()), "Tarn");
     const member = await requireMember(headers);
-    await fill(member, 20);
+    await fill(member, 10);
     await sample(member);
-    expect((await count(member)).cases).toBe(21);
+    expect((await count(member)).cases).toBe(11);
+  });
+
+  test("a sample whose run does not start says so, and is not left working", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { member, headers } = await open();
+    asking = headers;
+    vi.mocked(start).mockRejectedValueOnce(lost());
+    expect(await runSampleAction()).toEqual({
+      problem: "The sample case didn't start. Try again in a minute.",
+    });
+    // Runs of the tests before may still say that their shop is gone.
+    expect(log).toHaveBeenCalledWith("sample: connection lost");
+    // It stays, since the app may not delete a case, and counts as one.
+    const left = await withWorkspace(member.workspaceId, (tx) =>
+      tx.select({ state: cases.state }).from(cases),
+    );
+    expect(left).toEqual([{ state: "taken_over" }]);
   });
 });
 

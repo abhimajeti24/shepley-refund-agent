@@ -110,6 +110,6 @@ export async function runSampleAction(): Promise<
     return made;
   } catch (e) {
     logError("sample", e);
-    return { problem: "The sample case didn't start. Try again." };
+    return { problem: "The sample case didn't start. Try again in a minute." };
   }
 }

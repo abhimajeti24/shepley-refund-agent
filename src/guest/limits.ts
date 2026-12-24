@@ -7,7 +7,7 @@ export const guestLimits = {
   hours: 24,
   perDay: 5,
   open: 100,
-  samples: 20,
+  samples: 10,
   answers: 100,
   undos: 100,
 } as const;
