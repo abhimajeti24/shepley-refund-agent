@@ -8,7 +8,8 @@ import {
   decisions,
   executions,
 } from "@/db/schema";
-import { type Answer, mayAllow, type Standing, standing } from "./answers";
+import { newestVersions } from "@/shop/book";
+import { type Answer, mayAllow, otherDays, type Stop, stops } from "./answers";
 import type { Offer } from "./save";
 
 /** A case an answer was used on. */
@@ -91,7 +92,10 @@ const withMark = (tx: Tx) =>
     );
 
 export type Listed = Answer & {
-  standing: Standing;
+  /** Every reason it does not apply to a new case. */
+  stops: Stop[];
+  /** What to say when it is about other days than the policy now gives. */
+  otherDays: string | null;
   uses: number;
   /** The last ten of them. */
   recent: UsedCase[];
@@ -104,16 +108,20 @@ export async function listAnswers(tx: Tx, now: Date): Promise<Listed[]> {
     asc(answers.id),
   );
   const uses = Map.groupBy(await carriedOut(tx), (u) => u.answerId);
-  return found.map(({ answer: a, wrongOn }) => {
+  const { policyVersion } = await newestVersions(tx);
+  const listed: Listed[] = [];
+  for (const { answer: a, wrongOn } of found) {
     const mine = uses.get(a.id) ?? [];
-    return {
+    listed.push({
       ...a,
       wrongOn,
-      standing: standing(a, now),
+      stops: stops(a, now, policyVersion),
+      otherDays: await otherDays(tx, a, policyVersion),
       uses: mine.length,
       recent: mine.slice(0, 10).map(({ answerId: _, ...u }) => u),
-    };
-  });
+    });
+  }
+  return listed;
 }
 
 /** The last version an answer was edited into, or null when it never was. */
@@ -138,9 +146,11 @@ export async function answerDetail(tx: Tx, id: string, now: Date) {
   const [found] = await withMark(tx).where(eq(answers.id, id));
   if (!found) return null;
   const uses = await carriedOut(tx, { answerId: id });
+  const { policyVersion } = await newestVersions(tx);
   return {
     ...found,
-    standing: standing(found.answer, now),
+    stops: stops(found.answer, now, policyVersion),
+    otherDays: await otherDays(tx, found.answer, policyVersion),
     uses: uses.map(({ answerId: _, ...u }): UsedCase => u),
     replacedBy: (await latestVersion(tx, id))?.id ?? null,
   };

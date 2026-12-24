@@ -11,10 +11,10 @@ import {
 } from "@/db/schema";
 import { recordUses } from "@/memory/answers";
 import { answerDetail, listAnswers, usedOn } from "@/memory/queries";
-import { builtIn } from "@/shop/policy";
 import { seedAnswer } from "../evals/fixture";
 import { lateYes } from "./helpers/answers";
 import { bareWorkspace } from "./helpers/db";
+import { savePolicy } from "./helpers/shop";
 
 const workspaceId = sql<string>`current_setting('app.workspace_id', true)`;
 const now = new Date();
@@ -96,7 +96,7 @@ test("only a use whose action went out, or may have, is shown and counted", asyn
       state: "closed",
     });
     const [listed] = await listAnswers(tx, now);
-    expect(listed).toMatchObject({ id, standing: "active", uses: 2 });
+    expect(listed).toMatchObject({ id, stops: [], uses: 2 });
     expect(await usedOn(tx, "done")).toMatchObject([
       { answer: { id }, at: expect.any(Date) },
     ]);
@@ -150,30 +150,79 @@ test("an edited answer leads to the version at the end, and keeps its own uses",
     const third = await edit(tx, second);
     const uses = async (id: string) => {
       const found = await answerDetail(tx, id, now);
-      return [found?.standing, found?.replacedBy, found?.uses.length];
+      return [found?.stops, found?.replacedBy, found?.uses.length];
     };
-    expect(await uses(first)).toEqual(["retired", third, 1]);
-    expect(await uses(second)).toEqual(["retired", third, 0]);
-    expect(await uses(third)).toEqual(["active", null, 0]);
+    expect(await uses(first)).toEqual([["retired"], third, 1]);
+    expect(await uses(second)).toEqual([["retired"], third, 0]);
+    expect(await uses(third)).toEqual([[], null, 0]);
     expect((await usedOn(tx, "case1")).map((u) => u.answer.id)).toEqual([
       first,
     ]);
   });
 });
 
-test("answers say why they do not apply, and stay inside their workspace", async () => {
+test("answers say every reason they do not apply to the newest policy, and stay inside their workspace", async () => {
   const ws = await bareWorkspace();
   const id = await withWorkspace(ws, async (tx) => {
     const id = await seedAnswer(tx, lateYes, now);
     await use(tx, id, "case1", "done");
-    await tx.update(answers).set({ policyVersion: builtIn.policyVersion + 1 });
-    expect((await answerDetail(tx, id, now))?.standing).toBe("policy_changed");
-    expect((await listAnswers(tx, now))[0].standing).toBe("policy_changed");
+    const said = async () => {
+      const [listed] = await listAnswers(tx, now);
+      const detail = await answerDetail(tx, id, now);
+      expect(detail?.stops).toEqual(listed.stops);
+      return listed.stops;
+    };
+    expect(await said()).toEqual([]);
+    await savePolicy(tx, 2, {});
+    expect(await said()).toEqual(["policy_changed"]);
+    await tx
+      .update(answers)
+      .set({ reviewOn: now, wrongAt: now, wrongCase: "case1" });
+    expect(await said()).toEqual(["wrong", "policy_changed", "review_due"]);
     return id;
   });
   await withWorkspace(await bareWorkspace(), async (tx) => {
     expect(await listAnswers(tx, now)).toEqual([]);
     expect(await answerDetail(tx, id, now)).toBeNull();
     expect(await usedOn(tx, "case1")).toEqual([]);
+  });
+});
+
+test("only an answer about a late parcel says that the policy now has other days", async () => {
+  const ws = await bareWorkspace();
+  await withWorkspace(ws, async (tx) => {
+    const late = await seedAnswer(tx, lateYes, now);
+    const final = await seedAnswer(
+      tx,
+      { ...lateYes, kind: "final_sale_damage" },
+      now,
+    );
+    const stopped = await seedAnswer(tx, { ...lateYes, retiredAt: now }, now);
+    const said = async () => {
+      const found = await listAnswers(tx, now);
+      for (const { id, otherDays } of found)
+        expect((await answerDetail(tx, id, now))?.otherDays).toBe(otherDays);
+      return new Map(found.map((a) => [a.id, a.otherDays]));
+    };
+    const none = new Map<string, string | null>(
+      [late, final, stopped].map((id) => [id, null]),
+    );
+    // Another version with the same days changes nothing it says.
+    await savePolicy(tx, 2, { returnDays: 60 });
+    expect(await said()).toEqual(none);
+    await savePolicy(tx, 3, { reportDays: 45 });
+    expect(await said()).toEqual(
+      new Map(none).set(
+        late,
+        "This answer is about 30 days, and your policy now says 45. Shepley will ask again at the next such case.",
+      ),
+    );
+    // One given under those days is held to them, not to the built-in ones.
+    await tx.update(answers).set({ policyVersion: 3 });
+    expect(await said()).toEqual(none);
+    await savePolicy(tx, 4, { reportDays: 1 });
+    expect((await said()).get(late)).toBe(
+      "This answer is about 45 days, and your policy now says 1. Shepley will ask again at the next such case.",
+    );
   });
 });

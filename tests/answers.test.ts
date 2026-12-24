@@ -4,12 +4,15 @@ import { withWorkspace } from "@/db/client";
 import { answers, asks, cases, decisions } from "@/db/schema";
 import {
   type Answer,
+  countsFor,
   holds,
   inForce,
   mayAllow,
   overlaps,
   REVIEW_DAYS,
+  type Stop,
   standing,
+  stops,
   type When,
 } from "@/memory/answers";
 import type { QuestionFacts } from "@/memory/questions";
@@ -130,21 +133,42 @@ test("money and goods move only for the two kinds code finds", () => {
   });
 });
 
-test("each standing, and an answer reviewed today is out of force one millisecond later", () => {
-  const a = {
-    retiredAt: null,
-    wrongAt: null,
-    policyVersion: builtIn.policyVersion,
-    reviewOn: new Date(+now + 1),
-  } as Answer;
-  expect(standing(a, now)).toBe("active");
-  expect(standing(a, new Date(+now + 1))).toBe("review_due");
-  const old = { ...a, policyVersion: builtIn.policyVersion + 1, reviewOn: now };
-  expect(standing(old, now)).toBe("policy_changed");
-  expect(standing({ ...old, wrongAt: now }, now)).toBe("wrong");
-  expect(standing({ ...old, wrongAt: now, retiredAt: now }, now)).toBe(
-    "retired",
-  );
+/** Given under version 3, and to be looked at again a millisecond from now. */
+const under3 = {
+  retiredAt: null,
+  wrongAt: null,
+  policyVersion: 3,
+  earlierVersions: [1],
+  reviewOn: new Date(+now + 1),
+} as Partial<Answer> as Answer;
+
+test("an answer counts for the version it was given under and those it had before", () => {
+  const counts = [1, 2, 3, 4].filter((v) => countsFor(under3, v));
+  expect(counts).toEqual([1, 3]);
+});
+
+test.each<[string, Partial<Answer>, number, Stop[]]>([
+  ["nothing", {}, 3, []],
+  ["nothing, under a version it had before", {}, 1, []],
+  ["its date, on the millisecond", { reviewOn: now }, 3, ["review_due"]],
+  ["a newer policy", {}, 4, ["policy_changed"]],
+  ["one it was never confirmed for", {}, 2, ["policy_changed"]],
+  [
+    "three reasons at once",
+    { wrongAt: now, reviewOn: now },
+    4,
+    ["wrong", "policy_changed", "review_due"],
+  ],
+  [
+    "all of them",
+    { retiredAt: now, wrongAt: now, reviewOn: now },
+    4,
+    ["retired", "wrong", "policy_changed", "review_due"],
+  ],
+])("every reason an answer stopped, in order: %s", (_, change, version, why) => {
+  const a = { ...under3, ...change };
+  expect(stops(a, now, version)).toEqual(why);
+  expect(standing(a, now, version)).toBe(why[0] ?? "active");
 });
 
 const seed = lateYes;
@@ -153,7 +177,8 @@ const saved = async (change: Partial<Seed> = {}) => {
   const id = await withWorkspace(ws, (tx) =>
     seedAnswer(tx, { ...seed, ...change }, now),
   );
-  const read = (at: Date) => withWorkspace(ws, (tx) => inForce(tx, at));
+  const read = (at: Date, version = builtIn.policyVersion) =>
+    withWorkspace(ws, (tx) => inForce(tx, at, version));
   return { ws, id, read };
 };
 
@@ -210,9 +235,22 @@ test("answers saved at the same moment always come in the same order", async () 
   expect(ids).toEqual([...ids].sort());
 });
 
-test("an answer saved under another policy version is not in force", async () => {
-  const { read } = await saved({ policyVersion: builtIn.policyVersion + 1 });
-  expect(await read(now)).toEqual([]);
+test("an answer is in force for the versions it counts for, until it is stopped for all", async () => {
+  const { ws, id, read } = await saved({
+    policyVersion: 3,
+    earlierVersions: [1],
+  });
+  const under = async () => {
+    const found: number[] = [];
+    for (const v of [1, 2, 3, 4])
+      if ((await read(now, v)).length) found.push(v);
+    return found;
+  };
+  expect(await under()).toEqual([1, 3]);
+  await withWorkspace(ws, (tx) =>
+    tx.update(answers).set({ wrongAt: now }).where(eq(answers.id, id)),
+  );
+  expect(await under()).toEqual([]);
 });
 
 /** Drizzle wraps database errors, so the Postgres message sits on `cause`. */

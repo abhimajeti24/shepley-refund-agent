@@ -9,6 +9,7 @@ import {
   type Book,
   builtIn,
   limits as builtInAmounts,
+  type Days,
   writeLimits,
   writePolicy,
 } from "./policy";
@@ -39,6 +40,10 @@ async function policyAt(tx: Tx, version: number) {
   if (!found) throw new Error("No such policy version");
   return { days: found.days, policy: writePolicy(found.days, found.clauses) };
 }
+
+/** The day counts of one version. */
+export const daysOf = async (tx: Tx, version: number): Promise<Days> =>
+  (await policyAt(tx, version)).days;
 
 /** The amounts a saved version of the limits holds, and what it always asks about. */
 async function limitsAt(tx: Tx, version: number) {

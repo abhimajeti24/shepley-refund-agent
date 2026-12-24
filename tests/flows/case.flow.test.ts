@@ -599,6 +599,24 @@ describe.concurrent("a case as a durable run", () => {
     });
   });
 
+  test("the policy changes during the wait: the answer still counts for this case, and it goes out", async () => {
+    const ws = await replayed(crew(refundHat), { setup: late });
+    await withWorkspace(ws, async (tx) => {
+      await savePolicy(tx, 2, {});
+      await openedUnder(tx, 2);
+      await seedAnswer(tx, { ...lateYes, policyVersion: 2 }, new Date());
+    });
+    const run = await begin(ws);
+    await waitForSleep(run);
+    await withWorkspace(ws, (tx) => savePolicy(tx, 3, {}));
+    expect(await afterWait(run, ws)).toBe("completed");
+    expect(await outOf(ws)).toEqual({
+      asks: [],
+      actions: [{ kind: "refund" }],
+      executions: [{ state: "done" }],
+    });
+  });
+
   test("the answer is marked wrong on another case during the wait: it asks and nothing goes out", async () => {
     const { ws, run, answerId } = await onAnAnswer();
     const marked = await withWorkspace(ws, async (tx) => {

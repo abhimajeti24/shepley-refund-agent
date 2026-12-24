@@ -10,7 +10,7 @@ import {
   saying,
   test,
   textOf,
-  underOwnVersions,
+  underVersions,
   withAsks,
 } from "./fixtures";
 import { inspect } from "./inspect";
@@ -204,13 +204,20 @@ test("a case under the shop's own policy and limits says which, and another says
 }) => {
   await playActs(page, await actsTurns());
   await expect(rows(page).last()).toContainText("Refunded $18.00");
-  const ranUnder = page.getByText("Ran under this shop's policy");
-  await expect(ranUnder).toHaveCount(0);
-  await underOwnVersions(page.url().split("/").at(-1) as string);
-  await page.reload();
-  await expect(ranUnder).toHaveText(
-    "Ran under this shop's policy, version 3, and its limits, version 2. The published results were measured with the built-in ones.",
-  );
+  const openedUnder = page.getByText(/^Opened under/);
+  await expect(openedUnder).toHaveCount(0);
+  const caseId = page.url().split("/").at(-1) as string;
+  for (const [policy, limits, which] of [
+    [1, 2, "the built-in policy and this shop's limits, version 2."],
+    [3, 0, "this shop's policy, version 3, and the built-in limits."],
+    [3, 2, "this shop's policy, version 3, and its limits, version 2."],
+  ] as const) {
+    await underVersions(caseId, policy, limits);
+    await page.reload();
+    await expect(openedUnder).toHaveText(
+      `Opened under ${which} The published results were measured with the built-in ones.`,
+    );
+  }
   await inspect(page, "a case under the shop's own policy");
 });
 

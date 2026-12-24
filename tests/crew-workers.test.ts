@@ -547,11 +547,29 @@ describe.concurrent("the five workers", () => {
   });
 
   test("whether an order raises the question goes by the days of the case's policy", async () => {
-    const { ws, ids } = await lateShop([lateYes]);
+    const { ws, ids } = await lateShop([
+      { ...lateYes, policyVersion: 2, earlierVersions: [1] },
+    ]);
     expect((await matching(ws)).map((m) => m.id)).toEqual(ids);
     // Day 34 is no longer late where damage can be reported for 45 days.
     const own = await matching(ws, [10001], "damaged_or_wrong", other);
     expect(own).toEqual([]);
+  });
+
+  test("only answers that count for the version of the case are shown", async () => {
+    const silent: Seed = {
+      ...lateYes,
+      kind: "policy_silent",
+      actions: ["reply_only"],
+      when: { ...any, intent: "damaged_or_wrong" },
+    };
+    const { ws, ids } = await lateShop([
+      silent,
+      { ...silent, policyVersion: 2 },
+      { ...silent, policyVersion: 3, earlierVersions: [2] },
+    ]);
+    const own = await matching(ws, [10001], "damaged_or_wrong", other);
+    expect(own.map((m) => m.id)).toEqual(ids.slice(1));
   });
 
   test("at most 20 saved answers are shown, the newest", async () => {

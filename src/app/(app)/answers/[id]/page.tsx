@@ -6,7 +6,9 @@ import { pageMember } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
 import { day } from "@/lib/format";
+import { countsFor } from "@/memory/answers";
 import { answerDetail, editOf } from "@/memory/queries";
+import { builtIn } from "@/shop/policy";
 import { sheet } from "../../asks/screen";
 import { StateWord } from "../../cases/state";
 import { EditAnswer } from "../answer-form";
@@ -31,21 +33,25 @@ export default async function AnswerPage({
     return (
       detail && {
         ...detail,
-        edit: approver ? await editOf(tx, detail.answer) : null,
+        edit:
+          approver && !detail.otherDays
+            ? await editOf(tx, detail.answer)
+            : null,
       }
     );
   });
   if (!found) notFound();
-  const { answer, standing, uses, replacedBy, wrongOn, edit } = found;
+  const { answer, stops, otherDays, uses, replacedBy, wrongOn, edit } = found;
 
   if (edit && (await searchParams).edit)
     return (
       <article className={`px-4 py-5 sm:px-6 ${sheet}`}>
-        {needsReview(standing) && (
+        {needsReview(stops) && (
           <div className="mb-5">
             <WhyReview
               answer={answer}
-              standing={standing}
+              stops={stops}
+              otherDays={otherDays}
               wrongOn={wrongOn}
               newTab
             />
@@ -54,7 +60,7 @@ export default async function AnswerPage({
         <EditAnswer
           id={id}
           offer={edit}
-          seen={{ standing, wrongAt: answer.wrongAt }}
+          seen={{ stops, wrongAt: answer.wrongAt }}
         />
       </article>
     );
@@ -73,14 +79,27 @@ export default async function AnswerPage({
           </h1>
           <Terms
             answer={answer}
-            standing={standing}
+            stops={stops}
             who={await nameOf(answer.decidedBy, member)}
             uses={uses.length}
           />
-          {needsReview(standing) && (
-            <WhyReview answer={answer} standing={standing} wrongOn={wrongOn} />
+          {needsReview(stops) && (
+            <WhyReview
+              answer={answer}
+              stops={stops}
+              otherDays={otherDays}
+              wrongOn={wrongOn}
+            />
           )}
-          {standing === "retired" && (
+          {String(stops) === "policy_changed" && (
+            <p className="mt-3 max-w-prose">
+              It still counts for{" "}
+              {countsFor(answer, builtIn.policyVersion) &&
+                "sample cases and for "}
+              cases that were already open.
+            </p>
+          )}
+          {answer.retiredAt && (
             <p className="mt-3">
               {replacedBy ? (
                 <>
@@ -94,12 +113,12 @@ export default async function AnswerPage({
               )}
             </p>
           )}
-          {approver && standing !== "retired" && (
+          {approver && !answer.retiredAt && (
             <AnswerButtons
               id={id}
               review={
-                needsReview(standing)
-                  ? { standing, wrongAt: answer.wrongAt }
+                needsReview(stops) && !otherDays
+                  ? { stops, wrongAt: answer.wrongAt }
                   : null
               }
               canEdit={edit !== null}

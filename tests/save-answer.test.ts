@@ -16,7 +16,7 @@ import {
   shopProducts,
 } from "@/db/schema";
 import { gate } from "@/gate/gate";
-import { inForce, recordUses, standing } from "@/memory/answers";
+import { inForce, recordUses, standing, stops } from "@/memory/answers";
 import {
   type AnswerDraft,
   confirmAnswer,
@@ -25,16 +25,17 @@ import {
   offerFor,
   preview,
   retireAnswer,
-  type Seen,
+  Seen,
   type Settled,
   type Source,
   saveAnswer,
 } from "@/memory/save";
 import { type Proposal, saveProposal } from "@/shop/actions";
+import { newestVersions } from "@/shop/book";
 import { builtIn } from "@/shop/policy";
 import { seedAnswer } from "../evals/fixture";
 import { any, lateYes } from "./helpers/answers";
-import { parcel, shop } from "./helpers/shop";
+import { openedUnder, parcel, savePolicy, shop } from "./helpers/shop";
 
 const DAY = 86_400_000;
 const workspaceId = sql<string>`current_setting('app.workspace_id', true)`;
@@ -70,6 +71,8 @@ type Ticket = {
   signals?: Partial<CrewSignals>;
   /** Null leaves the ask unanswered. */
   choice?: Choice | "approve" | null;
+  /** The version of the policy a case after the first was opened under. */
+  under?: number;
 };
 const approver = (workspaceId: string, userId = "u1"): Member => ({
   userId,
@@ -81,7 +84,7 @@ const approver = (workspaceId: string, userId = "u1"): Member => ({
 async function ask(
   ws: string,
   caseId: string,
-  { draft = refundHat, signals, choice = "approve" }: Ticket = {},
+  { draft = refundHat, signals, choice = "approve", under }: Ticket = {},
 ) {
   return withWorkspace(ws, async (tx) => {
     if (caseId !== "case1")
@@ -93,6 +96,7 @@ async function ask(
         subject: `Help with ${caseId}`,
         message: "Please help.",
         state: "working",
+        policyVersion: under,
       });
     await tx.insert(caseEvents).values({
       workspaceId,
@@ -203,12 +207,15 @@ const one = async (ws: string, id: string) => {
   if (!found) throw new Error(`No answer ${id}`);
   return found;
 };
-const live = async (ws: string) =>
-  (await withWorkspace(ws, (tx) => inForce(tx, new Date()))).map((a) => a.id);
+const live = async (ws: string, version = builtIn.policyVersion) =>
+  (await withWorkspace(ws, (tx) => inForce(tx, new Date(), version))).map(
+    (a) => a.id,
+  );
 /** What a page shows of an answer's state, as the browser sends it back. */
 async function look(tx: Tx, id: string): Promise<Seen> {
   const [a] = await tx.select().from(answers).where(eq(answers.id, id));
-  return { standing: standing(a, new Date()), wrongAt: a.wrongAt };
+  const { policyVersion } = await newestVersions(tx);
+  return { stops: stops(a, new Date(), policyVersion), wrongAt: a.wrongAt };
 }
 const seenNow = (ws: string, id: string) =>
   withWorkspace(ws, (tx) => look(tx, id));
@@ -960,12 +967,7 @@ describe.concurrent("confirming and stopping", () => {
     const { ws, askId } = await late();
     const id = await saved(ws, { askId }, await offered(ws, askId));
     await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), askId));
-    await withWorkspace(ws, (tx) =>
-      tx.update(answers).set({
-        policyVersion: builtIn.policyVersion + 1,
-        reviewOn: new Date(0),
-      }),
-    );
+    await lapse(ws, id);
     const before = Date.now();
     expect(await confirm(ws, id)).toEqual({ ok: true, id });
     const row = await one(ws, id);
@@ -998,7 +1000,7 @@ describe.concurrent("confirming and stopping", () => {
     const id = await saved(ws, { askId }, await offered(ws, askId));
     await lapse(ws, id);
     const seen = await seenNow(ws, id);
-    expect(seen.standing).toBe("review_due");
+    expect(seen.stops).toEqual(["review_due"]);
     await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), askId));
     const marked = await one(ws, id);
     expect(await confirm(ws, id, seen)).toEqual({
@@ -1031,14 +1033,13 @@ describe.concurrent("confirming and stopping", () => {
     expect(await confirm(ws, id, first)).toMatchObject({ why: "refused" });
     expect((await one(ws, id)).wrongAt).not.toBeNull();
 
-    // Loaded when only its date had passed; now the policy has changed too.
+    // Loaded when only the policy had changed; now its date has passed too.
     await confirm(ws, id);
+    await withWorkspace(ws, (tx) => savePolicy(tx, 2, {}));
+    const old = await seenNow(ws, id);
+    expect(old.stops).toEqual(["policy_changed"]);
     await lapse(ws, id);
-    const due = await seenNow(ws, id);
-    await withWorkspace(ws, (tx) =>
-      tx.update(answers).set({ policyVersion: builtIn.policyVersion + 1 }),
-    );
-    expect(await confirm(ws, id, due)).toEqual(changed);
+    expect(await confirm(ws, id, old)).toEqual(changed);
     expect(await live(ws)).toEqual([]);
   });
 
@@ -1053,7 +1054,7 @@ describe.concurrent("confirming and stopping", () => {
       ),
     ).toEqual(gone);
     expect(await one(ws, id)).toEqual(first);
-    expect(standing(first, new Date())).toBe("retired");
+    expect(standing(first, new Date(), builtIn.policyVersion)).toBe("retired");
   });
 
   test("stopping or marking an edited answer changes nothing and names the version left", async () => {
@@ -1157,6 +1158,203 @@ describe.concurrent("confirming and stopping", () => {
     expect(await saving).toMatchObject({ why: "refused" });
     expect(await all(ws)).toEqual([]);
   });
+});
+
+const policy = (
+  ws: string,
+  version: number,
+  own: Parameters<typeof savePolicy>[2] = {},
+) => withWorkspace(ws, (tx) => savePolicy(tx, version, own));
+/** A shop whose damage is reported within 45 days, where case1 opened under that. */
+async function under45(ordered: Parameters<typeof shop>[0]) {
+  const ws = await shop(ordered);
+  await withWorkspace(ws, async (tx) => {
+    await savePolicy(tx, 2, { reportDays: 45 });
+    await openedUnder(tx, 2);
+    await savePolicy(tx, 3, { reportDays: 60 });
+  });
+  return ws;
+}
+/** An answer from a case opened before the policy changed, and one from a case since. */
+async function beforeAndSince() {
+  const { ws, askId: a } = await late();
+  await policy(ws, 2);
+  const before = await saved(ws, { askId: a }, await offered(ws, a));
+  const { askId: b } = await ask(ws, "case2", { under: 2 });
+  const since = await saved(ws, { askId: b }, await offered(ws, b));
+  return { ws, before, since };
+}
+const about = (days: number, now: number) => ({
+  ok: false,
+  why: "refused",
+  problem: `This answer is about ${days} days, and your policy now says ${now}. Shepley will ask again at the next such case.`,
+});
+
+describe.concurrent("answers and the versions of the policy", () => {
+  test.each([
+    ["approve", "Count the 45 days from delivery, not from the order."],
+    [
+      "change",
+      "Keep to 45 days from the order, even when the parcel came late.",
+    ],
+  ] as const)("a late parcel is offered in the days of its case, on %s", async (how, ruling) => {
+    const ws = await under45(parcel(50, 12));
+    const { askId, hash } = await ask(ws, "case1", { choice: null });
+    await withWorkspace(ws, (tx) =>
+      decide(
+        tx,
+        approver(ws),
+        askId,
+        how === "approve"
+          ? { choice: how, proposalHash: hash }
+          : { choice: how, proposal: reply, seenHash: hash },
+      ),
+    );
+    expect((await offer(ws, askId))?.draft).toMatchObject({
+      question:
+        "The parcel came late, and the damage was reported more than 45 days after the order.",
+      ruling,
+      when: { ...any, daysLateAtLeast: 1, daysSinceDeliveryAtMost: 45 },
+    });
+  });
+
+  test("a final-sale item is offered with the days of its case", async () => {
+    const ws = await under45(parcel(40, 0));
+    await withWorkspace(ws, (tx) =>
+      tx.update(shopProducts).set({ finalSale: true }),
+    );
+    const { askId } = await ask(ws, "case1");
+    expect((await offer(ws, askId))?.draft.when).toEqual({
+      ...any,
+      daysSinceOrderAtMost: 45,
+    });
+  });
+
+  test("a saved answer counts for the version of its case, and collides with none of another", async () => {
+    const { ws, before, since } = await beforeAndSince();
+    const given = { earlierVersions: [] };
+    expect(await one(ws, before)).toMatchObject({ ...given, policyVersion: 1 });
+    expect(await one(ws, since)).toMatchObject({ ...given, policyVersion: 2 });
+    expect(await live(ws, 1)).toEqual([before]);
+    expect(await live(ws, 2)).toEqual([since]);
+  });
+
+  test("the preview names only what shares a version, which an edit shares with the newest", async () => {
+    const { ws, before, since } = await beforeAndSince();
+    // Opened before the change. A replacement, which the answer does not allow.
+    const { askId } = await ask(ws, "case3", {
+      draft: { ...refundHat, action: "replacement", amountCents: null },
+    });
+    const draft = await offered(ws, askId);
+    const inTheWay = async (from: Source) =>
+      (await withWorkspace(ws, (tx) => preview(tx, from, draft))).overlaps.map(
+        (a) => a.id,
+      );
+    expect(await inTheWay({ askId })).toEqual([before]);
+    expect(await inTheWay({ answerId: before })).toEqual([since]);
+    expect(await inTheWay({ answerId: since })).toEqual([]);
+  });
+
+  test("confirming adds the newest version to those an answer had, each once", async () => {
+    const { ws, before, since } = await beforeAndSince();
+    // Under version 2 the other one already answers this.
+    expect(await confirm(ws, before)).toMatchObject({
+      why: "overlap",
+      with: [{ id: since }],
+    });
+    await retire(ws, since);
+    // The second time nothing is new.
+    for (let i = 0; i < 2; i++) {
+      expect(await confirm(ws, before)).toMatchObject({ ok: true });
+      expect(await one(ws, before)).toMatchObject({
+        policyVersion: 2,
+        earlierVersions: [1],
+      });
+    }
+    await policy(ws, 3);
+    expect(await live(ws, 3)).toEqual([]);
+    expect(await confirm(ws, before)).toMatchObject({ ok: true });
+    expect(await one(ws, before)).toMatchObject({
+      policyVersion: 3,
+      earlierVersions: [1, 2],
+    });
+    for (const v of [1, 2, 3]) expect(await live(ws, v)).toEqual([before]);
+  });
+
+  test("an edit counts for the newest version and for all the old answer did", async () => {
+    const { ws, before, since } = await beforeAndSince();
+    const { question, ruling, actions, when } = await one(ws, before);
+    const draft = { question, ruling, actions, when };
+    expect(await save(ws, { answerId: before }, draft)).toMatchObject({
+      why: "overlap",
+      with: [{ id: since }],
+    });
+    const second = await saved(ws, { answerId: before }, draft, {
+      ids: [since],
+      choice: "replace",
+    });
+    await policy(ws, 3);
+    const third = await saved(ws, { answerId: second }, draft);
+    expect(await one(ws, third)).toMatchObject({
+      policyVersion: 3,
+      earlierVersions: [1, 2],
+    });
+    for (const v of [1, 2, 3]) expect(await live(ws, v)).toEqual([third]);
+  });
+
+  test("a late parcel's answer is not carried over to other days, until they are back", async () => {
+    const { ws, askId } = await late();
+    const draft = await offered(ws, askId);
+    const id = await saved(ws, { askId }, draft);
+    await policy(ws, 2, { reportDays: 45 });
+    const row = await one(ws, id);
+    expect(await confirm(ws, id)).toEqual(about(30, 45));
+    expect(await save(ws, { answerId: id }, draft)).toEqual(about(30, 45));
+    // It still answers what was open before, and can be stopped.
+    expect(await all(ws)).toEqual([row]);
+    expect(await live(ws)).toEqual([id]);
+    await policy(ws, 3, { returnDays: 60 });
+    expect(await confirm(ws, id)).toEqual({ ok: true, id });
+    expect(await one(ws, id)).toMatchObject({
+      policyVersion: 3,
+      earlierVersions: [1],
+    });
+    await policy(ws, 4, { reportDays: 20 });
+    expect(await confirm(ws, id)).toEqual(about(30, 20));
+    expect(await retire(ws, id)).toBe("ok");
+    for (const v of [1, 3]) expect(await live(ws, v)).toEqual([]);
+  });
+
+  test("a final-sale answer is carried over to other days, because its words name none", async () => {
+    const ws = await shop(parcel(10, 0));
+    await withWorkspace(ws, (tx) =>
+      tx.update(shopProducts).set({ finalSale: true }),
+    );
+    const { askId } = await ask(ws, "case1");
+    const id = await saved(ws, { askId }, await offered(ws, askId));
+    await policy(ws, 2, { reportDays: 45 });
+    expect(await confirm(ws, id)).toEqual({ ok: true, id });
+    expect(await live(ws, 2)).toEqual([id]);
+  });
+
+  test("marking one of an older version wrong stops it there too", async () => {
+    const { ws, askId, proposalId } = await late();
+    const id = await saved(ws, { askId }, await offered(ws, askId));
+    await use(ws, id, "case1", proposalId);
+    await policy(ws, 2);
+    expect(await live(ws, 1)).toEqual([id]);
+    expect(await wrong(ws, id, "case1")).toBe("ok");
+    expect(await live(ws, 1)).toEqual([]);
+  });
+});
+
+test("what a page says it saw is one of four reasons, each at most once", () => {
+  const reads = (stops: string[]) =>
+    Seen.safeParse({ stops, wrongAt: null }).success;
+  expect(reads([])).toBe(true);
+  expect(reads(["wrong", "policy_changed", "review_due"])).toBe(true);
+  expect(reads(["wrong", "wrong"])).toBe(false);
+  expect(reads(["active"])).toBe(false);
 });
 
 // Not concurrent: each holds connections open, and the pool has five.
@@ -1337,7 +1535,7 @@ test("the 101st answer is refused", async () => {
 });
 
 /** What a page showed of an answer in force. */
-const fresh: Seen = { standing: "active", wrongAt: null };
+const fresh: Seen = { stops: [], wrongAt: null };
 
 describe.concurrent("who may", () => {
   test("a viewer can save, edit, confirm and retire nothing", async () => {

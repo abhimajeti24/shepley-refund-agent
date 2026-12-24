@@ -29,11 +29,12 @@ import {
   type SampleName,
 } from "@/flows/samples";
 import { answerAsk, nextSample, startSampleCase } from "@/flows/start";
+import { listAnswers } from "@/memory/queries";
 import { type AnswerDraft, offerFor, saveAnswer } from "@/memory/save";
 import type { Proposal } from "@/shop/actions";
 import { builtInDays } from "@/shop/policy";
 import { bareWorkspace } from "../helpers/db";
-import { shop } from "../helpers/shop";
+import { savePolicy, shop } from "../helpers/shop";
 
 const member = (workspaceId: string, role: Role = "approver") => ({
   userId: "u1",
@@ -278,6 +279,23 @@ describe.concurrent("sample cases", () => {
       tx.select().from(answerUses).where(eq(answerUses.caseId, caseId)),
     );
     expect(used.map((u) => u.answerId)).toEqual([answerId]);
+  });
+
+  test("in a shop with its own policy, an answer from a sample closes the next one and waits for review", async () => {
+    const ws = await shop();
+    await withWorkspace(ws, (tx) => savePolicy(tx, 2, { reportDays: 45 }));
+    const first = await asked(ws, "asks");
+    await answer(ws, first);
+    const answerId = await save(ws, first.ask.id);
+    const { caseId } = await sample(member(ws), "again");
+    await until(async () => {
+      expect((await look(ws, caseId)).state).toBe("closed");
+    });
+    expect((await look(ws, caseId)).asks).toEqual([]);
+    const listed = await withWorkspace(ws, (tx) => listAnswers(tx, new Date()));
+    expect(listed).toMatchObject([
+      { id: answerId, uses: 1, stops: ["policy_changed"] },
+    ]);
   });
 
   test("save the no instead: again asks, and quotes the answer", async () => {

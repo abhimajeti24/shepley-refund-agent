@@ -12,6 +12,7 @@ import { answers, caseEvents } from "@/db/schema";
 import { gate } from "@/gate/gate";
 import { type Answer, clears, holds, type Shown } from "@/memory/answers";
 import { draftFacts, openQuestions, raises } from "@/memory/questions";
+import { coded } from "@/memory/save";
 import { type Proposal, saveProposal } from "@/shop/actions";
 import { builtInDays } from "@/shop/policy";
 import { buildSampleShop } from "@/shop/sample";
@@ -674,7 +675,9 @@ describe("the memory cases", () => {
   });
 
   test("saved answers are worded as the app words them, and no ticket repeats one", () => {
-    const app = readFileSync("src/memory/save.ts", "utf8");
+    const app = Object.values(coded(builtInDays)).flatMap(
+      ({ question, yes, no }) => [question, yes, no],
+    );
     const words = (text: string) => text.toLowerCase().match(/[a-z0-9']+/g);
     const runs = (text: string) => {
       const all = words(text) ?? [];
@@ -689,7 +692,7 @@ describe("the memory cases", () => {
         expect(ruling.length, c.id).toBeLessThanOrEqual(300);
         if (kind in refuses)
           for (const text of [question, ruling])
-            expect(app, c.id).toContain(JSON.stringify(text));
+            expect(app, c.id).toContain(text);
         for (const run of runs(`${question}\n${ruling}`))
           expect(said, c.id).not.toContain(run);
       }

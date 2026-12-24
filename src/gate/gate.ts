@@ -29,7 +29,7 @@ import {
 } from "@/memory/questions";
 import { type CaseState, checkProposal, type Proposal } from "@/shop/actions";
 import { bookOf } from "@/shop/book";
-import { type Book, clauseText, isOwn } from "@/shop/policy";
+import { type Book, builtIn, clauseText } from "@/shop/policy";
 import { type Action, currentLimits } from "./limits";
 
 export type Rule =
@@ -159,9 +159,12 @@ async function rules(
 
   if (!p.clauses.length) return ask("citation", "It cites no policy clause.");
 
-  // 2b. None of them may be the shop's own. Numbered so because the plan calls
-  // the others by their numbers.
-  const own = [...new Set(p.clauses.filter(isOwn))];
+  // 2b. None of them may be the shop's own: one that is not in the built-in
+  // policy, whatever its number. Numbered so because the plan calls the others
+  // by their numbers.
+  const own = [
+    ...new Set(p.clauses.filter((c) => clauseText(c, builtIn) === null)),
+  ];
   if (own.length)
     return ask(
       "own_clause",
@@ -316,12 +319,13 @@ function whyOpen(
 }
 
 /**
- * Rule 9. Every open question needs a saved answer that clears it. A person's no
- * on this case comes before any answer: it settles the question for a reply, and
- * leaves it open for every other action. For what code finds, every answer that
- * matches must allow the action: a yes and a no together settle nothing. For
- * what only a reader can compare, the crew must have named the answer. And every
- * answer the crew named must fit. Anything else asks.
+ * Rule 9. Every open question needs a saved answer that clears it, and that
+ * counts for the policy the case was opened under. A person's no on this case
+ * comes before any answer: it settles the question for a reply, and leaves it
+ * open for every other action. For what code finds, every answer that matches
+ * must allow the action: a yes and a no together settle nothing. For what only a
+ * reader can compare, the crew must have named the answer. And every answer the
+ * crew named must fit. Anything else asks.
  */
 async function judgement(
   tx: Tx,
@@ -334,7 +338,7 @@ async function judgement(
 ): Promise<GateResult> {
   const named = new Set(crew?.answers);
   if (!open.length && !named.size) return { result: "act" };
-  const saved = await inForce(tx, now);
+  const saved = await inForce(tx, now, book.policyVersion);
   const refused = await declinedKinds(tx, caseId);
   const used = new Map<string, Use>();
   const left: OpenQuestion[] = [];

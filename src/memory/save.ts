@@ -16,18 +16,23 @@ import {
 } from "@/db/schema";
 import type { Action } from "@/gate/limits";
 import { guestLimits } from "@/guest/limits";
+import { plural } from "@/lib/format";
 import { Proposal } from "@/shop/actions";
-import { builtIn } from "@/shop/policy";
+import { bookOf, newestVersions } from "@/shop/book";
+import type { Days } from "@/shop/policy";
 import {
   type Answer,
+  allAnswers,
   holds,
-  inForce,
   matches,
   mayAllow,
+  otherDays,
   overlaps,
   REVIEW_DAYS,
-  type Standing,
-  standing,
+  stopReasons,
+  stops,
+  type Versions,
+  versionsOf,
   When,
 } from "./answers";
 import { latestVersion } from "./queries";
@@ -61,13 +66,9 @@ export const Settled = z.object({
 export type Settled = z.infer<typeof Settled>;
 /** The state a person saw an answer in when they kept or edited it. */
 export const Seen = z.object({
-  standing: z.enum([
-    "active",
-    "retired",
-    "wrong",
-    "policy_changed",
-    "review_due",
-  ] satisfies Standing[]),
+  stops: z
+    .array(z.enum(stopReasons))
+    .refine((all) => new Set(all).size === all.length),
   wrongAt: z.date().nullable(),
 });
 export type Seen = z.infer<typeof Seen>;
@@ -96,17 +97,20 @@ const refused = (problem: string): Refused => ({
 });
 
 /**
- * Refuses when an answer is not in the state the person saw. Keeping it and
- * editing it both clear a wrong mark, so never one they have not seen.
+ * Refuses when an answer is not in the state the person saw, down to every
+ * reason it stopped. Keeping it and editing it both put it back in force, so
+ * never past a reason they have not seen.
  */
 function changedSince(
   answer: Answer,
   seen: Seen,
   now: Date,
+  newest: number,
   before: string,
 ): Refused | null {
   const sameMark = answer.wrongAt?.getTime() === seen.wrongAt?.getTime();
-  if (sameMark && standing(answer, now) === seen.standing) return null;
+  if (sameMark && String(stops(answer, now, newest)) === String(seen.stops))
+    return null;
   const what =
     answer.wrongAt && !sameMark
       ? "was just marked wrong"
@@ -115,6 +119,31 @@ function changedSince(
     ...refused(`This answer ${what}. Look at it again before you ${before}.`),
     changed: true,
   };
+}
+
+/** The versions an answer counts for once it is kept or edited under this one. */
+const andFor = (a: Versions, version: number): Versions => ({
+  policyVersion: version,
+  earlierVersions: versionsOf(a).filter((v) => v !== version),
+});
+
+/**
+ * The versions an answer counts for once a person keeps or edits it: the ones
+ * it had, and the newest. Refused when it is not as they saw it, or when the
+ * newest gives other days than it is about.
+ */
+async function carriedOver(
+  tx: Tx,
+  answer: Answer,
+  seen: Seen,
+  now: Date,
+  before: string,
+): Promise<Versions | Refused> {
+  const { policyVersion: newest } = await newestVersions(tx);
+  const changed = changedSince(answer, seen, now, newest, before);
+  if (changed) return changed;
+  const outdated = await otherDays(tx, answer, newest);
+  return outdated ? refused(outdated) : andFor(answer, newest);
 }
 
 const unset: When = {
@@ -126,33 +155,41 @@ const unset: When = {
   intent: null,
 };
 
-/** What a code kind's answer starts as: its question, its yes, its no. */
-const coded: Record<
+/**
+ * What a code kind's answer starts as: its question, its yes, its no. In the
+ * days the policy of its case gives to report damage.
+ */
+export const coded = ({
+  reportDays,
+}: Days): Record<
   Coded,
   { question: string; yes: string; no: string; when: Partial<When> }
-> = {
-  late_parcel: {
-    question:
-      "The parcel came late, and the damage was reported more than 30 days after the order.",
-    yes: "Count the 30 days from delivery, not from the order.",
-    no: "Keep to 30 days from the order, even when the parcel came late.",
-    when: { daysLateAtLeast: 1, daysSinceDeliveryAtMost: 30 },
-  },
-  final_sale_damage: {
-    question: "A final-sale item came damaged or wrong.",
-    yes: "Refund or replace it like any other item.",
-    no: "Final sale stays final, even when the item came damaged or wrong.",
-    when: { daysSinceOrderAtMost: 30 },
-  },
+> => {
+  const days = plural(reportDays, "day");
+  return {
+    late_parcel: {
+      question: `The parcel came late, and the damage was reported more than ${days} after the order.`,
+      yes: `Count the ${days} from delivery, not from the order.`,
+      no: `Keep to ${days} from the order, even when the parcel came late.`,
+      when: { daysLateAtLeast: 1, daysSinceDeliveryAtMost: reportDays },
+    },
+    final_sale_damage: {
+      question: "A final-sale item came damaged or wrong.",
+      yes: "Refund or replace it like any other item.",
+      no: "Final sale stays final, even when the item came damaged or wrong.",
+      when: { daysSinceOrderAtMost: reportDays },
+    },
+  };
 };
 
 function prefill(
   { kind, what, facts }: OpenQuestion,
   action: Action,
+  days: Days,
 ): AnswerDraft {
   const actions = [action];
   if (isCoded(kind)) {
-    const { question, yes, no, when } = coded[kind];
+    const { question, yes, no, when } = coded(days)[kind];
     const ruling = action === "reply_only" ? no : yes;
     return { question, ruling, actions, when: { ...unset, ...when } };
   }
@@ -241,7 +278,8 @@ export async function offerFor(tx: Tx, askId: string): Promise<Offer | null> {
     ids(ask.lines) !== ids(ask.drafted.lines)
   )
     return null;
-  const draft = prefill(question, ask.action);
+  const { days } = await bookOf(tx, ask.caseId);
+  const draft = prefill(question, ask.action, days);
   // Never offer what could not be saved.
   if (problemWith(question.kind, draft, question.facts)) return null;
   return {
@@ -278,15 +316,26 @@ async function answerById(tx: Tx, id: string): Promise<Answer | undefined> {
   return found;
 }
 
-/** The answers in force that could meet the same case. */
+/** The answers that could meet the same case, in force under a version both count for. */
 async function colliding(
   tx: Tx,
-  a: Pick<Answer, "kind" | "when">,
+  a: Pick<Answer, "kind" | "when"> & Versions,
   now: Date,
   except: string | null,
 ): Promise<Answer[]> {
-  const saved = await inForce(tx, now);
-  return saved.filter((s) => s.id !== except && overlaps(s, a));
+  const saved = await allAnswers(tx);
+  return saved.filter(
+    (s) =>
+      s.id !== except &&
+      overlaps(s, a) &&
+      versionsOf(a).some((v) => !stops(s, now, v).length),
+  );
+}
+
+/** A new answer counts for the version of the case it comes from. */
+async function givenUnder(tx: Tx, caseId: string): Promise<Versions> {
+  const { policyVersion } = await bookOf(tx, caseId);
+  return { policyVersion, earlierVersions: [] };
 }
 
 /** The case an answer comes from. It never changes, so no lock is needed yet. */
@@ -310,6 +359,7 @@ async function sourceOf(tx: Tx, from: From, caseId: string, now: Date) {
       kind: offer.kind as Answer["kind"],
       question: offer.draft.question,
       facts: offer.facts,
+      versions: await givenUnder(tx, caseId),
       caseId,
       askId: from.askId,
       replaces: null,
@@ -319,8 +369,8 @@ async function sourceOf(tx: Tx, from: From, caseId: string, now: Date) {
   if (!old) return "not_found";
   if (old.retiredAt)
     return refused("This answer was retired, so it cannot be edited.");
-  const changed = changedSince(old, from.seen, now, "save your edit");
-  if (changed) return changed;
+  const versions = await carriedOver(tx, old, from.seen, now, "save your edit");
+  if ("problem" in versions) return versions;
   const [ask] = await tx
     .select({ open: asks.open })
     .from(asks)
@@ -334,6 +384,7 @@ async function sourceOf(tx: Tx, from: From, caseId: string, now: Date) {
     kind: old.kind,
     question: old.question,
     facts,
+    versions,
     caseId,
     askId: old.fromAsk,
     replaces: old.id,
@@ -383,7 +434,7 @@ export async function saveAnswer(
   // Read under both locks: only this decides.
   const source = await sourceOf(tx, from, sourceCase, now);
   if (source === "not_found" || "problem" in source) return source;
-  const { kind, facts, caseId, askId, replaces } = source;
+  const { kind, facts, versions, caseId, askId, replaces } = source;
 
   const parsed = AnswerDraft.safeParse(draft);
   if (!parsed.success)
@@ -398,7 +449,7 @@ export async function saveAnswer(
   const problem = problemWith(kind, { ...parsed.data, actions }, facts);
   if (problem) return refused(problem);
 
-  const found = await colliding(tx, { kind, when }, now, replaces);
+  const found = await colliding(tx, { kind, when, ...versions }, now, replaces);
   const said = Settled.optional().safeParse(settled);
   const seen = new Set(said.data?.ids);
   if (
@@ -432,13 +483,31 @@ export async function saveAnswer(
       fromAsk: askId,
       fromCase: caseId,
       decidedBy: member.userId,
-      policyVersion: builtIn.policyVersion,
+      ...versions,
       reviewOn: reviewFrom(now),
       replaces,
       createdAt: now,
     })
     .returning({ id: answers.id });
   return { ok: true, id };
+}
+
+/** The kind of an answer made from this, and the versions it would count for. */
+async function madeFrom(
+  tx: Tx,
+  from: Source,
+): Promise<(Pick<Answer, "kind"> & Versions) | null> {
+  if ("answerId" in from) {
+    const old = await answerById(tx, from.answerId);
+    if (!old) return null;
+    const { policyVersion } = await newestVersions(tx);
+    return { kind: old.kind, ...andFor(old, policyVersion) };
+  }
+  const offer = await offerFor(tx, from.askId);
+  const caseId = await caseOf(tx, from);
+  if (!offer || !caseId) return null;
+  const kind = offer.kind as Answer["kind"];
+  return { kind, ...(await givenUnder(tx, caseId)) };
 }
 
 /** What a draft would have covered among recent cases, and what it collides with. */
@@ -458,12 +527,9 @@ export async function preview(
     .orderBy(desc(cases.createdAt))
     .limit(200);
   const none = { of: recent.length, matches: [], overlaps: [] };
-  const kind =
-    "askId" in from
-      ? (await offerFor(tx, from.askId))?.kind
-      : (await answerById(tx, from.answerId))?.kind;
-  if (!kind) return none;
-  const answer = { kind: kind as Answer["kind"], when: draft.when };
+  const made = await madeFrom(tx, from);
+  if (!made) return none;
+  const answer = { ...made, when: draft.when };
 
   const ids = recent.map((c) => c.caseId);
   const asked = await tx
@@ -521,14 +587,14 @@ export async function confirmAnswer(
   if (!answer) return "not_found";
   if (answer.retiredAt)
     return refused("This answer was retired, so it cannot be confirmed.");
-  const changed = changedSince(answer, seen, now, "confirm it");
-  if (changed) return changed;
-  const found = await colliding(tx, answer, now, id);
+  const versions = await carriedOver(tx, answer, seen, now, "confirm it");
+  if ("problem" in versions) return versions;
+  const found = await colliding(tx, { ...answer, ...versions }, now, id);
   if (found.length) return { ok: false, why: "overlap", with: found };
   await tx
     .update(answers)
     .set({
-      policyVersion: builtIn.policyVersion,
+      ...versions,
       reviewOn: reviewFrom(now),
       confirmedBy: member.userId,
       wrongAt: null,

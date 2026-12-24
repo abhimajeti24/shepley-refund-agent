@@ -24,9 +24,9 @@ export default async function Answers() {
     ),
   );
   const approver = hasRole(member.role, "approver");
-  const active = all.filter((a) => a.standing === "active");
-  const review = all.filter((a) => needsReview(a.standing));
-  const retired = all.filter((a) => a.standing === "retired");
+  const active = all.filter((a) => !a.stops.length);
+  const review = all.filter((a) => needsReview(a.stops));
+  const retired = all.filter((a) => a.retiredAt);
   const rows = (answers: Listed[]) => (
     <ul className={`mt-3 divide-y divide-line ${sheet}`}>
       {answers.map((a) => (
@@ -45,22 +45,27 @@ export default async function Answers() {
           </h3>
           <Terms
             answer={a}
-            standing={a.standing}
+            stops={a.stops}
             who={names.get(a.decidedBy) ?? "Someone"}
             uses={a.uses}
           />
-          {needsReview(a.standing) && (
-            <WhyReview answer={a} standing={a.standing} wrongOn={a.wrongOn} />
+          {needsReview(a.stops) && (
+            <WhyReview
+              answer={a}
+              stops={a.stops}
+              otherDays={a.otherDays}
+              wrongOn={a.wrongOn}
+            />
           )}
-          {approver && a.standing !== "retired" ? (
+          {approver && !a.retiredAt ? (
             <AnswerButtons
               id={a.id}
               review={
-                needsReview(a.standing)
-                  ? { standing: a.standing, wrongAt: a.wrongAt }
+                needsReview(a.stops) && !a.otherDays
+                  ? { stops: a.stops, wrongAt: a.wrongAt }
                   : null
               }
-              canEdit
+              canEdit={!a.otherDays}
               uses={a.uses}
               recent={a.recent}
               seeCases

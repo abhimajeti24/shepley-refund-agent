@@ -149,8 +149,46 @@ export async function inDoubt(caseId: string) {
   expect(rowCount).toBe(1);
 }
 
-/** Makes a case one that was opened under the shop's own policy 3 and limits 2. */
-export async function underOwnVersions(caseId: string) {
+/** One statement as the database's owner. It must change one row. */
+async function changeOne(statement: string, values: unknown[]) {
+  const db = new pg.Client({
+    connectionString: process.env.DATABASE_URL_OWNER,
+  });
+  await db.connect();
+  const { rowCount } = await db.query(statement, values);
+  await db.end();
+  expect(rowCount).toBe(1);
+}
+const shopOf = `select m.organization_id from auth.member m
+  join auth."user" u on u.id = m.user_id where u.email = $1`;
+/** Saves a version of the policy in this person's shop. */
+export const savePolicy = (owner: string, version: number, reportDays = 30) =>
+  changeOne(
+    `insert into policy_versions (workspace_id, version, days, clauses, author)
+     values ((${shopOf}), $2, $3, '[]', 'someone')`,
+    [
+      owner,
+      version,
+      JSON.stringify({
+        returnDays: 30,
+        reportDays,
+        lostAfterDays: 7,
+        priceClaimDays: 14,
+      }),
+    ],
+  );
+/** Changes the one answer of this person's shop. */
+export const changeAnswer = (owner: string, set: string) =>
+  changeOne(`update answers set ${set} where workspace_id = (${shopOf})`, [
+    owner,
+  ]);
+
+/** Makes a case one that was opened under these versions, 1 and 0 being built in. */
+export async function underVersions(
+  caseId: string,
+  policy: number,
+  limits: number,
+) {
   const db = new pg.Client({
     connectionString: process.env.DATABASE_URL_OWNER,
   });
@@ -163,17 +201,19 @@ export async function underOwnVersions(caseId: string) {
   };
   await db.query(
     `insert into policy_versions (workspace_id, version, days, clauses, author)
-     select workspace_id, 3, $2, '[]', 'someone' from cases where id = $1`,
+     select workspace_id, 3, $2, '[]', 'someone' from cases where id = $1
+     on conflict do nothing`,
     [caseId, JSON.stringify(days)],
   );
   await db.query(
     `insert into limits (workspace_id, version, values, author)
-     select workspace_id, 2, '{}', 'someone' from cases where id = $1`,
+     select workspace_id, 2, '{}', 'someone' from cases where id = $1
+     on conflict do nothing`,
     [caseId],
   );
   const { rowCount } = await db.query(
-    "update cases set policy_version = 3, limits_version = 2 where id = $1",
-    [caseId],
+    "update cases set policy_version = $2, limits_version = $3 where id = $1",
+    [caseId, policy, limits],
   );
   await db.end();
   expect(rowCount).toBe(1);

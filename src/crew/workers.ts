@@ -114,8 +114,8 @@ const example = {
 /**
  * Names the prompts, messages, schemas, models and tools a case ran on. From
  * the messages' text and not their code, which a bundler rewrites. Of the
- * built-in policy and limits, because the published scores are theirs: a case
- * says itself which versions of its shop's it ran under.
+ * built-in policy and limits, because the published scores are theirs: each
+ * case records which versions it ran under.
  */
 export const versionOf = (messages: typeof workerMessages) =>
   `crew-${createHash("sha256")

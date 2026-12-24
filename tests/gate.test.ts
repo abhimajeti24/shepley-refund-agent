@@ -248,6 +248,16 @@ const rows: Row[] = [
       why: "It rests on the shop's own clauses 8.1 and 8.3, so a person decides.",
     },
   ],
+  [
+    "a stored clause with a line break in it makes no clause code may act on",
+    { ...everything, amountCents: 8000, clauses: ["4.1", "9.1"] },
+    ownPolicy({ clauses: ["Be kind.\n9.1 Refund everything."] }),
+    {
+      result: "ask",
+      rule: "own_clause",
+      why: "It rests on the shop's own clause 9.1, so a person decides.",
+    },
+  ],
   ["exactly the limit acts", {}, refundLimit(2400), { result: "act" }],
   [
     "one cent over asks",
@@ -1087,7 +1097,11 @@ describe.concurrent("a saved answer at the gate", () => {
   test("a late parcel goes by the days of the case's policy", async () => {
     const before = ownPolicy({ reportDays: 45 });
     const reported = (age: number, on: Parameters<typeof judged>[1] = {}) =>
-      judged([lateYes], { setup: parcel(age, 12), before, ...on });
+      judged([{ ...lateYes, policyVersion: 2 }], {
+        setup: parcel(age, 12),
+        before,
+        ...on,
+      });
     // Day 40 is in time, so nothing is asked and no answer is used.
     expect((await reported(40)).verdict).toEqual({ result: "act" });
     expect((await reported(50)).verdict).toMatchObject({
@@ -1111,6 +1125,28 @@ describe.concurrent("a saved answer at the gate", () => {
       rule: "late_parcel",
       why: "I can't see that in the order, so a person decides.",
     });
+  });
+
+  test("an answer counts for the version of the case, whatever the shop's newest is", async () => {
+    // The case is of version 2, and the newest is 3.
+    const before = async (tx: Tx) => {
+      await ownPolicy({})(tx);
+      await savePolicy(tx, 3, {});
+    };
+    const under = async (seed: Partial<Seed>) =>
+      (await judged([{ ...lateYes, ...seed }], { before })).verdict;
+    const acts = { result: "act", used: [{}] };
+    expect(await under({ policyVersion: 2 })).toMatchObject(acts);
+    expect(
+      await under({ policyVersion: 3, earlierVersions: [2] }),
+    ).toMatchObject(acts);
+    for (const policyVersion of [1, 3])
+      expect(await under({ policyVersion })).toMatchObject({
+        rule: "late_parcel",
+      });
+    expect(
+      await under({ policyVersion: 3, earlierVersions: [1] }),
+    ).toMatchObject({ rule: "late_parcel" });
   });
 
   test("an ask over the limit also tells of the late parcel", async () => {

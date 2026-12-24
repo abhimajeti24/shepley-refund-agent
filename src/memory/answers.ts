@@ -4,7 +4,9 @@ import { IntakeForm } from "@/crew/forms";
 import type { Tx } from "@/db/client";
 import { answers, answerUses } from "@/db/schema";
 import type { Action } from "@/gate/limits";
-import { type Book, builtIn } from "@/shop/policy";
+import { plural } from "@/lib/format";
+import { daysOf } from "@/shop/book";
+import type { Book } from "@/shop/policy";
 import {
   factsFor,
   isCoded,
@@ -89,38 +91,79 @@ export function overlaps(
 
 export const REVIEW_DAYS = 180;
 
-export type Standing =
-  | "active"
-  | "retired"
-  | "wrong"
-  | "policy_changed"
-  | "review_due";
+/** Why an answer does not apply, in the order a person is told. */
+export const stopReasons = [
+  "retired",
+  "wrong",
+  "policy_changed",
+  "review_due",
+] as const;
+export type Stop = (typeof stopReasons)[number];
 
-/** Whether it applies, and if not, the first reason why. */
-export function standing(a: Answer, now: Date): Standing {
-  if (a.retiredAt) return "retired";
-  if (a.wrongAt) return "wrong";
-  if (a.policyVersion !== builtIn.policyVersion) return "policy_changed";
-  if (a.reviewOn <= now) return "review_due";
-  return "active";
+/** The versions of the policy an answer was given under and confirmed for. */
+export type Versions = Pick<Answer, "policyVersion" | "earlierVersions">;
+export const versionsOf = (a: Versions): number[] => [
+  ...a.earlierVersions,
+  a.policyVersion,
+];
+export const countsFor = (a: Versions, version: number): boolean =>
+  versionsOf(a).includes(version);
+
+/** Every reason it does not apply under this version of the policy. None: it does. */
+export function stops(a: Answer, now: Date, version: number): Stop[] {
+  const why: Record<Stop, boolean> = {
+    retired: a.retiredAt !== null,
+    wrong: a.wrongAt !== null,
+    policy_changed: !countsFor(a, version),
+    review_due: a.reviewOn <= now,
+  };
+  return stopReasons.filter((reason) => why[reason]);
 }
 
-/** The answers that apply now, newest first. */
-export async function inForce(tx: Tx, now: Date): Promise<Answer[]> {
+/** Whether it applies, and if not, the first reason why. */
+export const standing = (...about: Parameters<typeof stops>): Stop | "active" =>
+  stops(...about)[0] ?? "active";
+
+/** Every saved answer, newest first. */
+export const allAnswers = (tx: Tx): Promise<Answer[]> =>
   // ponytail: filtered in code; in SQL once a workspace has thousands of answers.
-  const all = await tx
-    .select()
-    .from(answers)
-    .orderBy(desc(answers.createdAt), asc(answers.id));
-  return all.filter((a) => standing(a, now) === "active");
+  tx.select().from(answers).orderBy(desc(answers.createdAt), asc(answers.id));
+
+/** The answers that apply now to a case under this version, newest first. */
+export async function inForce(
+  tx: Tx,
+  now: Date,
+  version: number,
+): Promise<Answer[]> {
+  const all = await allAnswers(tx);
+  return all.filter((a) => !stops(a, now, version).length);
+}
+
+/**
+ * What to say of an answer about a late parcel when the newest version gives
+ * other days to report damage. Its words and its condition are about the old
+ * ones, so it is neither confirmed nor edited. Null for every other answer.
+ */
+export async function otherDays(
+  tx: Tx,
+  a: Answer,
+  newest: number,
+): Promise<string | null> {
+  if (a.kind !== "late_parcel" || a.retiredAt || a.policyVersion === newest)
+    return null;
+  const { reportDays: about } = await daysOf(tx, a.policyVersion);
+  const { reportDays: says } = await daysOf(tx, newest);
+  return about === says
+    ? null
+    : `This answer is about ${plural(about, "day")}, and your policy now says ${says}. Shepley will ask again at the next such case.`;
 }
 
 /** What the crew is shown of an answer. */
 export type Shown = Pick<Answer, "id" | "question" | "ruling">;
 
 /**
- * At most 20 in force that hold for one of these orders and, for the code kinds,
- * whose question it raises under the policy of the case.
+ * At most 20 in force under the policy of the case that hold for one of these
+ * orders and, for the code kinds, whose question it raises.
  */
 export async function candidates(
   tx: Tx,
@@ -133,7 +176,7 @@ export async function candidates(
   const orders: QuestionFacts[] = [];
   for (const number of orderNumbers)
     orders.push(await factsFor(tx, caseId, number, [], intent));
-  return (await inForce(tx, now))
+  return (await inForce(tx, now, book.policyVersion))
     .filter(({ kind, when }) =>
       orders.some(
         (f) => (!isCoded(kind) || raises(kind, f, book.days)) && holds(when, f),

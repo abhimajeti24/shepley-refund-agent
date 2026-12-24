@@ -215,7 +215,12 @@ export type Seed = Pick<
   Answer,
   "kind" | "question" | "ruling" | "actions" | "when"
 > &
-  Partial<Pick<Answer, "policyVersion" | "reviewOn" | "retiredAt" | "wrongAt">>;
+  Partial<
+    Pick<
+      Answer,
+      "policyVersion" | "earlierVersions" | "reviewOn" | "retiredAt" | "wrongAt"
+    >
+  >;
 
 /**
  * Saves an answer as if a person had given it earlier: on a case of its own,

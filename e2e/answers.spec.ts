@@ -1,11 +1,13 @@
 import type { Page } from "@playwright/test";
 import {
   actsTurns,
+  changeAnswer,
   colleague,
   expect,
   inDoubt,
   nameWorkspace,
   playActs,
+  savePolicy,
   saying,
   signInAsNewPerson,
   test,
@@ -273,6 +275,87 @@ test("a wrong mark waits under needs review, and can be taken back or edited", a
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "Refund it.",
   );
+});
+
+const onReview = "Shepley asks until someone looks at it.";
+
+test("an answer says every reason it stopped, and where it still counts", async ({
+  page,
+}) => {
+  const owner = await withUse(page);
+  const usedOn = page.url();
+  await savePolicy(owner, 2);
+  await openAnswers(page);
+  const why = main(page).getByText(onReview);
+  await expect(why).toHaveText(`The policy changed. ${onReview}`);
+  await main(page).getByRole("link", { name: "See cases" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(YES);
+  await expect(why).toHaveText(`The policy changed. ${onReview}`);
+  const counts = main(page).getByText(/^It still counts/);
+  await expect(counts).toHaveText(
+    "It still counts for sample cases and for cases that were already open.",
+  );
+  await inspect(page, "an answer from before the policy changed");
+
+  // One given under the shop's own policy never counted for the samples.
+  await savePolicy(owner, 3);
+  await changeAnswer(owner, "policy_version = 2");
+  await page.reload();
+  await expect(counts).toHaveText(
+    "It still counts for cases that were already open.",
+  );
+
+  // A second reason that this page has not shown.
+  await changeAnswer(owner, "review_on = now()");
+  await button(page, "Still right").click();
+  await expect(
+    page.getByText(
+      "This answer changed since you opened it. Look at it again before you confirm it.",
+    ),
+  ).toBeFocused();
+  const two = `The policy changed. Not looked at for 180 days. ${onReview}`;
+  await expect(why).toHaveText(two);
+  await expect(counts).toHaveCount(0);
+
+  await page.goto(usedOn);
+  await button(page, "This was wrong here").click();
+  await expect(main(page).getByText(/^Stopped\./)).toBeVisible();
+  await openAnswers(page);
+  await expect(why).toHaveText(`Marked wrong on Tarp has a tear. ${two}`);
+  await inspect(page, "an answer that stopped for three reasons");
+  await button(page, "Still right").click();
+  await expect(page.getByRole("heading", { name: "In use (1)" })).toBeVisible();
+  await expect(why).toHaveCount(0);
+});
+
+test("an answer about a late parcel can only be stopped once the policy has other days", async ({
+  page,
+}) => {
+  const owner = await withUse(page);
+  await savePolicy(owner, 2, 45);
+  const onlyStops = async () => {
+    await expect(main(page).getByText(/^The policy changed\./)).toHaveText(
+      "The policy changed. This answer is about 30 days, and your policy now says 45. Shepley will ask again at the next such case.",
+    );
+    await expect(button(page, "Stop using")).toBeVisible();
+    await expect(button(page, "Still right")).toHaveCount(0);
+    await expect(main(page).getByRole("link", { name: "Edit" })).toHaveCount(0);
+  };
+  await openAnswers(page);
+  await onlyStops();
+  await main(page).getByRole("link", { name: "See cases" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(YES);
+  await onlyStops();
+  await inspect(page, "an answer about other days");
+  // Asking for the form by its address gives none.
+  await page.goto(`${new URL(page.url()).pathname}?edit=1`);
+  await onlyStops();
+  await expect(main(page).getByRole("textbox")).toHaveCount(0);
+  await button(page, "Stop using").click();
+  await button(page, "Stop using it").click();
+  await expect(
+    page.getByText("Stopped. Cases like these will be asked again."),
+  ).toBeFocused();
 });
 
 const wasEdited =
