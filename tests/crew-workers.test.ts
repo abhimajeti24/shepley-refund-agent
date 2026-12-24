@@ -3,7 +3,7 @@ import { readCase } from "@/agent/cases";
 import { strict } from "@/agent/tools";
 import { IntakeForm, Verdict, WorkerResult } from "@/crew/forms";
 import { openJournal } from "@/crew/journal";
-import { prompts, supervisorInputs, supervisorTools } from "@/crew/prompts";
+import { promptsFor, supervisorInputs, supervisorTools } from "@/crew/prompts";
 import {
   check,
   crewVersion,
@@ -18,6 +18,14 @@ import { withWorkspace } from "@/db/client";
 import { candidates } from "@/memory/answers";
 import { kinds } from "@/memory/questions";
 import type { Proposal } from "@/shop/actions";
+import {
+  type Book,
+  builtIn,
+  builtInDays,
+  limits,
+  writeLimits,
+  writePolicy,
+} from "@/shop/policy";
 import { type Seed, seedAnswer } from "../evals/fixture";
 import { any, lateYes } from "./helpers/answers";
 import { owner } from "./helpers/db";
@@ -27,6 +35,18 @@ import { now, parcel, shop } from "./helpers/shop";
 const answers = (value: unknown): Turn =>
   message([{ type: "text", text: JSON.stringify(value) }], "end_turn");
 const signal = new AbortController().signal;
+const prompts = promptsFor(builtIn);
+
+const days = { ...builtInDays, returnDays: 60, reportDays: 45 };
+const giftWrap = "Gift wrap is never refunded.";
+/** The policy and limits of a shop that changed all it can. */
+const other: Book = {
+  policyVersion: 2,
+  limitsVersion: 1,
+  days,
+  policy: writePolicy(days, [giftWrap]),
+  limits: writeLimits({ ...limits, refund: 5000 }, days),
+};
 
 const form = {
   intent: "damaged_or_wrong",
@@ -77,6 +97,7 @@ describe.concurrent("the five workers", () => {
       client,
       ticket,
       signal,
+      builtIn,
     );
     expect(result).toEqual({ value: form });
     const [request] = client.requests;
@@ -112,6 +133,7 @@ describe.concurrent("the five workers", () => {
         goal: "What was bought?",
       },
       signal,
+      builtIn,
     );
     expect(result).toEqual({ value: found });
     const user = userOf(client.requests[0]);
@@ -141,12 +163,13 @@ describe.concurrent("the five workers", () => {
       goal: "g",
     };
     const client = scripted(answers(found));
-    await records(await openJournal(ws, "case1"), client, a, signal);
+    await records(await openJournal(ws, "case1"), client, a, signal, builtIn);
     const again = await records(
       await openJournal(ws, "case1"),
       client,
       a,
       signal,
+      builtIn,
     );
     expect(again).toEqual({ value: found });
     expect(client.requests).toHaveLength(1);
@@ -160,6 +183,7 @@ describe.concurrent("the five workers", () => {
       client,
       { workspaceId: ws, caseId: "case1", now, orderNumbers: [], goal: "g" },
       signal,
+      builtIn,
     );
     expect(await readsOf(ws)).toEqual([
       ["list_orders", {}],
@@ -178,6 +202,7 @@ describe.concurrent("the five workers", () => {
         client,
         { workspaceId: ws, caseId: "case1", now, orderNumbers, goal: "g" },
         signal,
+        builtIn,
       );
       return userOf(client.requests[0]);
     };
@@ -204,7 +229,7 @@ describe.concurrent("the five workers", () => {
       );
     for (const n of [10003, 10004, 10005, 10006, 10007]) await order(n);
     const client = scripted(answers(found));
-    await records(await openJournal(ws, "case1"), client, a, signal);
+    await records(await openJournal(ws, "case1"), client, a, signal, builtIn);
     const read = await readsOf(ws);
     expect(read).toEqual([
       ["list_orders", {}],
@@ -215,7 +240,7 @@ describe.concurrent("the five workers", () => {
     ]);
     // A newer order since then changes nothing: the recorded list is read.
     await order(10008);
-    await records(await openJournal(ws, "case1"), client, a, signal);
+    await records(await openJournal(ws, "case1"), client, a, signal, builtIn);
     expect(await readsOf(ws)).toEqual(read);
     expect(client.requests).toHaveLength(1);
   });
@@ -227,6 +252,7 @@ describe.concurrent("the five workers", () => {
       scripted(answers(found)),
       { workspaceId: ws, caseId: "case1", now, orderNumbers: [], goal: "g" },
       signal,
+      builtIn,
     );
     expect(await readsOf(ws)).toEqual([["list_orders", {}]]);
   });
@@ -254,12 +280,14 @@ describe.concurrent("the five workers", () => {
         savedAnswers: [],
       },
       signal,
+      builtIn,
     );
     await resolve(
       j,
       client,
       { now, claims, requestedOutcome, findings, goal, problem: null },
       signal,
+      builtIn,
     );
     const alone = { open: null, personSaid: null };
     await check(
@@ -267,6 +295,7 @@ describe.concurrent("the five workers", () => {
       client,
       { now, draft, claims, requestedOutcome, findings, ...alone },
       signal,
+      builtIn,
     );
     const day = "Today is 2026-12-18.\n\n";
     expect(client.requests.map(userOf)).toEqual([
@@ -303,6 +332,7 @@ describe.concurrent("the five workers", () => {
       client,
       asked,
       signal,
+      builtIn,
     );
     expect(result).toEqual({ gaveUp: "no_decision" });
     expect(client.requests).toHaveLength(2);
@@ -317,6 +347,7 @@ describe.concurrent("the five workers", () => {
       client,
       asked,
       signal,
+      builtIn,
     );
     expect(result).toEqual({
       value: says("4.2", "It must be reported within 30 days of ordering."),
@@ -331,6 +362,7 @@ describe.concurrent("the five workers", () => {
       client,
       asked,
       signal,
+      builtIn,
     );
     expect(result).toEqual({ value: says("10001", null) });
     expect(client.requests).toHaveLength(1);
@@ -341,6 +373,7 @@ describe.concurrent("the five workers", () => {
   const settles = async (
     tries: [sourceId: string, quote: string | null][][],
     savedAnswers = asked.savedAnswers,
+    book = builtIn,
   ) => {
     const client = scripted(
       ...tries.map((all) =>
@@ -355,6 +388,7 @@ describe.concurrent("the five workers", () => {
       client,
       { ...asked, savedAnswers },
       signal,
+      book,
     );
     return { result, calls: client.requests.length };
   };
@@ -389,6 +423,28 @@ describe.concurrent("the five workers", () => {
     expect(await settles([[["9.9", null]], [["9.9", late]]])).toEqual({
       result: { gaveUp: "no_decision" },
       calls: 2,
+    });
+  });
+
+  test("a quote is held to the policy and limits of the case", async () => {
+    const own: [string, string | null][] = [
+      ["4.2", "It must be reported within 45 days of ordering."],
+      ["8.1", giftWrap],
+      ["Limits", "Refund: $50"],
+    ];
+    for (const finding of own) {
+      expect(await settles([[finding]], [], other)).toEqual({
+        result: { value: says(...finding) },
+        calls: 1,
+      });
+      expect(await settles([[finding], [finding]])).toEqual({
+        result: { gaveUp: "no_decision" },
+        calls: 2,
+      });
+    }
+    // A clause without a quote gets the words of the case's policy too.
+    expect(await settles([[["8.1", null]]], [], other)).toMatchObject({
+      result: { value: says("8.1", giftWrap) },
     });
   });
 
@@ -438,9 +494,10 @@ describe.concurrent("the five workers", () => {
     ws: string,
     orders = [10001],
     intent: Parameters<typeof candidates>[3] = "damaged_or_wrong",
+    book = builtIn,
   ) =>
     withWorkspace(ws, (tx) =>
-      candidates(tx, "case1", orders, intent, new Date()),
+      candidates(tx, "case1", orders, intent, new Date(), book),
     );
 
   test("Policy is shown only answers whose conditions hold for an order that was read", async () => {
@@ -454,7 +511,7 @@ describe.concurrent("the five workers", () => {
     expect(savedAnswers).toEqual([{ id: ids[0], question, ruling }]);
     const client = scripted(answers(found));
     const j = await openJournal(ws, "case1");
-    await policy(j, client, { ...asked, savedAnswers }, signal);
+    await policy(j, client, { ...asked, savedAnswers }, signal, builtIn);
     expect(userOf(client.requests[0]).match(/ans_[0-9a-f]{8}/g)).toEqual([
       ids[0],
     ]);
@@ -489,6 +546,14 @@ describe.concurrent("the five workers", () => {
     expect(await shown(ws, [10001], null)).toEqual([]);
   });
 
+  test("whether an order raises the question goes by the days of the case's policy", async () => {
+    const { ws, ids } = await lateShop([lateYes]);
+    expect((await matching(ws)).map((m) => m.id)).toEqual(ids);
+    // Day 34 is no longer late where damage can be reported for 45 days.
+    const own = await matching(ws, [10001], "damaged_or_wrong", other);
+    expect(own).toEqual([]);
+  });
+
   test("at most 20 saved answers are shown, the newest", async () => {
     const { ws, ids } = await lateShop(
       Array.from({ length: 21 }, () => lateYes),
@@ -511,6 +576,7 @@ describe.concurrent("the five workers", () => {
         savedAnswers: handed,
       },
       signal,
+      builtIn,
     );
     const [request] = client.requests;
     const all = JSON.stringify(request);
@@ -546,6 +612,7 @@ describe.concurrent("the five workers", () => {
         problem: null,
       },
       signal,
+      builtIn,
     );
     if (!("value" in drafted)) throw new Error("no draft");
     const verdict = await check(
@@ -561,6 +628,7 @@ describe.concurrent("the five workers", () => {
         personSaid: null,
       },
       signal,
+      builtIn,
     );
     expect(verdict).toEqual({ value: { agree: true, problem: null } });
     const [, request] = client.requests;
@@ -589,6 +657,7 @@ describe.concurrent("the five workers", () => {
         problem: null,
       },
       signal,
+      builtIn,
     );
     return { result, client };
   };
@@ -632,6 +701,7 @@ describe.concurrent("the five workers", () => {
         personSaid,
       },
       signal,
+      builtIn,
     );
     expect(userOf(client.requests[0])).toContain(
       JSON.stringify({ open, personSaid }).slice(1, -1),
@@ -657,6 +727,7 @@ describe.concurrent("the five workers", () => {
         personSaid: null,
       },
       signal,
+      builtIn,
     );
     expect(result).toEqual({ gaveUp: "no_decision" });
     expect(client.requests).toHaveLength(2);
@@ -681,6 +752,7 @@ describe.concurrent("the five workers", () => {
         personSaid: null,
       },
       signal,
+      builtIn,
     );
     const schema = client.requests[0].output_config?.format;
     expect(schema).toMatchObject({ type: "json_schema" });
@@ -722,12 +794,41 @@ describe("the crew's definitions", () => {
     expect(prompts.policy).toContain("policy_conflict");
   });
 
-  test("every role that is told what a late parcel is hears the same words", () => {
-    const said = Object.values(prompts).flatMap(
+  /** The part on late parcels, from every prompt that has one. */
+  const latePart = (all: typeof prompts) =>
+    Object.values(all).flatMap(
       (text) => text.match(/^# A late parcel\n\n.*$/m) ?? [],
     );
+
+  test("every role that is told what a late parcel is hears the same words", () => {
+    const said = latePart(prompts);
     expect(said).toHaveLength(5);
     expect(new Set(said).size).toBe(1);
+  });
+
+  test("the prompts are written from the case's policy and limits", () => {
+    const own = promptsFor(other);
+    const said = latePart(own);
+    expect(said).toHaveLength(5);
+    for (const part of said)
+      expect(part).toContain(
+        "more than 45 days after ordering, but within 45 days once",
+      );
+    for (const text of Object.values(own))
+      expect(text).not.toContain("30 days");
+    for (const role of [
+      "supervisor",
+      "policy",
+      "resolver",
+      "checker",
+    ] as const) {
+      expect(own[role]).toContain(`\n\n${other.policy}\n\n`);
+      expect(own[role]).toContain(`\n\n${other.limits}\n\n`);
+    }
+    const oneDay = { ...other, days: { ...days, reportDays: 1 } };
+    expect(latePart(promptsFor(oneDay))[0]).toContain(
+      "more than 1 day after ordering, but within 1 day once",
+    );
   });
 
   test("a draft names its open question or none, and asking a person takes three reasons", () => {
@@ -759,7 +860,8 @@ describe("the crew's definitions", () => {
     expect(versionOf(changed)).not.toBe(crewVersion);
   });
 
-  // A change here is another crew, and needs its own score.
+  // A change here is another crew, and needs its own score. It is a hash of the
+  // prompts made from the built-in policy and limits, to the last byte.
   test("the crew's version is pinned", () => {
     expect(crewVersion).toBe("crew-c544bbcd");
   });

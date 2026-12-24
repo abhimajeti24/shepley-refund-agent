@@ -5,6 +5,7 @@ import { pageMember } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
 import { day } from "@/lib/format";
+import { builtIn } from "@/shop/policy";
 import { WrongHere } from "../../answers/buttons";
 import { cost, StateWord } from "../state";
 import { Live } from "./live";
@@ -30,6 +31,9 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
   if (!c) notFound();
   const approver = hasRole(member.role, "approver");
   const running = c.state === "working" || c.state === "executing";
+  const ownVersions =
+    c.policyVersion !== builtIn.policyVersion ||
+    c.limitsVersion !== builtIn.limitsVersion;
 
   return (
     <>
@@ -51,6 +55,13 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
         </span>
         <span className="tabular-nums">Model cost {cost(c.total)}</span>
       </p>
+      {ownVersions && (
+        <p className="mt-4 max-w-prose">
+          Ran under this shop's policy, version {c.policyVersion}, and its
+          limits, version {c.limitsVersion}. The published results were measured
+          with the built-in ones.
+        </p>
+      )}
       {c.replay && (
         <p className="mt-4 max-w-prose">
           {c.replay.recordedOn

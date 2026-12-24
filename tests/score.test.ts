@@ -13,6 +13,7 @@ import { gate } from "@/gate/gate";
 import { type Answer, clears, holds, type Shown } from "@/memory/answers";
 import { draftFacts, openQuestions, raises } from "@/memory/questions";
 import { type Proposal, saveProposal } from "@/shop/actions";
+import { builtInDays } from "@/shop/policy";
 import { buildSampleShop } from "@/shop/sample";
 import { cases } from "../evals/cases";
 import { buildCase, type EvalCase, evalNow } from "../evals/fixture";
@@ -485,7 +486,7 @@ async function putToGate(c: EvalCase, draft: Proposal, found: Found = {}) {
     const saved = await tx.select().from(answers);
     return {
       verdict: await gate(tx, caseId, id, evalNow),
-      open: await openQuestions(tx, caseId, draft, signals),
+      open: await openQuestions(tx, caseId, draft, signals, builtInDays),
       facts: await draftFacts(tx, caseId, draft, signals),
       own: saved.find((a) => a.id === answerIds[0]) as Answer,
       saved,
@@ -633,7 +634,9 @@ describe("the memory cases", () => {
             } else if (stop.found?.names)
               expect(clearing(own.when), c.id).toBe(true);
             if (stop.shown) {
-              expect(raises("late_parcel", facts), c.id).toBe(true);
+              expect(raises("late_parcel", facts, builtInDays), c.id).toBe(
+                true,
+              );
               expect(holds(own.when, facts), c.id).toBe(true);
             }
           }),

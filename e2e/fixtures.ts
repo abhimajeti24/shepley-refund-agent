@@ -149,6 +149,36 @@ export async function inDoubt(caseId: string) {
   expect(rowCount).toBe(1);
 }
 
+/** Makes a case one that was opened under the shop's own policy 3 and limits 2. */
+export async function underOwnVersions(caseId: string) {
+  const db = new pg.Client({
+    connectionString: process.env.DATABASE_URL_OWNER,
+  });
+  await db.connect();
+  const days = {
+    returnDays: 45,
+    reportDays: 30,
+    lostAfterDays: 7,
+    priceClaimDays: 14,
+  };
+  await db.query(
+    `insert into policy_versions (workspace_id, version, days, clauses, author)
+     select workspace_id, 3, $2, '[]', 'someone' from cases where id = $1`,
+    [caseId, JSON.stringify(days)],
+  );
+  await db.query(
+    `insert into limits (workspace_id, version, values, author)
+     select workspace_id, 2, '{}', 'someone' from cases where id = $1`,
+    [caseId],
+  );
+  const { rowCount } = await db.query(
+    "update cases set policy_version = 3, limits_version = 2 where id = $1",
+    [caseId],
+  );
+  await db.end();
+  expect(rowCount).toBe(1);
+}
+
 /** Someone else, signed in from their own address, added to `owner`'s shop. */
 export async function colleague(browser: Browser, owner: string, role: string) {
   const context = await browser.newContext({

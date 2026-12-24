@@ -9,7 +9,9 @@ import {
   shopProducts,
   shopShipments,
 } from "@/db/schema";
+import { plural } from "@/lib/format";
 import type { Proposal } from "@/shop/actions";
+import type { Days } from "@/shop/policy";
 import { parseOrderNumber } from "@/shop/queries";
 
 export const kinds = [
@@ -158,16 +160,24 @@ export function draftFacts(
 }
 
 /**
- * Whether the order itself raises the question. A late parcel does when 4.2's
- * 30 days have passed but would not have, had it come on time: the policy says
- * nothing of a courier who was late.
+ * Whether the order itself raises the question. A late parcel does when the
+ * days 4.2 gives have passed but would not have, had it come on time: the policy
+ * says nothing of a courier who was late.
  */
-export function raises(kind: Coded, f: QuestionFacts): boolean {
+export function raises(
+  kind: Coded,
+  f: QuestionFacts,
+  { reportDays }: Days,
+): boolean {
   if (kind === "final_sale_damage")
     return f.finalSale && f.intent === "damaged_or_wrong";
-  const { daysSinceOrder: days, daysLate: late } = f;
+  const { daysSinceOrder: age, daysLate: late } = f;
   return (
-    days !== null && late !== null && days > 30 && late > 0 && days - late <= 30
+    age !== null &&
+    late !== null &&
+    age > reportDays &&
+    late > 0 &&
+    age - late <= reportDays
   );
 }
 
@@ -181,6 +191,7 @@ export async function openQuestions(
   caseId: string,
   p: Proposal,
   crew: CrewSignals | null,
+  days: Days,
 ): Promise<OpenQuestion[]> {
   const facts = await draftFacts(tx, caseId, p, crew);
   const open = new Map<Kind, OpenQuestion>();
@@ -197,15 +208,15 @@ export async function openQuestions(
     p.action === "reply_only" &&
     (cites(clause) || (reported && !p.clauses.length));
 
-  if ((settles || refuses("4.2")) && raises("late_parcel", facts))
+  if ((settles || refuses("4.2")) && raises("late_parcel", facts, days))
     add(
       "late_parcel",
-      `Damage must be reported within 30 days of ordering. This is day ${facts.daysSinceOrder}, but the courier was ${facts.daysLate} days late.`,
+      `Damage must be reported within ${plural(days.reportDays, "day")} of ordering. This is day ${facts.daysSinceOrder}, but the courier was ${plural(facts.daysLate ?? 0, "day")} late.`,
       !settles || reported,
     );
   if (
     (settles && facts.finalSale) ||
-    (refuses("3.1") && raises("final_sale_damage", facts))
+    (refuses("3.1") && raises("final_sale_damage", facts, days))
   )
     add(
       "final_sale_damage",

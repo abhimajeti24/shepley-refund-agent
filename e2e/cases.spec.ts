@@ -10,6 +10,7 @@ import {
   saying,
   test,
   textOf,
+  underOwnVersions,
   withAsks,
 } from "./fixtures";
 import { inspect } from "./inspect";
@@ -196,6 +197,21 @@ test("a recorded sample says when it was recorded", async ({ page }) => {
     ),
   ).toBeVisible();
   await expect(modelCost(page)).toHaveText(await recordedCost("acts"));
+});
+
+test("a case under the shop's own policy and limits says which, and another says nothing", async ({
+  page,
+}) => {
+  await playActs(page, await actsTurns());
+  await expect(rows(page).last()).toContainText("Refunded $18.00");
+  const ranUnder = page.getByText("Ran under this shop's policy");
+  await expect(ranUnder).toHaveCount(0);
+  await underOwnVersions(page.url().split("/").at(-1) as string);
+  await page.reload();
+  await expect(ranUnder).toHaveText(
+    "Ran under this shop's policy, version 3, and its limits, version 2. The published results were measured with the built-in ones.",
+  );
+  await inspect(page, "a case under the shop's own policy");
 });
 
 test("filters stay in the URL", async ({ page }) => {

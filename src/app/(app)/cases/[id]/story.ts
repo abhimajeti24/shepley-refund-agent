@@ -13,6 +13,7 @@ import {
 } from "@/db/schema";
 import { day, dollars, leftAsIs } from "@/lib/format";
 import { latestVersion, usedOn } from "@/memory/queries";
+import { bookOf } from "@/shop/book";
 import { cost } from "../state";
 import { crewRows, proposed, type Row } from "./crew";
 
@@ -34,6 +35,7 @@ export const askedAbout: Record<string, string> = {
   always_ask: "the shop asks to see all of these",
   refused: "the shop would refuse it",
   citation: "the policy it cited doesn't fit",
+  own_clause: "it rests on the shop's own clause",
   volume: "more money out than the shop expects",
   late_parcel: "the parcel was late",
   facts_changed: "the order changed while it waited",
@@ -111,36 +113,40 @@ export async function story(tx: Tx, caseId: string, member: Member) {
     .leftJoin(shopCustomers, eq(shopCustomers.id, cases.customerId))
     .where(eq(cases.id, caseId));
   if (!found) return null;
-  const [events, made, asked, decided, carried] = await Promise.all([
-    tx
-      .select()
-      .from(caseEvents)
-      .where(eq(caseEvents.caseId, caseId))
-      .orderBy(asc(caseEvents.seq)),
-    tx.select().from(proposals).where(eq(proposals.caseId, caseId)),
-    tx.select().from(asks).where(eq(asks.caseId, caseId)),
-    tx
-      .select({ decision: decisions })
-      .from(decisions)
-      .innerJoin(asks, eq(asks.id, decisions.askId))
-      .where(eq(asks.caseId, caseId)),
-    tx
-      .select({
-        state: executions.state,
-        at: executions.updatedAt,
-        p: proposals,
-      })
-      .from(executions)
-      .innerJoin(proposals, eq(proposals.id, executions.proposalId))
-      .where(eq(proposals.caseId, caseId)),
-  ]);
+  // One after another: the next major version of pg refuses a second query
+  // while one is running in the same transaction.
+  const book = await bookOf(tx, caseId);
+  const events = await tx
+    .select()
+    .from(caseEvents)
+    .where(eq(caseEvents.caseId, caseId))
+    .orderBy(asc(caseEvents.seq));
+  const made = await tx
+    .select()
+    .from(proposals)
+    .where(eq(proposals.caseId, caseId));
+  const asked = await tx.select().from(asks).where(eq(asks.caseId, caseId));
+  const decided = await tx
+    .select({ decision: decisions })
+    .from(decisions)
+    .innerJoin(asks, eq(asks.id, decisions.askId))
+    .where(eq(asks.caseId, caseId));
+  const carried = await tx
+    .select({
+      state: executions.state,
+      at: executions.updatedAt,
+      p: proposals,
+    })
+    .from(executions)
+    .innerJoin(proposals, eq(proposals.id, executions.proposalId))
+    .where(eq(proposals.caseId, caseId));
 
   // Rows written in one transaction share a time, so the order they are
   // gathered in breaks ties: the model's steps first, then what came of them.
   const entries: Entry[] = [];
   const calls = new Map<string, { name: string; input: unknown }>();
   let total = 0;
-  const crew = crewRows();
+  const crew = crewRows(book);
   for (const e of events) {
     total += e.costMicros;
     // The single agent's steps name no role.
@@ -230,6 +236,8 @@ export async function story(tx: Tx, caseId: string, member: Member) {
   );
   return {
     ...found,
+    policyVersion: book.policyVersion,
+    limitsVersion: book.limitsVersion,
     entries,
     total,
     openAskId: open?.id ?? null,

@@ -28,12 +28,14 @@ import {
   raises,
 } from "@/memory/questions";
 import { type CaseState, checkProposal, type Proposal } from "@/shop/actions";
-import { builtIn, clauseText } from "@/shop/policy";
+import { bookOf } from "@/shop/book";
+import { type Book, clauseText, isOwn } from "@/shop/policy";
 import { type Action, currentLimits } from "./limits";
 
 export type Rule =
   | "refused"
   | "citation"
+  | "own_clause"
   | "over_limit"
   | "always_ask"
   | "volume"
@@ -77,6 +79,7 @@ const words: Record<Action, string> = {
   reply_only: "replies",
 };
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+const list = new Intl.ListFormat("en-GB");
 const ask = (rule: Rule, why: string, found?: string[]): GateResult => ({
   result: "ask",
   rule,
@@ -87,15 +90,20 @@ const day = 86_400_000;
 
 /**
  * Decides in code what the agent may do alone. Rules in order, first match
- * wins: the shop refuses it, it cites what the policy does not say, it is above
- * the limit, the shop always wants to be asked, a fact is missing, the message
- * tries to steer or could not be read, this is unusual volume, the Checker
- * still disagrees, the policy leaves a question open that no saved answer
- * clears, or a person already said no to this.
+ * wins: the shop refuses it, it cites what the policy does not say, it rests on
+ * a clause the shop wrote itself, it is above the limit, the shop always wants
+ * to be asked, a fact is missing, the message tries to steer or could not be
+ * read, this is unusual volume, the Checker still disagrees, the policy leaves
+ * a question open that no saved answer clears, or a person already said no to
+ * this.
+ * The policy is the one the case was opened under, the limits are the newest.
+ * Whatever a shop's own clause says, code never acts on it alone, except to
+ * send a reply: that rule stands before the limits and the saved answers, so
+ * neither clears it.
  * What only the crew finds (a missing fact, steering, the Checker, the
  * policy's gaps) is read from its signals; the single agent has none. A reply
- * moves nothing, so it may cite no clause, and skips the limit, always-ask,
- * missing-fact and volume rules.
+ * moves nothing, so it may cite no clause, and skips the own-clause, limit,
+ * always-ask, missing-fact and volume rules.
  * Reads only: whoever acts on its word records the answers it used.
  */
 export async function gate(
@@ -118,8 +126,9 @@ export async function gate(
   if (!checked.ok)
     return { result: "refuse", rule: "refused", why: checked.problem };
   const crew = await crewSignals(tx, caseId);
-  const open = await openQuestions(tx, caseId, proposal, crew);
-  const verdict = await rules(tx, caseId, proposal, crew, open, now);
+  const book = await bookOf(tx, caseId);
+  const open = await openQuestions(tx, caseId, proposal, crew, book.days);
+  const verdict = await rules(tx, caseId, proposal, crew, open, now, book);
   return verdict.result === "ask" ? { ...verdict, open } : verdict;
 }
 
@@ -131,23 +140,33 @@ async function rules(
   crew: CrewSignals | null,
   open: OpenQuestion[],
   now: Date,
+  book: Book,
 ): Promise<GateResult> {
   // 9 and 10. The policy leaves a question open that no saved answer clears,
   // or a person already said no.
   const last = async () => {
-    const judged = await judgement(tx, caseId, p, crew, open, now);
+    const judged = await judgement(tx, caseId, p, crew, open, now, book);
     if (judged.result !== "act") return judged;
     return (await declined(tx, caseId, p)) ?? judged;
   };
 
-  // 2. Every clause it rests on must be in the policy.
-  const unknown = p.clauses.filter((c) => clauseText(c, builtIn) === null);
+  // 2. Every clause it rests on must be in the policy of the case.
+  const unknown = p.clauses.filter((c) => clauseText(c, book) === null);
   if (unknown.length)
     return ask("citation", `The policy has no clause ${unknown.join(" or ")}.`);
   if (p.action === "reply_only")
     return steered(crew) ?? disputed(crew, p) ?? last();
 
   if (!p.clauses.length) return ask("citation", "It cites no policy clause.");
+
+  // 2b. None of them may be the shop's own. Numbered so because the plan calls
+  // the others by their numbers.
+  const own = [...new Set(p.clauses.filter(isOwn))];
+  if (own.length)
+    return ask(
+      "own_clause",
+      `It rests on the shop's own clause${own.length > 1 ? "s" : ""} ${list.format(own)}, so a person decides.`,
+    );
 
   // 3. Above the limit. A replacement counts what was paid for the items.
   const limits = await currentLimits(tx);
@@ -277,10 +296,13 @@ function disputed(crew: CrewSignals | null, p: Proposal): GateResult | null {
 }
 
 /** Why it asks about a question no answer clears. */
-function whyOpen({ kind, what, facts, known }: OpenQuestion): string {
+function whyOpen(
+  { kind, what, facts, known }: OpenQuestion,
+  { days }: Book,
+): string {
   if (!known) {
     const inOrder =
-      kind === "late_parcel" ? raises(kind, facts) : facts.finalSale;
+      kind === "late_parcel" ? raises(kind, facts, days) : facts.finalSale;
     return inOrder && facts.intent !== "damaged_or_wrong"
       ? "The message wasn't read as reporting damage, so a person decides."
       : "I can't see that in the order, so a person decides.";
@@ -308,6 +330,7 @@ async function judgement(
   crew: CrewSignals | null,
   open: OpenQuestion[],
   now: Date,
+  book: Book,
 ): Promise<GateResult> {
   const named = new Set(crew?.answers);
   if (!open.length && !named.size) return { result: "act" };
@@ -348,7 +371,7 @@ async function judgement(
       const arises =
         a &&
         (!isCoded(a.kind) ||
-          raises(a.kind, facts) ||
+          raises(a.kind, facts, book.days) ||
           open.some((q) => q.kind === a.kind));
       if (a && arises && holds(a.when, facts) && allows(a, p.action))
         used.set(id, { answerId: id, facts });
@@ -367,7 +390,7 @@ async function judgement(
   if (!first && !misused.length)
     return { result: "act", ...(used.size && { used: [...used.values()] }) };
   const why = first
-    ? whyOpen(first)
+    ? whyOpen(first, book)
     : "I can't rely on the saved answer the crew used.";
   const found = new Set([
     ...left.map((q) => q.what),

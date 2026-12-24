@@ -5,7 +5,10 @@ import { describe, expect, test } from "vitest";
 import { getHookByToken, getRun, type Run, start } from "workflow/api";
 import { getWorld } from "workflow/runtime";
 import { replayClient } from "@/agent/run";
+import { story } from "@/app/(app)/cases/[id]/story";
 import type { Choice } from "@/asks/asks";
+import { askDetail } from "@/asks/queries";
+import { askWords } from "@/asks/words";
 import { crewModels, type Role } from "@/crew/models";
 import { runCrew } from "@/crew/run";
 import { crewVersion } from "@/crew/workers";
@@ -35,7 +38,13 @@ import { seedAnswer } from "../../evals/fixture";
 import { lateYes } from "../helpers/answers";
 import { workedBy2b } from "../helpers/crew-2b";
 import { toolUse } from "../helpers/model";
-import { parcel, type Setup, shop } from "../helpers/shop";
+import {
+  openedUnder,
+  parcel,
+  type Setup,
+  savePolicy,
+  shop,
+} from "../helpers/shop";
 
 let ids = 0;
 /** One recorded answer from the single agent's model. */
@@ -880,6 +889,94 @@ describe.concurrent("a case as a durable run", () => {
       actions: [],
       executions: [],
     });
+  });
+
+  test("the policy changes twice while a case waits: it keeps the one it opened under", async () => {
+    const clause = "A torn hat is refunded at once.";
+    // Word for word from version 2. Under any other it would be turned down.
+    const findings = [
+      {
+        claim: "It was reported in time.",
+        sourceId: "4.2",
+        quote: "It must be reported within 45 days of ordering.",
+      },
+      { claim: "The shop refunds it.", sourceId: "8.1", quote: clause },
+    ];
+    const lookedUp = (goal: string) => [
+      delegates("policy", { goal }),
+      json("policy", { status: "done", findings, unknowns: [] }),
+    ];
+    const reply = {
+      ...refundHat,
+      action: "reply_only",
+      lines: [],
+      amountCents: null,
+      clauses: ["8.1"],
+      reply: "Please send us a photo of the hat.",
+    };
+    const ws = await replayed([
+      json("intake", form),
+      ...lookedUp("Which clause?"),
+      ...drafted({ ...refundHat, clauses: ["4.1", "8.1"] }),
+      ...lookedUp("What about a photo?"),
+      ...drafted(reply),
+    ]);
+    await withWorkspace(ws, async (tx) => {
+      await savePolicy(tx, 2, { reportDays: 45, clauses: [clause] });
+      await openedUnder(tx, 2);
+    });
+    const run = await begin(ws);
+    const askId = await asked(run, ws);
+    await withWorkspace(ws, async (tx) => {
+      await savePolicy(tx, 3, { reportDays: 60 });
+      await savePolicy(tx, 4, {});
+    });
+
+    const told = () =>
+      withWorkspace(ws, async (tx) => {
+        const c = await story(tx, "case1", approver(ws));
+        const ask = await askDetail(tx, askId);
+        if (!c || !ask) throw new Error("not told");
+        const { policyVersion, limitsVersion } = c;
+        return {
+          versions: { policyVersion, limitsVersion },
+          rows: c.entries.map((e) => e.text),
+          ask: askWords(ask),
+        };
+      });
+    const waiting = await told();
+    expect(waiting.versions).toEqual({ policyVersion: 2, limitsVersion: 0 });
+    expect(waiting.ask).toMatchObject({
+      why: ["It rests on the shop's own clause 8.1, so a person decides."],
+      cited: [
+        expect.stringMatching(/^4\.1 If an item arrived damaged/),
+        `8.1 ${clause}`,
+      ],
+    });
+    const found = "Policy found 4.2 and 8.1";
+    expect(waiting.rows.filter((r) => /^Policy/.test(r))).toEqual([found]);
+    expect(waiting.rows.at(-1)).toBe(
+      "Asked: it rests on the shop's own clause",
+    );
+
+    await answer(ws, askId, { choice: "decline", reason: "A photo first." });
+    await letItGo(run);
+    expect(await run.returnValue).toBe("closed");
+    expect(await look(ws)).toMatchObject({
+      reply: reply.reply,
+      asks: [{ id: askId }],
+      actions: [],
+    });
+    const after = await told();
+    expect(after.rows.filter((r) => /^Policy/.test(r))).toEqual([found, found]);
+    const outcomes = await withWorkspace(ws, (tx) =>
+      tx
+        .select({ data: caseEvents.data })
+        .from(caseEvents)
+        .where(eq(caseEvents.kind, "outcome")),
+    );
+    const ranUnder = { policyVersion: 2, limitsVersion: 0 };
+    expect(outcomes).toMatchObject([{ data: ranUnder }, { data: ranUnder }]);
   });
 
   test("undone, then declined, then the same draft: asks again", async () => {

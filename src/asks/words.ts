@@ -1,10 +1,11 @@
 import type { AskDetail } from "@/asks/queries";
 import { day, daysLate } from "@/lib/format";
-import { builtIn, clauseText } from "@/shop/policy";
+import { type Book, clauseText } from "@/shop/policy";
 
 const gateRules = new Set([
   "refused",
   "citation",
+  "own_clause",
   "over_limit",
   "always_ask",
   "volume",
@@ -52,10 +53,10 @@ function reasons(ask: AskDetail["ask"]) {
   };
 }
 
-/** The clauses a draft cites, each once, with what the policy says in it. */
-export const citedWords = (clauses: string[] | undefined): string[] =>
+/** The clauses a draft cites, each once, with what the policy of its case says in it. */
+export const citedWords = (clauses: string[], book: Book): string[] =>
   [...new Set(clauses)].flatMap((id) => {
-    const words = clauseText(id, builtIn);
+    const words = clauseText(id, book);
     return words ? [`${id} ${words}`] : [];
   });
 
@@ -69,7 +70,7 @@ export function askWords(d: AskDetail): {
   cited: string[];
 } {
   const { why, found } = reasons(d.ask);
-  const { order, proposal } = d;
+  const { order } = d;
   const shipment = order?.shipment;
   const days: string[] = [];
   if (order)
@@ -85,9 +86,5 @@ export function askWords(d: AskDetail): {
       late > 0 ? `, ${late} ${late === 1 ? "day" : "days"} late` : "";
     days.push(`Due ${day(shipment.dueAt)}, ${arrived}${after}`);
   }
-  return {
-    why,
-    found: [...days, ...found],
-    cited: citedWords(proposal?.clauses),
-  };
+  return { why, found: [...days, ...found], cited: d.cited };
 }

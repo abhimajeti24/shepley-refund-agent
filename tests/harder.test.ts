@@ -68,7 +68,7 @@ async function told(t: Trace): Promise<Told> {
       .where(eq(shopCustomers.id, t.customerId));
     return {
       customer: found.name,
-      open: await openQuestions(tx, caseId, draft, signals),
+      open: await openQuestions(tx, caseId, draft, signals, builtIn.days),
     };
   });
 
@@ -85,7 +85,7 @@ async function told(t: Trace): Promise<Told> {
       },
       [],
     );
-  const crew = crewRows();
+  const crew = crewRows(builtIn);
   const rows = t.events.flatMap((e) => {
     const row = crew(e.kind, e.data);
     if (!row) return [];
@@ -114,7 +114,7 @@ async function told(t: Trace): Promise<Told> {
       // A flagged message is said first, as when the app opens the ask.
       why: [...new Set([...warning(signals), ...question.found])],
       found: [],
-      cited: citedWords(draft.clauses),
+      cited: citedWords(draft.clauses, builtIn),
       reply: draft.reply,
     },
     reply: t.reply,

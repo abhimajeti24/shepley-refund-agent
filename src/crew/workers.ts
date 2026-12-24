@@ -6,12 +6,18 @@ import { withWorkspace } from "@/db/client";
 import type { Shown } from "@/memory/answers";
 import type { Kind } from "@/memory/questions";
 import { Proposal } from "@/shop/actions";
-import { builtIn, clauseText, quoteFits, sameWords } from "@/shop/policy";
+import {
+  type Book,
+  builtIn,
+  clauseText,
+  quoteFits,
+  sameWords,
+} from "@/shop/policy";
 import { callRole } from "./call";
 import { type Finding, IntakeForm, Verdict, WorkerResult } from "./forms";
 import type { Journal } from "./journal";
 import { crewModels } from "./models";
-import { prompts, supervisorTools } from "./prompts";
+import { promptsFor, supervisorTools } from "./prompts";
 
 /** What the source of a finding about a saved answer starts with, before its id. */
 export const ANSWER = "answer:";
@@ -107,13 +113,15 @@ const example = {
 
 /**
  * Names the prompts, messages, schemas, models and tools a case ran on. From
- * the messages' text and not their code, which a bundler rewrites.
+ * the messages' text and not their code, which a bundler rewrites. Of the
+ * built-in policy and limits, because the published scores are theirs: a case
+ * says itself which versions of its shop's it ran under.
  */
 export const versionOf = (messages: typeof workerMessages) =>
   `crew-${createHash("sha256")
     .update(
       json([
-        prompts,
+        promptsFor(builtIn),
         Object.values(messages).map((write) => write(example)),
         [IntakeForm, WorkerResult, Verdict, Proposal].map(strict),
         crewModels,
@@ -129,11 +137,12 @@ export function intake(
   client: ModelClient,
   ticket: Ticket,
   signal: AbortSignal,
+  book: Book,
 ): W<IntakeForm> {
   return callRole(j, {
     client,
     role: "intake",
-    system: prompts.intake,
+    system: promptsFor(book).intake,
     user: workerMessages.intake(ticket),
     schema: IntakeForm,
     signal,
@@ -152,6 +161,7 @@ export async function records(
     goal: string;
   },
   signal: AbortSignal,
+  book: Book,
 ): W<WorkerResult> {
   const getOrders = (numbers: number[]) =>
     numbers
@@ -195,7 +205,7 @@ export async function records(
   return callRole(j, {
     client,
     role: "records",
-    system: prompts.records,
+    system: promptsFor(book).records,
     user: workerMessages.records({
       now: a.now,
       goal: a.goal,
@@ -208,26 +218,27 @@ export async function records(
 }
 
 /**
- * Policy's answer with every quote checked against the policy or the saved
- * answers it was handed, and a clause it did not quote given the policy's
+ * Policy's answer with every quote checked against the case's policy or the
+ * saved answers it was handed, and a clause it did not quote given the policy's
  * words. Null when one finding fails.
  */
 export function quoted(
   result: WorkerResult,
   handed: Shown[],
+  book: Book,
 ): WorkerResult | null {
   const findings: Finding[] = [];
   for (const f of result.findings) {
     let { quote } = f;
     if (/^\d+\.\d+$/.test(f.sourceId)) {
-      quote ??= clauseText(f.sourceId, builtIn);
-      if (quote === null || !quoteFits(f.sourceId, quote, builtIn)) return null;
+      quote ??= clauseText(f.sourceId, book);
+      if (quote === null || !quoteFits(f.sourceId, quote, book)) return null;
     } else if (f.sourceId.startsWith(ANSWER)) {
       const answer = handed.find((a) => ANSWER + a.id === f.sourceId);
       if (!answer || quote === null || !sameWords(answer.ruling, quote))
         return null;
     } else if (quote !== null) {
-      if (f.sourceId !== "Limits" || !quoteFits("Limits", quote, builtIn))
+      if (f.sourceId !== "Limits" || !quoteFits("Limits", quote, book))
         return null;
     }
     findings.push({ ...f, quote });
@@ -240,15 +251,16 @@ export function policy(
   client: ModelClient,
   a: Sent["policy"],
   signal: AbortSignal,
+  book: Book,
 ): W<WorkerResult> {
   return callRole(j, {
     client,
     role: "policy",
-    system: prompts.policy,
+    system: promptsFor(book).policy,
     user: workerMessages.policy(a),
     schema: WorkerResult,
     signal,
-    settle: (result) => quoted(result, a.savedAnswers),
+    settle: (result) => quoted(result, a.savedAnswers, book),
   });
 }
 
@@ -257,11 +269,12 @@ export function resolve(
   client: ModelClient,
   a: Sent["resolver"],
   signal: AbortSignal,
+  book: Book,
 ): W<Proposal> {
   return callRole(j, {
     client,
     role: "resolver",
-    system: prompts.resolver,
+    system: promptsFor(book).resolver,
     user: workerMessages.resolver(a),
     schema: Proposal,
     signal,
@@ -280,11 +293,12 @@ export function check(
   client: ModelClient,
   a: Sent["checker"],
   signal: AbortSignal,
+  book: Book,
 ): W<Verdict> {
   return callRole(j, {
     client,
     role: "checker",
-    system: prompts.checker,
+    system: promptsFor(book).checker,
     user: workerMessages.checker(a),
     schema: Verdict,
     signal,

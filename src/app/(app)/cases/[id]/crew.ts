@@ -6,7 +6,7 @@ import { ANSWER, quoted } from "@/crew/workers";
 import { dollars } from "@/lib/format";
 import type { Shown } from "@/memory/answers";
 import { Proposal } from "@/shop/actions";
-import { builtIn, clauseText } from "@/shop/policy";
+import { type Book, clauseText } from "@/shop/policy";
 
 /** One row of the timeline, with what it rests on under it. */
 export type Row = { text: string; quote?: string; details?: string[] };
@@ -53,10 +53,11 @@ const worked = ({ findings, unknowns }: WorkerResult) => [
 ];
 
 /**
- * The crew's events in words. Give it every one in order, because the orders
- * Records read belong to its answer. Null for what another row already says.
+ * The crew's events in words, for a case that runs under this book. Give it
+ * every one in order, because the orders Records read belong to its answer.
+ * Null for what another row already says.
  */
-export function crewRows() {
+export function crewRows(book: Book) {
   let orders: unknown[] = [];
   // Null for crew-0579281e, which showed Policy none and checked no quote.
   let handed: Shown[] | null = null;
@@ -103,10 +104,8 @@ export function crewRows() {
           turn,
           WorkerResult,
           (r) => {
-            // ponytail: checked against today's policy, which is right while
-            // there is one version. Once the policy can change (Phase 5), the
-            // record must say whether the answer was used.
-            if (handed && !quoted(r, handed))
+            // Checked as the run did: a case's policy never changes.
+            if (handed && !quoted(r, handed, book))
               return {
                 text: "Policy's answer didn't match its sources, so it wasn't used",
               };
@@ -115,7 +114,7 @@ export function crewRows() {
             const sources = new Set(
               r.findings.flatMap(({ sourceId: id }) => {
                 if (id.startsWith(ANSWER)) return ["a saved answer"];
-                return id === "Limits" || clauseText(id, builtIn) !== null
+                return id === "Limits" || clauseText(id, book) !== null
                   ? [id]
                   : [];
               }),

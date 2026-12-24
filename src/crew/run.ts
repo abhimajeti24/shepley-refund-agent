@@ -16,13 +16,14 @@ import { caseEvents, cases } from "@/db/schema";
 import { candidates, type Shown } from "@/memory/answers";
 import type { Kind } from "@/memory/questions";
 import { checkProposal, saveProposal } from "@/shop/actions";
-import { builtIn } from "@/shop/policy";
+import { bookOf } from "@/shop/book";
+import type { Book } from "@/shop/policy";
 import type { CrewTurn } from "./call";
 import type { Finding, IntakeForm, WorkerResult } from "./forms";
 import { type Journal, openJournal, RecordMismatch, SentBack } from "./journal";
 import { crewModels, EFFORT, MAX_TOKENS } from "./models";
 import { noted, SAVED_ANSWERS } from "./noted";
-import { prompts, supervisorInputs, supervisorTools } from "./prompts";
+import { promptsFor, supervisorInputs, supervisorTools } from "./prompts";
 import {
   ANSWER,
   check,
@@ -62,16 +63,24 @@ export const CANNOT_READ = "I couldn't read this message.";
 const CACHE = { type: "ephemeral" } as const;
 const model = crewModels.supervisor;
 /** Every Supervisor request is this and the conversation so far. */
-const asking: Omit<Anthropic.MessageCreateParamsNonStreaming, "messages"> = {
+const askingUnder = (
+  book: Book,
+): Omit<Anthropic.MessageCreateParamsNonStreaming, "messages"> => ({
   model,
   max_tokens: MAX_TOKENS,
   // One breakpoint after the prompt, and one that moves with the conversation.
-  system: [{ type: "text", text: prompts.supervisor, cache_control: CACHE }],
+  system: [
+    {
+      type: "text",
+      text: promptsFor(book).supervisor,
+      cache_control: CACHE,
+    },
+  ],
   cache_control: CACHE,
   tools: supervisorTools,
   tool_choice: { type: "auto", disable_parallel_tool_use: true },
   output_config: { effort: EFFORT },
-};
+});
 
 /** What the workers get when Intake could not read the message. */
 const unread: IntakeForm = {
@@ -138,14 +147,15 @@ export async function runCrew(opts: {
   const limit = AbortSignal.timeout(MAX_MS);
   const signal = opts.signal ? AbortSignal.any([opts.signal, limit]) : limit;
 
-  const ticket = await withWorkspace(workspaceId, async (tx) => {
-    const found = await readCase(tx, caseId);
-    if (!found.events.length)
+  const { ticket, book } = await withWorkspace(workspaceId, async (tx) => {
+    const ticket = await readCase(tx, caseId);
+    if (!ticket.events.length)
       await tx
         .update(cases)
         .set({ agentVersion: crewVersion })
         .where(eq(cases.id, caseId));
-    return found;
+    // A case's versions never change, so a rerun gets the same book.
+    return { ticket, book: await bookOf(tx, caseId) };
   });
   const j = await openJournal(workspaceId, caseId);
   const result = {
@@ -194,6 +204,7 @@ export async function runCrew(opts: {
 
   // The Supervisor's conversation, rebuilt call by call on a rerun.
   const chars = (value: unknown) => JSON.stringify(value).length;
+  const asking = askingUnder(book);
   const messages: Anthropic.MessageParam[] = [];
   let promptTokens = chars(asking);
   const say = (content: Anthropic.MessageParam["content"]) => {
@@ -244,11 +255,12 @@ export async function runCrew(opts: {
       checker,
       ...(neverRead && { unread: true }),
     };
+    const { policyVersion, limitsVersion } = book;
     const ended = await withWorkspace(workspaceId, async (tx) => {
       const ended = await finish(tx);
       await j.record(
         "outcome",
-        { ...ended, signals, policyVersion: builtIn.policyVersion },
+        { ...ended, signals, policyVersion, limitsVersion },
         tx,
       );
       return ended;
@@ -322,6 +334,7 @@ export async function runCrew(opts: {
         client,
         { now, claims, requestedOutcome, findings, goal, problem },
         signal,
+        book,
       ),
     );
     // What the shop's system said is recorded, so a rerun goes the same way
@@ -353,6 +366,7 @@ export async function runCrew(opts: {
           personSaid,
         },
         signal,
+        book,
       ),
     );
     if (!verdict.agree && ++disagreed < 2) {
@@ -388,7 +402,10 @@ export async function runCrew(opts: {
       case "records": {
         const input = parsed.data as Inputs["records"];
         const a = { workspaceId, caseId, now, ...input };
-        return heard(await value(records(w, client, a, signal)), "records");
+        return heard(
+          await value(records(w, client, a, signal, book)),
+          "records",
+        );
       }
       case "policy": {
         const { goal } = parsed.data as Inputs["policy"];
@@ -402,6 +419,7 @@ export async function runCrew(opts: {
               [...ordersRead],
               neverRead ? null : intent,
               now,
+              book,
             ),
           );
           const said = { content: JSON.stringify(list), isError: false };
@@ -415,7 +433,7 @@ export async function runCrew(opts: {
           goal,
           savedAnswers: JSON.parse(saved.content) as Shown[],
         };
-        return heard(await value(policy(w, client, a, signal)), "policy");
+        return heard(await value(policy(w, client, a, signal, book)), "policy");
       }
       case "draft":
         return draft(parsed.data as Inputs["draft"]);
@@ -494,7 +512,7 @@ export async function runCrew(opts: {
   // Intake reads the ticket once. The Supervisor gets the form with the
   // flag but not the passage, so no steering text reaches it.
   const read = async (): Promise<RoundEnd> => {
-    const r = await intake(w, client, ticket, signal);
+    const r = await intake(w, client, ticket, signal, book);
     form = "value" in r ? r.value : unread;
     const { flagged, passage } = form.steering;
     steering = flagged ? (passage ?? "") : null;

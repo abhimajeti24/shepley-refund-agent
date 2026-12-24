@@ -4,7 +4,7 @@ import { IntakeForm } from "@/crew/forms";
 import type { Tx } from "@/db/client";
 import { answers, answerUses } from "@/db/schema";
 import type { Action } from "@/gate/limits";
-import { builtIn } from "@/shop/policy";
+import { type Book, builtIn } from "@/shop/policy";
 import {
   factsFor,
   isCoded,
@@ -118,20 +118,26 @@ export async function inForce(tx: Tx, now: Date): Promise<Answer[]> {
 /** What the crew is shown of an answer. */
 export type Shown = Pick<Answer, "id" | "question" | "ruling">;
 
-/** At most 20 in force that hold for one of these orders and, for the code kinds, whose question it raises. */
+/**
+ * At most 20 in force that hold for one of these orders and, for the code kinds,
+ * whose question it raises under the policy of the case.
+ */
 export async function candidates(
   tx: Tx,
   caseId: string,
   orderNumbers: number[],
   intent: QuestionFacts["intent"],
   now: Date,
+  book: Book,
 ): Promise<Shown[]> {
   const orders: QuestionFacts[] = [];
   for (const number of orderNumbers)
     orders.push(await factsFor(tx, caseId, number, [], intent));
   return (await inForce(tx, now))
     .filter(({ kind, when }) =>
-      orders.some((f) => (!isCoded(kind) || raises(kind, f)) && holds(when, f)),
+      orders.some(
+        (f) => (!isCoded(kind) || raises(kind, f, book.days)) && holds(when, f),
+      ),
     )
     .slice(0, 20)
     .map(({ id, question, ruling }) => ({ id, question, ruling }));

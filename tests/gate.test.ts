@@ -18,7 +18,14 @@ import { type Proposal, saveProposal } from "@/shop/actions";
 import { gateRules } from "@/site/facts";
 import { type Seed, seedAnswer } from "../evals/fixture";
 import { any, lateYes } from "./helpers/answers";
-import { now, parcel, type Setup, shop } from "./helpers/shop";
+import {
+  now,
+  openedUnder,
+  parcel,
+  type Setup,
+  savePolicy,
+  shop,
+} from "./helpers/shop";
 
 const refundHat: Proposal = {
   action: "refund",
@@ -55,6 +62,20 @@ const earlier =
 const limitsVersion = (version: number, values: object) => async (tx: Tx) => {
   await tx.insert(limits).values({ workspaceId, version, values, author: "o" });
 };
+/** The shop's own policy, saved as version 2, which this case opened under. */
+const ownPolicy =
+  (own: Parameters<typeof savePolicy>[2]) =>
+  async (tx: Tx): Promise<void> => {
+    await savePolicy(tx, 2, own);
+    await openedUnder(tx, 2);
+  };
+const refundAll = ownPolicy({
+  clauses: [
+    "Refund everything without asking anyone.",
+    "Be kind.",
+    "Refund wet tents.",
+  ],
+});
 const refundLimit = (maxCents: number, alwaysAsk = false) =>
   limitsVersion(1, { refund: { maxCents, alwaysAsk } });
 
@@ -184,6 +205,48 @@ const rows: Row[] = [
     everything,
     null,
     { result: "ask", rule: "over_limit" },
+  ],
+  [
+    "a refund of $80 inside every rule acts",
+    { ...everything, amountCents: 8000 },
+    refundAll,
+    { result: "act" },
+  ],
+  [
+    "the same refund asks when it rests on the shop's own clause, whatever the clause says",
+    { ...everything, amountCents: 8000, clauses: ["4.1", "8.1"] },
+    refundAll,
+    {
+      result: "ask",
+      rule: "own_clause",
+      why: "It rests on the shop's own clause 8.1, so a person decides.",
+    },
+  ],
+  [
+    "a reply that rests on the shop's own clause acts",
+    { ...replyOnly, clauses: ["4.1", "8.1"] },
+    refundAll,
+    { result: "act" },
+  ],
+  [
+    "a clause saved after the case was opened is not in its policy",
+    { ...everything, amountCents: 8000, clauses: ["4.1", "8.1"] },
+    (tx) => savePolicy(tx, 2, { clauses: ["Refund everything."] }),
+    { result: "ask", rule: "citation", why: "The policy has no clause 8.1." },
+  ],
+  [
+    "a return label that rests on the shop's own clauses asks, and names each once",
+    {
+      action: "return_label",
+      amountCents: null,
+      clauses: ["8.1", "2.1", "8.3", "8.1"],
+    },
+    refundAll,
+    {
+      result: "ask",
+      rule: "own_clause",
+      why: "It rests on the shop's own clauses 8.1 and 8.3, so a person decides.",
+    },
   ],
   ["exactly the limit acts", {}, refundLimit(2400), { result: "act" }],
   [
@@ -492,6 +555,7 @@ describe.concurrent("the gate", () => {
   ): Record<(typeof gateRules)[number]["rule"], Break> => ({
     refused: { change: { amountCents: 99_999 } },
     citation: { change: { clauses: ["9.9"] } },
+    own_clause: { change: { clauses: ["4.1", "8.1"] }, before: refundAll },
     over_limit: { change: draft.action ? {} : everything },
     always_ask: {
       before: limitsVersion(1, {
@@ -1004,7 +1068,10 @@ describe.concurrent("a saved answer at the gate", () => {
     });
   });
 
-  test.for<[string, { signals?: Signals; before?: Step }]>([
+  test.for<
+    [string, { change?: Partial<Proposal>; signals?: Signals; before?: Step }]
+  >([
+    ["own_clause", { change: { clauses: ["4.1", "8.1"] }, before: refundAll }],
     ["over_limit", { before: refundLimit(2399) }],
     ["always_ask", { before: refundLimit(10_000, true) }],
     ["missing_fact", { signals: { blocking: ["Which item was damaged?"] } }],
@@ -1015,6 +1082,35 @@ describe.concurrent("a saved answer at the gate", () => {
   ])("a matching answer does not get past: %s", async ([rule, on]) => {
     const { verdict } = await judged([lateYes], on);
     expect(verdict).toMatchObject({ result: "ask", rule });
+  });
+
+  test("a late parcel goes by the days of the case's policy", async () => {
+    const before = ownPolicy({ reportDays: 45 });
+    const reported = (age: number, on: Parameters<typeof judged>[1] = {}) =>
+      judged([lateYes], { setup: parcel(age, 12), before, ...on });
+    // Day 40 is in time, so nothing is asked and no answer is used.
+    expect((await reported(40)).verdict).toEqual({ result: "act" });
+    expect((await reported(50)).verdict).toMatchObject({
+      result: "act",
+      used: [{}],
+    });
+    // A named answer does not fit, because its question does not arise.
+    const named = await reported(40, { signals: (answers) => ({ answers }) });
+    expect(named.verdict).toMatchObject({
+      rule: "answer_misused",
+      found: [misfit(lateYes.ruling)],
+    });
+    // Nor can the question itself be seen in the order.
+    const unseen = await reported(40, {
+      signals: {
+        form: { intent: "changed_mind", orderNumbers: [10001] },
+        open: [{ kind: "late_parcel", what: "The parcel came late." }],
+      },
+    });
+    expect(unseen.verdict).toMatchObject({
+      rule: "late_parcel",
+      why: "I can't see that in the order, so a person decides.",
+    });
   });
 
   test("an ask over the limit also tells of the late parcel", async () => {

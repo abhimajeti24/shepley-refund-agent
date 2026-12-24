@@ -38,6 +38,8 @@ const saveLimits = (ws: string, version: number, refund: number) =>
       values: {
         refund: { maxCents: refund, alwaysAsk: false },
         return_label: { maxCents: null, alwaysAsk: true },
+        // The gate never stops a reply for this, so the text leaves it out.
+        reply_only: { maxCents: null, alwaysAsk: true },
       },
       author: "u1",
     }),

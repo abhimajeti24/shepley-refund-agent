@@ -5,13 +5,15 @@ import { addEvent, readCase } from "@/agent/cases";
 import type { ModelClient, RunResult } from "@/agent/run";
 import { decide, openAsk } from "@/asks/asks";
 import { noted } from "@/crew/noted";
-import { prompts, supervisorTools } from "@/crew/prompts";
+import { promptsFor, supervisorTools } from "@/crew/prompts";
 import { crewSignals, runCrew } from "@/crew/run";
 import { crewVersion } from "@/crew/workers";
 import { withWorkspace } from "@/db/client";
-import { cases, proposals } from "@/db/schema";
+import { cases, limits, proposals } from "@/db/schema";
 import type { Proposal } from "@/shop/actions";
+import { bookOf } from "@/shop/book";
 import { execute } from "@/shop/executor";
+import { builtIn } from "@/shop/policy";
 import { seedAnswer } from "../evals/fixture";
 import { any, lateYes } from "./helpers/answers";
 import { workedBy2b } from "./helpers/crew-2b";
@@ -24,7 +26,7 @@ import {
   scripted,
   type Turn,
 } from "./helpers/model";
-import { now, parcel, shop } from "./helpers/shop";
+import { now, openedUnder, parcel, savePolicy, shop } from "./helpers/shop";
 
 const answers = (value: unknown, change: { usage?: object } = {}): Turn =>
   message([{ type: "text", text: JSON.stringify(value) }], "end_turn", change);
@@ -159,7 +161,7 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
         system: [
           {
             type: "text",
-            text: prompts.supervisor,
+            text: promptsFor(builtIn).supervisor,
             cache_control: { type: "ephemeral" },
           },
         ],
@@ -175,6 +177,53 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
         .where(eq(cases.id, "case1")),
     );
     expect(row.agentVersion).toBe(crewVersion);
+  });
+
+  test("every role works from the policy and limits the case opened under, also after a newer one is saved", async () => {
+    const ws = await shop();
+    const saveLimits = (version: number, maxCents: number) =>
+      withWorkspace(ws, (tx) =>
+        tx.insert(limits).values({
+          workspaceId: ws,
+          version,
+          values: { refund: { maxCents, alwaysAsk: false } },
+          author: "u1",
+        }),
+      );
+    await saveLimits(1, 5000);
+    const book = await withWorkspace(ws, async (tx) => {
+      await savePolicy(tx, 2, { reportDays: 45, clauses: ["Be kind."] });
+      await openedUnder(tx, 2, 1);
+      return bookOf(tx, "case1");
+    });
+    const turns = happy();
+    const killed = scripted(...turns.slice(0, 4), fails(new Error("killed")));
+    await expect(run(ws, killed)).rejects.toThrow("killed");
+    await withWorkspace(ws, (tx) => savePolicy(tx, 3, { reportDays: 60 }));
+    await saveLimits(2, 100);
+    const client = scripted(...turns.slice(4));
+    await run(ws, client);
+
+    const own = promptsFor(book);
+    expect(own.supervisor).toContain("8.1 Be kind.");
+    const systems = [...killed.requests, ...client.requests].map(
+      (r) => (r.system as { text: string }[])[0].text,
+    );
+    expect(systems).toEqual([
+      own.intake,
+      own.supervisor,
+      own.records,
+      own.supervisor,
+      // The call that broke is made again, the same to the last byte.
+      own.policy,
+      own.policy,
+      own.supervisor,
+      own.resolver,
+      own.checker,
+    ]);
+    expect(await outcome(ws)).toMatchObject({
+      data: { policyVersion: 2, limitsVersion: 1 },
+    });
   });
 
   test("an unreadable message waits for a person: I couldn't read this message", async () => {
@@ -881,7 +930,7 @@ describe.concurrent("saved answers", { timeout: 60_000 }, () => {
     );
     const [first, second] = client.requests.filter((r) =>
       JSON.stringify(r.system).includes(
-        JSON.stringify(prompts.policy).slice(1, 80),
+        JSON.stringify(promptsFor(builtIn).policy).slice(1, 80),
       ),
     );
     expect(String(first.messages[0].content)).toContain('"savedAnswers":[]');

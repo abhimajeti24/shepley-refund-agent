@@ -1,12 +1,15 @@
-import { withWorkspace } from "@/db/client";
+import { eq, sql } from "drizzle-orm";
+import { type Tx, withWorkspace } from "@/db/client";
 import {
   cases,
+  policyVersions,
   shopCustomers,
   shopOrderLines,
   shopOrders,
   shopProducts,
   shopShipments,
 } from "@/db/schema";
+import { builtInDays, type Days } from "@/shop/policy";
 import { bareWorkspace } from "./db";
 
 export const now = new Date("2026-12-18T09:00:00Z");
@@ -120,4 +123,30 @@ export async function shop({
     });
   });
   return ws;
+}
+
+/** Saves a version of the shop's own policy, from 2 on. */
+export async function savePolicy(
+  tx: Tx,
+  version: number,
+  { clauses = [], ...days }: Partial<Days> & { clauses?: string[] },
+) {
+  await tx.insert(policyVersions).values({
+    workspaceId: sql`current_setting('app.workspace_id', true)`,
+    version,
+    days: { ...builtInDays, ...days },
+    clauses,
+    author: "u1",
+  });
+}
+/** Makes case1 one that was opened under these versions. */
+export async function openedUnder(
+  tx: Tx,
+  policyVersion: number,
+  limitsVersion = 0,
+) {
+  await tx
+    .update(cases)
+    .set({ policyVersion, limitsVersion })
+    .where(eq(cases.id, "case1"));
 }

@@ -31,6 +31,12 @@ export const gateRules: {
     on: "every draft",
   },
   {
+    rule: "own_clause",
+    stops:
+      "It rests on a clause the shop wrote itself. Shepley may answer from such a clause, but not move money or goods on it.",
+    on: "all but replies",
+  },
+  {
     rule: "over_limit",
     stops: `It is worth more than the shop lets go out alone. For a refund here that is ${dollars(limits.refund)}.`,
     on: "money and goods",

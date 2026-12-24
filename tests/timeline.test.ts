@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { crewRows, proposed } from "@/app/(app)/cases/[id]/crew";
+import { builtIn, writePolicy } from "@/shop/policy";
 
 test("Intake's claims read as the customer's words", () => {
   const form = {
@@ -9,7 +10,7 @@ test("Intake's claims read as the customer's words", () => {
     requestedOutcome: "refund",
     steering: { flagged: false, passage: null },
   };
-  const row = crewRows()("model_turn", {
+  const row = crewRows(builtIn)("model_turn", {
     role: "intake",
     content: [{ type: "text", text: JSON.stringify(form) }],
   });
@@ -38,7 +39,7 @@ const handed = {
 };
 
 test("a saved answer Policy used is named as one, and the list it was handed is no row", () => {
-  const rows = crewRows();
+  const rows = crewRows(builtIn);
   expect(rows("tool_result", handed)).toBeNull();
   expect(rows("model_turn", turn("answer:ans_00000001", ruling))).toEqual({
     text: "Policy found a saved answer",
@@ -47,7 +48,7 @@ test("a saved answer Policy used is named as one, and the list it was handed is 
 });
 
 test("an answer of Policy's that was turned down is not shown as something it found", () => {
-  const rows = crewRows();
+  const rows = crewRows(builtIn);
   rows("tool_result", handed);
   const turnedDown = {
     text: "Policy's answer didn't match its sources, so it wasn't used",
@@ -60,14 +61,28 @@ test("an answer of Policy's that was turned down is not shown as something it fo
   expect(rows("model_turn", turn("4.2", null))?.text).toBe("Policy found 4.2");
 });
 
+test("Policy's answer is held to the policy the case runs under", () => {
+  const clause = "Gift wrap is never refunded.";
+  const own = { ...builtIn, policy: writePolicy(builtIn.days, [clause]) };
+  const read = (book: typeof builtIn) => {
+    const rows = crewRows(book);
+    rows("tool_result", handed);
+    return rows("model_turn", turn("8.1", clause))?.text;
+  };
+  expect(read(own)).toBe("Policy found 8.1");
+  expect(read(builtIn)).toBe(
+    "Policy's answer didn't match its sources, so it wasn't used",
+  );
+});
+
 test("what an earlier crew's Policy said was used unchecked, and still reads as found", () => {
-  const row = crewRows()("model_turn", turn("4.1", "Refund it."));
+  const row = crewRows(builtIn)("model_turn", turn("4.1", "Refund it."));
   expect(row?.text).toBe("Policy found 4.1");
 });
 
 /** Policy's row for findings that rest on these sources. */
 const found = (...sources: string[]) =>
-  crewRows()("model_turn", {
+  crewRows(builtIn)("model_turn", {
     role: "policy",
     content: [
       {

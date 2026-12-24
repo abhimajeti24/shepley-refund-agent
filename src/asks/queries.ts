@@ -1,7 +1,9 @@
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Tx } from "@/db/client";
 import { asks, cases, decisions, proposals, shopCustomers } from "@/db/schema";
+import { bookOf } from "@/shop/book";
 import { getOrder } from "@/shop/queries";
+import { citedWords } from "./words";
 
 /** No newer question about the same case: an older one was put again. */
 const newest = sql`not exists (select 1 from asks later where later.case_id = ${asks.caseId} and later.created_at > ${asks.createdAt})`;
@@ -74,12 +76,16 @@ export async function askDetail(tx: Tx, askId: string) {
     proposal?.orderNumber != null
       ? await getOrder(tx, proposal.orderNumber)
       : null;
+  const cited = proposal
+    ? citedWords(proposal.clauses, await bookOf(tx, ask.caseId))
+    : [];
   return {
     ...row,
     proposal: proposal ?? null,
     decision: decision ?? null,
     newer: newer?.id ?? null,
     order,
+    cited,
   };
 }
 export type AskDetail = NonNullable<Awaited<ReturnType<typeof askDetail>>>;

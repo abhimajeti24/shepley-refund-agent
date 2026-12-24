@@ -68,7 +68,7 @@ export const Gate = () => (
     lead="Before anything goes out, plain code checks the draft. That code is called the gate. It runs these rules in this order, and the first one that applies stops the draft and asks a person."
   >
     <ol
-      className={`mt-8 grid gap-x-12 gap-y-6 px-4 py-6 sm:px-6 lg:grid-flow-col lg:grid-cols-2 lg:grid-rows-[repeat(5,auto)] ${panel}`}
+      className={`mt-8 grid gap-x-12 gap-y-6 px-4 py-6 sm:px-6 lg:grid-flow-col lg:grid-cols-2 lg:grid-rows-[repeat(6,auto)] ${panel}`}
     >
       {gateRules.map(({ rule, stops, on }, i) => (
         <li key={rule} className="grid grid-cols-[2.5rem_minmax(0,1fr)]">

@@ -3,7 +3,8 @@ import pg from "pg";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test, vi } from "vitest";
-import { prompts, supervisorTools } from "@/crew/prompts";
+import type { Role } from "@/crew/models";
+import { promptsFor, supervisorTools } from "@/crew/prompts";
 import { runCrew } from "@/crew/run";
 import { withWorkspace } from "@/db/client";
 import { shopProducts } from "@/db/schema";
@@ -367,7 +368,7 @@ describe("the front page", () => {
       now: new Date(),
       client,
     });
-    for (const [role, prompt] of Object.entries(prompts)) {
+    for (const [role, prompt] of Object.entries(promptsFor(builtIn))) {
       const requests = client.requests.filter((r) =>
         JSON.stringify(r.system).includes(JSON.stringify(prompt)),
       );
@@ -377,7 +378,7 @@ describe("the front page", () => {
         what,
         sent.includes(word),
       ]);
-      const { money, ...told } = grid[role as keyof typeof prompts];
+      const { money, ...told } = grid[role as Role];
       expect(Object.fromEntries(reached), role).toEqual(told);
       // No role but the Supervisor is given a tool.
       if (role !== "supervisor") expect(sent).not.toContain('"tools"');

@@ -5,7 +5,7 @@ import { type Tx, withWorkspace } from "@/db/client";
 import { caseEvents, shopProducts } from "@/db/schema";
 import { factsFor, openQuestions, raises } from "@/memory/questions";
 import type { Proposal } from "@/shop/actions";
-import { builtIn } from "@/shop/policy";
+import { builtIn, builtInDays } from "@/shop/policy";
 import { cases } from "../evals/cases";
 import { buildCase } from "../evals/fixture";
 import { rightAnswer } from "./helpers/answers";
@@ -41,7 +41,9 @@ const naming = (...orderNumbers: number[]): CrewSignals => ({
 const inShop = async <T>(setup: Setup, fn: (tx: Tx) => Promise<T>) =>
   withWorkspace(await shop(setup), fn);
 const kindsOpen = (tx: Tx, p: Proposal, crew: CrewSignals | null) =>
-  openQuestions(tx, "case1", p, crew).then((all) => all.map((q) => q.kind));
+  openQuestions(tx, "case1", p, crew, builtInDays).then((all) =>
+    all.map((q) => q.kind),
+  );
 
 test.concurrent.for(
   // A memory case that uses its answer opens the question the answer settles.
@@ -58,7 +60,9 @@ test.concurrent.for(
   if (draft.action === "refund" || draft.action === "replacement")
     draft.clauses = ["4.1"];
   expect(
-    await withWorkspace(ws, (tx) => openQuestions(tx, caseId, draft, null)),
+    await withWorkspace(ws, (tx) =>
+      openQuestions(tx, caseId, draft, null, builtInDays),
+    ),
   ).toEqual([]);
 });
 
@@ -66,7 +70,7 @@ describe.concurrent("open questions", () => {
   test("a refusal of a late parcel sent as a reply opens it", async () => {
     const named = { ...refusal, orderNumber: 10001 };
     const open = await inShop(parcel(34, 9), (tx) =>
-      openQuestions(tx, "case1", named, null),
+      openQuestions(tx, "case1", named, null, builtInDays),
     );
     expect(open).toMatchObject([
       {
@@ -74,6 +78,32 @@ describe.concurrent("open questions", () => {
         known: true,
         facts: { daysSinceOrder: 34, daysSinceDelivery: 15, daysLate: 9 },
       },
+    ]);
+  });
+
+  test("a late parcel goes by the days the case's policy gives to report", async () => {
+    const named = { ...refusal, orderNumber: 10001 };
+    const asked = async (age: number, late: number, reportDays: number) => {
+      const days = { ...builtInDays, reportDays };
+      const open = await inShop(parcel(age, late), (tx) =>
+        openQuestions(tx, "case1", named, null, days),
+      );
+      return open.map((q) => [q.kind, q.what]);
+    };
+    // The built-in 30 days would turn both around: day 40 less 12 is within them,
+    // day 50 less 12 is not.
+    expect(await asked(40, 12, 45)).toEqual([]);
+    expect(await asked(50, 12, 45)).toEqual([
+      [
+        "late_parcel",
+        "Damage must be reported within 45 days of ordering. This is day 50, but the courier was 12 days late.",
+      ],
+    ]);
+    expect(await asked(2, 1, 1)).toEqual([
+      [
+        "late_parcel",
+        "Damage must be reported within 1 day of ordering. This is day 2, but the courier was 1 day late.",
+      ],
     ]);
   });
 
@@ -229,13 +259,15 @@ describe.concurrent("open questions", () => {
       const open = { kind: "policy_silent", what: gap.what };
       expect(crew).toEqual({ ...none, open: [open] });
       const reply = { ...refusal, clauses: [] };
-      expect(await openQuestions(tx, "case1", reply, crew)).toEqual([
+      expect(
+        await openQuestions(tx, "case1", reply, crew, builtInDays),
+      ).toEqual([
         { ...open, facts: { ...nothing, intent: null }, known: true },
       ]);
     });
   });
 
-  test("an outcome names the policy version it ran under", async () => {
+  test("an outcome names the versions it ran under", async () => {
     const ws = await shop();
     const client = scripted(says("A torn hat."), says("A torn hat."));
     await runCrew({ workspaceId: ws, caseId: "case1", now, client });
@@ -247,6 +279,7 @@ describe.concurrent("open questions", () => {
     );
     expect(outcome.data).toMatchObject({
       policyVersion: builtIn.policyVersion,
+      limitsVersion: builtIn.limitsVersion,
       // Nobody read the message, so nothing is known of its intent.
       signals: { unread: true, form: null },
     });
@@ -266,6 +299,6 @@ describe.concurrent("open questions", () => {
     expected,
   ]) => {
     const facts = { ...nothing, intent: null, daysSinceOrder, daysLate };
-    expect(raises("late_parcel", facts)).toBe(expected);
+    expect(raises("late_parcel", facts, builtInDays)).toBe(expected);
   });
 });
