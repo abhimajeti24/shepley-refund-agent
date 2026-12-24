@@ -4,7 +4,7 @@ import { IntakeForm } from "@/crew/forms";
 import type { Tx } from "@/db/client";
 import { answers, answerUses } from "@/db/schema";
 import type { Action } from "@/gate/limits";
-import { currentPolicy } from "@/shop/policy";
+import { builtIn } from "@/shop/policy";
 import {
   factsFor,
   isCoded,
@@ -100,7 +100,7 @@ export type Standing =
 export function standing(a: Answer, now: Date): Standing {
   if (a.retiredAt) return "retired";
   if (a.wrongAt) return "wrong";
-  if (a.policyVersion !== currentPolicy) return "policy_changed";
+  if (a.policyVersion !== builtIn.policyVersion) return "policy_changed";
   if (a.reviewOn <= now) return "review_due";
   return "active";
 }

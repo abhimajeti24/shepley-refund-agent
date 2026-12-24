@@ -10,6 +10,8 @@ import {
   shopOrders,
   shopProducts,
 } from "@/db/schema";
+import { newestVersions } from "@/shop/book";
+import { builtIn } from "@/shop/policy";
 
 export type Ticket = { fromEmail: string; subject: string; message: string };
 export type EventKind = (typeof caseEvents.$inferSelect)["kind"];
@@ -32,18 +34,23 @@ const workspaceId = sql<string>`current_setting('app.workspace_id', true)`;
 
 /**
  * Stores a ticket. The customer is whoever has exactly this address, or nobody.
- * It arrives at `at`, or now.
+ * It arrives at `at`, or now. It runs under the shop's newest policy and limits,
+ * or, when its turns are `recorded`, under the built-in ones they were made with.
  */
 export async function openCase(
   tx: Tx,
   ticket: Ticket,
   at?: Date,
+  recorded = false,
 ): Promise<string> {
   const senders = await tx
     .select({ id: shopCustomers.id })
     .from(shopCustomers)
     .where(eq(shopCustomers.email, ticket.fromEmail))
     .limit(2);
+  const { policyVersion, limitsVersion } = recorded
+    ? builtIn
+    : await newestVersions(tx);
   const id = `case_${randomUUID()}`;
   await tx.insert(cases).values({
     workspaceId,
@@ -54,6 +61,8 @@ export async function openCase(
     subject: ticket.subject,
     message: ticket.message,
     state: "working",
+    policyVersion,
+    limitsVersion,
     createdAt: at,
   });
   return id;

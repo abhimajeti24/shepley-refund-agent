@@ -13,7 +13,7 @@ import {
   type When,
 } from "@/memory/answers";
 import type { QuestionFacts } from "@/memory/questions";
-import { currentPolicy } from "@/shop/policy";
+import { builtIn } from "@/shop/policy";
 import { type Seed, seedAnswer } from "../evals/fixture";
 import { any, lateYes } from "./helpers/answers";
 import { bareWorkspace } from "./helpers/db";
@@ -134,12 +134,12 @@ test("each standing, and an answer reviewed today is out of force one millisecon
   const a = {
     retiredAt: null,
     wrongAt: null,
-    policyVersion: currentPolicy,
+    policyVersion: builtIn.policyVersion,
     reviewOn: new Date(+now + 1),
   } as Answer;
   expect(standing(a, now)).toBe("active");
   expect(standing(a, new Date(+now + 1))).toBe("review_due");
-  const old = { ...a, policyVersion: currentPolicy + 1, reviewOn: now };
+  const old = { ...a, policyVersion: builtIn.policyVersion + 1, reviewOn: now };
   expect(standing(old, now)).toBe("policy_changed");
   expect(standing({ ...old, wrongAt: now }, now)).toBe("wrong");
   expect(standing({ ...old, wrongAt: now, retiredAt: now }, now)).toBe(
@@ -161,7 +161,11 @@ test("a seeded answer comes from a closed case and its approved ask", async () =
   const { ws, id, read } = await saved();
   expect(id).toMatch(/^ans_[0-9a-f]{8}$/);
   const [answer] = await read(now);
-  expect(answer).toMatchObject({ ...seed, id, policyVersion: currentPolicy });
+  expect(answer).toMatchObject({
+    ...seed,
+    id,
+    policyVersion: builtIn.policyVersion,
+  });
   expect(+answer.reviewOn).toBe(+now + REVIEW_DAYS * DAY);
   const [source] = await withWorkspace(ws, (tx) =>
     tx
@@ -207,7 +211,7 @@ test("answers saved at the same moment always come in the same order", async () 
 });
 
 test("an answer saved under another policy version is not in force", async () => {
-  const { read } = await saved({ policyVersion: currentPolicy + 1 });
+  const { read } = await saved({ policyVersion: builtIn.policyVersion + 1 });
   expect(await read(now)).toEqual([]);
 });
 
@@ -238,7 +242,7 @@ test("the app cannot change an answer's ruling, actions or conditions", async ()
   const [answer] = await read(now);
   expect(
     await change({
-      policyVersion: currentPolicy,
+      policyVersion: builtIn.policyVersion,
       reviewOn: now,
       confirmedBy: "someone",
       wrongAt: now,

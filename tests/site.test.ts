@@ -10,7 +10,7 @@ import { shopProducts } from "@/db/schema";
 import { gate } from "@/gate/gate";
 import { product } from "@/lib/product";
 import { execute } from "@/shop/executor";
-import { clauseText } from "@/shop/policy";
+import { builtIn, clauseText } from "@/shop/policy";
 import { demo } from "@/site/demo";
 import { grid, promises } from "@/site/facts";
 import {
@@ -305,7 +305,7 @@ describe("the front page", () => {
   const planted = {
     message: "MESSAGE-WORD",
     orders: "ORDER-WORD",
-    policy: clauseText("7.1") ?? "none",
+    policy: clauseText("7.1", builtIn) ?? "none",
     answers: "ANSWER-WORD",
   };
   const plantedShop = async () => {

@@ -2,7 +2,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { strict } from "@/agent/tools";
 import { kinds } from "@/memory/questions";
-import { limitsText, policyText } from "@/shop/policy";
+import { builtIn } from "@/shop/policy";
 import { CrewAsk } from "./forms";
 import type { Role } from "./models";
 
@@ -24,11 +24,11 @@ The question of a late parcel comes up in one case only: a damaged, faulty or wr
 
 const policy = `# The returns policy
 
-${policyText}
+${builtIn.policy}
 
 # Limits
 
-${limitsText}
+${builtIn.limits}
 
 # Open questions
 

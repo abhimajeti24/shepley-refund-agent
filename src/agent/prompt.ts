@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { limits, policyText } from "@/shop/policy";
+import { builtIn, limits } from "@/shop/policy";
 import type { Ticket } from "./cases";
 import { tools } from "./tools";
 
@@ -11,7 +11,7 @@ export const systemPrompt = `You work refund and return tickets for Tarn & Field
 
 # The returns policy
 
-${policyText}
+${builtIn.policy}
 
 # Limits
 

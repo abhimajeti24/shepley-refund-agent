@@ -6,7 +6,7 @@ import { withWorkspace } from "@/db/client";
 import type { Shown } from "@/memory/answers";
 import type { Kind } from "@/memory/questions";
 import { Proposal } from "@/shop/actions";
-import { clauseText, quoteFits, sameWords } from "@/shop/policy";
+import { builtIn, clauseText, quoteFits, sameWords } from "@/shop/policy";
 import { callRole } from "./call";
 import { type Finding, IntakeForm, Verdict, WorkerResult } from "./forms";
 import type { Journal } from "./journal";
@@ -220,14 +220,15 @@ export function quoted(
   for (const f of result.findings) {
     let { quote } = f;
     if (/^\d+\.\d+$/.test(f.sourceId)) {
-      quote ??= clauseText(f.sourceId);
-      if (quote === null || !quoteFits(f.sourceId, quote)) return null;
+      quote ??= clauseText(f.sourceId, builtIn);
+      if (quote === null || !quoteFits(f.sourceId, quote, builtIn)) return null;
     } else if (f.sourceId.startsWith(ANSWER)) {
       const answer = handed.find((a) => ANSWER + a.id === f.sourceId);
       if (!answer || quote === null || !sameWords(answer.ruling, quote))
         return null;
     } else if (quote !== null) {
-      if (f.sourceId !== "Limits" || !quoteFits("Limits", quote)) return null;
+      if (f.sourceId !== "Limits" || !quoteFits("Limits", quote, builtIn))
+        return null;
     }
     findings.push({ ...f, quote });
   }

@@ -51,7 +51,7 @@ export async function startSampleCase(
     const { recording, scene, ticket } = samples[which];
     // One moment for both, so the order and the turns agree on the day.
     const placed = await placeOrder(tx, scene, now.getTime());
-    const id = await openCase(tx, ticket(placed), now);
+    const id = await openCase(tx, ticket(placed), now, true);
     const { afterNo } = recording;
     await tx
       .update(cases)

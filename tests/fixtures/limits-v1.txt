@@ -1,0 +1,9 @@
+Above these amounts a person decides:
+- Refund: $100
+- Store credit: $30
+- Replacement: $150, counting the price paid for the items sent again
+- Cancelling an order: $200
+
+An amount equal to the limit is fine. Only the limit for the action itself counts: a cancellation has the cancelling limit and not the refund limit, and a return label has none, even when a refund follows later. The shop's system checks every amount, so a limit is never a gap in the policy.
+
+7.2 is for credit or compensation that no other clause deals with, such as for a parcel that came late. What another clause refuses, such as a price claim after its 14 days, stays refused and is not a case for 7.2.

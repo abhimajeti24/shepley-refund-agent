@@ -16,6 +16,7 @@ import {
 import type { SampleName } from "../flows/samples.ts";
 import type { When } from "../memory/answers.ts";
 import type { Kind, OpenQuestion, QuestionFacts } from "../memory/questions.ts";
+import type { Days } from "../shop/policy.ts";
 import { organization } from "./auth-schema.ts";
 
 // Every table here belongs to one workspace. Keys start with workspace_id and
@@ -196,6 +197,12 @@ export const cases = pgTable(
       /** When what followed a no was recorded, and the reason it was given. */
       afterNo?: { recordedOn: string; reason: string };
     }>(),
+    /**
+     * What it was opened under, for its whole life. The defaults, the built-in
+     * ones, are right for a case from before these were kept.
+     */
+    policyVersion: integer("policy_version").notNull().default(1),
+    limitsVersion: integer("limits_version").notNull().default(0),
     createdAt: at("created_at").notNull().defaultNow(),
   },
   (t) => [
@@ -410,6 +417,25 @@ export const limits = pgTable(
   ],
 );
 
+/** The policy as a shop saved it. Version 1 is built in. Never edited. */
+export const policyVersions = pgTable(
+  "policy_versions",
+  {
+    workspaceId: workspaceId(),
+    version: integer("version").notNull(),
+    days: jsonb("days").$type<Days>().notNull(),
+    /** The shop's own clauses, section 8. */
+    clauses: jsonb("clauses").$type<string[]>().notNull(),
+    author: text("author").notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.version] }),
+    check("policy_versions_workspace", sql`${t.workspaceId} <> ''`),
+    check("policy_versions_version", sql`${t.version} > 1`),
+  ],
+);
+
 /** One row per workspace. */
 export const workspaceSettings = pgTable(
   "workspace_settings",
@@ -496,6 +522,11 @@ export const answers = pgTable(
     fromCase: text("from_case").notNull(),
     decidedBy: text("decided_by").notNull(),
     policyVersion: integer("policy_version").notNull(),
+    /** The policy versions it was confirmed for before this one. */
+    earlierVersions: integer("earlier_versions")
+      .array()
+      .notNull()
+      .default(sql`'{}'`),
     reviewOn: at("review_on").notNull(),
     /** The answer this one was edited from. */
     replaces: text("replaces"),

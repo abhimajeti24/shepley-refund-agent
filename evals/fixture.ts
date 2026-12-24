@@ -15,7 +15,7 @@ import {
 } from "@/db/schema";
 import { type Answer, REVIEW_DAYS } from "@/memory/answers";
 import { saveProposal } from "@/shop/actions";
-import { currentPolicy } from "@/shop/policy";
+import { builtIn } from "@/shop/policy";
 import { buildSampleShop } from "@/shop/sample";
 
 /** The moment every case takes place. A Friday. */
@@ -270,7 +270,7 @@ export async function seedAnswer(tx: Tx, s: Seed, now: Date): Promise<string> {
   const [{ id }] = await tx
     .insert(answers)
     .values({
-      policyVersion: currentPolicy,
+      policyVersion: builtIn.policyVersion,
       reviewOn: new Date(+now + REVIEW_DAYS * DAY),
       ...s,
       workspaceId,

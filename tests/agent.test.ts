@@ -4,7 +4,7 @@ import { agentVersion, firstMessage, systemPrompt } from "@/agent/prompt";
 import { runTool, tools } from "@/agent/tools";
 import { withWorkspace } from "@/db/client";
 import { execute } from "@/shop/executor";
-import { limits, policyText } from "@/shop/policy";
+import { builtIn, limits } from "@/shop/policy";
 import { now, shop } from "./helpers/shop";
 
 const use = (ws: string, name: string, input: unknown = {}) =>
@@ -269,7 +269,7 @@ describe("the prompt", () => {
   });
 
   test("the prompt holds no date and no shop data", async () => {
-    expect(systemPrompt).toContain(policyText);
+    expect(systemPrompt).toContain(builtIn.policy);
     expect(systemPrompt).not.toMatch(/20\d\d|example\.com|\b1\d{4}\b/);
     for (const cents of Object.values(limits))
       expect(systemPrompt).toContain(`$${cents / 100}`);

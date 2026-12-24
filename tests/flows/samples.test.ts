@@ -12,6 +12,8 @@ import {
   caseEvents,
   cases,
   executions,
+  limits,
+  policyVersions,
   proposals,
   shopActions,
   shopOrders,
@@ -29,6 +31,7 @@ import {
 import { answerAsk, nextSample, startSampleCase } from "@/flows/start";
 import { type AnswerDraft, offerFor, saveAnswer } from "@/memory/save";
 import type { Proposal } from "@/shop/actions";
+import { builtInDays } from "@/shop/policy";
 import { bareWorkspace } from "../helpers/db";
 import { shop } from "../helpers/shop";
 
@@ -359,6 +362,37 @@ describe.concurrent("sample cases", () => {
       asks: [],
       actions: [{ kind: "refund", amountCents: 1800 }],
     });
+  });
+
+  test("a sample runs under the built-in versions, whatever the shop saved", async () => {
+    const ws = await shop();
+    await withWorkspace(ws, async (tx) => {
+      await tx.insert(policyVersions).values({
+        workspaceId: ws,
+        version: 2,
+        days: builtInDays,
+        clauses: [],
+        author: "u1",
+      });
+      await tx
+        .insert(limits)
+        .values({ workspaceId: ws, version: 1, values: {}, author: "u1" });
+    });
+    const { caseId } = await sample(member(ws), "acts");
+    await until(async () => {
+      expect((await look(ws, caseId)).state).toBe("closed");
+    });
+    expect(
+      await withWorkspace(ws, (tx) =>
+        tx
+          .select({
+            policyVersion: cases.policyVersion,
+            limitsVersion: cases.limitsVersion,
+          })
+          .from(cases)
+          .where(eq(cases.id, caseId)),
+      ),
+    ).toEqual([{ policyVersion: 1, limitsVersion: 0 }]);
   });
 
   test("a sample works in an empty shop", async () => {

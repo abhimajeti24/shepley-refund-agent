@@ -43,7 +43,7 @@ export const actionsInWords = (actions: Proposal["action"][]) =>
     actions.map((a, i) => (i ? actionNames[a].toLowerCase() : actionNames[a])),
   );
 
-const nouns: Record<Proposal["action"], string> = {
+export const actionNouns: Record<Proposal["action"], string> = {
   refund: "refund",
   store_credit: "store credit",
   replacement: "replacement",
@@ -57,8 +57,8 @@ export const leftAsIs = (
   state: "done" | "in_doubt",
 ) =>
   state === "done"
-    ? `The ${nouns[action]} on this case is not taken back.`
-    : `The ${nouns[action]} on this case may or may not have gone through. This does not change it.`;
+    ? `The ${actionNouns[action]} on this case is not taken back.`
+    : `The ${actionNouns[action]} on this case may or may not have gone through. This does not change it.`;
 
 export const plural = (n: number, one: string) =>
   `${n} ${one}${n === 1 ? "" : "s"}`;

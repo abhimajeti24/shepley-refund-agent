@@ -28,7 +28,7 @@ import {
   raises,
 } from "@/memory/questions";
 import { type CaseState, checkProposal, type Proposal } from "@/shop/actions";
-import { clauseText } from "@/shop/policy";
+import { builtIn, clauseText } from "@/shop/policy";
 import { type Action, currentLimits } from "./limits";
 
 export type Rule =
@@ -141,7 +141,7 @@ async function rules(
   };
 
   // 2. Every clause it rests on must be in the policy.
-  const unknown = p.clauses.filter((c) => clauseText(c) === null);
+  const unknown = p.clauses.filter((c) => clauseText(c, builtIn) === null);
   if (unknown.length)
     return ask("citation", `The policy has no clause ${unknown.join(" or ")}.`);
   if (p.action === "reply_only")

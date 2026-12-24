@@ -1,6 +1,6 @@
 import type { AskDetail } from "@/asks/queries";
 import { day, daysLate } from "@/lib/format";
-import { clauseText } from "@/shop/policy";
+import { builtIn, clauseText } from "@/shop/policy";
 
 const gateRules = new Set([
   "refused",
@@ -55,7 +55,7 @@ function reasons(ask: AskDetail["ask"]) {
 /** The clauses a draft cites, each once, with what the policy says in it. */
 export const citedWords = (clauses: string[] | undefined): string[] =>
   [...new Set(clauses)].flatMap((id) => {
-    const words = clauseText(id);
+    const words = clauseText(id, builtIn);
     return words ? [`${id} ${words}`] : [];
   });
 

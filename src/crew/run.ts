@@ -16,7 +16,7 @@ import { caseEvents, cases } from "@/db/schema";
 import { candidates, type Shown } from "@/memory/answers";
 import type { Kind } from "@/memory/questions";
 import { checkProposal, saveProposal } from "@/shop/actions";
-import { currentPolicy } from "@/shop/policy";
+import { builtIn } from "@/shop/policy";
 import type { CrewTurn } from "./call";
 import type { Finding, IntakeForm, WorkerResult } from "./forms";
 import { type Journal, openJournal, RecordMismatch, SentBack } from "./journal";
@@ -248,7 +248,7 @@ export async function runCrew(opts: {
       const ended = await finish(tx);
       await j.record(
         "outcome",
-        { ...ended, signals, policyVersion: currentPolicy },
+        { ...ended, signals, policyVersion: builtIn.policyVersion },
         tx,
       );
       return ended;

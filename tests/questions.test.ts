@@ -5,7 +5,7 @@ import { type Tx, withWorkspace } from "@/db/client";
 import { caseEvents, shopProducts } from "@/db/schema";
 import { factsFor, openQuestions, raises } from "@/memory/questions";
 import type { Proposal } from "@/shop/actions";
-import { currentPolicy } from "@/shop/policy";
+import { builtIn } from "@/shop/policy";
 import { cases } from "../evals/cases";
 import { buildCase } from "../evals/fixture";
 import { rightAnswer } from "./helpers/answers";
@@ -246,7 +246,7 @@ describe.concurrent("open questions", () => {
         .where(eq(caseEvents.kind, "outcome")),
     );
     expect(outcome.data).toMatchObject({
-      policyVersion: currentPolicy,
+      policyVersion: builtIn.policyVersion,
       // Nobody read the message, so nothing is known of its intent.
       signals: { unread: true, form: null },
     });

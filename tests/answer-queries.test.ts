@@ -11,7 +11,7 @@ import {
 } from "@/db/schema";
 import { recordUses } from "@/memory/answers";
 import { answerDetail, listAnswers, usedOn } from "@/memory/queries";
-import { currentPolicy } from "@/shop/policy";
+import { builtIn } from "@/shop/policy";
 import { seedAnswer } from "../evals/fixture";
 import { lateYes } from "./helpers/answers";
 import { bareWorkspace } from "./helpers/db";
@@ -166,7 +166,7 @@ test("answers say why they do not apply, and stay inside their workspace", async
   const id = await withWorkspace(ws, async (tx) => {
     const id = await seedAnswer(tx, lateYes, now);
     await use(tx, id, "case1", "done");
-    await tx.update(answers).set({ policyVersion: currentPolicy + 1 });
+    await tx.update(answers).set({ policyVersion: builtIn.policyVersion + 1 });
     expect((await answerDetail(tx, id, now))?.standing).toBe("policy_changed");
     expect((await listAnswers(tx, now))[0].standing).toBe("policy_changed");
     return id;

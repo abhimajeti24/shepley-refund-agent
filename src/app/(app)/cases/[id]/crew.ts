@@ -6,7 +6,7 @@ import { ANSWER, quoted } from "@/crew/workers";
 import { dollars } from "@/lib/format";
 import type { Shown } from "@/memory/answers";
 import { Proposal } from "@/shop/actions";
-import { clauseText } from "@/shop/policy";
+import { builtIn, clauseText } from "@/shop/policy";
 
 /** One row of the timeline, with what it rests on under it. */
 export type Row = { text: string; quote?: string; details?: string[] };
@@ -115,7 +115,9 @@ export function crewRows() {
             const sources = new Set(
               r.findings.flatMap(({ sourceId: id }) => {
                 if (id.startsWith(ANSWER)) return ["a saved answer"];
-                return id === "Limits" || clauseText(id) !== null ? [id] : [];
+                return id === "Limits" || clauseText(id, builtIn) !== null
+                  ? [id]
+                  : [];
               }),
             );
             return {

@@ -1,0 +1,106 @@
+// The policy and limits a case runs under: the versions it was opened with,
+// written out from the shop's saved numbers.
+import { eq, max } from "drizzle-orm";
+import type { Tx } from "@/db/client";
+import { cases, limits, policyVersions } from "@/db/schema";
+import { type Action, defaultLimits, type Limits } from "@/gate/limits";
+import {
+  type Amounts,
+  type Book,
+  builtIn,
+  limits as builtInAmounts,
+  writeLimits,
+  writePolicy,
+} from "./policy";
+
+type Versions = Pick<Book, "policyVersion" | "limitsVersion">;
+
+/** The newest versions the shop has saved, or the built-in ones. */
+export async function newestVersions(tx: Tx): Promise<Versions> {
+  const [policy] = await tx
+    .select({ version: max(policyVersions.version) })
+    .from(policyVersions);
+  const [saved] = await tx
+    .select({ version: max(limits.version) })
+    .from(limits);
+  return {
+    policyVersion: policy.version ?? builtIn.policyVersion,
+    limitsVersion: saved.version ?? builtIn.limitsVersion,
+  };
+}
+
+async function policyAt(tx: Tx, version: number) {
+  if (version === builtIn.policyVersion)
+    return { days: builtIn.days, policy: builtIn.policy };
+  const [found] = await tx
+    .select({ days: policyVersions.days, clauses: policyVersions.clauses })
+    .from(policyVersions)
+    .where(eq(policyVersions.version, version));
+  if (!found) throw new Error("No such policy version");
+  return { days: found.days, policy: writePolicy(found.days, found.clauses) };
+}
+
+/** The amounts a saved version of the limits holds, and what it always asks about. */
+async function limitsAt(tx: Tx, version: number) {
+  if (version === builtIn.limitsVersion)
+    return { amounts: builtInAmounts, always: [] };
+  const [found] = await tx
+    .select({ values: limits.values })
+    .from(limits)
+    .where(eq(limits.version, version));
+  if (!found) throw new Error("No such limits version");
+  const values: Limits = {
+    ...defaultLimits,
+    ...(found.values as Partial<Limits>),
+  };
+  const amount = (a: keyof Amounts) => values[a].maxCents ?? builtInAmounts[a];
+  const amounts: Amounts = {
+    refund: amount("refund"),
+    store_credit: amount("store_credit"),
+    replacement: amount("replacement"),
+    cancel_order: amount("cancel_order"),
+  };
+  // The gate never stops a reply for this, so the text must not say it does.
+  const always = (
+    [
+      "refund",
+      "store_credit",
+      "replacement",
+      "return_label",
+      "cancel_order",
+    ] satisfies Action[]
+  ).filter((a) => values[a].alwaysAsk);
+  return { amounts, always };
+}
+
+async function bookAt(tx: Tx, v: Versions): Promise<Book> {
+  if (
+    v.policyVersion === builtIn.policyVersion &&
+    v.limitsVersion === builtIn.limitsVersion
+  )
+    return builtIn;
+  const { days, policy } = await policyAt(tx, v.policyVersion);
+  const { amounts, always } = await limitsAt(tx, v.limitsVersion);
+  return {
+    ...v,
+    days,
+    policy,
+    limits: writeLimits(amounts, days, always),
+  };
+}
+
+export async function bookOf(tx: Tx, caseId: string): Promise<Book> {
+  const [found] = await tx
+    .select({
+      policyVersion: cases.policyVersion,
+      limitsVersion: cases.limitsVersion,
+    })
+    .from(cases)
+    .where(eq(cases.id, caseId));
+  if (!found) throw new Error("No such case");
+  return bookAt(tx, found);
+}
+
+export async function newestBook(tx: Tx): Promise<Book> {
+  return bookAt(tx, await newestVersions(tx));
+}

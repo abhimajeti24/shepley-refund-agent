@@ -17,7 +17,7 @@ import {
 import type { Action } from "@/gate/limits";
 import { guestLimits } from "@/guest/limits";
 import { Proposal } from "@/shop/actions";
-import { currentPolicy } from "@/shop/policy";
+import { builtIn } from "@/shop/policy";
 import {
   type Answer,
   holds,
@@ -432,7 +432,7 @@ export async function saveAnswer(
       fromAsk: askId,
       fromCase: caseId,
       decidedBy: member.userId,
-      policyVersion: currentPolicy,
+      policyVersion: builtIn.policyVersion,
       reviewOn: reviewFrom(now),
       replaces,
       createdAt: now,
@@ -528,7 +528,7 @@ export async function confirmAnswer(
   await tx
     .update(answers)
     .set({
-      policyVersion: currentPolicy,
+      policyVersion: builtIn.policyVersion,
       reviewOn: reviewFrom(now),
       confirmedBy: member.userId,
       wrongAt: null,

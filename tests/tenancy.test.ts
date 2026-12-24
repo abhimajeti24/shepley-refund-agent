@@ -7,6 +7,7 @@ import {
   answerUses,
   caseEvents,
   cases,
+  policyVersions,
   proposals,
   shopActions,
   shopCustomers,
@@ -14,6 +15,7 @@ import {
   shopOrders,
   shopProducts,
 } from "@/db/schema";
+import { builtInDays } from "@/shop/policy";
 import { seedAnswer } from "../evals/fixture";
 import { bareWorkspace, owner } from "./helpers/db";
 
@@ -280,6 +282,10 @@ test("saved answers and their uses stay in their workspace, and are not rewritte
     ]);
   expect(await seen(ws)).toEqual([1, 1]);
   expect(await seen(other)).toEqual([0, 0]);
+  // The versions it was confirmed for before may be added to.
+  await withWorkspace(ws, (tx) =>
+    tx.update(answers).set({ earlierVersions: [1] }),
+  );
 
   const refused = (
     workspaceId: string,
@@ -312,6 +318,39 @@ test("saved answers and their uses stay in their workspace, and are not rewritte
     [ws],
   );
   expect(rows).toEqual([{ answers: 0, uses: 0 }]);
+});
+
+test("policy versions stay in their workspace, and are not rewritten", async () => {
+  const [ws, other] = await Promise.all([bareWorkspace(), bareWorkspace()]);
+  await withWorkspace(ws, (tx) =>
+    tx.insert(policyVersions).values({
+      workspaceId: ws,
+      version: 2,
+      days: builtInDays,
+      clauses: [],
+      author: "u1",
+    }),
+  );
+  const seen = (workspaceId: string) =>
+    withWorkspace(workspaceId, (tx) => tx.$count(policyVersions));
+  expect([await seen(ws), await seen(other)]).toEqual([1, 0]);
+
+  const refused = (run: Parameters<typeof withWorkspace>[1]) =>
+    reason(withWorkspace(ws, run));
+  expect([
+    await refused((tx) => tx.update(policyVersions).set({ clauses: ["x"] })),
+    await refused((tx) => tx.delete(policyVersions)),
+  ]).toEqual([
+    "permission denied for table policy_versions",
+    "permission denied for table policy_versions",
+  ]);
+
+  await owner.query("delete from auth.organization where id = $1", [ws]);
+  const { rows } = await owner.query(
+    "select count(*)::int n from policy_versions where workspace_id = $1",
+    [ws],
+  );
+  expect(rows).toEqual([{ n: 0 }]);
 });
 
 test("one action per case, ever", async () => {

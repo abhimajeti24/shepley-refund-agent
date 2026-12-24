@@ -11,7 +11,7 @@ import { shopCustomers } from "@/db/schema";
 import { type Rule, warning } from "@/gate/gate";
 import { openQuestions } from "@/memory/questions";
 import { Proposal } from "@/shop/actions";
-import { clauseText } from "@/shop/policy";
+import { builtIn, clauseText } from "@/shop/policy";
 import type { Told } from "@/site/demo";
 import { type Hard, harder } from "@/site/harder";
 import { cases } from "../evals/cases";
@@ -177,7 +177,9 @@ describe("the front page's harder tickets", () => {
       others.map(() => "waiting"),
     );
     // 4.1 leaves refund or replacement to the customer.
-    expect(clauseText("4.1")).toContain("whichever the customer prefers");
+    expect(clauseText("4.1", builtIn)).toContain(
+      "whichever the customer prefers",
+    );
     expect(note("f4")).toContain(
       "for that the policy gives the money back if that is what they ask for",
     );

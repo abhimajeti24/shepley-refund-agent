@@ -31,7 +31,7 @@ import {
   saveAnswer,
 } from "@/memory/save";
 import { type Proposal, saveProposal } from "@/shop/actions";
-import { currentPolicy } from "@/shop/policy";
+import { builtIn } from "@/shop/policy";
 import { seedAnswer } from "../evals/fixture";
 import { any, lateYes } from "./helpers/answers";
 import { parcel, shop } from "./helpers/shop";
@@ -527,7 +527,7 @@ describe.concurrent("saving", () => {
       fromAsk: askId,
       fromCase: "case1",
       decidedBy: "u1",
-      policyVersion: currentPolicy,
+      policyVersion: builtIn.policyVersion,
       replaces: null,
       retiredAt: null,
     });
@@ -961,15 +961,16 @@ describe.concurrent("confirming and stopping", () => {
     const id = await saved(ws, { askId }, await offered(ws, askId));
     await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), askId));
     await withWorkspace(ws, (tx) =>
-      tx
-        .update(answers)
-        .set({ policyVersion: currentPolicy + 1, reviewOn: new Date(0) }),
+      tx.update(answers).set({
+        policyVersion: builtIn.policyVersion + 1,
+        reviewOn: new Date(0),
+      }),
     );
     const before = Date.now();
     expect(await confirm(ws, id)).toEqual({ ok: true, id });
     const row = await one(ws, id);
     expect(row).toMatchObject({
-      policyVersion: currentPolicy,
+      policyVersion: builtIn.policyVersion,
       confirmedBy: "u2",
       wrongAt: null,
       wrongBy: null,
@@ -1035,7 +1036,7 @@ describe.concurrent("confirming and stopping", () => {
     await lapse(ws, id);
     const due = await seenNow(ws, id);
     await withWorkspace(ws, (tx) =>
-      tx.update(answers).set({ policyVersion: currentPolicy + 1 }),
+      tx.update(answers).set({ policyVersion: builtIn.policyVersion + 1 }),
     );
     expect(await confirm(ws, id, due)).toEqual(changed);
     expect(await live(ws)).toEqual([]);
