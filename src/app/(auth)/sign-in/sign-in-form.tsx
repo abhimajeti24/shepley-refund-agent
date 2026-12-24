@@ -20,9 +20,12 @@ const linkProblem = (status?: number) =>
 export function SignInForm({
   next,
   linkFailed,
+  ownerOnly,
 }: {
   next: string;
   linkFailed: boolean;
+  /** The host's mail reaches nobody else, so a stranger is told before trying. */
+  ownerOnly: boolean;
 }) {
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState(0); // how many links went out
@@ -95,7 +98,11 @@ export function SignInForm({
           label="Email"
           type="email"
           autoComplete="email"
-          hint="We'll send a link that signs you in. If you're new, it also makes your account."
+          hint={
+            ownerOnly
+              ? "For now these links only reach the owner of this site. Everyone else can open a guest shop below."
+              : "We'll send a link that signs you in. If you're new, it also makes your account."
+          }
           problem={problem}
           value={email}
           onChange={(e) => setEmail(e.target.value)}

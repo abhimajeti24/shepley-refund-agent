@@ -1,9 +1,17 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Resend } from "resend";
-import { env } from "./env";
+import { type Env, env } from "./env";
 
 type Mail = { to: string; subject: string; text: string };
+
+/** Resend's shared address sends only to the person whose account it is. */
+export const onlyReachesOwner = ({
+  MAIL_TRANSPORT,
+  MAIL_FROM,
+}: Pick<Env, "MAIL_TRANSPORT" | "MAIL_FROM"> = env) =>
+  MAIL_TRANSPORT === "resend" &&
+  /[@.]resend\.dev>?$/i.test((MAIL_FROM ?? "").trim());
 
 /** Throws if the mail was not accepted, so the caller never claims it was sent. */
 export async function sendMail(mail: Mail): Promise<void> {

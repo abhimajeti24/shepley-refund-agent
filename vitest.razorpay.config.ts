@@ -13,6 +13,7 @@ export default defineConfig({
   test: {
     include: ["tests/razorpay/**/*.test.ts"],
     globalSetup: "tests/global-setup.ts",
+    setupFiles: "tests/no-secrets.ts",
     testTimeout: 60_000,
     hookTimeout: 60_000,
   },

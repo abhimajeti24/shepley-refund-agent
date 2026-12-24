@@ -5,6 +5,7 @@ import { currentUser } from "@/auth/page";
 import { Moss } from "@/components/moss";
 import { OpenShop } from "@/components/open-shop";
 import { guestLimits } from "@/guest/limits";
+import { onlyReachesOwner } from "@/lib/mail";
 import { safeReturnPath } from "@/lib/return-path";
 import { SignInForm } from "./sign-in-form";
 
@@ -16,7 +17,11 @@ export default async function SignIn({ searchParams }: PageProps<"/sign-in">) {
   if (await currentUser()) redirect(next as "/asks");
   return (
     <>
-      <SignInForm next={next} linkFailed={query.error !== undefined} />
+      <SignInForm
+        next={next}
+        linkFailed={query.error !== undefined}
+        ownerOnly={onlyReachesOwner()}
+      />
       <div className="group mt-8 border-t border-line pt-8">
         <OpenShop kind="secondary" />
         <div className="mt-1.5 flex justify-between gap-x-4">

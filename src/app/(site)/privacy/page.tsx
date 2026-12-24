@@ -91,7 +91,8 @@ export default function Privacy() {
           Each case is worked by a run at Vercel, which keeps what the run was
           told and found, encrypted, while the run is going or waiting. For a
           guest shop that is deleted when the run ends. For an account it is
-          deleted within 66 days after.
+          deleted within 66 days after. A copy can stay in Vercel&rsquo;s
+          encrypted backups for a short time after that.
         </p>
         <p>
           Vercel keeps the ids and times of runs for up to a year. It also logs
