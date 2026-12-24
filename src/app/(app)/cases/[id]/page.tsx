@@ -63,7 +63,7 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
       {running && (
         <p className="mt-4 text-slate">
           <Live />
-          Running. This page updates every 2 seconds.
+          Running. This page updates by itself while you use it.
         </p>
       )}
       {c.state === "waiting" && c.openAskId && (

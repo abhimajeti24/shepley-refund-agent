@@ -1,14 +1,15 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useCallback } from "react";
+import { useNews } from "@/components/use-news";
 
-/** While a case runs, its page reads it again every 2 seconds. */
+/** While a case runs and someone is there, its page reads it again. */
 export function Live() {
   const router = useRouter();
-  useEffect(() => {
-    const timer = setInterval(() => router.refresh(), 2_000);
-    return () => clearInterval(timer);
-  }, [router]);
+  useNews(
+    2_000,
+    useCallback(() => router.refresh(), [router]),
+  );
   return null;
 }

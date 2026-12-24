@@ -13,6 +13,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Button } from "@/components/button";
+import { useNews } from "@/components/use-news";
 import { ifLost, noReply } from "../answers/buttons";
 import { undoAction } from "./actions";
 
@@ -86,14 +87,13 @@ export function Desk({ children }: { children: ReactNode }) {
 
   // Runs ask in the background, so look again every few seconds.
   // ponytail: polling; a stream from the runs is the upgrade if this gets busy.
-  useEffect(() => {
-    const look = setInterval(() => {
-      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+  useNews(
+    3_000,
+    useCallback(() => {
       router.refresh();
       setChecked(Date.now());
-    }, 3_000);
-    return () => clearInterval(look);
-  }, [router]);
+    }, [router]),
+  );
 
   useEffect(() => {
     const open = (e: MouseEvent) => {
@@ -295,14 +295,22 @@ export function Heading({
   );
 }
 
-/** "Checked just now", from the last time the screen looked. */
+/**
+ * "Checked just now", from the last time the screen looked. It looks at least
+ * twice a minute until nobody seems to be there: then it says how to go on.
+ */
 export function LastChecked() {
-  const { checked } = useDesk();
+  const { checked, online } = useDesk();
   const [now, setNow] = useState(checked);
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 15_000);
     return () => clearInterval(tick);
   }, []);
   const min = Math.floor((Math.max(now, checked) - checked) / 60_000);
-  return <>Checked {min < 1 ? "just now" : `${min} min ago`}.</>;
+  if (min < 1) return <>Checked just now.</>;
+  return (
+    <>
+      Checked {min} min ago.{online && " Press anywhere to check again."}
+    </>
+  );
 }
