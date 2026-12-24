@@ -62,7 +62,11 @@ export default async function Answers() {
               id={a.id}
               review={
                 needsReview(a.stops) && !a.otherDays
-                  ? { stops: a.stops, wrongAt: a.wrongAt }
+                  ? {
+                      stops: a.stops,
+                      wrongAt: a.wrongAt,
+                      newestPolicy: a.newestPolicy,
+                    }
                   : null
               }
               canEdit={!a.otherDays}

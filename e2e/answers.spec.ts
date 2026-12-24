@@ -297,8 +297,16 @@ test("an answer says every reason it stopped, and where it still counts", async 
   );
   await inspect(page, "an answer from before the policy changed");
 
-  // One given under the shop's own policy never counted for the samples.
+  // Saved while the page was open: the same reason, for a policy it never showed.
   await savePolicy(owner, 3);
+  await button(page, "Still right").click();
+  await expect(
+    page.getByText(
+      "The policy changed since you opened this page. Look at this answer again before you confirm it.",
+    ),
+  ).toBeFocused();
+
+  // One given under the shop's own policy never counted for the samples.
   await changeAnswer(owner, "policy_version = 2");
   await page.reload();
   await expect(counts).toHaveText(
@@ -306,7 +314,8 @@ test("an answer says every reason it stopped, and where it still counts", async 
   );
 
   // A second reason that this page has not shown.
-  await changeAnswer(owner, "review_on = now()");
+  // A day back: the database's clock may be ahead of the app's.
+  await changeAnswer(owner, "review_on = now() - interval '1 day'");
   await button(page, "Still right").click();
   await expect(
     page.getByText(

@@ -23,6 +23,7 @@ import type { Days } from "@/shop/policy";
 import {
   type Answer,
   allAnswers,
+  countsFor,
   holds,
   matches,
   mayAllow,
@@ -70,6 +71,8 @@ export const Seen = z.object({
     .array(z.enum(stopReasons))
     .refine((all) => new Set(all).size === all.length),
   wrongAt: z.date().nullable(),
+  /** The newest policy then: two changes of it in a row give the same reason. */
+  newestPolicy: z.int(),
 });
 export type Seen = z.infer<typeof Seen>;
 /** What a draft is for: a decision to save from, or an answer to edit. */
@@ -99,7 +102,7 @@ const refused = (problem: string): Refused => ({
 /**
  * Refuses when an answer is not in the state the person saw, down to every
  * reason it stopped. Keeping it and editing it both put it back in force, so
- * never past a reason they have not seen.
+ * never past a reason they have not seen, nor under a policy they have not.
  */
 function changedSince(
   answer: Answer,
@@ -109,16 +112,19 @@ function changedSince(
   before: string,
 ): Refused | null {
   const sameMark = answer.wrongAt?.getTime() === seen.wrongAt?.getTime();
-  if (sameMark && String(stops(answer, now, newest)) === String(seen.stops))
+  const samePolicy = newest === seen.newestPolicy;
+  if (
+    sameMark &&
+    samePolicy &&
+    String(stops(answer, now, newest)) === String(seen.stops)
+  )
     return null;
-  const what =
-    answer.wrongAt && !sameMark
-      ? "was just marked wrong"
-      : "changed since you opened it";
-  return {
-    ...refused(`This answer ${what}. Look at it again before you ${before}.`),
-    changed: true,
-  };
+  let what = "This answer changed since you opened it. Look at it";
+  if (answer.wrongAt && !sameMark)
+    what = "This answer was just marked wrong. Look at it";
+  else if (!samePolicy)
+    what = "The policy changed since you opened this page. Look at this answer";
+  return { ...refused(`${what} again before you ${before}.`), changed: true };
 }
 
 /** The versions an answer counts for once it is kept or edited under this one. */
@@ -316,10 +322,11 @@ async function answerById(tx: Tx, id: string): Promise<Answer | undefined> {
   return found;
 }
 
-/** The answers that could meet the same case, in force under a version both count for. */
+/** The answers that could meet the same case, in force under one of these versions. */
 async function colliding(
   tx: Tx,
-  a: Pick<Answer, "kind" | "when"> & Versions,
+  a: Pick<Answer, "kind" | "when">,
+  versions: number[],
   now: Date,
   except: string | null,
 ): Promise<Answer[]> {
@@ -328,7 +335,7 @@ async function colliding(
     (s) =>
       s.id !== except &&
       overlaps(s, a) &&
-      versionsOf(a).some((v) => !stops(s, now, v).length),
+      versions.some((v) => !stops(s, now, v).length),
   );
 }
 
@@ -449,7 +456,13 @@ export async function saveAnswer(
   const problem = problemWith(kind, { ...parsed.data, actions }, facts);
   if (problem) return refused(problem);
 
-  const found = await colliding(tx, { kind, when, ...versions }, now, replaces);
+  const found = await colliding(
+    tx,
+    { kind, when },
+    versionsOf(versions),
+    now,
+    replaces,
+  );
   const said = Settled.optional().safeParse(settled);
   const seen = new Set(said.data?.ids);
   if (
@@ -522,7 +535,11 @@ export async function preview(
 }> {
   // ponytail: the newest 200 cases, checked in code; a query once that is too few.
   const recent = await tx
-    .select({ caseId: cases.id, subject: cases.subject })
+    .select({
+      caseId: cases.id,
+      subject: cases.subject,
+      policyVersion: cases.policyVersion,
+    })
     .from(cases)
     .orderBy(desc(cases.createdAt))
     .limit(200);
@@ -556,10 +573,13 @@ export async function preview(
   ]);
   return {
     of: recent.length,
-    matches: recent.filter((c) => met.has(c.caseId)),
+    matches: recent
+      .filter((c) => met.has(c.caseId) && countsFor(answer, c.policyVersion))
+      .map(({ caseId, subject }) => ({ caseId, subject })),
     overlaps: await colliding(
       tx,
       answer,
+      versionsOf(answer),
       new Date(),
       "answerId" in from ? from.answerId : null,
     ),
@@ -589,7 +609,11 @@ export async function confirmAnswer(
     return refused("This answer was retired, so it cannot be confirmed.");
   const versions = await carriedOver(tx, answer, seen, now, "confirm it");
   if ("problem" in versions) return versions;
-  const found = await colliding(tx, { ...answer, ...versions }, now, id);
+  // Where it is in force already, a person has allowed what it stands beside.
+  const gained = versionsOf(versions).filter(
+    (v) => stops(answer, now, v).length,
+  );
+  const found = await colliding(tx, answer, gained, now, id);
   if (found.length) return { ok: false, why: "overlap", with: found };
   await tx
     .update(answers)

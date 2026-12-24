@@ -161,7 +161,7 @@ test("an edited answer leads to the version at the end, and keeps its own uses",
   });
 });
 
-test("answers say every reason they do not apply to the newest policy, and stay inside their workspace", async () => {
+test("answers say every reason they do not apply to the newest policy, and which that is, and stay inside their workspace", async () => {
   const ws = await bareWorkspace();
   const id = await withWorkspace(ws, async (tx) => {
     const id = await seedAnswer(tx, lateYes, now);
@@ -170,15 +170,16 @@ test("answers say every reason they do not apply to the newest policy, and stay 
       const [listed] = await listAnswers(tx, now);
       const detail = await answerDetail(tx, id, now);
       expect(detail?.stops).toEqual(listed.stops);
-      return listed.stops;
+      expect(detail?.newestPolicy).toBe(listed.newestPolicy);
+      return [listed.newestPolicy, ...listed.stops];
     };
-    expect(await said()).toEqual([]);
+    expect(await said()).toEqual([1]);
     await savePolicy(tx, 2, {});
-    expect(await said()).toEqual(["policy_changed"]);
+    expect(await said()).toEqual([2, "policy_changed"]);
     await tx
       .update(answers)
       .set({ reviewOn: now, wrongAt: now, wrongCase: "case1" });
-    expect(await said()).toEqual(["wrong", "policy_changed", "review_due"]);
+    expect(await said()).toEqual([2, "wrong", "policy_changed", "review_due"]);
     return id;
   });
   await withWorkspace(await bareWorkspace(), async (tx) => {

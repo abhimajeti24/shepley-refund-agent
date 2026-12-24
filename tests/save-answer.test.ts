@@ -214,8 +214,12 @@ const live = async (ws: string, version = builtIn.policyVersion) =>
 /** What a page shows of an answer's state, as the browser sends it back. */
 async function look(tx: Tx, id: string): Promise<Seen> {
   const [a] = await tx.select().from(answers).where(eq(answers.id, id));
-  const { policyVersion } = await newestVersions(tx);
-  return { stops: stops(a, new Date(), policyVersion), wrongAt: a.wrongAt };
+  const { policyVersion: newestPolicy } = await newestVersions(tx);
+  return {
+    stops: stops(a, new Date(), newestPolicy),
+    wrongAt: a.wrongAt,
+    newestPolicy,
+  };
 }
 const seenNow = (ws: string, id: string) =>
   withWorkspace(ws, (tx) => look(tx, id));
@@ -992,6 +996,12 @@ describe.concurrent("confirming and stopping", () => {
       why: "overlap",
       with: [{ id: newer }],
     });
+    // Nor does a new version of the policy let it back into the one they share.
+    await policy(ws, 2);
+    expect(await confirm(ws, old)).toMatchObject({
+      why: "overlap",
+      with: [{ id: newer }],
+    });
     expect(await live(ws)).toEqual([newer]);
   });
 
@@ -1184,6 +1194,24 @@ async function beforeAndSince() {
   const since = await saved(ws, { askId: b }, await offered(ws, b));
   return { ws, before, since };
 }
+/** A page that showed an answer under version 2, and version 3 saved since. */
+async function seenUnder2() {
+  const { ws, askId } = await late();
+  const draft = await offered(ws, askId);
+  const id = await saved(ws, { askId }, draft);
+  await policy(ws, 2);
+  const seen = await seenNow(ws, id);
+  await policy(ws, 3, { returnDays: 60 });
+  // The same reasons, so only the version tells the two apart.
+  expect((await seenNow(ws, id)).stops).toEqual(seen.stops);
+  return { ws, id, draft, seen };
+}
+const unseen = (before: string) => ({
+  ok: false,
+  why: "refused",
+  changed: true,
+  problem: `The policy changed since you opened this page. Look at this answer again before you ${before}.`,
+});
 const about = (days: number, now: number) => ({
   ok: false,
   why: "refused",
@@ -1253,6 +1281,69 @@ describe.concurrent("answers and the versions of the policy", () => {
     expect(await inTheWay({ askId })).toEqual([before]);
     expect(await inTheWay({ answerId: before })).toEqual([since]);
     expect(await inTheWay({ answerId: since })).toEqual([]);
+  });
+
+  test("the preview counts only cases of a version the answer would count for", async () => {
+    const { ws, before, since } = await beforeAndSince();
+    const { askId } = await ask(ws, "case3", {
+      draft: { ...refundHat, action: "replacement", amountCents: null },
+    });
+    const draft = await offered(ws, askId);
+    const covers = async (from: Source) => {
+      const found = await withWorkspace(ws, (tx) => preview(tx, from, draft));
+      return { of: found.of, cases: found.matches.map((m) => m.caseId) };
+    };
+    expect(await covers({ askId })).toEqual({
+      of: 3,
+      cases: ["case3", "case1"],
+    });
+    expect(await covers({ answerId: since })).toEqual({
+      of: 3,
+      cases: ["case2"],
+    });
+    expect(await covers({ answerId: before })).toEqual({
+      of: 3,
+      cases: ["case3", "case2", "case1"],
+    });
+  });
+
+  test("a confirm covers no policy saved since the page was opened", async () => {
+    const { ws, id, seen } = await seenUnder2();
+    const row = await one(ws, id);
+    expect(await confirm(ws, id, seen)).toEqual(unseen("confirm it"));
+    expect(await one(ws, id)).toEqual(row);
+    // Once that one has been shown, it does.
+    expect(await confirm(ws, id)).toEqual({ ok: true, id });
+    expect(await live(ws, 3)).toEqual([id]);
+  });
+
+  test("nor does an edit", async () => {
+    const { ws, id, seen, draft } = await seenUnder2();
+    const before = await all(ws);
+    expect(await save(ws, { answerId: id, seen }, draft)).toEqual(
+      unseen("save your edit"),
+    );
+    expect(await all(ws)).toEqual(before);
+    const made = await saved(ws, { answerId: id }, draft);
+    expect(await live(ws, 3)).toEqual([made]);
+  });
+
+  test("two answers to different questions block a confirm only where nobody has said so", async () => {
+    const { ws, a, b } = await twoQuiet();
+    const first = await saved(ws, { askId: a }, await offered(ws, a));
+    const second = await saved(ws, { askId: b }, await offered(ws, b), {
+      ids: [first],
+      choice: "different",
+    });
+    await policy(ws, 2);
+    // Both are in force under version 1, where a person allowed it.
+    expect(await confirm(ws, first)).toEqual({ ok: true, id: first });
+    expect(await confirm(ws, second)).toMatchObject({
+      why: "overlap",
+      with: [{ id: first }],
+    });
+    expect((await live(ws, 1)).sort()).toEqual([first, second].sort());
+    expect(await live(ws, 2)).toEqual([first]);
   });
 
   test("confirming adds the newest version to those an answer had, each once", async () => {
@@ -1348,13 +1439,15 @@ describe.concurrent("answers and the versions of the policy", () => {
   });
 });
 
-test("what a page says it saw is one of four reasons, each at most once", () => {
+test("what a page says it saw is one of four reasons, each at most once, and a policy", () => {
   const reads = (stops: string[]) =>
-    Seen.safeParse({ stops, wrongAt: null }).success;
+    Seen.safeParse({ stops, wrongAt: null, newestPolicy: 1 }).success;
   expect(reads([])).toBe(true);
   expect(reads(["wrong", "policy_changed", "review_due"])).toBe(true);
   expect(reads(["wrong", "wrong"])).toBe(false);
   expect(reads(["active"])).toBe(false);
+  // From a page opened before this was asked.
+  expect(Seen.safeParse({ stops: [], wrongAt: null }).success).toBe(false);
 });
 
 // Not concurrent: each holds connections open, and the pool has five.
@@ -1535,7 +1628,11 @@ test("the 101st answer is refused", async () => {
 });
 
 /** What a page showed of an answer in force. */
-const fresh: Seen = { stops: [], wrongAt: null };
+const fresh: Seen = {
+  stops: [],
+  wrongAt: null,
+  newestPolicy: builtIn.policyVersion,
+};
 
 describe.concurrent("who may", () => {
   test("a viewer can save, edit, confirm and retire nothing", async () => {

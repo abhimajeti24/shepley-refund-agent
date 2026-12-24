@@ -94,6 +94,8 @@ const withMark = (tx: Tx) =>
 export type Listed = Answer & {
   /** Every reason it does not apply to a new case. */
   stops: Stop[];
+  /** The newest version of the policy, which those reasons are for. */
+  newestPolicy: number;
   /** What to say when it is about other days than the policy now gives. */
   otherDays: string | null;
   uses: number;
@@ -108,15 +110,16 @@ export async function listAnswers(tx: Tx, now: Date): Promise<Listed[]> {
     asc(answers.id),
   );
   const uses = Map.groupBy(await carriedOut(tx), (u) => u.answerId);
-  const { policyVersion } = await newestVersions(tx);
+  const { policyVersion: newestPolicy } = await newestVersions(tx);
   const listed: Listed[] = [];
   for (const { answer: a, wrongOn } of found) {
     const mine = uses.get(a.id) ?? [];
     listed.push({
       ...a,
       wrongOn,
-      stops: stops(a, now, policyVersion),
-      otherDays: await otherDays(tx, a, policyVersion),
+      stops: stops(a, now, newestPolicy),
+      newestPolicy,
+      otherDays: await otherDays(tx, a, newestPolicy),
       uses: mine.length,
       recent: mine.slice(0, 10).map(({ answerId: _, ...u }) => u),
     });
@@ -146,11 +149,12 @@ export async function answerDetail(tx: Tx, id: string, now: Date) {
   const [found] = await withMark(tx).where(eq(answers.id, id));
   if (!found) return null;
   const uses = await carriedOut(tx, { answerId: id });
-  const { policyVersion } = await newestVersions(tx);
+  const { policyVersion: newestPolicy } = await newestVersions(tx);
   return {
     ...found,
-    stops: stops(found.answer, now, policyVersion),
-    otherDays: await otherDays(tx, found.answer, policyVersion),
+    stops: stops(found.answer, now, newestPolicy),
+    newestPolicy,
+    otherDays: await otherDays(tx, found.answer, newestPolicy),
     uses: uses.map(({ answerId: _, ...u }): UsedCase => u),
     replacedBy: (await latestVersion(tx, id))?.id ?? null,
   };

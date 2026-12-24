@@ -42,6 +42,9 @@ export default async function AnswerPage({
   });
   if (!found) notFound();
   const { answer, stops, otherDays, uses, replacedBy, wrongOn, edit } = found;
+  const { newestPolicy } = found;
+  /** What this page shows of its state, for the changes made from it. */
+  const seen = { stops, wrongAt: answer.wrongAt, newestPolicy };
 
   if (edit && (await searchParams).edit)
     return (
@@ -57,11 +60,7 @@ export default async function AnswerPage({
             />
           </div>
         )}
-        <EditAnswer
-          id={id}
-          offer={edit}
-          seen={{ stops, wrongAt: answer.wrongAt }}
-        />
+        <EditAnswer id={id} offer={edit} seen={seen} />
       </article>
     );
   return (
@@ -116,11 +115,7 @@ export default async function AnswerPage({
           {approver && !answer.retiredAt && (
             <AnswerButtons
               id={id}
-              review={
-                needsReview(stops) && !otherDays
-                  ? { stops, wrongAt: answer.wrongAt }
-                  : null
-              }
+              review={needsReview(stops) && !otherDays ? seen : null}
               canEdit={edit !== null}
               uses={uses.length}
               recent={uses.slice(0, 10)}
