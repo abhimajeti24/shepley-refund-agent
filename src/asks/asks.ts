@@ -154,6 +154,13 @@ export type DecideResult =
   | { ok: false; why: "facts_changed"; changes: string[] }
   | { ok: false; why: "refused"; problem: string };
 
+/**
+ * What was asked when there is no more recording, or no model. An answer would
+ * only lead back to the same question, round and round, so all a person can do
+ * is take over. The screen offers nothing else there.
+ */
+export const onlyTakeOver = ["recording_over", "model_unavailable"];
+
 const refused = (problem: string) => ({
   ok: false as const,
   why: "refused" as const,
@@ -273,6 +280,10 @@ export async function decide(
       chosen = await saveProposal(tx, ask.caseId, c.proposal, member.userId);
     }
   }
+  if (c.choice === "decline" && onlyTakeOver.includes(ask.rule))
+    return refused(
+      "Nothing can carry this on, so a person finishes it. Take it over.",
+    );
   const reason = c.choice === "decline" ? c.reason.trim() : null;
   if (c.choice === "decline" && !reason)
     return refused("Say why, so the agent can try again.");

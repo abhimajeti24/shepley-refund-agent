@@ -2,7 +2,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { waitForHook, waitForSleep } from "@workflow/vitest";
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
-import { getRun, type Run, start } from "workflow/api";
+import { getHookByToken, getRun, type Run, start } from "workflow/api";
 import { getWorld } from "workflow/runtime";
 import { replayClient } from "@/agent/run";
 import type { Choice } from "@/asks/asks";
@@ -211,6 +211,39 @@ describe.concurrent("a case as a durable run", () => {
     expect(await look(ws)).toMatchObject({
       refunded: 2400,
       actions: [{ kind: "refund" }],
+    });
+  });
+
+  test("stopped again at every resume: after ten a person has it, and nothing went out", async () => {
+    const ws = await replayed(crew(refundHat));
+    const admin = { userId: "a1", workspaceId: ws, role: "admin" } as const;
+    await stopAll(admin, true);
+    const run = await begin(ws);
+    await letItGo(run);
+    const [p] = await withWorkspace(ws, (tx) =>
+      tx.select({ id: proposals.id }).from(proposals),
+    );
+    let held = 0;
+    let last = "";
+    const ended = async () => (await run.status) !== "running";
+    while (!(await ended()) && held < 12) {
+      const hook = await getHookByToken(`resume:${p.id}`).catch(() => null);
+      if (hook && hook.hookId !== last) {
+        last = hook.hookId;
+        held++;
+        // Resumed and stopped again before the run could look.
+        await wake(`resume:${p.id}`);
+      }
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    expect(held).toBe(10);
+    expect(await run.returnValue).toBe("taken_over");
+    expect(await look(ws)).toMatchObject({
+      state: "taken_over",
+      refunded: 0,
+      asks: [],
+      actions: [],
+      executions: [],
     });
   });
 

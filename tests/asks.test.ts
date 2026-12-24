@@ -476,6 +476,46 @@ describe.concurrent("answering an ask", () => {
     expect(after.state).toBe("working");
   });
 
+  test.each([
+    "recording_over",
+    "model_unavailable",
+  ])("%s: nothing can carry it on, so only taking over is an answer", async (rule) => {
+    const ws = await shop();
+    // The rule decides, not the words: older asks still invite an answer.
+    const ask = await withWorkspace(ws, (tx) =>
+      openAsk(tx, {
+        caseId: "case1",
+        proposalId: null,
+        rule,
+        question: "The recording ends here. What should happen?",
+        found: [],
+        wouldDo: "",
+      }),
+    );
+    const events = () => withWorkspace(ws, (tx) => tx.$count(caseEvents));
+    const before = await events();
+    expect(
+      await answer(ws, approver(ws), ask.id, {
+        choice: "decline",
+        reason: "Refund half of it.",
+      }),
+    ).toEqual({
+      ok: false,
+      why: "refused",
+      problem:
+        "Nothing can carry this on, so a person finishes it. Take it over.",
+    });
+    expect(await events()).toBe(before);
+    expect(await stored(ws)).toMatchObject({
+      decisions: [],
+      state: "waiting",
+    });
+    expect(
+      await answer(ws, approver(ws), ask.id, { choice: "take_over" }),
+    ).toEqual({ ok: true });
+    expect((await stored(ws)).state).toBe("taken_over");
+  });
+
   test("taking over ends the agent's part", async () => {
     const { ws, ask } = await waiting();
     expect(

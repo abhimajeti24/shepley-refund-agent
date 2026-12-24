@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import pg from "pg";
 import { closesAt, guestLimits } from "../src/guest/limits";
 import { expect, test } from "./fixtures";
+import { inspect } from "./inspect";
 
 // Each test opens its own shop.
 test.describe.configure({ timeout: 120_000 });
@@ -114,6 +115,64 @@ test("from the sign-in screen to a shop of one's own in one press, and through t
 
   await runSample(page, "Tom H.");
   await runSample(page, "Priya N.");
+});
+
+test("where the recording ends, only taking over is offered, by mouse and by keyboard", async ({
+  page,
+}) => {
+  await openShop(page);
+  await runSample(page, "Maya R.");
+  await asks(page).first().click();
+  await button(page, "Approve refund of $95.00").click();
+  await button(page, "Just this once").click();
+  await runSample(page, "Tom H.");
+  await runSample(page, "Priya N.");
+
+  /** Says no once, and opens the question that comes after it. */
+  async function decline(customer: string) {
+    await asks(page).filter({ hasText: customer }).click();
+    await expect(heading(page)).toHaveText(/^Refund \$\d+\.00 on order \d+\?$/);
+    await button(page, "Decline").click();
+    await page.getByLabel("Why not?").fill("No refund on this one.");
+    await button(page, "Decline").click();
+    await expect(page.getByText(/^Declined\./)).toBeVisible();
+    await page.goto("/asks");
+    const over = asks(page).filter({ hasText: "The recording ends here" });
+    await expect(over).toContainText(customer, { timeout: 30_000 });
+    await over.click();
+    await expect(heading(page)).toHaveText(
+      "The recording ends here, so a person finishes this one.",
+    );
+  }
+  const offered = () =>
+    page.getByRole("article").getByRole("button").allInnerTexts();
+
+  await decline("Priya N.");
+  expect(await offered()).toEqual(["Take over"]);
+  await inspect(page, "a question nothing can carry on");
+  for (const key of ["d", "c", "Control+Enter"]) await page.keyboard.press(key);
+  await expect(page.getByRole("article").getByRole("textbox")).toHaveCount(0);
+  expect(await offered()).toEqual(["Take over"]);
+  await button(page, "Take over").focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByText("Taken over. Shepley stopped working on it."),
+  ).toBeVisible();
+
+  await page.goto("/asks");
+  await decline("Tom H.");
+  expect(await offered()).toEqual(["Take over"]);
+  await button(page, "Take over").click();
+  await expect(
+    page.getByText("Taken over. Shepley stopped working on it."),
+  ).toBeVisible();
+
+  await page.goto("/cases?state=taken_over");
+  await expect(main(page).getByRole("row")).toHaveText([
+    /^Case/,
+    /^Priya N\./,
+    /^Tom H\./,
+  ]);
 });
 
 test.describe("in a zone that is not UTC", () => {

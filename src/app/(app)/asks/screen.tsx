@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { onlyTakeOver } from "@/asks/asks";
 import type { AskDetail, OpenAsk } from "@/asks/queries";
 import { askWords } from "@/asks/words";
 import type { Member } from "@/auth/guard";
@@ -189,6 +190,7 @@ export async function AskView({
         cardLast4={order?.cardLast4 ?? null}
         level={level === 1 ? 2 : 3}
         closed={closed}
+        onlyTakeOver={onlyTakeOver.includes(ask.rule)}
         offer={offer}
       />
     </article>

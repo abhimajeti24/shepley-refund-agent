@@ -33,6 +33,8 @@ const MODEL = "claude-opus-5-5";
 const EFFORT = "medium";
 /** How long a person has to stop an action before it goes out. */
 const UNDO = "5s";
+/** How often a case may be held at its action before a person has it. */
+const MOST_HELD = 10;
 
 /** What the run does next. */
 type Next =
@@ -54,10 +56,11 @@ export async function caseFlow(
 ): Promise<End> {
   "use workflow";
   let next: Next = { work: true };
+  const held = { times: 0 };
   let failures = 0;
   while (true) {
     try {
-      const after = await pass(workspaceId, caseId, next);
+      const after = await pass(workspaceId, caseId, next, held);
       if (typeof after === "string") return after;
       next = after;
       failures = 0;
@@ -85,6 +88,7 @@ async function pass(
   workspaceId: string,
   caseId: string,
   next: Next,
+  held: { times: number },
 ): Promise<Next | End> {
   if ("work" in next) return agentStep(workspaceId, caseId);
   if ("broken" in next)
@@ -96,7 +100,7 @@ async function pass(
       ? { ask: question }
       : { execute: next.proposalId, askId: null };
   }
-  return carryOut(workspaceId, caseId, next.execute, next.askId);
+  return carryOut(workspaceId, caseId, next.execute, next.askId, held);
 }
 
 /** Opens the ask and waits for a person's answer. */
@@ -137,6 +141,7 @@ async function carryOut(
   caseId: string,
   proposalId: string,
   askId: string | null,
+  held: { times: number },
 ): Promise<Next | End> {
   // ponytail: the agent's own actions wait the five seconds too, though only
   // a person's approval can be undone; an admin can still stop all runs.
@@ -161,6 +166,10 @@ async function carryOut(
     // then, and the case shows it. The gate inside the claim closes the gap.
     outcome = await executeStep(workspaceId, proposalId, askId);
     if (outcome !== "paused") break;
+    // Stopped again at every resume, it would go round for ever at the host's
+    // cost, and nothing would ever go out.
+    if (++held.times > MOST_HELD)
+      return handOverStep(workspaceId, caseId, proposalId);
     // An admin stopped all runs: the case waits as it is until they resume.
     // The hook is registered before looking again, so a resume between the
     // two is not missed.
@@ -234,7 +243,7 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
       ask: {
         proposalId: null,
         rule: "recording_over",
-        question: "The recording ends here. What should happen?",
+        question: "The recording ends here, so a person finishes this one.",
         found: [],
         wouldDo: "",
       },
@@ -468,6 +477,25 @@ async function executeStep(
   if (c.replay?.flaky && getStepMetadata().attempt === 1)
     throw new Error("The connection dropped after the shop acted.");
   return outcome;
+}
+
+/** A person has the case from here, as when they take it over themselves. */
+async function handOverStep(
+  workspaceId: string,
+  caseId: string,
+  proposalId: string,
+): Promise<End> {
+  "use step";
+  return withWorkspace(workspaceId, async (tx) => {
+    // Begun before it was held: the shop may have acted, so they must look.
+    const [begun] = await tx
+      .select({ id: executions.id })
+      .from(executions)
+      .where(eq(executions.proposalId, proposalId));
+    const state = begun ? "in_doubt" : "taken_over";
+    await tx.update(cases).set({ state }).where(eq(cases.id, caseId));
+    return state;
+  });
 }
 
 async function stoppedStep(workspaceId: string) {

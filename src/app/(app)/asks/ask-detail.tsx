@@ -94,6 +94,7 @@ export function Decide({
   cardLast4,
   level,
   closed,
+  onlyTakeOver,
   offer,
 }: {
   askId: string;
@@ -106,6 +107,8 @@ export function Decide({
   level: 2 | 3;
   /** Why nobody can answer here, if so. */
   closed: string | null;
+  /** No answer would carry this case on, so none is offered. */
+  onlyTakeOver: boolean;
   /** The answer that can be saved now that it is approved, if any. */
   offer: Offer | null;
 }) {
@@ -396,16 +399,18 @@ export function Decide({
                       Change
                     </Button>
                   ))}
+                {!onlyTakeOver && (
+                  <Button
+                    kind={proposal ? "secondary" : "primary"}
+                    data-key="decline"
+                    onClick={() => setMode("decline")}
+                  >
+                    {proposal ? "Decline" : "Answer"}
+                  </Button>
+                )}
                 <Button
-                  kind={proposal ? "secondary" : "primary"}
-                  data-key="decline"
-                  onClick={() => setMode("decline")}
-                >
-                  {proposal ? "Decline" : "Answer"}
-                </Button>
-                <Button
-                  kind="quiet"
-                  className="sm:ml-auto"
+                  kind={onlyTakeOver ? "primary" : "quiet"}
+                  className={onlyTakeOver ? "" : "sm:ml-auto"}
                   busy={off}
                   onClick={takeOver}
                 >

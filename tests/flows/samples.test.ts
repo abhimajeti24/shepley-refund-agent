@@ -1,11 +1,15 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, test, vi } from "vitest";
+import { getHookByToken, getRun } from "workflow/api";
+import { getWorld } from "workflow/runtime";
+import { openAsks } from "@/asks/queries";
 import type { Role } from "@/auth/roles";
 import { ANSWER, crewVersion } from "@/crew/workers";
 import { withWorkspace } from "@/db/client";
 import {
   answerUses,
   asks,
+  caseEvents,
   cases,
   executions,
   proposals,
@@ -200,7 +204,7 @@ describe.concurrent("sample cases", () => {
   test.each([
     ["the late tarp", "again"],
     ["the flagged sample", "flagged"],
-  ] as const)("a no on %s says the recording ends here", async (_, which) => {
+  ] as const)("a no on %s says the recording ends here, and a second no is refused", async (_, which) => {
     const ws = await shop();
     const { caseId, ask } = await asked(ws, which);
     await decline(ws, ask.id);
@@ -210,11 +214,39 @@ describe.concurrent("sample cases", () => {
     const after = await look(ws, caseId);
     expect(after).toMatchObject({ state: "waiting", actions: [] });
     expect(after.replay).not.toHaveProperty("afterNo");
-    expect(after.asks.find((a) => a.id !== ask.id)).toMatchObject({
+    const over = after.asks.find((a) => a.id !== ask.id);
+    expect(over).toMatchObject({
       rule: "recording_over",
-      question: "The recording ends here. What should happen?",
+      question: "The recording ends here, so a person finishes this one.",
       proposalId: null,
     });
+
+    // An answer here would only lead to the same question again, so it is
+    // refused, and the run never hears of it.
+    const askId = over?.id as string;
+    const { runId } = await getHookByToken(`ask:${askId}`);
+    const kept = async () => ({
+      events: await withWorkspace(ws, (tx) =>
+        tx.$count(caseEvents, eq(caseEvents.caseId, caseId)),
+      ),
+      run: (await (await getWorld()).events.list({ runId })).data.length,
+    });
+    const before = await kept();
+    expect(before.run).toBeGreaterThan(0);
+    expect(
+      await answerAsk(member(ws), askId, {
+        choice: "decline",
+        reason: "Still no.",
+      }),
+    ).toMatchObject({ ok: false, why: "refused" });
+    expect(await kept()).toEqual(before);
+    expect(await withWorkspace(ws, openAsks)).toMatchObject([{ id: askId }]);
+    expect((await look(ws, caseId)).asks).toHaveLength(2);
+
+    expect(await answerAsk(member(ws), askId, { choice: "take_over" })).toEqual(
+      { ok: true },
+    );
+    expect(await getRun(runId).returnValue).toBe("taken_over");
   });
 
   test("again asks when nothing was saved", async () => {
