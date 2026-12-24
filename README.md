@@ -25,7 +25,7 @@
   <a href="../../actions/workflows/ci.yml"><img src="../../actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
 </p>
 
-> **Status: it asks once, and that has been measured.** When the policy does not settle a case, a person answers and can save the answer. On 20 cases it had never seen, run four times each, Shepley used the saved answer in 39 of the 40 runs where one applied, and never where it did not. [The score](evals/README.md) also has every mistake, and says where one agent does as well as the crew for a third of the price. The live site has no model key. The models' part of its sample cases and of its front page is a recording of real runs, and the screen says so. The gate, the database, the executor, the saved answers and the endings are real. Sign-in emails reach only the owner until the project has its own domain, so the guest shop is the way in.
+> **Status: it asks once, and that has been measured.** When the policy does not settle a case, a person answers and can save the answer. On 20 cases it had never seen, run four times each, Shepley used the saved answer in 39 of the 40 runs where one applied, and never where it did not. [The score](evals/README.md) also has every mistake, and says where one agent does as well as the crew for a third of the price. The live site has no model key. The models' part of its sample cases and of its front page is a recording of real runs, and the screen says so. In a guest shop the gate, the database, the executor, the saved answers and the endings are real. The front page's were worked beforehand. Sign-in emails reach only the owner until the project has its own domain, so the guest shop is the way in.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/front-dark.png">
@@ -136,7 +136,7 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 
 **No answer never means yes.** A question waits on a durable hook, at no cost, until a person answers. There is no deadline after which it approves itself.
 
-**The front page cannot say what the product would not.** [`tests/flows/demo.flow.test.ts`](tests/flows/demo.flow.test.ts) plays its case through the real gate, database and executor on each choice a visitor has. The page shows a file made from that run, and the test fails when the product would now say something else.
+**The front page's case cannot drift from the product.** [`tests/flows/demo.flow.test.ts`](tests/flows/demo.flow.test.ts) plays its case through the real gate, database and executor on each choice a visitor has. The page shows a file made from that run, and the test fails when the product would now say something else.
 
 **A guest is an ordinary account with one more column.** The same screens and row-level security serve a guest, and what a guest may not do is refused on the server. A durable run sleeps for a day and then [deletes the guest and the shop](src/guest/close.ts), with a sweep behind it in case the run is lost.
 
@@ -184,7 +184,7 @@ pnpm test:e2e                               # the real build in a real browser
 pnpm test:razorpay                          # refunds on Razorpay's test mode; needs test keys
 ```
 
-The browser tests run in Chromium only. The last of them fail when the front page gets slow on a slowed phone. The first two suites use the server in `.env.local` but create their own databases, `shepley_test` and `shepley_e2e`. Your development data is left alone.
+The browser tests run in Chromium only. The last of them fail when the front page gets slow on a slowed phone. `pnpm test` and `pnpm test:e2e` use the server in `.env.local` but create their own databases, `shepley_test` and `shepley_e2e`. Your development data is left alone.
 
 ## Find your way around
 

@@ -12,7 +12,8 @@ import { auth } from "@/auth/server";
 import { authTransaction, withWorkspace } from "@/db/client";
 import { asks, cases, proposals, shopOrders } from "@/db/schema";
 import { startCase, startSampleCase, stopAll } from "@/flows/start";
-import { closeShop, sweep } from "@/guest/close";
+import { closeFlow, closeShop, sweep } from "@/guest/close";
+import { closesAt } from "@/guest/limits";
 import { env } from "@/lib/env";
 import { seedSampleShop } from "@/shop/seed";
 import {
@@ -190,7 +191,7 @@ describe("opening a guest shop", () => {
     );
     expect(orders).toBe(1200);
     const { rows } = await owner.query(
-      `select u.name, u.email, u.guest, o.name as shop
+      `select u.name, u.email, u.guest, u.created_at, o.name as shop
        from auth."user" u, auth.organization o where u.id = $1 and o.id = $2`,
       [member.userId, member.workspaceId],
     );
@@ -199,9 +200,18 @@ describe("opening a guest shop", () => {
         name: "Guest",
         email: expect.stringMatching(/^guest-[0-9a-f-]{36}@guest\.invalid$/),
         guest: true,
+        created_at: expect.any(Date),
         shop: "Guest shop",
       },
     ]);
+    // The run that deletes it all is told to, 24 hours after it was made.
+    const made: Date = rows[0].created_at;
+    expect(start).toHaveBeenCalledWith(
+      closeFlow,
+      [member.userId, closesAt(made)],
+      expect.anything(),
+    );
+    expect(closesAt(made).getTime() - made.getTime()).toBe(86_400_000);
   });
 
   test("someone signed in keeps their session and nothing is made", async () => {

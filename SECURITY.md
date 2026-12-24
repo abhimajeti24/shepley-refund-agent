@@ -19,11 +19,13 @@ Anyone may open the front page, the Results and Privacy pages and the sign-in sc
 | Limit | Where it is checked |
 |---|---|
 | A guest shop is closed after 24 hours | `tests/flows/guest.flow.test.ts` |
-| One internet address gets 5 tries a day at opening one, then it is refused | `tests/flows/guest.flow.test.ts` |
+| One internet address gets 5 tries at opening one, then it is refused until a day after the last one | `tests/flows/guest.flow.test.ts` |
 | 100 guest shops can be open at once, also when two are opened at the same moment | `tests/flows/guest.flow.test.ts` |
 | A request to open one that comes from another site is refused | `tests/flows/guest.flow.test.ts` |
 | Only looking at the public pages stores no count of your address | `tests/auth.test.ts` |
-| A shop runs 20 sample cases | `tests/flows/guest.flow.test.ts` |
+| A shop runs 10 sample cases | `tests/flows/guest.flow.test.ts` |
+| Where nothing can carry a case on, its question offers only taking over, so no answer makes it ask again | `tests/asks.test.ts`, `tests/flows/samples.test.ts` |
+| A run that **Stop all runs** has held 10 times hands its case to a person at the next stop | `tests/flows/case.flow.test.ts` |
 | A shop keeps 100 saved answers | `tests/save-answer.test.ts` |
 | A shop takes 100 undos. Cases undone at the same moment can pass this by a few | `tests/asks.test.ts` |
 | A reason holds 1,000 characters, a changed reply 5,000, and it cites 20 clauses of 20 characters at most | `tests/asks.test.ts` |
@@ -39,10 +41,10 @@ Anyone may open the front page, the Results and Privacy pages and the sign-in sc
 |---|---|
 | Its own run deletes it after 24 hours: the guest, the shop, every row and what the runs were told | `tests/flows/guest.flow.test.ts` |
 | The guest can delete it at once on the Account page | `tests/flows/guest.flow.test.ts` |
-| If a run is lost, the next press of the button closes up to five shops that are more than 25 hours old, oldest first | `tests/flows/guest.flow.test.ts` |
+| If a run is lost, the next new guest closes up to five shops that are more than 25 hours old, oldest first | `tests/flows/guest.flow.test.ts` |
 | Closing never touches a real account, or any shop but the one made for that guest | `tests/flows/guest.flow.test.ts` |
 
-Not covered: the 5 tries are counted by IP address, so an office shares them, and someone with many addresses gets round them. Then the 100 open shops are the wall, and someone who fills them shuts other guests out until those shops close. There is no bot check.
+Not covered: the 5 tries are counted by IP address, so an office shares them, and someone with many addresses gets round them. Then the 100 open shops are the wall, and someone who fills them shuts other guests out until those shops close. There is no bot check. If closing stops right after the shop is deleted, a waiting run may never end, and what it was told stays with the host.
 
 ## What to expect from the design
 
