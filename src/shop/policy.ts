@@ -76,6 +76,17 @@ export function writePolicy(days: Days, own: string[]): string {
   return `${text}\n\n8 This shop's own rules\n${section}`;
 }
 
+const line = (text: string) => {
+  const [number] = text.split(" ", 1);
+  return { number, words: text.slice(number.length + 1) };
+};
+/** The policy's text for a screen: each part's title, and the clauses in it. */
+export const partsOf = (policy: string) =>
+  policy.split("\n\n").map((part) => {
+    const [title, ...clauses] = part.split("\n");
+    return { ...line(title), clauses: clauses.map(line) };
+  });
+
 const dollars = (cents: number) =>
   `$${cents % 100 ? (cents / 100).toFixed(2) : cents / 100}`;
 

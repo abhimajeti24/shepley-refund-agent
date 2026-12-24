@@ -6,6 +6,7 @@ import {
   builtInDays,
   clauseText,
   limits,
+  partsOf,
   quoteFits,
   writeLimits,
   writePolicy,
@@ -103,6 +104,32 @@ describe("a policy written from numbers", () => {
     expect(clauseText("8.11", other)).toBeNull();
     expect(quoteFits("8.10", "Own rule 10.", other)).toBe(true);
     expect(quoteFits("8.10", "Own rule 10.", builtIn)).toBe(false);
+  });
+
+  test("the text comes apart into its parts, and nothing is lost", () => {
+    const numbered = ({ number, words }: { number: string; words: string }) =>
+      `${number} ${words}`;
+    for (const { policy } of [builtIn, other])
+      expect(
+        partsOf(policy)
+          .map((p) => [p, ...p.clauses].map(numbered).join("\n"))
+          .join("\n\n"),
+      ).toBe(policy);
+    expect(partsOf(builtIn.policy)[2]).toEqual({
+      number: "3",
+      words: "Final sale",
+      clauses: [
+        {
+          number: "3.1",
+          words: "Final-sale items cannot be returned, exchanged or refunded.",
+        },
+      ],
+    });
+    expect(partsOf(other.policy)[7]).toMatchObject({
+      number: "8",
+      words: "This shop's own rules",
+      clauses: { length: 10, 0: { number: "8.1", words: "Own rule 1." } },
+    });
   });
 
   test("an amount is written in dollars, with cents only when it has some", () => {

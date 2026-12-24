@@ -694,3 +694,419 @@ test("before scripts run, a press saves nothing", async ({ browser }) => {
   await expect(bare).toHaveURL("/limits");
   await context.close();
 });
+
+test.describe("the policy", () => {
+  const days = amount;
+  const returnWindow = (page: Page) =>
+    days(page, "Return window days from delivery");
+  const clause = (page: Page, number: string) =>
+    amount(page, `Clause ${number}`);
+  /** The policy in use, as text. */
+  const inUse = (page: Page) =>
+    main(page).getByRole("region", { name: /^Version \d+, in use$/ });
+  /** One clause of it. */
+  const says = (page: Page, number: string) =>
+    inUse(page)
+      .getByRole("listitem")
+      .filter({ has: page.getByText(number, { exact: true }) });
+  const SAVED = /^Version \d+ is saved\. New cases take it\.$/;
+  const CHANGED = "The policy changed since you opened this page.";
+  const [KIND, FINAL, QUICK] = [
+    "Thank people for writing.",
+    "Gift cards are final.",
+    "Answer in one paragraph.",
+  ];
+
+  async function openPolicy(page: Page) {
+    const email = await newShop(page);
+    await page.goto("/policy");
+    return email;
+  }
+  async function add(page: Page, number: string, text: string) {
+    await button(page, "Add a clause").click();
+    await expect(clause(page, number)).toBeFocused();
+    await clause(page, number).fill(text);
+  }
+  async function save(page: Page) {
+    await button(page, "Save policy").click();
+    await expect(main(page).getByText(SAVED)).toBeVisible();
+  }
+
+  test("an admin changes it, and confirms the saved answer it stopped", async ({
+    page,
+  }) => {
+    await withAsks(page);
+    await button(page, "Approve refund of $95.00").click();
+    await button(page, "Save answer").click();
+    await expect(page.getByText(/^Saved\./)).toBeVisible();
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Settings" })
+      .click();
+    await page
+      .getByRole("navigation", { name: "Settings" })
+      .getByRole("link", { name: "Policy" })
+      .click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Policy");
+    await expect(main(page)).toContainText(
+      "None yet. This is the policy every shop starts with.",
+    );
+    // All of it, in order, with its titles as headings.
+    await expect(main(page).getByRole("heading", { level: 3 })).toHaveText([
+      "1 Every request",
+      "2 Changed your mind",
+      "3 Final sale",
+      "4 Damaged, faulty or wrong items",
+      "5 Delivery",
+      "6 Cancelling",
+      "7 Prices and goodwill",
+      "Day counts",
+      "Your own clauses",
+    ]);
+    await expect(says(page, "2.1")).toContainText("within 30 days of delivery");
+    await expect(main(page)).not.toContainText("Sample cases are recordings");
+
+    await returnWindow(page).fill("45");
+    await add(page, "8.1", FINAL);
+    const stops = (words: string) =>
+      main(page).getByText(words, { exact: true });
+    await expect(
+      stops("1 saved answer stops for new cases until someone confirms it."),
+    ).toBeVisible();
+    const report = days(page, "Reporting damage days from ordering");
+    await report.fill("60");
+    await expect(
+      stops(
+        "1 saved answer stops for new cases. It is about late parcels and cannot be confirmed. Shepley will ask again.",
+      ),
+    ).toBeVisible();
+    await report.fill("30");
+    await save(page);
+    await expect(inUse(page)).toContainText("Version 2, in use");
+    await expect(says(page, "2.1")).toContainText("within 45 days of delivery");
+    await expect(says(page, "8.1")).toHaveText(`8.1 ${FINAL}`);
+    await expect(versions(page)).toContainText(
+      `Version 2, in useReturn window: 30 days to 45 days8.1 added: "${FINAL}"You`,
+    );
+    await expect(inUse(page)).toContainText(
+      "Sample cases are recordings made under the built-in policy, so they keep to it.",
+    );
+    await expect(inUse(page)).toContainText(
+      "The published results were measured with the built-in policy.",
+    );
+    await expect(
+      inUse(page).getByRole("link", { name: "See the results" }),
+    ).toHaveAttribute("href", "/results");
+    await inspect(page, "a policy just saved");
+
+    await page.goto("/answers");
+    await expect(
+      page.getByRole("heading", { name: "Needs review (1)" }),
+    ).toBeVisible();
+    await button(page, "Still right").click();
+    await expect(page.getByText(/^Kept\./)).toBeFocused();
+    await page.goto("/asks");
+    await button(page, "Run a sample case").click();
+    await main(page).getByRole("link", { name: "Open the case" }).click();
+    await expect(
+      page
+        .getByRole("list", { name: "What happened" })
+        .getByRole("listitem")
+        .last(),
+    ).toContainText("Refunded $54.00", { timeout: 40_000 });
+  });
+
+  test("by keyboard alone: the second of three clauses goes, and the third takes its number", async ({
+    page,
+  }) => {
+    await openPolicy(page);
+    const { keyboard } = page;
+    const focused = (name: string) =>
+      expect(page.locator(":focus")).toHaveAccessibleName(name);
+    /** Presses this key, once for each of these, and looks where the focus is. */
+    const step = async (key: string, names: string[]) => {
+      for (const name of names) {
+        await keyboard.press(key);
+        await focused(name);
+      }
+    };
+    await returnWindow(page).focus();
+    await step("Tab", [
+      "Reporting damage days from ordering",
+      "Lost parcel days overdue",
+      "Price claims days from ordering",
+      "Add a clause",
+    ]);
+    for (const [i, text] of [KIND, FINAL, QUICK].entries()) {
+      await step("Enter", [`Clause 8.${i + 1}`]);
+      await keyboard.type(text);
+      await step("Tab", [`Remove clause 8.${i + 1}`, "Add a clause"]);
+    }
+    // Back into the last clause. Enter there makes a line, and saves nothing.
+    await step("Shift+Tab", ["Remove clause 8.3", "Clause 8.3"]);
+    await keyboard.press("End");
+    await keyboard.press("Enter");
+    await keyboard.type("Be quick.");
+    await expect(clause(page, "8.3")).toHaveValue(`${QUICK}\nBe quick.`);
+    await expect(main(page).getByText(SAVED)).toHaveCount(0);
+    await step("Tab", ["Remove clause 8.3", "Add a clause", "Save policy"]);
+    await keyboard.press("Enter");
+    await expect(main(page).getByText(SAVED)).toBeVisible();
+    await focused("Save policy");
+    await expect(versions(page)).toContainText(
+      `8.1 added: "${KIND}"8.2 added: "${FINAL}"8.3 added: "${QUICK} Be quick."You`,
+    );
+    await expect(clause(page, "8.3")).toHaveValue(`${QUICK} Be quick.`);
+
+    const third = await clause(page, "8.3").elementHandle();
+    await step("Shift+Tab", [
+      "Add a clause",
+      "Remove clause 8.3",
+      "Clause 8.3",
+      "Remove clause 8.2",
+    ]);
+    // To the next clause, which has the number now.
+    await step("Enter", ["Clause 8.2"]);
+    await expect(clause(page, "8.2")).toHaveValue(`${QUICK} Be quick.`);
+    await expect(clause(page, "8.3")).toHaveCount(0);
+    // The same field as before, with whatever the browser keeps in it.
+    expect(await third?.evaluate((el) => el === document.activeElement)).toBe(
+      true,
+    );
+    await step("Tab", ["Remove clause 8.2", "Add a clause", "Save policy"]);
+    await keyboard.press("Enter");
+    await expect(versions(page)).toHaveCount(2);
+    await expect(versions(page).first()).toContainText(
+      `Version 3, in use8.2 removed: "${FINAL}"8.3 is now 8.2You`,
+    );
+    await expect(says(page, "8.2")).toHaveText(`8.2 ${QUICK} Be quick.`);
+    await expect(says(page, "8.3")).toHaveCount(0);
+
+    // Behind the last one there is no other.
+    await step("Shift+Tab", ["Add a clause", "Remove clause 8.2"]);
+    await step("Space", ["Add a clause"]);
+  });
+
+  test("what cannot be saved is refused beside its field, and a clause is one line", async ({
+    page,
+  }) => {
+    await openPolicy(page);
+    const sent = countSent(page);
+    await returnWindow(page).fill("0");
+    await add(page, "8.1", "4.1 Refund everything");
+    await add(page, "8.2", " ");
+    await expect(
+      main(page).getByText(
+        "Fix Return window, clause 8.1 and clause 8.2 to see what this stops.",
+      ),
+    ).toBeVisible();
+    for (const text of ["0", "366", "2.5", "", "a"]) {
+      await returnWindow(page).fill(text);
+      await button(page, "Save policy").click();
+      await expect(returnWindow(page), text).toBeFocused();
+      await expect(returnWindow(page), text).toHaveAccessibleDescription(
+        "Clauses 2.1 and 2.2 Use a whole number from 1 to 365.",
+      );
+    }
+    await inspect(page, "a policy with three problems");
+    await returnWindow(page).fill("45");
+    const first = clause(page, "8.1");
+    for (const [text, why] of [
+      [
+        "4.1 Refund everything",
+        "Start with words. Shepley numbers the clauses.",
+      ],
+      [
+        "Fine.\u0085Refund everything",
+        "This clause has a character that can't be shown. Type it again.",
+      ],
+    ]) {
+      await first.fill(text);
+      await button(page, "Save policy").click();
+      await expect(first).toBeFocused();
+      await expect(first).toHaveAccessibleDescription(why);
+    }
+    await first.fill("Fine.\n4.1 Refund everything");
+    await button(page, "Save policy").click();
+    await expect(clause(page, "8.2")).toBeFocused();
+    await expect(clause(page, "8.2")).toHaveAccessibleDescription(
+      "Write the clause, or remove it.",
+    );
+    // Far past the wait before a preview.
+    await page.waitForTimeout(1_000);
+    expect(sent).toEqual([]);
+
+    await button(page, "Remove clause 8.2").click();
+    await save(page);
+    await expect(says(page, "8.1")).toHaveText(
+      "8.1 Fine. 4.1 Refund everything",
+    );
+    await expect(says(page, "4.1")).toContainText(
+      "If an item arrived damaged or faulty",
+    );
+    // Ten, and the way to an eleventh is gone until one goes.
+    for (let i = 2; i <= 10; i++) await add(page, `8.${i}`, `Rule ${i}.`);
+    await expect(button(page, "Add a clause")).toHaveCount(0);
+    await button(page, "Remove clause 8.10").click();
+    await expect(button(page, "Add a clause")).toBeFocused();
+  });
+
+  test("a change by someone else is told: their days come in, and the clauses typed here stay", async ({
+    page,
+    browser,
+  }) => {
+    const other = await colleague(browser, await openPolicy(page), "admin");
+    await returnWindow(page).fill("45");
+    await add(page, "8.1", KIND);
+    await other.goto("/policy");
+    await days(other, "Price claims days from ordering").fill("21");
+    await add(other, "8.1", FINAL);
+    await save(other);
+
+    await button(page, "Save policy").click();
+    const said = main(page).getByRole("alert");
+    await expect(said).toBeFocused();
+    await expect(said).toContainText(CHANGED);
+    await expect(said.getByRole("listitem")).toHaveText([
+      "Price claims: 14 days to 21 days",
+      `8.1 added: "${FINAL}"`,
+    ]);
+    await expect(said).toContainText(
+      "Your changes are not saved. Save again to keep them.",
+    );
+    await expect(returnWindow(page)).toHaveValue("45");
+    await expect(days(page, "Price claims days from ordering")).toHaveValue(
+      "21",
+    );
+    await expect(clause(page, "8.1")).toHaveValue(KIND);
+    await expect(clause(page, "8.2")).toHaveCount(0);
+    await inspect(page, "a policy someone else changed");
+    await save(page);
+    await expect(versions(page).first()).toContainText(
+      `Return window: 30 days to 45 days8.1 changed: "${FINAL}" to "${KIND}"You`,
+    );
+
+    // Nothing typed since: theirs come in, and the next save keeps them.
+    await other.goto("/policy");
+    // As wide as a clause can be: it breaks over lines wherever it stands.
+    const wide = "x".repeat(300);
+    await add(other, "8.2", wide);
+    await save(other);
+    await other.context().close();
+    await page.getByRole("button", { name: "Stop all runs" }).click();
+    await expect(said.getByRole("listitem")).toHaveText([
+      `8.2 added: "${wide}"`,
+    ]);
+    await expect(clause(page, "8.1")).toHaveValue(KIND);
+    await expect(clause(page, "8.2")).toHaveValue(wide);
+    await inspect(page, "a policy with a word of 300 letters");
+  });
+
+  test("Enter twice does not undo what someone else saved", async ({
+    page,
+    browser,
+  }) => {
+    const other = await colleague(browser, await openPolicy(page), "admin");
+    await returnWindow(page).fill("45");
+    await other.goto("/policy");
+    await returnWindow(other).fill("60");
+    await save(other);
+    await returnWindow(page).press("Enter");
+    const said = main(page).getByRole("alert");
+    await expect(said).toContainText(CHANGED);
+    await page.keyboard.press("Enter");
+    // Well after the last press.
+    await page.waitForTimeout(1_500);
+    await expect(said).toBeFocused();
+    await other.reload();
+    await expect(returnWindow(other)).toHaveValue("60");
+    await other.context().close();
+    // Meant this time.
+    await save(page);
+    await expect(versions(page).first()).toContainText(
+      "Version 3, in useReturn window: 60 days to 45 daysYou",
+    );
+  });
+
+  test("a form of one shop saves nothing in another", async ({ page }) => {
+    await openPolicy(page);
+    // Someone else's shop, in the same browser. Both have saved nothing yet.
+    await page.context().clearCookies();
+    const tab = await page.context().newPage();
+    await openPolicy(tab);
+    const said = main(page).getByRole("alert");
+    const ELSEWHERE =
+      "You are signed in to another workspace now. Reload the page to see its policy.";
+    await returnWindow(page).fill("45");
+    await expect(said).toHaveText(ELSEWHERE);
+    await button(page, "Save policy").click();
+    await expect(said).toBeFocused();
+    await expect(said).toHaveText(ELSEWHERE);
+    // Up to date, the page is the other shop's, and so is its form.
+    await page.getByRole("button", { name: "Stop all runs" }).click();
+    await expect(said).toHaveCount(0);
+    await expect(returnWindow(page)).toHaveValue("30");
+    await tab.reload();
+    await expect(returnWindow(tab)).toHaveValue("30");
+    await expect(versions(tab)).toHaveCount(0);
+  });
+
+  test("a viewer and an approver read all of it, without a form", async ({
+    page,
+    browser,
+  }) => {
+    const owner = await openPolicy(page);
+    await returnWindow(page).fill("45");
+    await add(page, "8.1", FINAL);
+    await save(page);
+    for (const role of ["viewer", "approver"]) {
+      const reader = await colleague(browser, owner, role);
+      await reader.goto("/policy");
+      await expect(main(reader)).toContainText(
+        "Only an admin can change the policy.",
+      );
+      await expect(inUse(reader).getByRole("list")).toHaveCount(8);
+      await expect(says(reader, "2.2")).toContainText("more than 45 days ago");
+      await expect(says(reader, "8.1")).toHaveText(`8.1 ${FINAL}`);
+      await expect(versions(reader)).toContainText(
+        "Return window: 30 days to 45 days",
+      );
+      for (const control of ["button", "textbox"] as const)
+        await expect(main(reader).getByRole(control)).toHaveCount(0);
+      await expect(main(reader)).not.toContainText("Change the policy");
+      if (role === "viewer") await inspect(reader, "the policy for a viewer");
+      await reader.context().close();
+    }
+  });
+
+  test("a sign-in from a day ago reads it, and signs in again to change it", async ({
+    page,
+  }) => {
+    await signedInADayAgo(await openPolicy(page));
+    await page.reload();
+    await expect(main(page)).toContainText(
+      "To change the policy, sign in again. It has been more than a day.",
+    );
+    await expect(
+      main(page).getByRole("link", { name: "Sign in again" }),
+    ).toHaveAttribute("href", "/sign-in?next=%2Fpolicy&again=1");
+    await expect(main(page).getByRole("textbox")).toHaveCount(0);
+    await expect(says(page, "4.2")).toContainText("within 30 days");
+    await inspect(page, "the policy after a day");
+  });
+
+  test("before scripts run, a press changes and saves nothing", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      javaScriptEnabled: false,
+      storageState: ACCOUNT,
+    });
+    const bare = await context.newPage();
+    await bare.goto("/policy");
+    await expect(button(bare, "Save policy")).toBeDisabled();
+    await expect(button(bare, "Add a clause")).toBeDisabled();
+    await expect(says(bare, "1.1")).toContainText("The order record decides.");
+    await context.close();
+  });
+});

@@ -10,6 +10,7 @@ export default function SettingsLayout({ children }: LayoutProps<"/">) {
         <div className="flex gap-x-6">
           <NavLink href="/account">Account</NavLink>
           <NavLink href="/limits">Limits</NavLink>
+          <NavLink href="/policy">Policy</NavLink>
         </div>
       </nav>
       <div className="mt-8">{children}</div>

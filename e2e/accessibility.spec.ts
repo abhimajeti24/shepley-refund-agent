@@ -47,6 +47,7 @@ test.describe("signed in", () => {
     ["/shop/10482", "Order 10482"],
     ["/account", "Account"],
     ["/limits", "Limits"],
+    ["/policy", "Policy"],
     ["/nothing-here", "Page not found"],
   ])
     test(path, async ({ page }) => {

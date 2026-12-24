@@ -1,4 +1,22 @@
-/** The settings a shop saves in versions, each as a sentence names it. */
-export const named = { limits: "limits" } as const;
+// What the settings that a shop saves in versions have in common.
+
+/** Each as a sentence names it. */
+export const named = { limits: "limits", policy: "the policy" } as const;
 /** Also the name of its page. */
 export type Setting = keyof typeof named;
+
+/** The box that says who can change it. */
+export const note = "rounded-sm border border-slate bg-paper px-4";
+
+export const each = <K extends string, V>(
+  keys: readonly K[],
+  of: (key: K) => V,
+) => Object.fromEntries(keys.map((key) => [key, of(key)])) as Record<K, V>;
+
+/** What fields hold, with what is saved now wherever they still hold what was. */
+export const taken = <K extends string, V>(
+  held: Record<K, V>,
+  was: Record<K, V>,
+  is: Record<K, V>,
+) =>
+  each(Object.keys(is) as K[], (k) => (held[k] === was[k] ? is[k] : held[k]));

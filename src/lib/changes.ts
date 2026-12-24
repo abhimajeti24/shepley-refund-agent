@@ -1,6 +1,8 @@
 // What a saved version changed, in words. The browser reads this too.
 import type { Limits } from "@/gate/limits";
-import { shortDollars } from "./format";
+import type { Days } from "@/shop/policy";
+import type { PolicyDraft } from "@/shop/policy-save";
+import { plural, shortDollars } from "./format";
 
 /** The actions that can have a limit, in the order of the screen. */
 export const limited = [
@@ -40,4 +42,66 @@ export function limitChanges(before: Limits, after: Limits): string[] {
     was.workspaceDailyCents !== is.workspaceDailyCents &&
       `Total for one day: ${amount(was.workspaceDailyCents)} to ${amount(is.workspaceDailyCents)}`,
   ].filter((line) => typeof line === "string");
+}
+
+/** In the order of the screen, which is the policy's own. */
+export const dayNames: Record<keyof Days, string> = {
+  returnDays: "Return window",
+  reportDays: "Reporting damage",
+  lostAfterDays: "Lost parcel",
+  priceClaimDays: "Price claims",
+};
+export const dayCounts = Object.keys(dayNames) as (keyof Days)[];
+/** The number of an own clause, from its place in the list. */
+export const ownNumber = (place: number) => `8.${place + 1}`;
+
+/** The places of the clauses that both lists have, in the same order in both. */
+function kept(before: string[], after: string[]): [number, number][] {
+  const from: [number, number][][][] = Array.from(
+    { length: before.length + 1 },
+    () => Array(after.length + 1).fill([]),
+  );
+  for (let i = before.length - 1; i >= 0; i--)
+    for (let j = after.length - 1; j >= 0; j--) {
+      const [skip, add] = [from[i + 1][j], from[i][j + 1]];
+      from[i][j] =
+        before[i] === after[j]
+          ? [[i, j], ...from[i + 1][j + 1]]
+          : skip.length >= add.length
+            ? skip
+            : add;
+    }
+  return from[0][0];
+}
+
+/**
+ * Each difference in a line of its own, such as "Return window: 30 days to 45
+ * days". A clause that only moved up says so, because its number is what cases name.
+ */
+export function policyChanges(
+  before: PolicyDraft,
+  after: PolicyDraft,
+): string[] {
+  const lines = dayCounts
+    .filter((key) => before.days[key] !== after.days[key])
+    .map(
+      (key) =>
+        `${dayNames[key]}: ${plural(before.days[key], "day")} to ${plural(after.days[key], "day")}`,
+    );
+  const [old, own] = [before.clauses, after.clauses];
+  let [i, j] = [0, 0];
+  for (const [toOld, toOwn] of [...kept(old, own), [old.length, own.length]]) {
+    // What lies between two that were kept, taken side by side.
+    for (; i < toOld && j < toOwn; i++, j++)
+      lines.push(
+        `${ownNumber(i)} ${i === j ? "" : `is now ${ownNumber(j)} and `}changed: "${old[i]}" to "${own[j]}"`,
+      );
+    for (; i < toOld; i++) lines.push(`${ownNumber(i)} removed: "${old[i]}"`);
+    for (; j < toOwn; j++) lines.push(`${ownNumber(j)} added: "${own[j]}"`);
+    if (i < old.length && i !== j)
+      lines.push(`${ownNumber(i)} is now ${ownNumber(j)}`);
+    i++;
+    j++;
+  }
+  return lines;
 }

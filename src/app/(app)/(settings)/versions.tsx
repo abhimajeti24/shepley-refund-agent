@@ -42,7 +42,7 @@ export async function Versions({
                 Version {v.version}
                 {i === 0 && ", in use"}
               </h3>
-              <ul className="mt-1 break-words tabular-nums">
+              <ul className="mt-1 space-y-1 break-words tabular-nums">
                 {v.changes.map((change) => (
                   <li key={change}>{change}</li>
                 ))}

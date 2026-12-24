@@ -203,7 +203,7 @@ export function SaveMessage<V>({
           <p className="text-red">
             The {what} changed since you opened this page.
           </p>
-          <ul className="mt-1 list-disc pl-5 tabular-nums">
+          <ul className="mt-1 list-disc space-y-1 pl-5 wrap-anywhere tabular-nums">
             {changes(since, now).map((change) => (
               <li key={change}>{change}</li>
             ))}

@@ -7,13 +7,12 @@ import { limitChanges, limited, limitNames } from "@/lib/changes";
 import { plural, shortDollars } from "@/lib/format";
 import { builtIn } from "@/shop/policy";
 import { sheet } from "../../asks/screen";
+import { note } from "../setting";
 import { KeepOpen, SignInAgain } from "../sign-in-again";
 import { Versions } from "../versions";
 import { EditLimits } from "./limits-form";
 
 export const metadata: Metadata = { title: "Limits" };
-
-const note = "mt-6 rounded-sm border border-slate bg-paper px-4";
 
 export default async function LimitsPage() {
   const member = await pageMember("/limits");
@@ -42,7 +41,7 @@ export default async function LimitsPage() {
           }
           instead={
             <>
-              <div className={`${note} py-1`}>
+              <div className={`mt-6 py-1 ${note}`}>
                 <SignInAgain what="limits" />
               </div>
               <Values limits={limits} />
@@ -51,7 +50,9 @@ export default async function LimitsPage() {
         />
       ) : (
         <>
-          <p className={`${note} py-3`}>Only an admin can change limits.</p>
+          <p className={`mt-6 py-3 ${note}`}>
+            Only an admin can change limits.
+          </p>
           <Values limits={limits} />
         </>
       )}

@@ -9,7 +9,14 @@ export function NavLink({
   pages = [href],
   children,
 }: {
-  href: "/asks" | "/cases" | "/answers" | "/shop" | "/account" | "/limits";
+  href:
+    | "/asks"
+    | "/cases"
+    | "/answers"
+    | "/shop"
+    | "/account"
+    | "/limits"
+    | "/policy";
   /** Where it is current, when it leads to one of several pages. */
   pages?: string[];
   children: ReactNode;
