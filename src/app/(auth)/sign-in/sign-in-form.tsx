@@ -15,7 +15,7 @@ const linkProblem = (status: number | undefined, ownerOnly: boolean) =>
     ? "Too many tries. Wait a minute, then send it again."
     : status === 400
       ? "That doesn't look like an email address. Check it and send again."
-      : ownerOnly
+      : status && ownerOnly // no status: the request got no reply
         ? "The link wasn't sent. For now these links only reach the owner of this site."
         : "The link wasn't sent. The problem is on our side, not your address. Try again.";
 

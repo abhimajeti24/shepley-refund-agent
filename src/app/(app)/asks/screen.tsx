@@ -136,7 +136,11 @@ export async function AskView({
           {order && (
             <>
               {" · "}
-              <Link href={`/shop/${order.number}`} className={link}>
+              <Link
+                href={`/shop/${order.number}`}
+                prefetch={false}
+                className={link}
+              >
                 order {order.number}
               </Link>
             </>
@@ -149,6 +153,7 @@ export async function AskView({
         {detail.newer && (
           <Link
             href={`/asks/${detail.newer}`}
+            prefetch={false}
             className={`mt-2 inline-flex min-h-11 items-center ${link}`}
           >
             Open the newer question

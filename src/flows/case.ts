@@ -497,7 +497,9 @@ async function handOverStep(
       await tx
         .update(executions)
         .set({ state: "in_doubt", updatedAt: new Date() })
-        .where(eq(executions.id, begun.id));
+        .where(
+          and(eq(executions.id, begun.id), eq(executions.state, "pending")),
+        );
     await tx.update(cases).set({ state }).where(eq(cases.id, caseId));
     return state;
   });

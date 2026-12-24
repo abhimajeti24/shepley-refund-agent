@@ -33,6 +33,7 @@ export default async function Ask({ params }: PageProps<"/asks/[id]">) {
     <>
       <Link
         href="/asks"
+        prefetch={false}
         className="inline-flex min-h-11 items-center text-carbon underline underline-offset-4 hover:no-underline md:hidden"
       >
         All asks

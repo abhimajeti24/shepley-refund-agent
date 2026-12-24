@@ -35,6 +35,7 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
     <>
       <Link
         href="/cases"
+        prefetch={false}
         className={`inline-flex min-h-11 items-center ${link}`}
       >
         All cases
@@ -69,7 +70,7 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
       {c.state === "waiting" && c.openAskId && (
         <p className="mt-4">
           Waiting on a person.{" "}
-          <Link href={`/asks/${c.openAskId}`} className={link}>
+          <Link href={`/asks/${c.openAskId}`} prefetch={false} className={link}>
             Open the question
           </Link>
         </p>
@@ -116,6 +117,7 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
               <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1">
                 <Link
                   href={`/answers/${e.used.id}`}
+                  prefetch={false}
                   className={`inline-flex min-h-11 items-center ${link}`}
                 >
                   {e.used.by}
@@ -127,6 +129,7 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
                         This answer was edited since.{" "}
                         <Link
                           href={`/answers/${e.used.newest}`}
+                          prefetch={false}
                           className={link}
                         >
                           Open the newest version

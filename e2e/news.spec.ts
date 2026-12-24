@@ -69,7 +69,9 @@ test("a page asks for news fast, then slowly, then not at all, until someone is 
 
   const later = (ms: number) => () => page.clock.fastForward(ms);
   const nothing = async () => {};
-  const press = () => page.getByRole("heading", { level: 1 }).click();
+  // What a tap on plain text is in Safari on a phone: no click comes after it.
+  const press = () =>
+    page.getByRole("heading", { level: 1 }).dispatchEvent("pointerup");
   const online = (is: boolean) => async () => {
     await context.setOffline(!is);
     await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(is);

@@ -472,6 +472,7 @@ export function RunSample({ primary = false }: { primary?: boolean }) {
           Started. If it needs a person, it will wait here.{" "}
           <Link
             href={`/cases/${made.caseId}`}
+            prefetch={false}
             className="text-carbon underline underline-offset-4 hover:no-underline"
           >
             Open the case
