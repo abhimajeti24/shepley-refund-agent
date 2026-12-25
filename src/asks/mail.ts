@@ -1,5 +1,4 @@
-import { setTimeout as wait } from "node:timers/promises";
-import { and, asc, eq, gte, inArray, lt, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { hasRole, ROLES } from "@/auth/roles";
 import { member, user } from "@/db/auth-schema";
 import { authDb, withWorkspace } from "@/db/client";
@@ -125,8 +124,8 @@ export function askMail(
 /** How many mails about asks one person gets in a UTC day. Sign-in links share the host's 100. */
 const MOST_A_DAY = 20;
 const DAY = 86_400_000;
-/** How long between two looks, and how many of them, to see whether another mail to the same person is done. */
-const [LOOK_AGAIN, LOOKS] = [500, 40];
+/** Resend forgets a key after 24 hours, and would then deliver a repeat as a second mail. */
+const REPEATS_FOR = 23 * 3_600_000;
 
 /** Sends what has not been sent. Throws when a mail may still be accepted later. */
 export async function mailAsk(
@@ -145,10 +144,11 @@ export async function mailAsk(
 }
 
 /**
- * One mail to one person, unless it went out, the ask no longer waits or they
- * had enough today. The row is written after the sending: a crash between the
- * two sends again under the same key, and Resend delivers that once. The other
- * way round, the crash would lose the mail.
+ * One mail to one person: its place is taken, it is sent, it is marked as done.
+ * The sending is outside any transaction, so that Resend being slow holds no
+ * connection. After a crash or a lost answer the next call finds the place and
+ * sends again. So may two calls at once. That it arrives once rests on the key,
+ * the same each time.
  */
 async function mailOne(
   workspaceId: string,
@@ -157,76 +157,88 @@ async function mailOne(
   now: Date,
   { userId, email }: Recipient,
 ): Promise<void> {
-  const attempt = () =>
-    withWorkspace(workspaceId, async (tx) => {
-      // One mail at a time for each person, or many at once would all count the
-      // last free place. Not waited for in here: that would hold a connection.
-      // ponytail: the sending does hold one, for 10 seconds at most.
-      const { rows } = await tx.execute<{ free: boolean }>(
-        sql`select pg_try_advisory_xact_lock(hashtext(${`ask-mail:${userId}`})) as free`,
-      );
-      if (!rows[0].free) return "busy";
-      const [found] = await tx
-        .select({
-          rule: asks.rule,
-          action: proposals.action,
-          amountCents: proposals.amountCents,
-        })
-        .from(asks)
-        .innerJoin(cases, eq(cases.id, asks.caseId))
-        .leftJoin(decisions, eq(decisions.askId, asks.id))
-        .leftJoin(proposals, eq(proposals.id, asks.proposalId))
-        .where(and(eq(asks.id, askId), stillWaits));
-      if (!found) return "done";
-      // Counted in this workspace alone: a person is a member of only one.
-      const today = new Date(Math.floor(+now / DAY) * DAY);
-      const tomorrow = new Date(+today + DAY);
-      const count = (which?: SQL) =>
-        sql<number>`count(*) filter (where ${which})::int`;
-      const [had] = await tx
-        .select({
-          already: count(
-            and(eq(askMails.askId, askId), eq(askMails.kind, kind)),
-          ),
-          today: count(
-            and(
-              gte(askMails.createdAt, today),
-              lt(askMails.createdAt, tomorrow),
-            ),
-          ),
-        })
-        .from(askMails)
-        .where(eq(askMails.userId, userId));
-      if (had.already || had.today >= MOST_A_DAY) return "done";
-
-      const { rule, action, amountCents } = found;
-      try {
-        await sendMail({
-          to: email,
-          ...askMail(
-            { id: askId, rule },
-            action && { action, amountCents },
-            kind,
-          ),
-          key: `ask-mail/${askId}/${userId}/${kind}`,
-        });
-      } catch (e) {
-        if (!(e instanceof MailRefused)) throw e;
-        logError("ask mail", e);
-        return "done";
-      }
-      await tx.insert(askMails).values({
-        workspaceId: sql`current_setting('app.workspace_id', true)`,
-        askId,
-        userId,
-        kind,
-        createdAt: now,
-      });
-      return "done";
+  const about = await takePlace(workspaceId, askId, kind, now, userId);
+  if (!about) return;
+  const { rule, action, amountCents } = about;
+  try {
+    await sendMail({
+      to: email,
+      ...askMail({ id: askId, rule }, action && { action, amountCents }, kind),
+      key: `ask-mail/${askId}/${userId}/${kind}`,
     });
-  for (let look = 1; (await attempt()) === "busy"; look++) {
-    if (look >= LOOKS)
-      throw new Error("another mail to this person is still being sent");
-    await wait(LOOK_AGAIN);
+  } catch (e) {
+    if (!(e instanceof MailRefused)) throw e;
+    logError("ask mail", e);
   }
+  await withWorkspace(workspaceId, (tx) =>
+    tx
+      .update(askMails)
+      .set({ doneAt: new Date() })
+      .where(thisMail(askId, userId, kind)),
+  );
 }
+
+const thisMail = (askId: string, userId: string, kind: MailKind) =>
+  and(
+    eq(askMails.askId, askId),
+    eq(askMails.userId, userId),
+    eq(askMails.kind, kind),
+  );
+
+/**
+ * What the mail is about, once it has its place among this person's mails of
+ * the day. Null if it is not to be sent: the ask no longer waits, the mail is
+ * done or too old to repeat, or the day is full.
+ */
+const takePlace = (
+  workspaceId: string,
+  askId: string,
+  kind: MailKind,
+  now: Date,
+  userId: string,
+) =>
+  withWorkspace(workspaceId, async (tx) => {
+    // One at a time for each person, or many would all count the last free place.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${`ask-mail:${userId}`}))`,
+    );
+    const [about] = await tx
+      .select({
+        rule: asks.rule,
+        action: proposals.action,
+        amountCents: proposals.amountCents,
+      })
+      .from(asks)
+      .innerJoin(cases, eq(cases.id, asks.caseId))
+      .leftJoin(decisions, eq(decisions.askId, asks.id))
+      .leftJoin(proposals, eq(proposals.id, asks.proposalId))
+      .where(and(eq(asks.id, askId), stillWaits));
+    if (!about) return null;
+    const [earlier] = await tx
+      .select({ createdAt: askMails.createdAt, doneAt: askMails.doneAt })
+      .from(askMails)
+      .where(thisMail(askId, userId, kind));
+    if (earlier)
+      return !earlier.doneAt && +now - +earlier.createdAt < REPEATS_FOR
+        ? about
+        : null;
+    // Counted in this workspace alone: a person is a member of only one.
+    const today = new Date(Math.floor(+now / DAY) * DAY);
+    const had = await tx.$count(
+      askMails,
+      and(
+        eq(askMails.userId, userId),
+        gte(askMails.createdAt, today),
+        lt(askMails.createdAt, new Date(+today + DAY)),
+      ),
+    );
+    if (had >= MOST_A_DAY) return null;
+    await tx.insert(askMails).values({
+      workspaceId: sql`current_setting('app.workspace_id', true)`,
+      askId,
+      userId,
+      kind,
+      createdAt: now,
+    });
+    return about;
+  });

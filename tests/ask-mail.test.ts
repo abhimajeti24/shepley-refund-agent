@@ -25,10 +25,6 @@ vi.mock("@/lib/mail", async (real) => {
   const it = await real<typeof import("@/lib/mail")>();
   return { ...it, sendMail: vi.fn(it.sendMail) };
 });
-vi.mock("node:timers/promises", async (real) => {
-  const it = await real<typeof import("node:timers/promises")>();
-  return { ...it, setTimeout: vi.fn(it.setTimeout) };
-});
 afterEach(() => {
   vi.resetAllMocks();
   vi.restoreAllMocks();
@@ -225,10 +221,15 @@ const mailTo = (...people: { email: string }[]): Line[] => {
 const rowsIn = async (ws: string) =>
   (
     await owner.query(
-      "select ask_id, user_id, kind, created_at from ask_mails where workspace_id = $1",
+      "select ask_id, user_id, kind, created_at, done_at from ask_mails where workspace_id = $1",
       [ws],
     )
   ).rows;
+/** Resend delivers one mail for each. */
+const keysOf = (mails: Line[]) => [...new Set(mails.map((m) => m.key))];
+/** The real thing, for a stand-in to pass a mail on to. */
+const { sendMail: send } =
+  await vi.importActual<typeof import("@/lib/mail")>("@/lib/mail");
 const now = new Date("2026-12-25T12:00:00Z");
 const at = (iso: string) => new Date(iso);
 
@@ -270,6 +271,7 @@ describe("who gets it", () => {
       ]);
     expect(await rowsIn(ws)).toHaveLength(2);
     expect((await rowsIn(ws))[0].created_at).toEqual(now);
+    expect((await rowsIn(ws)).every((r) => r.done_at)).toBe(true);
 
     await mailAsk(ws, id, "first", now);
     expect(mailTo(...people)).toHaveLength(2);
@@ -329,6 +331,16 @@ test("nothing planted in a case gets into its mail, whatever the reason", async 
       );
       const admin = await person(ws, "admin");
       const id = await ask(ws, { rule, words: "canary", orderNumber: 987654 });
+      await withWorkspace(ws, async (tx) => {
+        await tx.insert(shopCustomers).values({
+          workspaceId: ws,
+          id: "canary",
+          name: "Canary Canary",
+          email: "canary@example.com",
+          createdAt: now,
+        });
+        await tx.update(cases).set({ customerId: "canary" });
+      });
       await mailAsk(ws, id, "first", now);
       await mailAsk(ws, id, "reminder", now);
       return mailTo(admin);
@@ -395,7 +407,6 @@ describe("when it is not sent", () => {
     const ws = await bareWorkspace();
     const people = [await person(ws, "admin"), await person(ws, "admin")];
     const id = await ask(ws);
-    const send = vi.mocked(sendMail).getMockImplementation() as typeof sendMail;
     vi.mocked(sendMail).mockImplementationOnce(async (mail) => {
       await answered(ws, id);
       return send(mail);
@@ -441,7 +452,7 @@ describe("when it is not sent", () => {
     expect(mailTo(approver)).toHaveLength(2);
   });
 
-  test("25 more asks at once give a person 20 mails in all", async () => {
+  test("25 asks at once give a person 20 mails, however slow the sending is", async () => {
     const ws = await bareWorkspace();
     const admin = await person(ws, "admin");
     const [one, two, ...ids] = await open(ws, Array(27).fill({}));
@@ -449,32 +460,125 @@ describe("when it is not sent", () => {
     // exactly even if they did not wait for each other.
     await mailAsk(ws, one, "first", now);
     await mailAsk(ws, two, "first", now);
+    vi.mocked(sendMail).mockImplementation(async (mail) => {
+      await wait(2000);
+      return send(mail);
+    });
     await Promise.all(ids.map((id) => mailAsk(ws, id, "first", now)));
-    expect(mailTo(admin)).toHaveLength(20);
+    expect(keysOf(mailTo(admin))).toHaveLength(20);
     expect(await rowsIn(ws)).toHaveLength(20);
+  });
+
+  test("a mail that got no answer in time counts among the 20", async () => {
+    const ws = await bareWorkspace();
+    const admin = await person(ws, "admin");
+    const ids = await open(ws, Array(21).fill({}));
+    await withWorkspace(ws, (tx) =>
+      tx.insert(askMails).values(
+        ids.slice(0, 19).map((askId) => ({
+          workspaceId: ws,
+          askId,
+          userId: admin.userId,
+          kind: "first" as const,
+          createdAt: now,
+        })),
+      ),
+    );
+    vi.mocked(sendMail).mockRejectedValueOnce(new Error("no answer"));
+    await expect(mailAsk(ws, ids[19], "first", now)).rejects.toThrow();
+    await mailAsk(ws, ids[20], "first", now);
+    expect(mailTo(admin)).toEqual([]);
+    // Its own place is kept: a repeat needs no other.
+    await mailAsk(ws, ids[19], "first", now);
+    expect(mailTo(admin)).toHaveLength(1);
   });
 });
 
 describe("when sending goes wrong", () => {
-  test("two calls at once send one mail", async () => {
+  test("sending that hangs for five people holds nobody else up", async () => {
+    let answer = () => {};
+    const answered = new Promise<void>((done) => {
+      answer = done;
+    });
+    vi.mocked(sendMail).mockImplementation(() => answered);
+    const ws = await bareWorkspace();
+    const mails = await Promise.all(
+      Array.from({ length: 5 }, async () => {
+        const ws = await bareWorkspace();
+        await person(ws, "admin");
+        return { ws, id: await ask(ws) };
+      }),
+    );
+    const sending = Promise.allSettled(
+      mails.map(({ ws, id }) => mailAsk(ws, id, "first", now)),
+    );
+    await vi.waitFor(() => expect(sendMail).toHaveBeenCalledTimes(5), 10_000);
+    const other = withWorkspace(ws, (tx) => tx.$count(cases));
+    const first = await Promise.race([
+      other,
+      wait(3000).then(() => "still waiting"),
+    ]);
+    answer();
+    await Promise.allSettled([sending, other]);
+    expect(first).toBe(0);
+  });
+
+  test("two calls at once use one key, and Resend delivers that once", async () => {
     const ws = await bareWorkspace();
     const admin = await person(ws, "admin");
     const id = await ask(ws);
     await Promise.all([1, 2, 3].map(() => mailAsk(ws, id, "first", now)));
-    expect(mailTo(admin)).toHaveLength(1);
+    expect(keysOf(mailTo(admin))).toHaveLength(1);
+    expect(await rowsIn(ws)).toHaveLength(1);
   });
 
-  test("a repeat after a crash before the row has the same key and body", async () => {
+  /** A place that was taken for a mail, by a call that got no further. */
+  const taken = (ws: string, askId: string, userId: string, createdAt = now) =>
+    withWorkspace(ws, (tx) =>
+      tx
+        .insert(askMails)
+        .values({ workspaceId: ws, askId, userId, kind: "first", createdAt }),
+    );
+
+  test("after a crash before the sending, the next call sends", async () => {
+    const ws = await bareWorkspace();
+    const { userId, email } = await person(ws, "admin");
+    const id = await ask(ws);
+    await taken(ws, id, userId);
+    await mailAsk(ws, id, "first", now);
+    await mailAsk(ws, id, "first", now);
+    expect(mailTo({ email })).toHaveLength(1);
+    expect((await rowsIn(ws))[0].done_at).not.toBeNull();
+  });
+
+  test("after a crash behind the sending, the repeat has the same key and body", async () => {
     const ws = await bareWorkspace();
     const admin = await person(ws, "admin");
     const id = await ask(ws);
     await mailAsk(ws, id, "first", now);
-    await owner.query("delete from ask_mails where workspace_id = $1", [ws]);
+    await owner.query(
+      "update ask_mails set done_at = null where workspace_id = $1",
+      [ws],
+    );
     await mailAsk(ws, id, "first", new Date(+now + 60_000));
     const [one, two, ...more] = mailTo(admin);
     expect(more).toEqual([]);
     expect(one.key).toBe(`ask-mail/${id}/${admin.userId}/first`);
     expect(two).toEqual(one);
+  });
+
+  test("a repeat stops an hour before Resend forgets the key", async () => {
+    const ws = await bareWorkspace();
+    const { userId, email } = await person(ws, "admin");
+    const [old, recent] = await open(ws, [{}, {}]);
+    const ago = (minutes: number) => new Date(+now - minutes * 60_000);
+    await taken(ws, old, userId, ago(23 * 60 + 1));
+    await taken(ws, recent, userId, ago(23 * 60 - 1));
+    await mailAsk(ws, old, "first", now);
+    await mailAsk(ws, recent, "first", now);
+    expect(mailTo({ email }).map((m) => m.key)).toEqual([
+      `ask-mail/${recent}/${userId}/first`,
+    ]);
   });
 
   test("one person's mail fails: the other's goes out, and only the first is tried again", async () => {
@@ -484,7 +588,7 @@ describe("when sending goes wrong", () => {
     vi.mocked(sendMail).mockRejectedValueOnce(new Error("no answer"));
     await expect(mailAsk(ws, id, "first", now)).rejects.toThrow("no answer");
     expect(mailTo(...people)).toHaveLength(1);
-    expect(await rowsIn(ws)).toHaveLength(1);
+    expect((await rowsIn(ws)).filter((r) => r.done_at)).toHaveLength(1);
     await mailAsk(ws, id, "first", now);
     expect(
       mailTo(...people)
@@ -493,7 +597,7 @@ describe("when sending goes wrong", () => {
     ).toEqual(people.map((p) => p.email).sort());
   });
 
-  test("a refused mail is logged without its address, and is no reason to try again", async () => {
+  test("a refused mail is logged without its address, and is not asked for again", async () => {
     const ws = await bareWorkspace();
     const people = [await person(ws, "admin"), await person(ws, "admin")];
     const id = await ask(ws);
@@ -502,32 +606,11 @@ describe("when sending goes wrong", () => {
       new MailRefused("validation_error"),
     );
     await mailAsk(ws, id, "first", now);
+    await mailAsk(ws, id, "first", now);
+    expect(sendMail).toHaveBeenCalledTimes(2);
     expect(mailTo(...people)).toHaveLength(1);
-    // A row says that a mail went out.
-    expect(await rowsIn(ws)).toHaveLength(1);
     expect(log.mock.calls).toEqual([
       ["ask mail: mail was not accepted: validation_error"],
     ]);
-  });
-
-  test("another mail to the same person is waited for, but not for ever", async () => {
-    const ws = await bareWorkspace();
-    const admin = await person(ws, "admin");
-    const id = await ask(ws);
-    const other = await owner.connect();
-    try {
-      await other.query("begin");
-      await other.query("select pg_advisory_xact_lock(hashtext($1))", [
-        `ask-mail:${admin.userId}`,
-      ]);
-      vi.mocked(wait).mockResolvedValue(undefined);
-      await expect(mailAsk(ws, id, "first", now)).rejects.toThrow(/still/);
-      expect(mailTo(admin)).toEqual([]);
-    } finally {
-      await other.query("rollback");
-      other.release();
-    }
-    await mailAsk(ws, id, "first", now);
-    expect(mailTo(admin)).toHaveLength(1);
   });
 });

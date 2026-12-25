@@ -51,16 +51,16 @@ export async function sendMail(mail: Mail): Promise<void> {
   const resend = new Resend(env.RESEND_API_KEY);
   // With RESEND_DEBUG set it logs every refusal, and those can name the address.
   Reflect.set(resend, "debug", false);
-  const { error } = await resend.emails.send(
+  const { data, error } = await resend.emails.send(
     { from: env.MAIL_FROM as string, ...message },
     key
       ? { idempotencyKey: key, signal: AbortSignal.timeout(KEYED_WAIT) }
       : undefined,
   );
-  // An earlier try went out, with words or an address from before a release.
-  if (!error || error.name === "invalid_idempotent_request") return;
+  // The second: an earlier try went out, with words from before a release.
+  if (data || error?.name === "invalid_idempotent_request") return;
   // Without a name it is the answer of something in between.
-  if (error.name && !mayWorkLater.has(error.name))
-    throw new MailRefused(error.name);
-  throw new Error(`mail was not accepted: ${error.name}`);
+  const why = error?.name;
+  if (why && !mayWorkLater.has(why)) throw new MailRefused(why);
+  throw new Error(`mail was not accepted: ${why ?? "no reason given"}`);
 }

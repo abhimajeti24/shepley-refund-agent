@@ -366,7 +366,7 @@ test("versions of the policy and the limits stay in their workspace, and are not
   expect(rows).toEqual([{ policy: 0, limits: 0 }]);
 });
 
-test("mails about asks stay in their workspace, and are not rewritten", async () => {
+test("mails about asks stay in their workspace, and are only marked as done", async () => {
   const [ws, other] = await Promise.all([workedCase(), bareWorkspace()]);
   const mail = {
     workspaceId: ws,
@@ -402,13 +402,16 @@ test("mails about asks stay in their workspace, and are not rewritten", async ()
   expect(await add(other, { workspaceId: other })).toMatch(/foreign key/);
   expect(await add(ws, {})).toMatch(/duplicate key/);
   expect(await add(ws, { kind: "third" })).toMatch(/ask_mails_kind/);
+  const change = (values: object) =>
+    refused(ws, (tx) => tx.update(askMails).set(values));
+  expect(await change({ doneAt: new Date() })).toBe("nothing was refused");
   expect([
-    await refused(ws, (tx) => tx.update(askMails).set({ kind: "reminder" })),
+    await change({ askId: "ask2" }),
+    await change({ userId: "u2" }),
+    await change({ kind: "reminder" }),
+    await change({ createdAt: new Date() }),
     await refused(ws, (tx) => tx.delete(askMails)),
-  ]).toEqual([
-    "permission denied for table ask_mails",
-    "permission denied for table ask_mails",
-  ]);
+  ]).toEqual(Array(5).fill("permission denied for table ask_mails"));
 
   await owner.query("delete from auth.organization where id = $1", [ws]);
   const { rows } = await owner.query(

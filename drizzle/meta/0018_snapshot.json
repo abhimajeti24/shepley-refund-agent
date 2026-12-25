@@ -1,5 +1,5 @@
 {
-  "id": "a53a5394-ae5f-4aee-9a90-15767ba16bc3",
+  "id": "46627ce5-e04e-40d3-9ec0-58084832758f",
   "prevId": "7b3c23bb-405a-4494-9783-86106612a6cc",
   "version": "7",
   "dialect": "postgresql",
@@ -1367,6 +1367,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "done_at": {
+          "name": "done_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},

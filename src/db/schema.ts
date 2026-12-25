@@ -343,7 +343,7 @@ export const asks = pgTable(
   ],
 );
 
-/** Each mail that went out about an ask. The app can add to it, never change it. */
+/** A mail about an ask, from before it is sent. The app can add one and mark it as done, no more. */
 export const askMails = pgTable(
   "ask_mails",
   {
@@ -352,6 +352,8 @@ export const askMails = pgTable(
     userId: text("user_id").notNull(),
     kind: text("kind", { enum: ["first", "reminder"] }).notNull(),
     createdAt: at("created_at").notNull().defaultNow(),
+    /** When it was accepted or refused for good. Until then it may be sent again. */
+    doneAt: at("done_at"),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.askId, t.userId, t.kind] }),

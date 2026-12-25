@@ -77,6 +77,7 @@ test.each<[string, () => Promise<Response>]>([
   ["no answer", () => Promise.reject(new Error("lost"))],
   ["a broken answer", async () => new Response("<html>", { status: 502 })],
   ["an answer that is not Resend's", no(502, { message: "bad gateway" })],
+  ["an empty answer", no(502, null)],
 ])("%s may be tried again", async (_name, answer) =>
   expect((await answering(answer, "k")).outcome).toBe("try again"));
 
