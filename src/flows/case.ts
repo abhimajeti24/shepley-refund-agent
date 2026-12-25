@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { and, count, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, notInArray } from "drizzle-orm";
 import { createHook, getStepMetadata, sleep } from "workflow";
 import {
   type ModelClient,
@@ -8,7 +8,13 @@ import {
   runCase,
 } from "@/agent/run";
 import type { Ask } from "@/agent/tools";
-import { changedSince, openAsk } from "@/asks/asks";
+import {
+  changedSince,
+  type Facts,
+  factsApproved,
+  factsOf,
+  openAsk,
+} from "@/asks/asks";
 import { inWords, type Question, questionFor } from "@/asks/question";
 import { type CrewTurn, parse } from "@/crew/call";
 import { IntakeForm } from "@/crew/forms";
@@ -26,6 +32,7 @@ import {
 import { gate, UNREAD, warning } from "@/gate/gate";
 import { env } from "@/lib/env";
 import { recordUses } from "@/memory/answers";
+import type { CaseState } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { stopped } from "@/shop/stop";
 
@@ -42,8 +49,13 @@ type Next =
   | { work: true }
   | { proposalId: string }
   | { ask: Question }
-  | { execute: string; askId: string | null }
+  | Allowed
   | { broken: string | null };
+/** What may go out, and what allowed it: a person's answer, or the gate alone. */
+type Allowed =
+  | { execute: string; askId: string }
+  /** With the order as it was then. A person's decision keeps its own. */
+  | { execute: string; askId: null; facts: Facts | null };
 type End = "closed" | "taken_over" | "in_doubt" | "gone";
 
 /**
@@ -95,13 +107,9 @@ async function pass(
   if ("broken" in next)
     return { ask: await brokenStep(workspaceId, caseId, next.broken) };
   if ("ask" in next) return putToPerson(workspaceId, caseId, next.ask);
-  if ("proposalId" in next) {
-    const question = await gateStep(workspaceId, caseId, next.proposalId);
-    return question
-      ? { ask: question }
-      : { execute: next.proposalId, askId: null };
-  }
-  return carryOut(workspaceId, caseId, next.execute, next.askId, held);
+  if ("proposalId" in next)
+    return gateStep(workspaceId, caseId, next.proposalId);
+  return carryOut(workspaceId, caseId, next, held);
 }
 
 /** Opens the ask and waits for a person's answer. */
@@ -140,10 +148,11 @@ async function putToPerson(
 async function carryOut(
   workspaceId: string,
   caseId: string,
-  proposalId: string,
-  askId: string | null,
+  allowed: Allowed,
   held: { times: number },
 ): Promise<Next | End> {
+  const { execute: proposalId, askId } = allowed;
+  const facts = allowed.askId === null ? allowed.facts : null;
   // ponytail: the agent's own actions wait the five seconds too, though only
   // a person's approval can be undone; an admin can still stop all runs.
   const undo = createHook<Record<string, never>>({
@@ -165,7 +174,7 @@ async function carryOut(
     // ponytail: an answer stopped between that look and the executor's claim is
     // still used once. It held a moment before, as for a case that closed just
     // then, and the case shows it. The gate inside the claim closes the gap.
-    outcome = await executeStep(workspaceId, proposalId, askId);
+    outcome = await executeStep(workspaceId, proposalId, askId, facts);
     if (outcome !== "paused") break;
     // Stopped again at every resume, it would go round for ever at the host's
     // cost, and nothing would ever go out.
@@ -183,6 +192,10 @@ async function carryOut(
   }
   if (outcome === "undone")
     return { ask: await aboutStep(workspaceId, proposalId, "undone") };
+  if (outcome === "changed")
+    return {
+      ask: await changedStep(workspaceId, caseId, proposalId, askId, facts),
+    };
   if (outcome === "refused")
     return { ask: await aboutStep(workspaceId, proposalId, "unable") };
   return outcome === "done" ? "closed" : "in_doubt";
@@ -299,9 +312,22 @@ async function gateStep(
   workspaceId: string,
   caseId: string,
   proposalId: string,
-): Promise<Question | null> {
+): Promise<{ ask: Question } | Allowed> {
   "use step";
-  return withWorkspace(workspaceId, (tx) => gated(tx, caseId, proposalId));
+  return withWorkspace(workspaceId, async (tx) => {
+    const question = await gated(tx, caseId, proposalId);
+    if (question) return { ask: question };
+    // The gate has locked the order, so these are the facts it judged.
+    const [p] = await tx
+      .select({ action: proposals.action, orderNumber: proposals.orderNumber })
+      .from(proposals)
+      .where(eq(proposals.id, proposalId));
+    const facts =
+      p.action === "reply_only" || p.orderNumber === null
+        ? null
+        : await factsOf(tx, p.orderNumber);
+    return { execute: proposalId, askId: null, facts };
+  });
 }
 
 /** The gate once more, right before an action nobody approved goes out. */
@@ -444,30 +470,62 @@ async function askAgainStep(
   const { proposalId } = question;
   if (!proposalId) return question;
   return withWorkspace(workspaceId, async (tx) => {
-    const [p] = await tx
-      .select()
-      .from(proposals)
-      .where(eq(proposals.id, proposalId));
     const [{ facts }] = await tx
       .select({ facts: asks.facts })
       .from(asks)
       .where(eq(asks.id, askId));
-    const changes = await changedSince(tx, facts, p.orderNumber);
-    const verdict = await gate(tx, caseId, proposalId, new Date(), "waiting");
-    return questionFor(p, verdict, [
-      "The order changed while this waited:",
-      ...changes,
-    ]);
+    return changedQuestion(tx, caseId, proposalId, facts, "waiting");
   });
+}
+
+/** The same for an action the executor held back, since what allowed it no longer holds. */
+async function changedStep(
+  workspaceId: string,
+  caseId: string,
+  proposalId: string,
+  askId: string | null,
+  facts: Facts | null,
+): Promise<Question> {
+  "use step";
+  return withWorkspace(workspaceId, async (tx) => {
+    const seen = askId ? await factsApproved(tx, caseId, askId) : facts;
+    return changedQuestion(tx, caseId, proposalId, seen, "working");
+  });
+}
+
+async function changedQuestion(
+  tx: Tx,
+  caseId: string,
+  proposalId: string,
+  facts: unknown,
+  state: CaseState,
+): Promise<Question> {
+  const [p] = await tx
+    .select()
+    .from(proposals)
+    .where(eq(proposals.id, proposalId));
+  const changes = await changedSince(tx, facts, p.orderNumber);
+  const verdict = await gate(tx, caseId, proposalId, new Date(), state);
+  return questionFor(p, verdict, [
+    "The order changed while this waited:",
+    ...changes,
+  ]);
 }
 
 async function executeStep(
   workspaceId: string,
   proposalId: string,
   askId: string | null,
+  facts: Facts | null,
 ) {
   "use step";
-  const outcome = await execute(workspaceId, proposalId, undefined, askId);
+  const outcome = await execute(
+    workspaceId,
+    proposalId,
+    undefined,
+    askId,
+    facts,
+  );
   const [c] = await withWorkspace(workspaceId, (tx) =>
     tx
       .select({ replay: cases.replay })
@@ -491,10 +549,16 @@ async function handOverStep(
   "use step";
   return withWorkspace(workspaceId, async (tx) => {
     // Begun before it was held: the shop may have acted, so they must look.
+    // One that did not go out, and was approved again, has not begun.
     const [begun] = await tx
       .select({ id: executions.id })
       .from(executions)
-      .where(eq(executions.proposalId, proposalId));
+      .where(
+        and(
+          eq(executions.proposalId, proposalId),
+          notInArray(executions.state, ["refused", "undone"]),
+        ),
+      );
     const state = begun ? "in_doubt" : "taken_over";
     if (begun)
       await tx

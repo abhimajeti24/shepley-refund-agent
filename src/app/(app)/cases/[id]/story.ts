@@ -76,7 +76,7 @@ const outcomes = {
   pending: "Carrying it out",
   in_doubt: "It may not have gone through. A person must check the shop.",
   refused: "The shop couldn't carry it out",
-  undone: "Stopped before it went out",
+  undone: "The order had changed, so it didn't go out",
 };
 
 type Turn = {

@@ -1,15 +1,22 @@
+import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { readCase } from "@/agent/cases";
+import { decide, factsOf, openAsk, undoDecision } from "@/asks/asks";
+import type { Member } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
 import {
+  cases,
   executions,
+  proposals,
   shopActions,
   shopOrders,
   workspaceSettings,
 } from "@/db/schema";
 import { hashProposal, type Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
-import type { Provider } from "@/shop/provider";
+import { type Provider, sampleShopProvider } from "@/shop/provider";
+import { setStopped } from "@/shop/stop";
+import { owner } from "./helpers/db";
 import { shop } from "./helpers/shop";
 
 const refundHat: Proposal = {
@@ -200,6 +207,330 @@ describe.concurrent("carrying out a proposal", () => {
       state: "closed",
       reply: "Here is how it works.",
     });
+  });
+});
+
+const approver = (workspaceId: string): Member => ({
+  userId: "u1",
+  workspaceId,
+  role: "approver",
+});
+/** Puts a proposal to a person, who approves it. */
+const approved = (ws: string, proposalId: string, caseId = "case1") =>
+  withWorkspace(ws, async (tx) => {
+    const [p] = await tx
+      .select()
+      .from(proposals)
+      .where(eq(proposals.id, proposalId));
+    const { id } = await openAsk(tx, {
+      caseId,
+      proposalId,
+      rule: "over_limit",
+      question: "Go ahead?",
+      found: [],
+      wouldDo: "",
+    });
+    expect(
+      await decide(tx, approver(ws), id, {
+        choice: "approve",
+        proposalHash: p.hash,
+      }),
+    ).toEqual({ ok: true });
+    return id;
+  });
+/** case1 with a refund of the hat that a person approved. */
+const waitsToGoOut = async (p?: Proposal) => {
+  const { ws, id } = await proposed(p);
+  return { ws, id, askId: await approved(ws, id) };
+};
+/** Another ticket settles a stove on the same order, with room left for the hat. */
+const meanwhile = (ws: string, kind: "refund" | "store_credit" = "refund") =>
+  withWorkspace(ws, async (tx) => {
+    await tx.insert(shopActions).values({
+      workspaceId: ws,
+      id: "act_other",
+      caseId: null,
+      orderId: "o1",
+      kind,
+      amountCents: 3900,
+      lines: kind === "refund" ? [{ lineId: "o1-stove", quantity: 1 }] : [],
+    });
+    if (kind === "refund")
+      await tx
+        .update(shopOrders)
+        .set({ refundedCents: 3900 })
+        .where(eq(shopOrders.id, "o1"));
+  });
+const own = (actions: { caseId: string | null }[]) =>
+  actions.filter((a) => a.caseId !== null);
+
+describe.concurrent("the order changed since the action was allowed", () => {
+  test.each([
+    "refund",
+    "store_credit",
+  ] as const)("a person approved it, then a %s went out on another ticket: nothing is carried out", async (kind) => {
+    const { ws, id, askId } = await waitsToGoOut();
+    await meanwhile(ws, kind);
+    expect(await execute(ws, id, undefined, askId)).toBe("changed");
+    const after = await look(ws);
+    expect(own(after.actions)).toEqual([]);
+    expect(after.refunded).toBe(kind === "refund" ? 3900 : 0);
+    expect(after.executions).toMatchObject([
+      { proposalId: id, state: "undone" },
+    ]);
+    expect(after.case).toMatchObject({ state: "working", reply: null });
+  });
+
+  test("the same for what the gate let through alone", async () => {
+    const { ws, id } = await proposed();
+    const facts = await withWorkspace(ws, (tx) => factsOf(tx, 10001));
+    await meanwhile(ws);
+    expect(await execute(ws, id, undefined, null, facts)).toBe("changed");
+    expect(own((await look(ws)).actions)).toEqual([]);
+  });
+
+  test("and it goes out when nothing changed", async () => {
+    const { ws, id } = await proposed();
+    const facts = await withWorkspace(ws, (tx) => factsOf(tx, 10001));
+    expect(await execute(ws, id, undefined, null, facts)).toBe("done");
+    const approvedOne = await waitsToGoOut();
+    expect(
+      await execute(
+        approvedOne.ws,
+        approvedOne.id,
+        undefined,
+        approvedOne.askId,
+      ),
+    ).toBe("done");
+  });
+
+  test("two at the same moment: one goes out, the other sees it", async () => {
+    const { ws, id, askId } = await waitsToGoOut();
+    const stove: Proposal = {
+      ...refundHat,
+      lines: [{ lineId: "o1-stove", quantity: 1 }],
+      amountCents: 3900,
+    };
+    const second = await withWorkspace(ws, async (tx) => {
+      await tx.insert(cases).values({
+        workspaceId: ws,
+        id: "case2",
+        customerId: "c1",
+        fromEmail: "c1@example.com",
+        subject: "Help",
+        message: "Please help.",
+        state: "working",
+      });
+      return saveProposal(tx, "case2", stove, "agent");
+    });
+    const secondAsk = await approved(ws, second.id, "case2");
+    const both = await Promise.all([
+      execute(ws, id, undefined, askId),
+      execute(ws, second.id, undefined, secondAsk),
+    ]);
+    expect([...both].sort()).toEqual(["changed", "done"]);
+    expect((await look(ws)).actions).toHaveLength(1);
+  });
+
+  test("there is no room left either: the change is still what is told", async () => {
+    const { ws, id, askId } = await waitsToGoOut();
+    await withWorkspace(ws, (tx) =>
+      tx.update(shopOrders).set({ refundedCents: 10200 }),
+    );
+    expect(await execute(ws, id, undefined, askId)).toBe("changed");
+  });
+
+  test("the step is done once more: it says the same and does not act, whatever the order is by then", async () => {
+    const { ws, id, askId } = await waitsToGoOut();
+    await withWorkspace(ws, (tx) =>
+      tx.update(shopOrders).set({ refundedCents: 100 }),
+    );
+    expect(await execute(ws, id, undefined, askId)).toBe("changed");
+    await withWorkspace(ws, (tx) =>
+      tx.update(shopOrders).set({ refundedCents: 0 }),
+    );
+    expect(await execute(ws, id, undefined, askId)).toBe("changed");
+    expect((await look(ws)).actions).toEqual([]);
+  });
+
+  test("approved again with the change in sight, it goes out once", async () => {
+    const { ws, id, askId } = await waitsToGoOut();
+    await meanwhile(ws);
+    await execute(ws, id, undefined, askId);
+    const again = await approved(ws, id);
+    expect(
+      await Promise.all([
+        execute(ws, id, undefined, again),
+        execute(ws, id, undefined, again),
+      ]),
+    ).toEqual(["done", "done"]);
+    const after = await look(ws);
+    expect(own(after.actions)).toHaveLength(1);
+    expect(after.refunded).toBe(3900 + 2400);
+    expect(after.executions).toMatchObject([{ state: "done" }]);
+  });
+
+  test("changed once more after the second yes: it asks again, and the third yes counts too", async () => {
+    const { ws, id, askId } = await waitsToGoOut();
+    await meanwhile(ws);
+    await execute(ws, id, undefined, askId);
+    const second = await approved(ws, id);
+    await withWorkspace(ws, (tx) =>
+      tx.update(shopOrders).set({ refundedCents: 4000 }),
+    );
+    expect(await execute(ws, id, undefined, second)).toBe("changed");
+    expect(await execute(ws, id, undefined, second)).toBe("changed");
+    expect(await execute(ws, id, undefined, await approved(ws, id))).toBe(
+      "done",
+    );
+  });
+
+  test("what the shop refused can be approved again once it is possible", async () => {
+    const { ws, id } = await proposed();
+    const refunded = (refundedCents: number) =>
+      withWorkspace(ws, (tx) => tx.update(shopOrders).set({ refundedCents }));
+    await refunded(10200);
+    expect(await execute(ws, id)).toBe("refused");
+    await refunded(0);
+    const askId = await approved(ws, id);
+    expect(await execute(ws, id, undefined, askId)).toBe("done");
+    expect((await look(ws)).refunded).toBe(2400);
+  });
+
+  test("approved again, and the process dies before the shop acted: the retry acts once", async () => {
+    const { ws, id, askId } = await waitsToGoOut();
+    await meanwhile(ws);
+    await execute(ws, id, undefined, askId);
+    const again = await approved(ws, id);
+    let tries = 0;
+    const fake = outside(async (did, key) => {
+      if (++tries === 1) throw new Error("connection lost");
+      did.set(key, "re_1");
+      return "re_1";
+    });
+    await expect(execute(ws, id, fake.provider, again)).rejects.toThrow(
+      "connection lost",
+    );
+    expect(await execute(ws, id, fake.provider, again)).toBe("done");
+    expect(fake.did.size).toBe(1);
+  });
+
+  test("approved again, but the first try reached the shop after all: it is found, not done twice", async () => {
+    const { ws, id, askId } = await waitsToGoOut();
+    await meanwhile(ws);
+    const fake = outside(async () => "re_second");
+    expect(await execute(ws, id, fake.provider, askId)).toBe("changed");
+    const [{ id: key }] = (await look(ws)).executions;
+    fake.did.set(key, "re_first");
+    const again = await approved(ws, id);
+    expect(await execute(ws, id, fake.provider, again)).toBe("done");
+    expect(fake.applied()).toBe(0);
+  });
+
+  test("the shop acted and nobody heard: the retry finds it, though the order now differs", async () => {
+    const { ws, id, askId } = await waitsToGoOut();
+    // What a process that died after the shop acted leaves behind.
+    await withWorkspace(ws, async (tx) => {
+      await tx.insert(executions).values({
+        workspaceId: ws,
+        id: "exe_begun",
+        proposalId: id,
+        state: "pending",
+      });
+      const [p] = await tx.select().from(proposals);
+      await sampleShopProvider.apply(tx, "exe_begun", p);
+    });
+    expect(await execute(ws, id, undefined, askId)).toBe("done");
+    const after = await look(ws);
+    expect(after.refunded).toBe(2400);
+    expect(after.actions).toHaveLength(1);
+    expect(after.case.state).toBe("closed");
+  });
+
+  test("another attempt acted since the claim: it is done, not changed", async () => {
+    const { ws, id, askId } = await waitsToGoOut();
+    await meanwhile(ws);
+    const fake = outside(
+      async () => "re_second",
+      async () => "re_first",
+    );
+    expect(await execute(ws, id, fake.provider, askId)).toBe("done");
+    expect(fake.applied()).toBe(0);
+  });
+
+  test("approved again, then undone: nothing goes out", async () => {
+    const { ws, id, askId } = await waitsToGoOut();
+    await meanwhile(ws);
+    await execute(ws, id, undefined, askId);
+    const again = await approved(ws, id);
+    const undo = () =>
+      withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), again));
+    expect(await undo()).toBe("undone");
+    expect(await execute(ws, id, undefined, again)).toBe("undone");
+    expect(own((await look(ws)).actions)).toEqual([]);
+  });
+
+  test("approved again while runs are stopped: it can still be undone, and goes out on resume", async () => {
+    const { ws, id, askId } = await waitsToGoOut();
+    await meanwhile(ws);
+    await execute(ws, id, undefined, askId);
+    const again = await approved(ws, id);
+    const stop = (paused: boolean) =>
+      withWorkspace(ws, (tx) =>
+        setStopped(tx, { ...approver(ws), role: "admin" }, paused),
+      );
+    await stop(true);
+    expect(await execute(ws, id, undefined, again)).toBe("paused");
+    expect((await look(ws)).executions).toMatchObject([{ state: "undone" }]);
+    await stop(false);
+    expect(await execute(ws, id, undefined, again)).toBe("done");
+    expect(
+      await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), again)),
+    ).toBe("too_late");
+  });
+
+  test("approved again, but another action of the case has begun: refused", async () => {
+    const { ws, id, askId } = await waitsToGoOut();
+    await meanwhile(ws);
+    await execute(ws, id, undefined, askId);
+    const again = await approved(ws, id);
+    await withWorkspace(ws, async (tx) => {
+      const other = await saveProposal(
+        tx,
+        "case1",
+        { ...refundHat, amountCents: 1000 },
+        "u1",
+      );
+      await tx.insert(executions).values({
+        workspaceId: ws,
+        id: "exe_other",
+        proposalId: other.id,
+        state: "pending",
+      });
+    });
+    expect(await execute(ws, id, undefined, again)).toBe("refused");
+    expect(own((await look(ws)).actions)).toEqual([]);
+  });
+
+  test("a decision from before facts were kept goes out as it did", async () => {
+    const { ws, id, askId } = await waitsToGoOut();
+    await owner.query(
+      "update case_events set data = data - 'facts' where workspace_id = $1 and kind = 'decision'",
+      [ws],
+    );
+    await meanwhile(ws);
+    expect(await execute(ws, id, undefined, askId)).toBe("done");
+  });
+
+  test("a reply is not held to the order it names", async () => {
+    const { ws, id, askId } = await waitsToGoOut({
+      ...refundHat,
+      action: "reply_only",
+      lines: [],
+      amountCents: null,
+    });
+    await meanwhile(ws);
+    expect(await execute(ws, id, undefined, askId)).toBe("done");
   });
 });
 

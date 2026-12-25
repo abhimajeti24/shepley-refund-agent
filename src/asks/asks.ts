@@ -326,6 +326,8 @@ export async function decide(
     ? await tx.select().from(proposals).where(eq(proposals.id, ask.proposalId))
     : [];
   let chosen: { id: string; hash: string } | null = null;
+  // The order as it was compared here, for the executor to compare once more.
+  let orderWas: unknown = null;
 
   if (c.choice === "approve" || c.choice === "change") {
     const seen = c.choice === "approve" ? c.proposalHash : c.seenHash;
@@ -343,6 +345,7 @@ export async function decide(
       const check = await checkProposal(tx, ask.caseId, original, "waiting");
       if (!check.ok) return refused(check.problem);
       chosen = original;
+      orderWas = ask.facts;
     } else {
       const check = await checkProposal(tx, ask.caseId, c.proposal, "waiting");
       if (!check.ok) return refused(check.problem);
@@ -361,7 +364,13 @@ export async function decide(
         const changes = await differences(tx, c.facts, facts);
         if (changes.length)
           return { ok: false, why: "order_changed", changes, facts };
-      }
+        orderWas = c.facts;
+      } else if (orderNumber !== null && action !== "reply_only")
+        // The ask knows only the order of its draft. The check locked this one.
+        orderWas =
+          orderNumber === original?.orderNumber
+            ? ask.facts
+            : await factsOf(tx, orderNumber);
       if (original && hashProposal(c.proposal) === original.hash)
         return refused("That is the same as what was proposed: approve it.");
       chosen = await saveProposal(tx, ask.caseId, c.proposal, member.userId);
@@ -388,12 +397,33 @@ export async function decide(
     choice: c.choice,
     proposalId: chosen?.id ?? null,
     reason,
+    // Never sent to a model: it hears the choice and the reason alone.
+    ...(chosen && { facts: orderWas }),
   });
   await tx
     .update(cases)
     .set({ state: c.choice === "take_over" ? "taken_over" : "working" })
     .where(eq(cases.id, ask.caseId));
   return { ok: true };
+}
+
+/** How the order was when a person approved on this ask, or null if that was not kept. */
+export async function factsApproved(
+  tx: Tx,
+  caseId: string,
+  askId: string,
+): Promise<Facts | null> {
+  const [found] = await tx
+    .select({ facts: sql<Facts | null>`${caseEvents.data}->'facts'` })
+    .from(caseEvents)
+    .where(
+      and(
+        eq(caseEvents.caseId, caseId),
+        eq(caseEvents.kind, "decision"),
+        sql`${caseEvents.data}->>'askId' = ${askId}`,
+      ),
+    );
+  return found?.facts ?? null;
 }
 
 /** Adds an event while the case row is locked, so nothing else numbers one meanwhile. */
@@ -447,7 +477,13 @@ export async function undoDecision(
   const [claimed] = await tx
     .select({ id: executions.id })
     .from(executions)
-    .where(eq(executions.proposalId, approved.proposalId))
+    .where(
+      and(
+        eq(executions.proposalId, approved.proposalId),
+        // One that did not go out may be approved again, and stopped again.
+        inArray(executions.state, ["pending", "done", "in_doubt"]),
+      ),
+    )
     .limit(1);
   if (claimed) return "too_late";
   // Each undo asks again, so a guest could go round for ever. The screen says

@@ -1,15 +1,58 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { wasUndone } from "@/agent/cases";
-import { withWorkspace } from "@/db/client";
-import { cases, executions, proposals, workspaceSettings } from "@/db/schema";
+import { changedSince, type Facts, factsApproved } from "@/asks/asks";
+import { type Tx, withWorkspace } from "@/db/client";
+import {
+  cases,
+  decisions,
+  executions,
+  proposals,
+  workspaceSettings,
+} from "@/db/schema";
 import { examine, type StoredProposal } from "./actions";
 import { type Provider, sampleShopProvider } from "./provider";
 
-type Outcome = "done" | "in_doubt" | "refused" | "paused" | "undone";
+type Outcome =
+  | "done"
+  | "in_doubt"
+  | "refused"
+  /** The order was no longer as it was when the action was allowed. */
+  | "changed"
+  | "paused"
+  | "undone";
 type State = (typeof executions.$inferSelect)["state"];
-const outcome = (state: State): Outcome =>
-  state === "done" || state === "in_doubt" ? state : "refused";
+/** A row is "undone" only where the order had changed: a person's undo leaves none. */
+const outcome = (state: State): Outcome => {
+  if (state === "undone") return "changed";
+  return state === "done" || state === "in_doubt" ? state : "refused";
+};
+
+/**
+ * Whether a person approved this again after it did not go out. Both times are
+ * the database's, and a step that is only tried again has the older decision.
+ */
+async function approvedSince(tx: Tx, executionId: string, askId: string) {
+  const [found] = await tx
+    .select({ askId: decisions.askId })
+    .from(executions)
+    .innerJoin(
+      decisions,
+      and(
+        eq(decisions.workspaceId, executions.workspaceId),
+        eq(decisions.proposalId, executions.proposalId),
+        gt(decisions.createdAt, executions.updatedAt),
+      ),
+    )
+    .where(
+      and(
+        eq(executions.id, executionId),
+        inArray(executions.state, ["refused", "undone"]),
+        eq(decisions.askId, askId),
+      ),
+    );
+  return Boolean(found);
+}
 
 /**
  * Carries out one proposal at most once, in three short transactions: claim
@@ -18,6 +61,9 @@ const outcome = (state: State): Outcome =>
  * the provider cannot say, the case is in doubt and a person must look.
  * While an admin has stopped all runs it carries out nothing and says so, and
  * nothing a person approved on askId and then undid ever goes out.
+ * Nor does anything whose order is not as it was when the action was allowed:
+ * as the person saw it, or as in `facts` where the gate let it through alone.
+ * What did not go out stays so until a person approves it again.
  * Throws when the action surely did not happen, so the caller may try again.
  */
 export async function execute(
@@ -25,6 +71,7 @@ export async function execute(
   proposalId: string,
   provider: Provider = sampleShopProvider,
   askId: string | null = null,
+  facts: Facts | null = null,
 ): Promise<Outcome> {
   const claim = await withWorkspace(workspaceId, async (tx) => {
     const [p] = await tx
@@ -42,13 +89,15 @@ export async function execute(
       .select({ id: executions.id, state: executions.state })
       .from(executions)
       .where(eq(executions.proposalId, proposalId));
-    if (mine && mine.state !== "pending") return outcome(mine.state);
+    const again =
+      mine && askId ? await approvedSince(tx, mine.id, askId) : false;
+    if (mine && mine.state !== "pending" && !again) return outcome(mine.state);
     if (askId && (await wasUndone(tx, p.caseId, askId))) return "undone";
     const [settings] = await tx
       .select({ paused: workspaceSettings.paused })
       .from(workspaceSettings);
     if (settings?.paused) return "paused";
-    if (mine) return { p, id: mine.id, fresh: false };
+    if (mine && !again) return { p, id: mine.id, fresh: false };
 
     // Only one proposal per case is ever carried out.
     const [other] = await tx
@@ -69,6 +118,13 @@ export async function execute(
       )
       .limit(1);
     if (other) return "refused";
+    if (mine) {
+      await tx
+        .update(executions)
+        .set({ state: "pending", updatedAt: sql`now()` })
+        .where(eq(executions.id, mine.id));
+      return { p, id: mine.id, fresh: false };
+    }
     const id = `exe_${randomUUID()}`;
     await tx.insert(executions).values({
       workspaceId: sql`current_setting('app.workspace_id', true)`,
@@ -124,16 +180,22 @@ export async function execute(
         const found = await provider.lookup(tx, id);
         if (found) return found;
       }
+      // This locks the order, so what is compared next stays as it is.
       const checked = await examine(tx, p.caseId, stored);
-      if (!checked.ok) {
+      const seen = askId ? await factsApproved(tx, p.caseId, askId) : facts;
+      const changed =
+        p.action !== "reply_only" &&
+        (await changedSince(tx, seen, p.orderNumber)).length > 0;
+      if (!checked.ok || changed) {
         // Perhaps because an overlapping attempt has acted since the claim.
         const found = fresh ? await provider.lookup(tx, id) : null;
         if (found) return found;
+        const state = changed ? "undone" : "refused";
         await tx
           .update(executions)
-          .set({ state: "refused", updatedAt: new Date() })
+          .set({ state, updatedAt: sql`now()` })
           .where(eq(executions.id, id));
-        return "refused";
+        return state;
       }
       if (p.action === "reply_only") return { ref: null };
       return provider.apply(tx, id, stored);

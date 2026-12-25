@@ -1,12 +1,12 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { waitForHook, waitForSleep } from "@workflow/vitest";
 import { eq, sql } from "drizzle-orm";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { getHookByToken, getRun, type Run, start } from "workflow/api";
 import { getWorld } from "workflow/runtime";
 import { replayClient } from "@/agent/run";
 import { story } from "@/app/(app)/cases/[id]/story";
-import type { Choice } from "@/asks/asks";
+import { type Choice, factsOf } from "@/asks/asks";
 import { askDetail } from "@/asks/queries";
 import { askWords } from "@/asks/words";
 import { crewModels, type Role } from "@/crew/models";
@@ -34,7 +34,9 @@ import { defaultLimits, saveLimits } from "@/gate/limits";
 import { recordUses } from "@/memory/answers";
 import { answerDetail, usedOn } from "@/memory/queries";
 import { markWrong, retireAnswer } from "@/memory/save";
+import type { Proposal } from "@/shop/actions";
 import { sampleShopProvider } from "@/shop/provider";
+import { setStopped } from "@/shop/stop";
 import { seedAnswer } from "../../evals/fixture";
 import { lateYes } from "../helpers/answers";
 import { workedBy2b } from "../helpers/crew-2b";
@@ -145,7 +147,7 @@ async function replayed(
   });
   return ws;
 }
-const begin = (ws: string) => start(caseFlow, [ws, "case1"]);
+const begin = (ws: string, caseId = "case1") => start(caseFlow, [ws, caseId]);
 
 /** Lets the five seconds for undo pass at once. */
 async function letItGo(run: Run<unknown>) {
@@ -1247,6 +1249,259 @@ describe.concurrent("a case as a durable run", () => {
       ]),
     });
     expect(after).toMatchObject({ state: "waiting", executions: [] });
+  });
+
+  describe("two tickets about one order", () => {
+    const stove = {
+      ...refundHat,
+      lines: [{ lineId: "o1-stove", quantity: 1 }],
+      amountCents: 3900,
+      reply: "The stove is refunded.",
+    };
+    const credit = { ...creditInstead, amountCents: 3900 };
+    /** The hat on case1 and something else on case2, with room for both. */
+    async function twoTickets(other: object, refundLimit: number) {
+      const ws = await replayed(crew(refundHat), { refundLimit });
+      await withWorkspace(ws, async (tx) => {
+        const [one] = await tx.select().from(cases);
+        await tx
+          .insert(cases)
+          .values({ ...one, id: "case2", replay: { turns: crew(other) } });
+      });
+      return ws;
+    }
+    const draftOf = async (ws: string, caseId: string) => {
+      const [p] = await withWorkspace(ws, (tx) =>
+        tx.select().from(proposals).where(eq(proposals.caseId, caseId)),
+      );
+      return p.id;
+    };
+    const all = (ws: string) =>
+      withWorkspace(ws, async (tx) => ({
+        asks: await tx.select().from(asks).orderBy(asks.createdAt),
+        actions: await tx
+          .select({
+            caseId: shopActions.caseId,
+            cents: shopActions.amountCents,
+          })
+          .from(shopActions),
+      }));
+
+    test("both approved within the five seconds: one goes out, the other asks and says what changed", async () => {
+      const ws = await twoTickets(stove, 1000);
+      const runs = [await begin(ws), await begin(ws, "case2")];
+      const [a, b] = [await asked(runs[0], ws), await asked(runs[1], ws)];
+      expect(await Promise.all([approve(ws, a), approve(ws, b)])).toEqual([
+        { ok: true },
+        { ok: true },
+      ]);
+      // Whichever is first, as in life.
+      const [first, second] = await vi.waitFor(
+        async () => {
+          for (const [i, run] of runs.entries())
+            if ((await run.status) === "completed") return [i, 1 - i];
+          throw new Error("neither went out");
+        },
+        { timeout: 40_000, interval: 100 },
+      );
+      const again = await asked(runs[second], ws);
+      const after = await all(ws);
+      const cents = [2400, 3900];
+      expect(after.actions).toEqual([
+        { caseId: `case${first + 1}`, cents: cents[first] },
+      ]);
+      const ask = after.asks.find((x) => x.id === again);
+      expect(ask).toMatchObject({
+        caseId: `case${second + 1}`,
+        proposalId: await draftOf(ws, `case${second + 1}`),
+        facts: { refundedCents: cents[first] },
+      });
+      expect(ask?.found.slice(0, 2)).toEqual([
+        "The order changed while this waited:",
+        `$${cents[first] / 100}.00 more was refunded.`,
+      ]);
+
+      // Told so, a person can still say yes, and it goes out once.
+      expect(await approve(ws, again)).toEqual({ ok: true });
+      await letItGo(runs[second]);
+      expect(await runs[second].returnValue).toBe("closed");
+      expect((await all(ws)).actions).toHaveLength(2);
+      expect((await look(ws)).refunded).toBe(6300);
+    });
+
+    /**
+     * Both held by a stop, which then ends for one run at a time, so the test
+     * knows which goes first.
+     */
+    async function oneAfterTheOther(
+      ws: string,
+      [first, second]: { run: Run<unknown>; caseId: string }[],
+    ) {
+      const ids = [];
+      for (const { run, caseId } of [first, second]) {
+        await letItGo(run);
+        const id = await draftOf(ws, caseId);
+        await waitForHook(run, { token: `resume:${id}` });
+        ids.push(id);
+      }
+      await withWorkspace(ws, (tx) => setStopped(tx, admin(ws), false));
+      await wake(`resume:${ids[0]}`);
+      expect(await first.run.returnValue).toBe("closed");
+      await wake(`resume:${ids[1]}`);
+      const askId = await asked(second.run, ws);
+      return (await all(ws)).asks.find((x) => x.id === askId);
+    }
+
+    test.for([
+      {
+        name: "both a person's, runs stopped in between",
+        other: stove,
+        limit: 1000,
+        first: "case1",
+        rule: "over_limit",
+        told: "$24.00 more was refunded.",
+      },
+      {
+        name: "store credit goes out first",
+        other: credit,
+        limit: 1000,
+        first: "case2",
+        rule: "over_limit",
+        told: "$39.00 in store credit was given.",
+      },
+      {
+        name: "the agent's own goes first",
+        other: stove,
+        limit: 3000,
+        first: "case1",
+        rule: "over_limit",
+        told: "$24.00 more was refunded.",
+      },
+      {
+        name: "the agent's own comes second",
+        other: stove,
+        limit: 3000,
+        first: "case2",
+        rule: "facts_changed",
+        told: "$39.00 more was refunded.",
+      },
+      {
+        name: "both the agent's own",
+        other: stove,
+        limit: 10_000,
+        first: "case1",
+        rule: "facts_changed",
+        told: "$24.00 more was refunded.",
+      },
+    ])("$name: one goes out, the other is asked about", async (c) => {
+      const ws = await twoTickets(c.other, c.limit);
+      const both = [
+        { run: await begin(ws), caseId: "case1", cents: 2400 },
+        { run: await begin(ws, "case2"), caseId: "case2", cents: 3900 },
+      ];
+      await stopAll(admin(ws), true);
+      for (const { run, cents, caseId } of both)
+        if (cents > c.limit || (caseId === "case2" && c.other === credit))
+          await approve(ws, await asked(run, ws));
+      const [first, second] = c.first === "case1" ? both : [both[1], both[0]];
+      const ask = await oneAfterTheOther(ws, [first, second]);
+      expect(ask).toMatchObject({ caseId: second.caseId, rule: c.rule });
+      expect(ask?.found.slice(0, 2)).toEqual([
+        "The order changed while this waited:",
+        c.told,
+      ]);
+      expect((await all(ws)).actions).toEqual([
+        { caseId: first.caseId, cents: first.cents },
+      ]);
+      const told = await withWorkspace(ws, (tx) =>
+        askDetail(tx, ask?.id ?? "", true),
+      );
+      if (!told) throw new Error("not told");
+      expect(told.open).toBe(true);
+      expect(askWords(told).why).toContain(c.told);
+
+      expect(await approve(ws, ask?.id ?? "")).toEqual({ ok: true });
+      await letItGo(second.run);
+      expect(await second.run.returnValue).toBe("closed");
+      expect((await all(ws)).actions).toHaveLength(2);
+    });
+  });
+
+  test("a choice made by hand, and the order changes before it goes out: it says what changed", async () => {
+    const ws = await shop();
+    const run = await begin(ws);
+    const askId = await asked(run, ws);
+    await stopAll(admin(ws), true);
+    expect(
+      await answer(ws, askId, {
+        choice: "change",
+        proposal: refundHat as Proposal,
+        seenHash: "",
+        facts: await withWorkspace(ws, (tx) => factsOf(tx, 10001)),
+      }),
+    ).toEqual({ ok: true });
+    await heldBack(run, ws);
+    await withWorkspace(ws, (tx) =>
+      tx
+        .update(shopOrders)
+        .set({ refundedCents: 500 })
+        .where(eq(shopOrders.id, "o1")),
+    );
+    await stopAll(admin(ws), false);
+    const again = await asked(run, ws);
+    const ask = (await look(ws)).asks.find((a) => a.id === again);
+    expect(ask?.found.slice(0, 2)).toEqual([
+      "The order changed while this waited:",
+      "$5.00 more was refunded.",
+    ]);
+    expect((await look(ws)).actions).toEqual([]);
+  });
+
+  test("a reply that names an order nobody has goes out by itself, as before", async () => {
+    const reply = {
+      ...refundHat,
+      action: "reply_only",
+      orderNumber: 99999,
+      lines: [],
+      amountCents: null,
+      reply: "We can't find that order.",
+    };
+    const ws = await replayed(crew(reply));
+    const run = await begin(ws);
+    await letItGo(run);
+    expect(await run.returnValue).toBe("closed");
+    expect(await look(ws)).toMatchObject({ reply: reply.reply, asks: [] });
+  });
+
+  test("approved again after the order changed, then held for ever: nothing went out, so nothing is in doubt", async () => {
+    const ws = await replayed(crew(refundHat), { refundLimit: 1000 });
+    const run = await begin(ws);
+    const askId = await asked(run, ws);
+    const [{ proposalId }] = (await look(ws)).asks;
+    // What the executor leaves where the order had changed.
+    await withWorkspace(ws, (tx) =>
+      tx.insert(executions).values({
+        workspaceId: ws,
+        id: "exe_changed",
+        proposalId: proposalId as string,
+        state: "undone",
+      }),
+    );
+    await stopAll(admin(ws), true);
+    await approve(ws, askId);
+    await letItGo(run);
+    let last = "";
+    while ((await run.status) === "running") {
+      const token = `resume:${proposalId}`;
+      const hook = await getHookByToken(token).catch(() => null);
+      if (hook && hook.hookId !== last) {
+        last = hook.hookId;
+        await wake(token);
+      }
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    expect(await run.returnValue).toBe("taken_over");
+    expect(await look(ws)).toMatchObject({ state: "taken_over", actions: [] });
   });
 
   test("approved twice: carried out once", async () => {

@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { story } from "@/app/(app)/cases/[id]/story";
 import {
   Choice,
@@ -291,6 +291,164 @@ test("a reason of 1,001 characters is refused, and so is a reply of 5,001", () =
   expect(
     Proposal.parse({ ...refundHat, reply: "x".repeat(5001) }),
   ).toBeTruthy();
+});
+
+describe.concurrent("the order as it was goes with the decision", () => {
+  const eventOf = async (ws: string) => {
+    const events = await withWorkspace(ws, (tx) =>
+      tx
+        .select({ data: caseEvents.data })
+        .from(caseEvents)
+        .where(eq(caseEvents.kind, "decision")),
+    );
+    return events.at(-1)?.data as Record<string, unknown>;
+  };
+
+  test("an approval keeps what the question showed", async () => {
+    const { ws, p, ask } = await waiting();
+    await answer(ws, approver(ws), ask.id, {
+      choice: "approve",
+      proposalHash: p.hash,
+    });
+    expect(await eventOf(ws)).toEqual({
+      askId: ask.id,
+      choice: "approve",
+      proposalId: p.id,
+      reason: null,
+      facts: untouched,
+    });
+  });
+
+  test("an order that changes while the approval is stored does not slip in", async () => {
+    const { ws, p, ask } = await waiting();
+    const other = await owner.connect();
+    try {
+      await other.query("begin");
+      await other.query(
+        "update shop_orders set refunded_cents = 3900 where workspace_id = $1 and id = 'o1'",
+        [ws],
+      );
+      const {
+        rows: [{ pid }],
+      } = await other.query("select pg_backend_pid() as pid");
+      const approving = answer(ws, approver(ws), ask.id, {
+        choice: "approve",
+        proposalHash: p.hash,
+      });
+      // The answer has compared the order, and waits for its lock.
+      await vi.waitFor(
+        async () => {
+          const { rows } = await other.query(
+            "select 1 from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))",
+            [pid],
+          );
+          expect(rows).toHaveLength(1);
+        },
+        { timeout: 10_000 },
+      );
+      await other.query("commit");
+      expect(await approving).toEqual({ ok: true });
+    } finally {
+      other.release();
+    }
+    expect(await eventOf(ws)).toMatchObject({ facts: untouched });
+    expect(await execute(ws, p.id, undefined, ask.id)).toBe("changed");
+  });
+
+  test("a choice made by hand keeps what the form showed", async () => {
+    const { ws, ask } = await undrafted();
+    await answer(ws, approver(ws), ask.id, finish(refundHat));
+    expect(await eventOf(ws)).toMatchObject({ facts: untouched });
+  });
+
+  test("a changed draft keeps the facts of the order it names, not of the first one", async () => {
+    const { ws, p, ask } = await waiting();
+    await withWorkspace(ws, (tx) =>
+      tx.insert(shopOrders).values({
+        workspaceId: ws,
+        id: "o3",
+        number: 10003,
+        customerId: "c1",
+        status: "delivered",
+        refundedCents: 700,
+        totalCents: 5000,
+        cardLast4: "4242",
+        orderedAt: now,
+      }),
+    );
+    await answer(ws, approver(ws), ask.id, {
+      choice: "change",
+      proposal: {
+        ...refundHat,
+        action: "store_credit",
+        orderNumber: 10003,
+        lines: [],
+      },
+      seenHash: p.hash,
+    });
+    const event = await eventOf(ws);
+    expect(event).toMatchObject({
+      facts: { ...untouched, refundedCents: 700 },
+    });
+    expect(
+      await execute(ws, event.proposalId as string, undefined, ask.id),
+    ).toBe("done");
+  });
+
+  test("a changed draft of the same order keeps what the question showed", async () => {
+    const { ws, p, ask } = await waiting();
+    await answer(ws, approver(ws), ask.id, {
+      choice: "change",
+      proposal: { ...refundHat, amountCents: 1000 },
+      seenHash: p.hash,
+    });
+    expect(await eventOf(ws)).toMatchObject({ facts: untouched });
+  });
+
+  test("a draft changed into a reply keeps none, whatever order it names", async () => {
+    const { ws, p, ask } = await waiting();
+    expect(
+      await answer(ws, approver(ws), ask.id, {
+        choice: "change",
+        proposal: { ...onlyReply, orderNumber: 99999 },
+        seenHash: p.hash,
+      }),
+    ).toEqual({ ok: true });
+    expect(await eventOf(ws)).toMatchObject({ facts: null });
+  });
+
+  test("a no is written as it always was", async () => {
+    const { ws, ask } = await waiting();
+    await answer(ws, approver(ws), ask.id, {
+      choice: "decline",
+      reason: "No.",
+    });
+    expect(await eventOf(ws)).toEqual({
+      askId: ask.id,
+      choice: "decline",
+      proposalId: null,
+      reason: "No.",
+    });
+  });
+
+  test("the timeline says why it did not go out", async () => {
+    const { ws, p, ask } = await waiting();
+    await answer(ws, approver(ws), ask.id, {
+      choice: "approve",
+      proposalHash: p.hash,
+    });
+    await withWorkspace(ws, (tx) =>
+      tx.update(shopOrders).set({ refundedCents: 100 }),
+    );
+    await execute(ws, p.id, undefined, ask.id);
+    const told = await withWorkspace(ws, (tx) =>
+      story(tx, "case1", approver(ws)),
+    );
+    expect(told?.entries.at(-1)?.text).toBe(
+      "The order had changed, so it didn't go out",
+    );
+    expect(told?.stays).toBe("");
+  });
 });
 
 describe.concurrent("answering an ask", () => {

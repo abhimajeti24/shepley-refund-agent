@@ -1,9 +1,12 @@
 import { describe, expect, test } from "vitest";
 import { readCase } from "@/agent/cases";
 import { type ModelClient, runCase } from "@/agent/run";
-import { decide, openAsk } from "@/asks/asks";
+import { type Choice, decide, openAsk, undoDecision } from "@/asks/asks";
+import { runCrew } from "@/crew/run";
 import { withWorkspace } from "@/db/client";
-import { calls, fails, scripted } from "./helpers/model";
+import { proposals } from "@/db/schema";
+import { owner } from "./helpers/db";
+import { calls, fails, message, scripted } from "./helpers/model";
 import { now, shop } from "./helpers/shop";
 
 const run = (ws: string, client: ModelClient) =>
@@ -101,5 +104,79 @@ describe("a case picks up where it stopped", () => {
         ],
       },
     ]);
+  });
+
+  test.each([
+    "the single agent",
+    "the crew",
+  ])("%s never sees the facts kept with an approval: the same bytes with and without them", async (who) => {
+    const crew = who === "the crew";
+    const play = (ws: string, client: ModelClient) =>
+      crew
+        ? runCrew({ workspaceId: ws, caseId: "case1", now, client })
+        : run(ws, client);
+    const says = (value: unknown) =>
+      message([{ type: "text", text: JSON.stringify(value) }], "end_turn");
+    const first = scripted(
+      ...(crew
+        ? [
+            says({
+              intent: "damaged_or_wrong",
+              orderNumbers: [10001],
+              claims: ["The hat arrived torn."],
+              requestedOutcome: "refund",
+              steering: { flagged: false, passage: null },
+            }),
+            calls("draft", { goal: "Refund it.", open: null, answers: [] }),
+            says(refundHat),
+            says({ agree: true, problem: null }),
+          ]
+        : [calls("propose", refundHat)]),
+    );
+    const ws = await shop();
+    const { proposalId } = await play(ws, first);
+    // Approved, undone, asked again, then sent back.
+    const member = { userId: "u1", workspaceId: ws, role: "approver" } as const;
+    const answered = (choice: (hash: string) => Choice) =>
+      withWorkspace(ws, async (tx) => {
+        const [p] = await tx.select().from(proposals);
+        const { id } = await openAsk(tx, {
+          caseId: "case1",
+          proposalId,
+          rule: "over_limit",
+          question: "Refund the hat?",
+          found: [],
+          wouldDo: "",
+        });
+        expect(await decide(tx, member, id, choice(p.hash))).toEqual({
+          ok: true,
+        });
+        return id;
+      });
+    const yes = await answered((proposalHash) => ({
+      choice: "approve",
+      proposalHash,
+    }));
+    await withWorkspace(ws, (tx) => undoDecision(tx, member, yes));
+    await answered(() => ({ choice: "decline", reason: "Store credit only." }));
+    const kept = await owner.query(
+      "select data from case_events where workspace_id = $1 and data ? 'facts'",
+      [ws],
+    );
+    expect(kept.rows).toHaveLength(1);
+
+    const sent = async () => {
+      const client = scripted(fails(new Error("connection lost")));
+      await expect(play(ws, client)).rejects.toThrow("connection lost");
+      return JSON.stringify(client.requests);
+    };
+    const withFacts = await sent();
+    await owner.query(
+      "update case_events set data = data - 'facts' where workspace_id = $1",
+      [ws],
+    );
+    expect(await sent()).toBe(withFacts);
+    expect(withFacts).toContain("Store credit only.");
+    expect(withFacts).not.toContain("storeCreditCents");
   });
 });
