@@ -785,7 +785,7 @@ describe("a guest's shop", () => {
     await fill(ws, 5, true);
     await fill(ws, 3);
     const tenth = await opened(guest(ws), ticket, "k10");
-    expect(guestLimits.samples).toBe(10);
+    expect(guestLimits.cases).toBe(10);
     expect(await openTicket(guest(ws), ticket, "k11")).toBe("shop_full");
     expect(await openTicket(guest(ws), ticket, "k1")).toEqual({
       caseId,

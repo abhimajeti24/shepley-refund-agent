@@ -358,6 +358,17 @@ test("a guest's full shop takes no more", async () => {
   expect(await failed(await post(key))).toEqual(usual("shop_full"));
 });
 
+test("a shop closed while its ticket comes in is an error, not a case that is not there", async () => {
+  const { ws, key } = await keyed({ guest: true });
+  vi.mocked(start).mockImplementationOnce((async () => {
+    await owner.query("delete from auth.organization where id = $1", [ws]);
+    return { runId: "wrun_closed" };
+  }) as unknown as typeof start);
+  expect(await failed(await post(key))).toEqual(usual("internal"));
+  // What it is told to do then ends there.
+  expect(await failed(await post(key))).toEqual(usual("bad_key"));
+});
+
 test("a case that is nowhere is not_found, a NUL in its id too", async () => {
   const { key } = await keyed();
   for (const id of ["case_nothing", "case\0"])

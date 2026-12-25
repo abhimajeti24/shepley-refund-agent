@@ -2,8 +2,6 @@ import { logError } from "@/lib/log";
 import { type ApiErrorCode, apiErrors } from "./facts";
 import { checkKey, type KeyUse } from "./keys";
 
-export { apiErrors };
-
 export class ApiError extends Error {
   constructor(
     readonly code: ApiErrorCode,

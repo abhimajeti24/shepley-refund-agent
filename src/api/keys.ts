@@ -7,8 +7,6 @@ import { authDb, authTransaction } from "@/db/client";
 import { dropData } from "@/lib/log";
 import { keyLimits } from "./facts";
 
-export { keyLimits };
-
 export type KeyRow = {
   id: string;
   name: string;

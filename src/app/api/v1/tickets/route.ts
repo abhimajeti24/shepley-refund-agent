@@ -80,6 +80,8 @@ export const POST = keyRoute(async ({ shop, req }) => {
   const made = await withWorkspace(shop.workspaceId, (tx) =>
     apiCase(tx, opened.caseId),
   );
+  // A guest's shop can close in between. The next try hears that of the key.
+  if (!made) throw new ApiError("internal");
   return Response.json(made, {
     status: 201,
     headers: opened.repeated ? { "Idempotent-Replayed": "true" } : {},

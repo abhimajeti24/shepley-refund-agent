@@ -118,8 +118,7 @@ export const oneAtATime = (tx: Tx, workspaceId: string) =>
 export const isFull = async (
   tx: Tx,
   { guest }: { guest?: boolean },
-): Promise<boolean> =>
-  !!guest && (await tx.$count(cases)) >= guestLimits.samples;
+): Promise<boolean> => !!guest && (await tx.$count(cases)) >= guestLimits.cases;
 
 /**
  * Opens a sample case in this shop and starts its run. Its turns are played

@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 import { describe, expect, test } from "vitest";
-import { checkKey, keyLimits, listKeys, makeKey, revokeKey } from "@/api/keys";
+import { keyLimits } from "@/api/facts";
+import { checkKey, listKeys, makeKey, revokeKey } from "@/api/keys";
 import type { Member } from "@/auth/guard";
 import { bareWorkspace, owner } from "./helpers/db";
 
@@ -235,6 +236,18 @@ describe("using a key", () => {
     const { key, id } = await made(who);
     await revokeKey(who, id);
     expect(await checkKey(bearer(key))).toBe("bad_key");
+  });
+
+  test("revoked while it is over its 60 requests, it hears so until the minute is over", async () => {
+    const who = await admin();
+    const { key, id } = await made(who);
+    const start = Date.now() + 30_000;
+    const at = (ms: number) => checkKey(bearer(key), new Date(start + ms));
+    for (let i = 0; i < keyLimits.perMinute; i++) await at(0);
+    expect(await at(40_000)).toEqual({ retryAfter: 20 });
+    expect(await revokeKey(who, id)).toBe("ok");
+    expect(await at(50_000)).toEqual({ retryAfter: 10 });
+    expect(await at(60_000)).toBe("bad_key");
   });
 
   test("60 requests a minute, counted from the first one", async () => {

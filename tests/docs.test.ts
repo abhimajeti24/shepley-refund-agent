@@ -285,7 +285,7 @@ describe("the API page", () => {
       `1 to ${ticketLimits.idempotencyKey} printable ASCII characters`,
       `${ticketLimits.bodyBytes / 1024} KB`,
       `A guest shop has ${keyLimits.guestActive} at a time, and ${keyLimits.guestEver} in all.`,
-      `${guestLimits.samples} cases`,
+      `${guestLimits.cases} cases`,
       `${guestLimits.hours} hours`,
     ])
       expect(api).toContain(said);
@@ -305,6 +305,8 @@ describe("the API page", () => {
       "Until one try gets 201, the ticket may wait with nobody working on it.",
       "an error of the host, such as 502 or 504",
       "stop at a final state",
+      "If an API key leaks, revoke it and give new tickets an Idempotency-Key with a new prefix.",
+      'a key revoked while it is over its limit hears "too many requests" until that minute is over.',
       // Nobody is told by Shepley, however it ends.
       "Somebody has to write to your customer.",
     ])

@@ -247,6 +247,11 @@ export default function Api() {
                 ticket under the same <Name>Idempotency-Key</Name> gets{" "}
                 <Name>key_reused</Name>.
               </p>
+              <p>
+                If an API key leaks, revoke it and give new tickets an{" "}
+                <Name>Idempotency-Key</Name> with a new prefix. Whoever had the
+                key can have used up the ones that are easy to guess.
+              </p>
             </>
           ),
         },
@@ -302,7 +307,7 @@ export default function Api() {
                 all.
               </p>
               <p>
-                A guest shop opens {guestLimits.samples} cases, sample cases and
+                A guest shop opens {guestLimits.cases} cases, sample cases and
                 tickets together. After {guestLimits.hours} hours it is deleted
                 with its keys and cases.
               </p>

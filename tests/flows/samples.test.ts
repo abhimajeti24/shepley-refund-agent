@@ -454,7 +454,7 @@ describe.concurrent("sample cases", () => {
     expect(await coming(ws, true)).toEqual(closes);
     await withWorkspace(ws, (tx) =>
       tx.insert(cases).values(
-        Array.from({ length: guestLimits.samples - 1 }, (_, i) => ({
+        Array.from({ length: guestLimits.cases - 1 }, (_, i) => ({
           workspaceId: ws,
           id: `more${i}`,
           fromEmail: "c1@example.com",

@@ -62,7 +62,7 @@ An admin can make a key, so that the shop's own system can send tickets and read
 | It is shown once. After **Done** or after leaving the page, it is nowhere on the page | `e2e/keys.spec.ts` |
 | Only an admin can see the list of keys, make one or revoke one. Making one needs a sign-in from the last 24 hours. Revoking one does not | `tests/keys.test.ts`, `e2e/keys.spec.ts` |
 | It belongs to the shop. It works until someone revokes it, also when the person who made it has left, and is deleted with the shop | `tests/keys.test.ts` |
-| A revoked key is refused from the next request on. A missing, a malformed, an unknown and a revoked key get the same answer | `tests/keys.test.ts`, `tests/api.test.ts` |
+| A revoked key is refused from the next request on. A missing, a malformed, an unknown and a revoked key get the same answer. A key revoked while it is over its 60 requests hears "too many requests" until that minute is over | `tests/keys.test.ts`, `tests/api.test.ts` |
 | One shop cannot see or revoke another's keys | `tests/keys.test.ts` |
 | The database role that reads the shops' data cannot read keys | `tests/keys.test.ts` |
 

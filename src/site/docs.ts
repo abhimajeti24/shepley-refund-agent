@@ -155,7 +155,7 @@ export const errorAdvice: Record<ApiErrorCode, string> = {
   bad_request: "The message you get says what is wrong.",
   idempotency_key_missing: "Choose one for each ticket.",
   bad_key:
-    "Check the Authorization header. A missing, a wrong and a revoked key get this same answer.",
+    'Check the Authorization header. A missing, a wrong and a revoked key get this same answer, but a key revoked while it is over its limit hears "too many requests" until that minute is over.',
   shop_full: "Every case it has can still be read.",
   not_found:
     "Check the id, and that the key is of the shop the ticket was sent to.",

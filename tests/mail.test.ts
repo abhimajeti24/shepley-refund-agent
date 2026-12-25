@@ -41,7 +41,9 @@ test("nothing but the sign-in sends mail, so a customer gets none", () => {
     "src/auth/server.ts",
     "src/lib/mail.ts",
   ]);
-  expect(naming(/from "resend"/)).toEqual(["src/lib/mail.ts"]);
+  expect(naming(/(from|import\()\s*["']resend["']/)).toEqual([
+    "src/lib/mail.ts",
+  ]);
   // And that one sends nothing but the link.
   const signIn = readFileSync("src/auth/server.ts", "utf8");
   expect(signIn.match(/\bsendMail\(/g)).toHaveLength(1);
