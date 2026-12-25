@@ -1,13 +1,12 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { onlyTakeOver } from "@/asks/asks";
 import type { AskDetail, OpenAsk } from "@/asks/queries";
 import { askWords } from "@/asks/words";
 import type { Member } from "@/auth/guard";
 import { nameOf } from "@/auth/names";
 import { hasRole } from "@/auth/roles";
 import { Moss } from "@/components/moss";
-import { verbs } from "@/lib/format";
+import { didWhat } from "@/lib/format";
 import type { After } from "@/memory/save";
 import { Decide, RunSample, type Shown } from "./ask-detail";
 import { Heading, LastChecked } from "./keys";
@@ -102,12 +101,11 @@ export async function AskView({
   /** What this person finds on it once it is approved, if anything. */
   after?: After | null;
 }) {
-  const { ask, proposal, decision, order } = detail;
+  const { ask, proposal, decision, order, open } = detail;
   const { why, found, cited } = askWords(detail);
   const H = level === 1 ? "h2" : "h3";
-  const open = !decision && !detail.newer && detail.state === "waiting";
   const closed = decision
-    ? `${await nameOf(decision.userId, member)} ${verbs[decision.choice]} this ${ago(decision.createdAt)}.`
+    ? `${await nameOf(decision.userId, member)} ${didWhat(decision.choice, proposal !== null)} this ${ago(decision.createdAt)}.`
     : detail.newer
       ? "This question was put again, with newer facts."
       : detail.state !== "waiting"
@@ -124,6 +122,12 @@ export async function AskView({
     reply: proposal.reply,
     hash: proposal.hash,
   };
+  const message = (
+    <blockquote className="mt-1 border-l border-slate pl-4">
+      <p className="font-semibold">{detail.subject}</p>
+      <p className="mt-1 whitespace-pre-line">{detail.message}</p>
+    </blockquote>
+  );
 
   return (
     <article className={sheet}>
@@ -173,21 +177,27 @@ export async function AskView({
       </section>
 
       <section className="border-t border-line px-4 py-5 sm:px-6">
-        <H className="font-semibold">What I found</H>
-        <ul className="mt-2 grid gap-2 tabular-nums">
-          {found.map((f) => (
-            <Fact key={f}>{f}</Fact>
-          ))}
-        </ul>
-        <details className="group mt-3">
-          <summary className="flex min-h-11 cursor-pointer items-center text-carbon underline underline-offset-4">
-            Read their message
-          </summary>
-          <blockquote className="mt-1 border-l border-slate pl-4">
-            <p className="font-semibold">{detail.subject}</p>
-            <p className="mt-1 whitespace-pre-line">{detail.message}</p>
-          </blockquote>
-        </details>
+        {found.length > 0 ? (
+          <>
+            <H className="font-semibold">What I found</H>
+            <ul className="mt-2 grid gap-2 tabular-nums">
+              {found.map((f) => (
+                <Fact key={f}>{f}</Fact>
+              ))}
+            </ul>
+            <details className="group mt-3">
+              <summary className="flex min-h-11 cursor-pointer items-center text-carbon underline underline-offset-4">
+                Read their message
+              </summary>
+              {message}
+            </details>
+          </>
+        ) : (
+          <>
+            <H className="font-semibold">Their message</H>
+            {message}
+          </>
+        )}
       </section>
 
       <Decide
@@ -200,7 +210,10 @@ export async function AskView({
         cardLast4={order?.cardLast4 ?? null}
         level={level === 1 ? 2 : 3}
         closed={closed}
-        onlyTakeOver={onlyTakeOver.includes(ask.rule)}
+        onlyAPerson={detail.onlyAPerson}
+        orders={detail.orders}
+        noOrder={detail.noOrder}
+        viaApi={detail.viaApi}
         after={after}
       />
     </article>

@@ -301,7 +301,7 @@ test("a key that is revoked elsewhere is taken off the screen, with the reason",
   await expect(shown(page)).toHaveCount(0);
   const why = main(page).getByRole("status").filter({ hasText: "Till" });
   await expect(why).toHaveText(
-    "“Till” was revoked from another page, so it is not shown any more.",
+    "“Till” was revoked, so it is not shown any more.",
   );
   expect(await left(page, key)).toBe(false);
   await inspect(page, "a key revoked elsewhere");

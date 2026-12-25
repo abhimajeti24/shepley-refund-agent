@@ -9,6 +9,13 @@ import {
   shopOrderLines,
   shopOrders,
 } from "@/db/schema";
+import {
+  leftOfLine,
+  mostCents,
+  ruledOut,
+  takesAmount,
+  takesLines,
+} from "./left";
 import { parseOrderNumber } from "./queries";
 
 export const Proposal = z.object({
@@ -38,14 +45,14 @@ export type Proposal = z.infer<typeof Proposal>;
 type Result = { ok: true } | { ok: false; problem: string };
 const no = (problem: string) => ({ ok: false as const, problem });
 
-/** How many of each order line earlier refunds and replacements have settled. */
-export async function settledLines(tx: Tx, orderId: string) {
+/** How many of each line of these orders earlier refunds and replacements have settled. */
+export async function settledLines(tx: Tx, ...orderIds: string[]) {
   const earlier = await tx
     .select({ lines: shopActions.lines })
     .from(shopActions)
     .where(
       and(
-        eq(shopActions.orderId, orderId),
+        inArray(shopActions.orderId, orderIds),
         inArray(shopActions.kind, ["refund", "replacement"]),
       ),
     );
@@ -104,27 +111,19 @@ export async function examine(
   const { action, orderNumber, amountCents } = proposal;
   if (!proposal.reply.trim()) return no("Missing reply.");
 
-  const takesLines =
-    action === "refund" ||
-    action === "replacement" ||
-    action === "return_label";
-  const takesAmount =
-    action === "refund" ||
-    action === "store_credit" ||
-    action === "cancel_order";
   // A part the action cannot use is refused, not dropped: the reply may
   // promise money or items that would then never move.
-  if (!takesAmount && amountCents !== null)
+  if (!takesAmount(action) && amountCents !== null)
     return no(`Extra amountCents: ${action} moves no money.`);
-  if (!takesLines && proposal.lines.length)
+  if (!takesLines(action) && proposal.lines.length)
     return no(`Extra lines: ${action} takes no items.`);
   const lines = new Map<string, number>();
   if (action === "reply_only") return { ok: true, order: null, lines };
 
   if (orderNumber === null) return no(`Missing orderNumber for ${action}.`);
-  if (takesLines && !proposal.lines.length)
+  if (takesLines(action) && !proposal.lines.length)
     return no(`Missing lines for ${action}.`);
-  if (takesAmount && amountCents === null)
+  if (takesAmount(action) && amountCents === null)
     return no(`Missing amountCents for ${action}.`);
 
   const number = parseOrderNumber(String(orderNumber));
@@ -143,12 +142,10 @@ export async function examine(
       : [];
   if (!order) return no(`No such order: ${orderNumber}.`);
 
-  if (action === "cancel_order" && order.status !== "processing")
-    return no("Already shipped or cancelled, so it cannot be cancelled.");
-  if (action === "return_label" && order.status !== "delivered")
-    return no("Not delivered, so there is nothing to send back.");
+  const never = ruledOut(order, action);
+  if (never) return no(never);
 
-  if (takesLines) {
+  if (takesLines(action)) {
     const bought = await tx
       .select({ id: shopOrderLines.id, quantity: shopOrderLines.quantity })
       .from(shopOrderLines)
@@ -159,10 +156,7 @@ export async function examine(
       if (!line) return no(`Line ${lineId} is not in order ${orderNumber}.`);
       if (quantity < 1) return no(`Line ${lineId} needs a quantity above 0.`);
       const wanted = (lines.get(lineId) ?? 0) + quantity;
-      const left =
-        order.status === "cancelled"
-          ? 0
-          : line.quantity - (settled.get(lineId) ?? 0);
+      const left = leftOfLine(order, line, settled);
       if (wanted > left)
         return no(
           `Line ${lineId} has ${left} left to settle, not ${wanted}. The rest was refunded or replaced before.`,
@@ -171,13 +165,12 @@ export async function examine(
     }
   }
 
-  if (takesAmount && amountCents !== null) {
-    const left = order.totalCents - order.refundedCents;
-    const most = action === "store_credit" ? order.totalCents : left;
+  if (takesAmount(action) && amountCents !== null) {
+    const most = mostCents(order, action);
     if (amountCents < 1 || amountCents > most)
       return no(`Amount must be between 1 and ${most} cents for ${action}.`);
-    if (action === "cancel_order" && amountCents !== left)
-      return no(`Amount must be ${left} cents: cancelling refunds all of it.`);
+    if (action === "cancel_order" && amountCents !== most)
+      return no(`Amount must be ${most} cents: cancelling refunds all of it.`);
   }
   return { ok: true, order, lines };
 }

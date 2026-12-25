@@ -220,7 +220,7 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
       ask: {
         proposalId: null,
         rule: "model_unavailable",
-        question: "No model is connected, so I can't work on this one.",
+        question: "No model is connected here, so this one is yours.",
         found: [],
         wouldDo: "",
       },

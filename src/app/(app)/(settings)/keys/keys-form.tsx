@@ -100,8 +100,7 @@ export function Keys({
   return (
     <>
       <output className={`block wrap-anywhere ${taken && "mt-4"}`}>
-        {taken &&
-          `“${taken}” was revoked from another page, so it is not shown any more.`}
+        {taken && `“${taken}” was revoked, so it is not shown any more.`}
       </output>
       {shown ? (
         <ShownKey

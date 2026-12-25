@@ -2,51 +2,46 @@
 
 import Link from "next/link";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Choice } from "@/asks/asks";
 import { typed } from "@/asks/limits";
+import type { OwnOrder } from "@/asks/queries";
 import { Button } from "@/components/button";
-import { actionNames, centsIn, dollars, verbs } from "@/lib/format";
+import { actionNames, centsIn, didWhat, dollars, passesOn } from "@/lib/format";
 import type { After } from "@/memory/save";
+import type { Proposal } from "@/shop/actions";
+import { takesAmount, takesLines } from "@/shop/left";
 import { SavePanel } from "../answers/answer-form";
 import { ifLost, noReply } from "../answers/buttons";
 import { decideAction, runSampleAction } from "./actions";
+import { AmountField, Full, field, ReplyField } from "./fields";
+import { FinishForm, notFilled, read } from "./finish";
 import { type Going, useDesk, usePanelFocus } from "./keys";
 
-type Action =
-  | "refund"
-  | "store_credit"
-  | "replacement"
-  | "return_label"
-  | "cancel_order"
-  | "reply_only";
-export type Shown = {
-  action: Action;
-  orderNumber: number | null;
-  lines: { lineId: string; quantity: number }[];
-  amountCents: number | null;
-  clauses: string[];
-  reply: string;
-  hash: string;
-};
+type Action = Proposal["action"];
+export type Shown = Proposal & { hash: string };
 
-const movesMoney = (a: Action) =>
-  a === "refund" || a === "store_credit" || a === "cancel_order";
 const money = (cents: number | null) => (cents === null ? "" : dollars(cents));
 
-/** The button says what it does and how much, never just "Approve". */
-function approveLabel(p: Shown) {
+/**
+ * The button says what it does and how much, never just "Approve". `named` adds
+ * the order, where a person chose it among several.
+ */
+function approveLabel(p: Proposal, named: boolean) {
   const amount = p.amountCents === null ? "" : ` of ${dollars(p.amountCents)}`;
+  const order = named && p.orderNumber !== null ? p.orderNumber : null;
+  const on = order === null ? "" : ` for order ${order}`;
   return {
-    refund: `Approve refund${amount}`,
-    store_credit: `Approve store credit${amount}`,
-    replacement: "Approve replacement",
-    return_label: "Approve return label",
-    cancel_order: `Approve cancelling and refunding${amount && ` ${money(p.amountCents)}`}`,
+    refund: `Approve refund${amount}${on}`,
+    store_credit: `Approve store credit${amount}${on}`,
+    replacement: `Approve replacement${on}`,
+    return_label: `Approve return label${on}`,
+    cancel_order: `Approve cancelling${order === null ? "" : ` order ${order}`} and refunding${amount && ` ${money(p.amountCents)}`}`,
     reply_only: "Approve reply",
   }[p.action];
 }
 
-function inWords(p: Shown, cardLast4: string | null) {
+function inWords(p: Proposal, cardLast4: string | null) {
   const order = `order ${p.orderNumber}`;
   return {
     refund: `Refund ${money(p.amountCents)} to the card ending ${cardLast4 ?? "on file"}`,
@@ -58,7 +53,7 @@ function inWords(p: Shown, cardLast4: string | null) {
   }[p.action];
 }
 
-function going(askId: string, p: Shown): Going {
+function going(askId: string, p: Proposal, viaApi: boolean): Going {
   const [doing, stopped] = {
     refund: [`Refunding ${money(p.amountCents)}`, "Nothing was refunded."],
     store_credit: [
@@ -71,13 +66,18 @@ function going(askId: string, p: Shown): Going {
       `Cancelling order ${p.orderNumber}`,
       "The order wasn't cancelled.",
     ],
-    reply_only: ["Sending the reply", "Nothing was sent."],
+    // On a ticket sent with a key, the shop's own system does the sending.
+    reply_only: viaApi
+      ? ["Closing the case with this reply", "The case was not closed."]
+      : ["Sending the reply", "Nothing was sent."],
   }[p.action];
   return { askId, doing, stopped };
 }
 
-const field =
-  "mt-1 block w-full rounded-sm border border-slate bg-paper px-3 py-2.5 text-ink";
+/** Whether a draft names what an action needs: a change adds no order and no item. */
+const canBe = (draft: Proposal, a: Action) =>
+  a === "reply_only" ||
+  (draft.orderNumber !== null && (!takesLines(a) || draft.lines.length > 0));
 
 export function Decide({
   askId,
@@ -88,7 +88,10 @@ export function Decide({
   cardLast4,
   level,
   closed,
-  onlyTakeOver,
+  onlyAPerson,
+  orders,
+  noOrder,
+  viaApi,
   after,
 }: {
   askId: string;
@@ -101,8 +104,14 @@ export function Decide({
   level: 2 | 3;
   /** Why nobody can answer here, if so. */
   closed: string | null;
-  /** No answer would carry this case on, so none is offered. */
-  onlyTakeOver: boolean;
+  /** Nobody would read an answer or a no, so neither is offered. */
+  onlyAPerson: boolean;
+  /** The sender's own, to finish what nobody drafted. */
+  orders: OwnOrder[];
+  /** Why there are none, where there could be. */
+  noOrder: string | null;
+  /** The shop's own system sent the ticket, and passes the reply on. */
+  viaApi: boolean;
   /** The answer to save now that it is approved, or why there is none. */
   after: After | null;
 }) {
@@ -120,6 +129,8 @@ export function Decide({
   const [reply, setReply] = useState(proposal?.reply ?? "");
   const [reason, setReason] = useState("");
   const [amountProblem, setAmountProblem] = useState("");
+  const [filled, setFilled] = useState(notFilled);
+  const [tried, setTried] = useState(false);
   const why = useRef<HTMLTextAreaElement>(null);
   const H = level === 2 ? "h2" : "h3";
 
@@ -131,11 +142,9 @@ export function Decide({
     ...proposal,
     action,
     orderNumber: action === "reply_only" ? null : proposal.orderNumber,
-    lines: ["refund", "replacement", "return_label"].includes(action)
-      ? proposal.lines
-      : [],
+    lines: takesLines(action) ? proposal.lines : [],
     // Nobody is sent $0: that is refused beside the field, like any odd amount.
-    amountCents: movesMoney(action) ? centsIn(amount) || null : null,
+    amountCents: takesAmount(action) ? centsIn(amount) || null : null,
     reply,
   };
   const changed =
@@ -145,7 +154,14 @@ export function Decide({
     (edited.action !== proposal.action ||
       edited.amountCents !== proposal.amountCents ||
       edited.reply !== proposal.reply);
-  const shown = mode === "change" && edited ? edited : proposal;
+  /** Nobody drafted anything, and a person fills it in. */
+  const finishing = mode === "change" && !proposal && !closed;
+  const finish = read(filled, orders);
+  const shown: Proposal | null = finishing
+    ? finish.proposal
+    : mode === "change" && edited
+      ? edited
+      : proposal;
 
   /** The decision when it was taken. Otherwise says why not. */
   function result(r: Awaited<ReturnType<typeof decideAction>>) {
@@ -154,7 +170,7 @@ export function Decide({
       return setProblem("This ask is gone. Someone may have answered it.");
     if (r.ok) return r;
     if (r.why === "answered")
-      setProblem(`${r.by} ${verbs[r.choice]} this first.`);
+      setProblem(`${r.by} ${didWhat(r.choice, proposal !== null)} this first.`);
     if (r.why === "stale")
       setProblem("This changed since you opened it. Look again, then decide.");
     if (r.why === "facts_changed") setChanges(r.changes);
@@ -172,20 +188,28 @@ export function Decide({
   }
 
   async function approve() {
-    if (!proposal || !shown) return;
-    if (changed && movesMoney(action) && edited?.amountCents === null)
+    if (!shown) return;
+    const [wrong] = finishing ? Object.keys(finish.problems) : [];
+    if (wrong) {
+      // Said beside the field before the focus gets there.
+      flushSync(() => setTried(true));
+      return document.getElementById(`${ids}-${wrong}`)?.focus();
+    }
+    if (changed && takesAmount(action) && edited?.amountCents === null)
       return setAmountProblem("Use an amount like 42.00.");
     setAmountProblem("");
     const done = await send(
-      changed && edited
-        ? { choice: "change", proposal: edited, seenHash: proposal.hash }
-        : { choice: "approve", proposalHash: proposal.hash },
+      !proposal
+        ? { choice: "change", proposal: shown, seenHash: "" }
+        : changed
+          ? { choice: "change", proposal: shown, seenHash: proposal.hash }
+          : { choice: "approve", proposalHash: proposal.hash },
     );
     if (done)
       desk.decided(
         "Approved.",
         done.stay ? askId : next,
-        going(askId, shown),
+        going(askId, shown, viaApi),
         done.stay,
       );
   }
@@ -208,105 +232,99 @@ export function Decide({
   }
 
   const off = busy || !desk.online;
+  const answer = !onlyAPerson && (
+    <Button
+      kind={proposal || finishing ? "secondary" : "primary"}
+      data-key="decline"
+      onClick={() => setMode("decline")}
+    >
+      {proposal ? "Decline" : "Answer"}
+    </Button>
+  );
   return (
     <>
-      <section className="border-t border-line px-4 py-5 sm:px-6">
-        <H className="font-semibold">What I&rsquo;d do</H>
-        {mode === "change" && edited && !closed ? (
-          <div className="mt-3 grid gap-4 sm:max-w-md">
-            <label className="block">
-              Action
-              <select
-                className={field}
-                value={action}
-                onChange={(e) => setAction(e.target.value as Action)}
-              >
-                {Object.entries(actionNames).map(([value, name]) => (
-                  <option key={value} value={value}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {movesMoney(action) && (
-              <div>
-                <label htmlFor={`${ids}-amount`} className="block">
-                  Amount
-                </label>
-                <div className="relative mt-1">
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-slate"
-                  >
-                    $
-                  </span>
-                  <input
-                    id={`${ids}-amount`}
-                    inputMode="decimal"
-                    autoComplete="off"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    aria-invalid={amountProblem ? true : undefined}
-                    aria-describedby={
-                      amountProblem ? `${ids}-amount-problem` : undefined
-                    }
-                    className={`${field} mt-0 min-h-11 pl-7 tabular-nums`}
-                  />
-                </div>
-                {amountProblem && (
-                  <p id={`${ids}-amount-problem`} className="mt-1 text-red">
-                    {amountProblem}
-                  </p>
-                )}
-              </div>
-            )}
-            <div>
+      {(shown || wouldDo) && (
+        <section className="border-t border-line px-4 py-5 sm:px-6">
+          <H className="font-semibold">
+            {finishing ? "Finish it yourself" : <>What I&rsquo;d do</>}
+          </H>
+          {finishing ? (
+            <FinishForm
+              ids={ids}
+              filled={filled}
+              onFill={setFilled}
+              orders={orders}
+              noOrder={noOrder}
+              viaApi={viaApi}
+              tried={tried}
+            />
+          ) : mode === "change" && proposal && !closed ? (
+            <div className="mt-3 grid gap-4 sm:max-w-md">
               <label className="block">
-                Reply
-                <textarea
-                  rows={5}
-                  maxLength={typed.reply}
-                  className={field}
-                  value={reply}
-                  onChange={(e) => setReply(e.target.value)}
-                />
+                Action
+                <select
+                  className={`mt-1 ${field}`}
+                  value={action}
+                  onChange={(e) => setAction(e.target.value as Action)}
+                >
+                  {Object.entries(actionNames)
+                    .filter(([value]) => canBe(proposal, value as Action))
+                    .map(([value, name]) => (
+                      <option key={value} value={value}>
+                        {name}
+                      </option>
+                    ))}
+                </select>
               </label>
-              <Full text={reply} most={typed.reply} />
+              {takesAmount(action) && (
+                <AmountField
+                  id={`${ids}-amount`}
+                  value={amount}
+                  problem={amountProblem}
+                  onChange={setAmount}
+                />
+              )}
+              <ReplyField
+                id={`${ids}-reply`}
+                value={reply}
+                note={viaApi ? passesOn : null}
+                onChange={setReply}
+              />
             </div>
-          </div>
-        ) : (
-          <div className="mt-2">
-            {shown ? (
-              <>
-                <p className="tabular-nums">{inWords(shown, cardLast4)}</p>
-                {shown.reply.length > 140 ? (
-                  <details className="group mt-2">
-                    <summary className="flex min-h-11 cursor-pointer items-start gap-x-2">
-                      <span className="line-clamp-2 group-open:line-clamp-none">
-                        Reply: &ldquo;{shown.reply}&rdquo;
-                      </span>
-                      <span className="ml-auto shrink-0 text-carbon underline underline-offset-4 group-open:hidden">
-                        Read all
-                      </span>
-                    </summary>
-                  </details>
-                ) : (
-                  <p className="mt-2">Reply: &ldquo;{shown.reply}&rdquo;</p>
-                )}
-              </>
-            ) : (
-              <p>{wouldDo}</p>
-            )}
-          </div>
-        )}
-        {cited.length > 0 && (
-          <ul className="mt-3 grid gap-1 text-sm text-slate">
-            {cited.map((c) => (
-              <li key={c}>{c}</li>
-            ))}
-          </ul>
-        )}
-      </section>
+          ) : (
+            <div className="mt-2">
+              {shown ? (
+                <>
+                  <p className="tabular-nums">{inWords(shown, cardLast4)}</p>
+                  {shown.reply.length > 140 ? (
+                    <details className="group mt-2">
+                      <summary className="flex min-h-11 cursor-pointer items-start gap-x-2">
+                        <span className="line-clamp-2 group-open:line-clamp-none">
+                          Reply: &ldquo;{shown.reply}&rdquo;
+                        </span>
+                        <span className="ml-auto shrink-0 text-carbon underline underline-offset-4 group-open:hidden">
+                          Read all
+                        </span>
+                      </summary>
+                    </details>
+                  ) : (
+                    <p className="mt-2">Reply: &ldquo;{shown.reply}&rdquo;</p>
+                  )}
+                </>
+              ) : (
+                <p>{wouldDo}</p>
+              )}
+            </div>
+          )}
+          {cited.length > 0 && (
+            <ul className="mt-3 grid gap-1 text-sm text-slate">
+              {cited.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       <div className="border-t border-line px-4 py-5 sm:px-6">
         {closed ? (
@@ -347,7 +365,7 @@ export function Decide({
                       ref={why}
                       rows={3}
                       maxLength={typed.reason}
-                      className={field}
+                      className={`mt-1 ${field}`}
                       value={reason}
                       onChange={(e) => setReason(e.target.value)}
                     />
@@ -365,9 +383,11 @@ export function Decide({
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-3">
-                {proposal && shown && (
+                {shown && (
                   <Button
                     kind="primary"
+                    // Its words can take two lines on a phone.
+                    className="py-2"
                     data-key="approve"
                     busy={off}
                     onClick={approve}
@@ -381,31 +401,34 @@ export function Decide({
                     }}
                     onKeyUp={(e) => e.key === " " && e.preventDefault()}
                   >
-                    {approveLabel(shown)}
+                    {approveLabel(shown, finishing)}
                   </Button>
                 )}
-                {proposal &&
-                  (mode === "change" ? (
-                    <Button kind="quiet" onClick={() => setMode("look")}>
-                      Cancel
-                    </Button>
-                  ) : (
-                    <Button data-key="change" onClick={() => setMode("change")}>
-                      Change
-                    </Button>
-                  ))}
-                {!onlyTakeOver && (
+                {!proposal && !finishing && answer}
+                {/* One place for both, so the focus stays on it. */}
+                {mode === "change" ? (
                   <Button
-                    kind={proposal ? "secondary" : "primary"}
-                    data-key="decline"
-                    onClick={() => setMode("decline")}
+                    kind="quiet"
+                    onClick={() => {
+                      setMode("look");
+                      setTried(false);
+                    }}
                   >
-                    {proposal ? "Decline" : "Answer"}
+                    Cancel
+                  </Button>
+                ) : (
+                  <Button
+                    kind={!proposal && onlyAPerson ? "primary" : "secondary"}
+                    data-key="change"
+                    onClick={() => setMode("change")}
+                  >
+                    {proposal ? "Change" : "Finish it yourself"}
                   </Button>
                 )}
+                {(proposal || finishing) && answer}
                 <Button
-                  kind={onlyTakeOver ? "primary" : "quiet"}
-                  className={onlyTakeOver ? "" : "sm:ml-auto"}
+                  kind="quiet"
+                  className="sm:ml-auto"
                   busy={off}
                   onClick={takeOver}
                 >
@@ -413,7 +436,7 @@ export function Decide({
                 </Button>
               </div>
             )}
-            {proposal && (
+            {shown && (
               <p
                 id={`${ids}-hint`}
                 className={stray ? "mt-3 text-slate" : "sr-only"}
@@ -476,19 +499,6 @@ function NothingToSave({
         </Link>
       </div>
     </div>
-  );
-}
-
-/**
- * Under a text field once it holds all it can: a longer paste is cut without a
- * word, and a reply goes to a customer.
- */
-function Full({ text, most }: { text: string; most: number }) {
-  return (
-    <output className="mt-1 block text-red empty:mt-0">
-      {text.length >= most &&
-        `That's the most this holds: ${most.toLocaleString("en-US")} characters. Check that the end is there.`}
-    </output>
   );
 }
 

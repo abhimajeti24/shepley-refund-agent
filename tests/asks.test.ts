@@ -13,12 +13,15 @@ import {
   executions,
   proposals,
   shopActions,
+  shopCustomers,
+  shopOrderLines,
   shopOrders,
 } from "@/db/schema";
 import { Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { setStopped, stopped } from "@/shop/stop";
-import { shop } from "./helpers/shop";
+import { owner } from "./helpers/db";
+import { now, type Setup, shop } from "./helpers/shop";
 
 /** Drizzle wraps database errors, so the Postgres message sits on `cause`. */
 const reason = async (run: Promise<unknown>) =>
@@ -161,6 +164,35 @@ const waiting = async () => {
     return { p, ask };
   });
   return { ws, p, ask };
+};
+/** case1 with a question that nobody drafted anything for. */
+const undrafted = async (setup?: Setup, rule = "model_unavailable") => {
+  const ws = await shop(setup);
+  const ask = await withWorkspace(ws, (tx) =>
+    openAsk(tx, {
+      caseId: "case1",
+      proposalId: null,
+      rule,
+      question: "This one is yours.",
+      found: [],
+      wouldDo: "",
+    }),
+  );
+  return { ws, ask };
+};
+/** What the form sends. */
+const finish = (proposal: Proposal): Choice => ({
+  choice: "change",
+  proposal,
+  seenHash: "",
+});
+const onlyReply: Proposal = {
+  action: "reply_only",
+  orderNumber: null,
+  lines: [],
+  amountCents: null,
+  clauses: [],
+  reply: "We are looking into it.",
 };
 const answer = (ws: string, m: Member, askId: string, c: Choice) =>
   withWorkspace(ws, (tx) => decide(tx, m, askId, c));
@@ -480,7 +512,7 @@ describe.concurrent("answering an ask", () => {
   test.each([
     "recording_over",
     "model_unavailable",
-  ])("%s: nothing can carry it on, so only taking over is an answer", async (rule) => {
+  ])("%s: nothing can carry it on, so an answer is refused and taking over is not", async (rule) => {
     const ws = await shop();
     // The rule decides, not the words: older asks still invite an answer.
     const ask = await withWorkspace(ws, (tx) =>
@@ -503,8 +535,7 @@ describe.concurrent("answering an ask", () => {
     ).toEqual({
       ok: false,
       why: "refused",
-      problem:
-        "Nothing can carry this on, so a person finishes it. Take it over.",
+      problem: "Nothing can carry this on, so a person finishes it.",
     });
     expect(await events()).toBe(before);
     expect(await stored(ws)).toMatchObject({
@@ -515,6 +546,130 @@ describe.concurrent("answering an ask", () => {
       await answer(ws, approver(ws), ask.id, { choice: "take_over" }),
     ).toEqual({ ok: true });
     expect((await stored(ws)).state).toBe("taken_over");
+  });
+
+  test("a person finishes what nobody drafted: their own proposal is stored, and the case goes on", async () => {
+    const { ws, ask } = await undrafted();
+    expect(await answer(ws, approver(ws), ask.id, finish(refundHat))).toEqual({
+      ok: true,
+    });
+    const after = await stored(ws);
+    expect(after.proposals).toMatchObject([{ ...refundHat, author: "u1" }]);
+    const [{ id, hash }] = after.proposals;
+    expect(after.decisions).toMatchObject([
+      { askId: ask.id, choice: "change", proposalId: id, proposalHash: hash },
+    ]);
+    expect(after.state).toBe("working");
+    // Sent twice, or by two people: the first one stands.
+    expect(
+      await answer(ws, approver(ws, "u2"), ask.id, finish(refundHat)),
+    ).toMatchObject({ ok: false, why: "answered", by: "u1" });
+    expect((await stored(ws)).proposals).toHaveLength(1);
+    expect(await execute(ws, id, undefined, ask.id)).toBe("done");
+    expect((await stored(ws)).state).toBe("closed");
+  });
+
+  test.each<[string, Partial<Proposal>, RegExp]>([
+    ["more than is left", { amountCents: 10_201 }, /^Amount/],
+    ["nothing", { amountCents: 0 }, /^Amount/],
+    [
+      "an item of another order",
+      { lines: [{ lineId: "o2-hat", quantity: 1 }] },
+      /is not in order 10001/,
+    ],
+    [
+      "more of an item than was bought, in two parts",
+      {
+        lines: [
+          { lineId: "o1-hat", quantity: 1 },
+          { lineId: "o1-hat", quantity: 1 },
+        ],
+      },
+      /1 left to settle, not 2/,
+    ],
+    ["no item", { lines: [] }, /^Missing lines/],
+    [
+      "another customer's order",
+      { orderNumber: 10002, lines: [{ lineId: "o2-hat", quantity: 1 }] },
+      /^No such order/,
+    ],
+    ["no reply", { reply: " " }, /^Missing reply/],
+    [
+      "a reply about another customer's order",
+      {
+        action: "reply_only",
+        orderNumber: 10002,
+        lines: [],
+        amountCents: null,
+      },
+      /^A reply changes no order/,
+    ],
+  ])("whatever a browser sends, finishing with %s is refused", async (_, wrong, problem) => {
+    const { ws, ask } = await undrafted();
+    expect(
+      await answer(
+        ws,
+        approver(ws),
+        ask.id,
+        finish({ ...refundHat, ...wrong }),
+      ),
+    ).toEqual({
+      ok: false,
+      why: "refused",
+      problem: expect.stringMatching(problem),
+    });
+    expect(await stored(ws)).toEqual({
+      decisions: [],
+      proposals: [],
+      state: "waiting",
+    });
+  });
+
+  test("a stranger's ticket takes a reply and no order", async () => {
+    const { ws, ask } = await undrafted({ customerId: null });
+    expect(
+      await answer(ws, approver(ws), ask.id, finish(refundHat)),
+    ).toMatchObject({ ok: false, problem: "No such order: 10001." });
+    expect(await answer(ws, approver(ws), ask.id, finish(onlyReply))).toEqual({
+      ok: true,
+    });
+  });
+
+  test("once nobody reads an answer on a case, a no is refused on its later asks too", async () => {
+    const { ws, ask } = await undrafted();
+    await answer(ws, approver(ws), ask.id, finish(refundHat));
+    const [mine] = (await stored(ws)).proposals;
+    const again = await withWorkspace(ws, async (tx) => {
+      await undoDecision(tx, approver(ws), ask.id);
+      return openAsk(tx, {
+        caseId: "case1",
+        proposalId: mine.id,
+        rule: "undone",
+        question: "What should happen instead?",
+        found: [],
+        wouldDo: "",
+      });
+    });
+    expect(
+      (await withWorkspace(ws, (tx) => askDetail(tx, again.id, true)))
+        ?.onlyAPerson,
+    ).toBe(true);
+    expect(
+      await answer(ws, approver(ws), again.id, {
+        choice: "decline",
+        reason: "Not this.",
+      }),
+    ).toEqual({
+      ok: false,
+      why: "refused",
+      problem: "Nothing can carry this on, so a person finishes it.",
+    });
+    expect(
+      await answer(ws, approver(ws), again.id, {
+        choice: "approve",
+        proposalHash: mine.hash,
+      }),
+    ).toEqual({ ok: true });
   });
 
   test("taking over ends the agent's part", async () => {
@@ -614,6 +769,181 @@ describe.concurrent("the asks screen", () => {
       reason: "Not this time.",
     });
     expect(await open()).toBeNull();
+  });
+
+  describe("the orders a person can choose from", () => {
+    const detail = (ws: string, askId: string, approver = true) =>
+      withWorkspace(ws, (tx) => askDetail(tx, askId, approver));
+    /** More orders of c1, each with one hat. */
+    const more = (ws: string, numbers: number[]) =>
+      withWorkspace(ws, async (tx) => {
+        await tx.insert(shopOrders).values(
+          numbers.map((number) => ({
+            workspaceId: ws,
+            id: `x${number}`,
+            number,
+            customerId: "c1",
+            status: "delivered" as const,
+            totalCents: 2400,
+            cardLast4: "4242",
+            orderedAt: now,
+          })),
+        );
+        await tx.insert(shopOrderLines).values(
+          numbers.map((number) => ({
+            workspaceId: ws,
+            id: `x${number}-hat`,
+            orderId: `x${number}`,
+            productId: "hat",
+            quantity: 1,
+            unitCents: 2400,
+          })),
+        );
+      });
+
+    test("are the sender's own, with what is left of each item", async () => {
+      const { ws, ask } = await undrafted({
+        refundedCents: 3900,
+        // Another customer's order, which stays out of it.
+        message: "It is about order 10002.",
+      });
+      await withWorkspace(ws, (tx) =>
+        tx.insert(shopActions).values(
+          (["refund", "replacement", "return_label"] as const).map(
+            (kind, i) => ({
+              workspaceId: ws,
+              id: `act${i}`,
+              caseId: null,
+              orderId: "o1",
+              kind,
+              amountCents: kind === "refund" ? 3900 : null,
+              lines: [
+                {
+                  lineId: kind === "refund" ? "o1-stove" : "o1-hat",
+                  quantity: 1,
+                },
+              ],
+            }),
+          ),
+        ),
+      );
+      const found = await detail(ws, ask.id);
+      expect(found?.orders).toEqual([
+        {
+          number: 10001,
+          status: "delivered",
+          orderedOn: now,
+          totalCents: 10200,
+          refundedCents: 3900,
+          lines: [
+            {
+              id: "o1-hat",
+              name: "hat",
+              quantity: 1,
+              left: 0,
+              paidCents: 2400,
+            },
+            {
+              id: "o1-stove",
+              name: "stove",
+              quantity: 2,
+              left: 1,
+              paidCents: 3900,
+            },
+          ],
+        },
+      ]);
+      expect(found?.noOrder).toBeNull();
+    });
+
+    test("are at most 20: those the ticket names, then the newest", async () => {
+      const { ws, ask } = await undrafted({
+        message: "Order #10001, or was it 20003? Not 2000, nor 1000100.",
+      });
+      const numbers = Array.from({ length: 25 }, (_, i) => 20001 + i);
+      await more(ws, [...numbers, 2000]);
+      const orders = (await detail(ws, ask.id))?.orders ?? [];
+      expect(orders.map((o) => o.number)).toEqual([
+        20003,
+        10001,
+        2000,
+        ...numbers
+          .filter((n) => n !== 20003)
+          .reverse()
+          .slice(0, 17),
+      ]);
+      expect(orders.every((o) => o.lines.length > 0)).toBe(true);
+    });
+
+    test("are none, with the reason, for a sender who is no customer, or two", async () => {
+      const { ws, ask } = await undrafted({ customerId: null });
+      await withWorkspace(ws, (tx) =>
+        tx.update(cases).set({ fromEmail: "nobody@example.com" }),
+      );
+      expect(await detail(ws, ask.id)).toMatchObject({
+        orders: [],
+        noOrder:
+          "This address belongs to no customer, so there is no order to change.",
+      });
+      await withWorkspace(ws, async (tx) => {
+        await tx.update(cases).set({ fromEmail: "Both@example.com" });
+        await tx.update(shopCustomers).set({ email: "both@example.com" });
+      });
+      expect(await detail(ws, ask.id)).toMatchObject({
+        orders: [],
+        noOrder:
+          "Two customers have this address, so it is not clear whose order this is.",
+      });
+    });
+
+    test("are none, with another reason, for a customer who never ordered", async () => {
+      const { ws, ask } = await undrafted();
+      await owner.query("delete from shop_orders where workspace_id = $1", [
+        ws,
+      ]);
+      expect(await detail(ws, ask.id)).toMatchObject({
+        orders: [],
+        noOrder: "This customer has no orders, so there is none to change.",
+      });
+    });
+
+    test("are read only where the member can finish the ticket", async () => {
+      const { ws, ask } = await undrafted();
+      const orders = async (askId: string, approver?: boolean) =>
+        (await detail(ws, askId, approver))?.orders.length;
+      expect(await orders(ask.id)).toBe(1);
+      expect(await orders(ask.id, false)).toBe(0);
+      await answer(ws, approver(ws), ask.id, { choice: "take_over" });
+      expect(await orders(ask.id)).toBe(0);
+      const drafted = await waiting();
+      expect((await detail(drafted.ws, drafted.ask.id))?.orders).toEqual([]);
+    });
+  });
+
+  test("a case that a person finished says who chose what, and the reply once it is closed", async () => {
+    const { ws, ask } = await undrafted();
+    const rows = async () =>
+      (
+        await withWorkspace(ws, (tx) => story(tx, "case1", approver(ws)))
+      )?.entries.map(({ text, quote, details }) => ({ text, quote, details }));
+    await answer(ws, approver(ws), ask.id, finish(refundHat));
+    const chosen = [
+      { text: "Asked: no model is connected" },
+      { text: "You chose a refund of $24.00 under 4.1" },
+    ];
+    expect(await rows()).toEqual(chosen);
+    const [{ id }] = (await stored(ws)).proposals;
+    await execute(ws, id, undefined, ask.id);
+    const out = { text: "Refunded $24.00", quote: refundHat.reply };
+    expect(await rows()).toEqual([...chosen, out]);
+    // Only the shop's own system sends a ticket under a key.
+    await withWorkspace(ws, (tx) =>
+      tx.update(cases).set({ idempotencyKey: "k1" }),
+    );
+    expect((await rows())?.at(-1)).toEqual({
+      ...out,
+      details: ["Your own system passes this on to the customer."],
+    });
   });
 
   test("a shop that was never asked anything says so", async () => {

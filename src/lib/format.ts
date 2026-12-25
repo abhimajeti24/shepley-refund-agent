@@ -41,6 +41,11 @@ export const verbs = {
   decline: "declined",
   take_over: "took over",
 };
+/** The same on an ask that may have had no draft: then there was none to change. */
+export const didWhat = (choice: keyof typeof verbs, drafted: boolean) =>
+  choice === "change" && !drafted ? "finished" : verbs[choice];
+/** Shepley writes to no customer. Said of a reply on a ticket sent with a key. */
+export const passesOn = "Your own system passes this on to the customer.";
 export const day = (d: Date) => date.format(d);
 
 /** Calendar days between the promised and the actual day. Never negative. */

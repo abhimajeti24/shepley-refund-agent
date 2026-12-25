@@ -9,13 +9,16 @@ import {
   WorkflowStartError,
 } from "workflow/errors";
 import { getWorld } from "workflow/runtime";
+import { apiCase } from "@/api/cases";
 import { openTicket } from "@/api/tickets";
 import { story } from "@/app/(app)/cases/[id]/story";
+import { askDetail } from "@/asks/queries";
 import type { Member } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
 import { asks, cases } from "@/db/schema";
-import { answerAsk, startSampleCase } from "@/flows/start";
+import { answerAsk, startSampleCase, undo } from "@/flows/start";
 import { guestLimits } from "@/guest/limits";
+import type { Proposal } from "@/shop/actions";
 import { owner } from "../helpers/db";
 import { shop } from "../helpers/shop";
 
@@ -91,7 +94,12 @@ const look = (ws: string) =>
       .select({ id: cases.id, state: cases.state, runId: cases.runId })
       .from(cases),
     asks: await tx
-      .select({ id: asks.id, caseId: asks.caseId, rule: asks.rule })
+      .select({
+        id: asks.id,
+        caseId: asks.caseId,
+        rule: asks.rule,
+        question: asks.question,
+      })
       .from(asks),
   }));
 const until = <T>(check: () => Promise<T>) =>
@@ -199,7 +207,12 @@ describe("the same request twice", () => {
     expect(await look(ws)).toEqual({
       cases: [{ id: a.caseId, state: "waiting", runId: ids[0] }],
       asks: [
-        { id: expect.any(String), caseId: a.caseId, rule: "model_unavailable" },
+        {
+          id: expect.any(String),
+          caseId: a.caseId,
+          rule: "model_unavailable",
+          question: "No model is connected here, so this one is yours.",
+        },
       ],
     });
   });
@@ -615,6 +628,96 @@ describe("a ticket", () => {
       caseId,
       repeated: true,
     });
+  });
+});
+
+describe("finished by hand", () => {
+  const refund: Proposal = {
+    action: "refund",
+    orderNumber: 10001,
+    lines: [
+      { lineId: "o1-stove", quantity: 1 },
+      { lineId: "o1-hat", quantity: 1 },
+    ],
+    amountCents: 6300,
+    clauses: [],
+    reply: "We have refunded one stove and the hat.",
+  };
+  const finish = (ws: string, askId: string, proposal: Proposal) =>
+    answerAsk(member(ws), askId, { choice: "change", proposal, seenHash: "" });
+  const sent = async () => {
+    const ws = await emptyShop();
+    const { caseId } = await opened(real(ws), ticket, "k1");
+    return { ws, caseId, ask: await asked(ws) };
+  };
+  const seenByShop = (ws: string, caseId: string) =>
+    withWorkspace(ws, (tx) => apiCase(tx, caseId));
+
+  test("it closes with the action and the reply, which the shop's own system can read", async () => {
+    const { ws, caseId, ask } = await sent();
+    expect(ask).toMatchObject({
+      question: "No model is connected here, so this one is yours.",
+    });
+    // Two people at once: one of them has it.
+    const both = await Promise.all([
+      finish(ws, ask.id, refund),
+      finish(ws, ask.id, { ...refund, amountCents: 100 }),
+    ]);
+    expect(both.filter((r) => typeof r === "object" && r.ok)).toHaveLength(1);
+    const amountCents =
+      typeof both[0] === "object" && both[0].ok ? refund.amountCents : 100;
+    await until(async () =>
+      expect(await seenByShop(ws, caseId)).toMatchObject({
+        state: "closed",
+        action: { type: "refund", orderNumber: 10001, amountCents },
+        reply: refund.reply,
+        question: null,
+      }),
+    );
+    const { rows } = await owner.query(
+      "select lines, amount_cents from shop_actions where workspace_id = $1",
+      [ws],
+    );
+    expect(rows).toEqual([{ lines: refund.lines, amount_cents: amountCents }]);
+    expect((await look(ws)).asks).toHaveLength(1);
+  });
+
+  test("undone, it is asked about with their own words, and a no would be read by nobody", async () => {
+    const { ws, caseId, ask } = await sent();
+    expect(await finish(ws, ask.id, refund)).toEqual({ ok: true });
+    expect(await undo(member(ws), ask.id)).toBe("undone");
+    const again = await until(async () => {
+      const found = (await look(ws)).asks.find((a) => a.id !== ask.id);
+      expect(found).toMatchObject({ rule: "undone" });
+      return found as { id: string };
+    });
+    const detail = await withWorkspace(ws, (tx) =>
+      askDetail(tx, again.id, true),
+    );
+    expect(detail).toMatchObject({
+      proposal: { ...refund, author: "u1" },
+      onlyAPerson: true,
+    });
+    expect(
+      await answerAsk(member(ws), again.id, {
+        choice: "decline",
+        reason: "No",
+      }),
+    ).toMatchObject({ ok: false, why: "refused" });
+    expect(await seenByShop(ws, caseId)).toMatchObject({
+      state: "waiting",
+      action: null,
+      reply: null,
+    });
+    expect(
+      await answerAsk(member(ws), again.id, {
+        choice: "approve",
+        proposalHash: detail?.proposal?.hash ?? "",
+      }),
+    ).toEqual({ ok: true });
+    await until(async () =>
+      expect(await seenByShop(ws, caseId)).toMatchObject({ state: "closed" }),
+    );
   });
 });
 

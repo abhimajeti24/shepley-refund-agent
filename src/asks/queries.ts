@@ -1,8 +1,20 @@
-import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type { Tx } from "@/db/client";
-import { asks, cases, decisions, proposals, shopCustomers } from "@/db/schema";
+import {
+  asks,
+  cases,
+  decisions,
+  proposals,
+  shopCustomers,
+  shopOrderLines,
+  shopOrders,
+  shopProducts,
+} from "@/db/schema";
+import { settledLines } from "@/shop/actions";
 import { bookOf } from "@/shop/book";
+import { leftOfLine } from "@/shop/left";
 import { getOrder } from "@/shop/queries";
+import { onlyAPerson } from "./asks";
 import { citedWords } from "./words";
 
 /** No newer question about the same case: an older one was put again. */
@@ -32,8 +44,97 @@ export async function everAsked(tx: Tx): Promise<boolean> {
   return Boolean(any);
 }
 
-/** One ask with what a person needs to answer it. */
-export async function askDetail(tx: Tx, askId: string) {
+/** An order a person can choose for a ticket that nobody drafted. */
+export type OwnOrder = {
+  number: number;
+  status: (typeof shopOrders.$inferSelect)["status"];
+  orderedOn: Date;
+  totalCents: number;
+  refundedCents: number;
+  lines: {
+    id: string;
+    name: string;
+    quantity: number;
+    /** How many earlier refunds and replacements left. */
+    left: number;
+    /** What was paid for one. */
+    paidCents: number;
+  }[];
+};
+
+/** At most 20 orders of one customer: those `text` names, then the newest. */
+async function ownOrders(
+  tx: Tx,
+  customerId: string,
+  text: string,
+): Promise<OwnOrder[]> {
+  const named = (text.match(/(?<!\d)\d{4,6}(?!\d)/g) ?? []).map(Number);
+  const orders = await tx
+    .select()
+    .from(shopOrders)
+    .where(eq(shopOrders.customerId, customerId))
+    .orderBy(
+      // Without a number this is the constant false, which Postgres cannot sort by.
+      ...(named.length ? [desc(inArray(shopOrders.number, named))] : []),
+      desc(shopOrders.number),
+    )
+    .limit(20);
+  const ids = orders.map((o) => o.id);
+  const lines = await tx
+    .select({
+      id: shopOrderLines.id,
+      orderId: shopOrderLines.orderId,
+      name: shopProducts.name,
+      quantity: shopOrderLines.quantity,
+      paidCents: shopOrderLines.unitCents,
+    })
+    .from(shopOrderLines)
+    .innerJoin(
+      shopProducts,
+      and(
+        eq(shopProducts.workspaceId, shopOrderLines.workspaceId),
+        eq(shopProducts.id, shopOrderLines.productId),
+      ),
+    )
+    .where(inArray(shopOrderLines.orderId, ids))
+    .orderBy(asc(shopOrderLines.id));
+  const settled = await settledLines(tx, ...ids);
+  return orders.map((order) => ({
+    number: order.number,
+    status: order.status,
+    orderedOn: order.orderedAt,
+    totalCents: order.totalCents,
+    refundedCents: order.refundedCents,
+    lines: lines
+      .filter((l) => l.orderId === order.id)
+      .map(({ orderId: _, ...l }) => ({
+        ...l,
+        left: leftOfLine(order, l, settled),
+      })),
+  }));
+}
+
+/** Why there is no order of the sender's to choose, in a sentence. */
+async function whyNoOrder(
+  tx: Tx,
+  { customerId, fromEmail }: { customerId: string | null; fromEmail: string },
+): Promise<string> {
+  if (customerId)
+    return "This customer has no orders, so there is none to change.";
+  const same = await tx.$count(
+    shopCustomers,
+    sql`lower(${shopCustomers.email}) = lower(${fromEmail})`,
+  );
+  return same > 1
+    ? "Two customers have this address, so it is not clear whose order this is."
+    : "This address belongs to no customer, so there is no order to change.";
+}
+
+/**
+ * One ask with what a person needs to answer it. For an `approver` it holds the
+ * sender's orders too, where nobody drafted anything and it still waits.
+ */
+export async function askDetail(tx: Tx, askId: string, approver = false) {
   if (!/^[\w-]{1,80}$/.test(askId)) return null;
   const [row] = await tx
     .select({
@@ -42,6 +143,9 @@ export async function askDetail(tx: Tx, askId: string) {
       subject: cases.subject,
       message: cases.message,
       reported: cases.createdAt,
+      customerId: cases.customerId,
+      fromEmail: cases.fromEmail,
+      viaApi: sql<boolean>`${cases.idempotencyKey} is not null`,
       customer: sql<string>`coalesce(${shopCustomers.name}, ${cases.fromEmail})`,
     })
     .from(asks)
@@ -79,11 +183,23 @@ export async function askDetail(tx: Tx, askId: string) {
   const cited = proposal
     ? citedWords(proposal.clauses, await bookOf(tx, ask.caseId))
     : [];
+  const open = !decision && !newer && row.state === "waiting";
+  const canFinish = approver && open && !proposal;
+  const orders =
+    canFinish && row.customerId
+      ? await ownOrders(tx, row.customerId, `${row.subject} ${row.message}`)
+      : [];
   return {
     ...row,
     proposal: proposal ?? null,
     decision: decision ?? null,
     newer: newer?.id ?? null,
+    /** Whether it still waits for its answer. */
+    open,
+    /** Whether an answer or a no would be read by nobody. */
+    onlyAPerson: await onlyAPerson(tx, ask.caseId),
+    orders,
+    noOrder: canFinish && !orders.length ? await whyNoOrder(tx, row) : null,
     order,
     cited,
   };

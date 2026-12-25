@@ -11,7 +11,7 @@ import {
   proposals,
   shopCustomers,
 } from "@/db/schema";
-import { day, dollars, leftAsIs } from "@/lib/format";
+import { day, dollars, leftAsIs, passesOn } from "@/lib/format";
 import { latestVersion, usedOn } from "@/memory/queries";
 import { bookOf } from "@/shop/book";
 import { cost } from "../state";
@@ -182,8 +182,18 @@ export async function story(tx: Tx, caseId: string, member: Member) {
       if (text) entries.push({ at: e.createdAt, text });
     }
   }
+  // What a person chose where nobody had drafted anything. One row tells it,
+  // with who it was.
+  const undrafted = asked.filter((a) => !a.proposalId).map((a) => a.id);
+  const chosen = new Map(
+    decided.flatMap(({ decision: d }) => {
+      const p = made.find((p) => p.id === d.proposalId);
+      return p && undrafted.includes(d.askId) ? [[d.askId, p]] : [];
+    }),
+  );
+  const own = [...chosen.values()];
   // The crew's saved draft already has its row: the Resolver's.
-  for (const p of made.filter((p) => p.author !== "crew"))
+  for (const p of made.filter((p) => p.author !== "crew" && !own.includes(p)))
     entries.push({
       at: p.createdAt,
       text:
@@ -198,6 +208,11 @@ export async function story(tx: Tx, caseId: string, member: Member) {
     });
   for (const { decision: d } of decided) {
     const who = await nameOf(d.userId, member);
+    const p = chosen.get(d.askId);
+    if (p) {
+      entries.push({ at: d.createdAt, text: `${who} chose ${proposed(p)}` });
+      continue;
+    }
     const what = {
       approve: "approved",
       change: "changed it and approved",
@@ -208,11 +223,21 @@ export async function story(tx: Tx, caseId: string, member: Member) {
     }[d.choice];
     entries.push({ at: d.createdAt, text: `${who} ${what}` });
   }
-  for (const x of carried)
+  const viaApi = found.idempotencyKey !== null;
+  for (const x of carried) {
+    if (x.state !== "done") {
+      entries.push({ at: x.at, text: outcomes[x.state] });
+      continue;
+    }
+    // A reply that a person wrote alone, or that somebody has to pass on.
+    const tells = viaApi || own.some((p) => p.id === x.p.id);
     entries.push({
       at: x.at,
-      text: x.state === "done" ? done(x.p) : outcomes[x.state],
+      text: done(x.p),
+      quote: tells ? x.p.reply : undefined,
+      details: viaApi ? [passesOn] : undefined,
     });
+  }
   for (const { answer: a, at } of await usedOn(tx, caseId)) {
     const newest = a.retiredAt ? await latestVersion(tx, a.id) : null;
     entries.push({

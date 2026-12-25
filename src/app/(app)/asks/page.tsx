@@ -17,7 +17,7 @@ export default async function Asks() {
       return {
         open,
         ever: open.length > 0 || (await everAsked(tx)),
-        first: open[0] ? await askDetail(tx, open[0].id) : null,
+        first: open[0] ? await askDetail(tx, open[0].id, approver) : null,
       };
     },
   );

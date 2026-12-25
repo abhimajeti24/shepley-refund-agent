@@ -154,12 +154,20 @@ export type DecideResult =
   | { ok: false; why: "facts_changed"; changes: string[] }
   | { ok: false; why: "refused"; problem: string };
 
+/** What is asked when there is no more recording, or no model. */
+const nobodyReads = ["recording_over", "model_unavailable"];
+
 /**
- * What was asked when there is no more recording, or no model. An answer would
- * only lead back to the same question, round and round, so all a person can do
- * is take over. The screen offers nothing else there.
+ * Whether a case has come to such a question. From then on an answer or a no
+ * would only lead back to it, round and round, also on a later ask of the case.
+ * So the screen offers neither and `decide` refuses both: a person finishes the
+ * case or takes it over.
  */
-export const onlyTakeOver = ["recording_over", "model_unavailable"];
+export const onlyAPerson = async (tx: Tx, caseId: string): Promise<boolean> =>
+  (await tx.$count(
+    asks,
+    and(eq(asks.caseId, caseId), inArray(asks.rule, nobodyReads)),
+  )) > 0;
 
 const refused = (problem: string) => ({
   ok: false as const,
@@ -275,15 +283,21 @@ export async function decide(
     } else {
       const check = await checkProposal(tx, ask.caseId, c.proposal, "waiting");
       if (!check.ok) return refused(check.problem);
+      // The check looks no further at a reply. Where nobody drafted anything the
+      // order would be shown as this case's own, and it may be someone else's.
+      if (
+        !original &&
+        c.proposal.action === "reply_only" &&
+        c.proposal.orderNumber !== null
+      )
+        return refused("A reply changes no order, so it names none.");
       if (original && hashProposal(c.proposal) === original.hash)
         return refused("That is the same as what was proposed: approve it.");
       chosen = await saveProposal(tx, ask.caseId, c.proposal, member.userId);
     }
   }
-  if (c.choice === "decline" && onlyTakeOver.includes(ask.rule))
-    return refused(
-      "Nothing can carry this on, so a person finishes it. Take it over.",
-    );
+  if (c.choice === "decline" && (await onlyAPerson(tx, ask.caseId)))
+    return refused("Nothing can carry this on, so a person finishes it.");
   const reason = c.choice === "decline" ? c.reason.trim() : null;
   if (c.choice === "decline" && !reason)
     return refused("Say why, so the agent can try again.");

@@ -25,8 +25,7 @@ const reasonWords: Record<string, string> = {
   undone: "You stopped this before it went out.",
   unable: "The shop couldn't carry this out.",
   broken: "I couldn't finish this one.",
-  model_unavailable:
-    "No model is connected yet, so I couldn't read this case myself.",
+  model_unavailable: "I haven't read the message or looked anything up.",
   over_limit: "It's above what I may do alone.",
   policy_silent: "The policy doesn't cover this.",
   policy_conflict: "The policy says two different things here.",

@@ -17,7 +17,7 @@ export default async function Ask({ params }: PageProps<"/asks/[id]">) {
   const { open, detail, after } = await withWorkspace(
     member.workspaceId,
     async (tx) => {
-      const detail = await askDetail(tx, id);
+      const detail = await askDetail(tx, id, approver);
       return {
         open: await openAsks(tx),
         detail,
