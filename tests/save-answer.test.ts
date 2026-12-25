@@ -1307,6 +1307,71 @@ describe.concurrent("answers and the versions of the policy", () => {
     });
   });
 
+  test("a save says when it does not count for new cases, and why it cannot", async () => {
+    const { ws, askId: a } = await late();
+    const { askId: b } = await ask(ws, "case2");
+    const first = await save(ws, { askId: a }, await offered(ws, a));
+    expect(first).toEqual({ ok: true, id: expect.any(String) });
+    await policy(ws, 2);
+    const swap = async (from: string): Promise<Settled> => ({
+      ids: await live(ws, from === b ? 1 : 2),
+      choice: "replace",
+    });
+    // Its case is from before the policy changed, as every sample is.
+    expect(
+      await save(ws, { askId: b }, await offered(ws, b), await swap(b)),
+    ).toEqual({
+      ok: true,
+      id: expect.any(String),
+      notForNew: { samples: true, otherDays: null },
+    });
+    const { askId: c } = await ask(ws, "case3", { under: 2 });
+    const { askId: d } = await ask(ws, "case4", { under: 2 });
+    expect(await save(ws, { askId: c }, await offered(ws, c))).toEqual({
+      ok: true,
+      id: expect.any(String),
+    });
+    await policy(ws, 3, { reportDays: 45 });
+    expect(
+      await save(ws, { askId: d }, await offered(ws, d), await swap(d)),
+    ).toEqual({
+      ok: true,
+      id: expect.any(String),
+      notForNew: { samples: false, otherDays: about(30, 45).problem },
+    });
+  });
+
+  test("what stands in the way says when only it counts for new cases", async () => {
+    const { ws, askId: a } = await late();
+    const old = await saved(ws, { askId: a }, await offered(ws, a));
+    // A replacement, which the answer does not allow.
+    const another: Ticket = {
+      draft: { ...refundHat, action: "replacement", amountCents: null },
+    };
+    const { askId: b } = await ask(ws, "case2", another);
+    const draft = await offered(ws, b);
+    /** Before a press, and after one that did not know of the other. */
+    const ends = async (from: { askId: string }) => {
+      const before = await withWorkspace(ws, (tx) => preview(tx, from, draft));
+      expect(before.overlaps.map(({ id }) => id)).toEqual([old]);
+      const after = await save(ws, from, draft);
+      expect(after).toMatchObject({ why: "overlap", with: [{ id: old }] });
+      return [before, after].map((found) =>
+        Object.hasOwn(Object(found), "endsForNew"),
+      );
+    };
+    // Both count for the one version there is.
+    expect(await ends({ askId: b })).toEqual([false, false]);
+    await policy(ws, 2);
+    // Neither counts for the newest.
+    expect(await ends({ askId: b })).toEqual([false, false]);
+    expect(await confirm(ws, old)).toEqual({ ok: true, id: old });
+    expect(await ends({ askId: b })).toEqual([true, true]);
+    // Both again, once the case is a new one.
+    const { askId: c } = await ask(ws, "case3", { ...another, under: 2 });
+    expect(await ends({ askId: c })).toEqual([false, false]);
+  });
+
   test("a confirm covers no policy saved since the page was opened", async () => {
     const { ws, id, seen } = await seenUnder2();
     const row = await one(ws, id);

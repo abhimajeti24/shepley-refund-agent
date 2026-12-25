@@ -15,9 +15,10 @@ import { useBeforeScripts } from "@/components/use-before-scripts";
 import { actionNames, intentWords, plural, statusWords } from "@/lib/format";
 import type { When } from "@/memory/answers";
 import type { Kind } from "@/memory/questions";
-import type { From, Offer, Seen, Settled } from "@/memory/save";
+import type { From, NotForNew, Offer, Seen, Settled } from "@/memory/save";
 import { useDesk } from "../asks/keys";
 import {
+  type Changed,
   type Other,
   type Preview,
   previewAction,
@@ -96,7 +97,7 @@ function AnswerForm({
   off?: boolean;
   /** Undo is open. Actions run one at a time, so a check could make it late. */
   hold?: boolean;
-  done: (id: string) => void;
+  done: (made: Extract<Changed, { ok: true }>) => void;
   /** What to press to save nothing. */
   instead: ReactNode;
 }) {
@@ -113,6 +114,7 @@ function AnswerForm({
   const [orderStatus, setOrderStatus] = useState(draft.when.orderStatus);
   const [preview, setPreview] = useState<Preview | "failed" | null>(null);
   const [others, setOthers] = useState<Other[]>([]);
+  const [endsForNew, setEndsForNew] = useState(false);
   const [asked, setAsked] = useState(0);
   const [busy, setBusy] = useState(false);
   const [tried, setTried] = useState(false);
@@ -166,7 +168,9 @@ function AnswerForm({
       const found = await previewAction(from, { when }).catch(ifLost(null));
       if (old) return;
       setPreview(found ?? "failed");
-      if (found) setOthers(found.overlaps);
+      if (!found) return;
+      setOthers(found.overlaps);
+      setEndsForNew(!!found.endsForNew);
     }, 400);
     return () => {
       old = true;
@@ -196,10 +200,11 @@ function AnswerForm({
       { question, ruling, actions, when },
       choice && { ids: others.map((o) => o.id), choice },
     ).catch(ifLost(null));
-    if (result?.ok) return done(result.id);
+    if (result?.ok) return done(result);
     setBusy(false);
     if (result?.others) {
       setOthers(result.others);
+      setEndsForNew(!!result.endsForNew);
       if (result.others.length) return setAsked((n) => n + 1);
       // What was shown is gone, and the button that was pressed with it.
       setProblem(
@@ -422,6 +427,12 @@ function AnswerForm({
               ? `Replace ${many ? "them" : "it"}, or say these are different questions.`
               : `Replace ${many ? "them" : "it"}, or give the two different product types.`}
           </p>
+          {endsForNew && (
+            <p className="mt-1">
+              {many ? "One or more of the old ones" : "The old one"} also
+              counted for new cases. Shepley will ask at those again.
+            </p>
+          )}
           <div className="mt-3 flex flex-wrap gap-3">
             <Button busy={busy || off} onClick={() => save("replace")}>
               {many ? "Replace them" : "Replace it"}
@@ -577,6 +588,28 @@ export const OtherAnswers = ({ others }: { others: Other[] }) => (
   </ul>
 );
 
+const SAVED = "Saved. Shepley will use it from now on.";
+/** The same of an answer that new cases do not use, because the policy changed. */
+const Counts = ({ samples, otherDays }: NotForNew) => (
+  <>
+    Saved. It counts for {samples && "sample cases and for "}cases that were
+    already open.{" "}
+    {otherDays ?? (
+      <>
+        For new cases, someone has to confirm it on{" "}
+        <Link
+          href="/answers"
+          prefetch={false}
+          className="text-carbon underline underline-offset-4 hover:no-underline"
+        >
+          Answers
+        </Link>
+        .
+      </>
+    )}
+  </>
+);
+
 /** On an ask just approved: whether to answer the next one like it the same way. */
 export function SavePanel({
   askId,
@@ -608,9 +641,11 @@ export function SavePanel({
         heading={heading}
         off={!online}
         hold={hold || undoing}
-        done={() => moveOn(next, true)}
+        done={({ notForNew }) =>
+          moveOn(next, notForNew ? <Counts {...notForNew} /> : SAVED)
+        }
         instead={
-          <Button onClick={() => moveOn(next, false)}>Just this once</Button>
+          <Button onClick={() => moveOn(next, null)}>Just this once</Button>
         }
       />
     </div>
@@ -639,8 +674,8 @@ export function EditAnswer({
       title="Edit this answer"
       level={1}
       heading={heading}
-      done={(made) => {
-        say("Saved. Shepley will use it from now on.", `/answers/${made}`);
+      done={({ id: made }) => {
+        say(SAVED, `/answers/${made}`);
         router.push(`/answers/${made}`);
       }}
       instead={

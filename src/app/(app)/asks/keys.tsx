@@ -34,8 +34,11 @@ type Desk = {
     going?: Going,
     offered?: boolean,
   ) => void;
-  /** From the panel to the next ask. Undo stays open. */
-  moveOn: (next: string | null, saved: boolean) => void;
+  /**
+   * From the panel to the next ask, with what to say when an answer was saved.
+   * Undo stays open.
+   */
+  moveOn: (next: string | null, saved: ReactNode) => void;
   /** How many decisions left an answer to save. */
   offers: number;
   /**
@@ -78,7 +81,10 @@ export function Desk({ children }: { children: ReactNode }) {
     () => navigator.onLine,
     () => true,
   );
-  const [said, setSaid] = useState({ text: "", extra: "" });
+  const [said, setSaid] = useState<{ text: ReactNode; extra: string }>({
+    text: "",
+    extra: "",
+  });
   const [going, setGoing] = useState<(Going & { until: number }) | null>(null);
   const [checked, setChecked] = useState(() => Date.now());
   const [offers, setOffers] = useState(0);
@@ -159,9 +165,9 @@ export function Desk({ children }: { children: ReactNode }) {
     [router],
   );
   const moveOn = useCallback(
-    (next: string | null, saved: boolean) => {
+    (next: string | null, saved: ReactNode) => {
       if (saved) {
-        setSaid({ text: "Saved. Shepley will use it from now on.", extra: "" });
+        setSaid({ text: saved, extra: "" });
         // Undoing the approval also stops the answer saved from it.
         setGoing(
           (g) =>

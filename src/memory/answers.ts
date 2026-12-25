@@ -146,7 +146,7 @@ export async function inForce(
  */
 export async function otherDays(
   tx: Tx,
-  a: Answer,
+  a: Pick<Answer, "kind" | "retiredAt" | "policyVersion">,
   newest: number,
 ): Promise<string | null> {
   if (a.kind !== "late_parcel" || a.retiredAt || a.policyVersion === newest)

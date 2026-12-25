@@ -19,7 +19,7 @@ import { guestLimits } from "@/guest/limits";
 import { plural } from "@/lib/format";
 import { Proposal } from "@/shop/actions";
 import { bookOf, newestVersions } from "@/shop/book";
-import type { Days } from "@/shop/policy";
+import { builtIn, type Days } from "@/shop/policy";
 import {
   type Answer,
   allAnswers,
@@ -88,9 +88,18 @@ export type Refused = {
   /** The version made from it that can still be used. */
   newest?: string;
 };
+/** Set on what new cases do not use yet, because the policy changed since its case. */
+export type NotForNew = {
+  /** Whether it counts for sample cases, beside those that were open already. */
+  samples: boolean;
+  /** Why nobody can confirm it for new cases. Null when a person can. */
+  otherDays: string | null;
+};
+/** Set when an answer in the way counts for new cases and the one to save does not. */
+type EndsForNew = { endsForNew?: true };
 export type SaveResult =
-  | { ok: true; id: string }
-  | { ok: false; why: "overlap"; with: Answer[] }
+  | { ok: true; id: string; notForNew?: NotForNew }
+  | ({ ok: false; why: "overlap"; with: Answer[] } & EndsForNew)
   | Refused;
 
 const refused = (problem: string): Refused => ({
@@ -339,6 +348,20 @@ async function colliding(
   );
 }
 
+/** Whether new cases lose an answer when these are replaced by one for `versions`. */
+async function endsForNew(
+  tx: Tx,
+  found: Answer[],
+  versions: Versions,
+  now: Date,
+): Promise<EndsForNew> {
+  const { policyVersion: newest } = await newestVersions(tx);
+  return !countsFor(versions, newest) &&
+    found.some((a) => !stops(a, now, newest).length)
+    ? { endsForNew: true }
+    : {};
+}
+
 /** A new answer counts for the version of the case it comes from. */
 async function givenUnder(tx: Tx, caseId: string): Promise<Versions> {
   const { policyVersion } = await bookOf(tx, caseId);
@@ -470,7 +493,12 @@ export async function saveAnswer(
     found.length !== seen.size ||
     !found.every((a) => seen.has(a.id))
   )
-    return { ok: false, why: "overlap", with: found };
+    return {
+      ok: false,
+      why: "overlap",
+      with: found,
+      ...(await endsForNew(tx, found, versions, now)),
+    };
   const choice = said.data?.choice;
   if (found.length && choice === "different" && isCoded(kind))
     return refused(
@@ -484,7 +512,7 @@ export async function saveAnswer(
       .update(answers)
       .set({ retiredAt: now, retiredBy: member.userId })
       .where(inArray(answers.id, retiring));
-  const [{ id }] = await tx
+  const [made] = await tx
     .insert(answers)
     .values({
       workspaceId: sql`current_setting('app.workspace_id', true)`,
@@ -501,8 +529,17 @@ export async function saveAnswer(
       replaces,
       createdAt: now,
     })
-    .returning({ id: answers.id });
-  return { ok: true, id };
+    .returning();
+  const { policyVersion: newest } = await newestVersions(tx);
+  if (countsFor(made, newest)) return { ok: true, id: made.id };
+  return {
+    ok: true,
+    id: made.id,
+    notForNew: {
+      samples: countsFor(made, builtIn.policyVersion),
+      otherDays: await otherDays(tx, made, newest),
+    },
+  };
 }
 
 /** The kind of an answer made from this, and the versions it would count for. */
@@ -528,11 +565,13 @@ export async function preview(
   tx: Tx,
   from: Source,
   draft: AnswerDraft,
-): Promise<{
-  of: number;
-  matches: { caseId: string; subject: string }[];
-  overlaps: Answer[];
-}> {
+): Promise<
+  {
+    of: number;
+    matches: { caseId: string; subject: string }[];
+    overlaps: Answer[];
+  } & EndsForNew
+> {
   // ponytail: the newest 200 cases, checked in code; a query once that is too few.
   const recent = await tx
     .select({
@@ -571,18 +610,21 @@ export async function preview(
       .map((a) => a.caseId),
     ...used.filter((u) => holds(draft.when, u.facts)).map((u) => u.caseId),
   ]);
+  const now = new Date();
+  const overlaps = await colliding(
+    tx,
+    answer,
+    versionsOf(answer),
+    now,
+    "answerId" in from ? from.answerId : null,
+  );
   return {
     of: recent.length,
     matches: recent
       .filter((c) => met.has(c.caseId) && countsFor(answer, c.policyVersion))
       .map(({ caseId, subject }) => ({ caseId, subject })),
-    overlaps: await colliding(
-      tx,
-      answer,
-      versionsOf(answer),
-      new Date(),
-      "answerId" in from ? from.answerId : null,
-    ),
+    overlaps,
+    ...(await endsForNew(tx, overlaps, answer, now)),
   };
 }
 

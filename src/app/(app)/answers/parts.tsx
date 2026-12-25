@@ -67,7 +67,21 @@ export function WhyReview({
           .{" "}
         </>
       )}
-      {stops.includes("policy_changed") && "The policy changed. "}
+      {stops.includes("policy_changed") && (
+        <>
+          The policy changed.{" "}
+          <Link
+            href="/policy#versions"
+            prefetch={false}
+            target={newTab ? "_blank" : undefined}
+            className="underline underline-offset-4 hover:no-underline"
+          >
+            See what changed
+            {newTab && <NewTab />}
+          </Link>
+          .{" "}
+        </>
+      )}
       {stops.includes("review_due") &&
         `Not looked at for ${REVIEW_DAYS} days. `}
       {otherDays ?? "Shepley asks until someone looks at it."}

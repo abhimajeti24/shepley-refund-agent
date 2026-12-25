@@ -28,12 +28,14 @@ import {
 /** Another saved answer, as the screens show it. */
 export type Other = { id: string; ruling: string; covers: string; by: string };
 export type Changed =
-  | { ok: true; id: string }
+  | Extract<SaveResult, { ok: true }>
   | {
       ok: false;
       problem: string;
       /** The answers in the way, when that is the problem. Empty: none is now. */
       others?: Other[];
+      /** One of them counts for new cases, and the one to save does not. */
+      endsForNew?: boolean;
       /** The version in use now, when this one was edited. */
       newest?: string;
     };
@@ -41,6 +43,7 @@ export type Preview = {
   of: number;
   matches: { caseId: string; subject: string }[];
   overlaps: Other[];
+  endsForNew?: boolean;
 };
 
 const Id = z.string().regex(/^[\w-]{1,80}$/);
@@ -104,6 +107,7 @@ async function change(
       ok: false,
       problem: "Another answer covers some of the same cases.",
       others: await shown(result.with, member),
+      endsForNew: result.endsForNew,
     };
   } catch (e) {
     logError(what, e);

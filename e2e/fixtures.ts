@@ -190,6 +190,14 @@ export const changeAnswer = (owner: string, set: string) =>
     owner,
   ]);
 
+/** Makes the case of an ask one that was opened under this version of the policy. */
+export const askedUnder = (askId: string, version: number) =>
+  changeOne(
+    `update cases set policy_version = $2
+     where id = (select case_id from asks where id = $1)`,
+    [askId, version],
+  );
+
 /** Makes a case one that was opened under these versions, 1 and 0 being built in. */
 export async function underVersions(
   caseId: string,
