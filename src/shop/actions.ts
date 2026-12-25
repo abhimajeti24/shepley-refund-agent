@@ -45,10 +45,10 @@ export type Proposal = z.infer<typeof Proposal>;
 type Result = { ok: true } | { ok: false; problem: string };
 const no = (problem: string) => ({ ok: false as const, problem });
 
-/** How many of each line of these orders earlier refunds and replacements have settled. */
-export async function settledLines(tx: Tx, ...orderIds: string[]) {
+/** How many of each line earlier refunds and replacements have settled, by order. */
+export async function settledByOrder(tx: Tx, orderIds: string[]) {
   const earlier = await tx
-    .select({ lines: shopActions.lines })
+    .select({ orderId: shopActions.orderId, lines: shopActions.lines })
     .from(shopActions)
     .where(
       and(
@@ -56,11 +56,17 @@ export async function settledLines(tx: Tx, ...orderIds: string[]) {
         inArray(shopActions.kind, ["refund", "replacement"]),
       ),
     );
-  const settled = new Map<string, number>();
-  for (const { lineId, quantity } of earlier.flatMap((a) => a.lines))
-    settled.set(lineId, (settled.get(lineId) ?? 0) + quantity);
-  return settled;
+  const all = new Map(orderIds.map((id) => [id, new Map<string, number>()]));
+  for (const { orderId, lines } of earlier) {
+    const settled = all.get(orderId);
+    for (const { lineId, quantity } of lines)
+      settled?.set(lineId, (settled.get(lineId) ?? 0) + quantity);
+  }
+  return all;
 }
+export const settledLines = async (tx: Tx, orderId: string) =>
+  (await settledByOrder(tx, [orderId])).get(orderId) ??
+  new Map<string, number>();
 
 export type StoredProposal = Proposal & {
   id: string;

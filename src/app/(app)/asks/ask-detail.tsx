@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { Choice } from "@/asks/asks";
+import type { Choice, Facts } from "@/asks/asks";
 import { typed } from "@/asks/limits";
 import type { OwnOrder } from "@/asks/queries";
 import { Button } from "@/components/button";
@@ -18,7 +18,6 @@ import { AmountField, Full, field, ReplyField } from "./fields";
 import {
   FinishForm,
   filledFrom,
-  lookAgain,
   notFilled,
   read,
   sameProposal,
@@ -155,6 +154,7 @@ export function Decide({
   );
   const [tried, setTried] = useState(false);
   const why = useRef<HTMLTextAreaElement>(null);
+  const toldAt = useRef(0);
   const H = level === 2 ? "h2" : "h3";
 
   useEffect(() => {
@@ -203,10 +203,22 @@ export function Decide({
         desk.keep({
           caseId,
           hash: proposal.hash,
-          filled: { ...filled, told: false },
+          filled: { ...filled, told: null },
         });
     }
+    if (r.why === "order_changed" && filled.order !== null)
+      tell(filled.order, r.facts, r.changes);
     if (r.why === "refused") setProblem(r.problem);
+  }
+
+  /** Says beside the order what changed on it, before anything is sent again. */
+  function tell(order: number, facts: Facts, told: string[]) {
+    toldAt.current = Date.now();
+    // Another order may have been chosen while the answer was on its way.
+    flushSync(() =>
+      setFilled((f) => (f.order === order ? { ...f, facts, told } : f)),
+    );
+    document.getElementById(`${ids}-order`)?.focus();
   }
 
   async function send(c: Choice) {
@@ -220,12 +232,11 @@ export function Decide({
   }
 
   async function approve() {
-    if (!shown) return;
-    if (finishing && finish.changed) {
-      flushSync(() => setFilled(lookAgain(filled, orders)));
-      return document.getElementById(`${ids}-order`)?.focus();
-    }
-    if (filled.told) setFilled({ ...filled, told: false });
+    // Nobody has read it yet: this is the end of a double press.
+    if (!shown || Date.now() - toldAt.current < 1_000) return;
+    if (finishing && finish.order && finish.changed)
+      return tell(finish.order.number, finish.order.facts, []);
+    if (filled.told) setFilled({ ...filled, told: null });
     const [wrong] = finishing ? Object.keys(finish.problems) : [];
     if (wrong) {
       // Said beside the field before the focus gets there.
@@ -241,11 +252,14 @@ export function Decide({
       return setAmountProblem("Use an amount like 42.00.");
     setAmountProblem("");
     const done = await send(
-      !proposal
-        ? { choice: "change", proposal: shown, seenHash: "" }
-        : changed
-          ? { choice: "change", proposal: shown, seenHash: proposal.hash }
-          : { choice: "approve", proposalHash: proposal.hash },
+      proposal && !changed
+        ? { choice: "approve", proposalHash: proposal.hash }
+        : {
+            choice: "change",
+            proposal: shown,
+            seenHash: proposal?.hash ?? "",
+            facts: finishing ? filled.facts : null,
+          },
     );
     if (!done) return;
     desk.keep(null);
@@ -437,7 +451,9 @@ export function Decide({
                     className="py-2"
                     data-key="approve"
                     busy={off}
-                    onClick={approve}
+                    onClick={(e) => {
+                      if (e.detail <= 1) approve();
+                    }}
                     aria-describedby={`${ids}-hint`}
                     onKeyDown={(e) => {
                       if (e.ctrlKey || e.metaKey) return;

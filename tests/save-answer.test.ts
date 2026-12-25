@@ -1,6 +1,12 @@
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
-import { type Choice, decide, openAsk, undoDecision } from "@/asks/asks";
+import {
+  type Choice,
+  decide,
+  factsOf,
+  openAsk,
+  undoDecision,
+} from "@/asks/asks";
 import type { Member } from "@/auth/guard";
 import type { CrewSignals } from "@/crew/run";
 import { type Tx, withWorkspace } from "@/db/client";
@@ -437,6 +443,7 @@ describe.concurrent("what is offered", () => {
         choice: "change",
         proposal: refundHat,
         seenHash: "",
+        facts: await factsOf(tx, 10001),
       });
       await undoDecision(tx, approver(ws), id);
     });

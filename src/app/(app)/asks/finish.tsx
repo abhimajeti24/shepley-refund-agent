@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import type { Facts } from "@/asks/asks";
 import type { OwnOrder } from "@/asks/queries";
 import {
   actionNames,
@@ -27,10 +28,10 @@ export type Filled = {
   action: Action;
   /** The number of the order. */
   order: number | null;
-  /** What that order looked like when it was chosen, by `stateOf`. */
-  seen: string;
-  /** Whether it was just said that the order changed. */
-  told: boolean;
+  /** How that order looked when it was chosen. Null if that no longer holds. */
+  facts: Facts | null;
+  /** What changed on it since, while that is being said. */
+  told: string[] | null;
   /** How many of each line, by its id. */
   quantities: Record<string, number>;
   /** As typed. Null until then: it follows the items. */
@@ -40,21 +41,12 @@ export type Filled = {
 export const notFilled: Filled = {
   action: "reply_only",
   order: null,
-  seen: "",
-  told: false,
+  facts: null,
+  told: null,
   quantities: {},
   amount: null,
   reply: "",
 };
-/** What a person rested on when they chose an order, to compare. */
-export const stateOf = (o: OwnOrder) =>
-  JSON.stringify([
-    o.status,
-    o.totalCents,
-    o.refundedCents,
-    o.lines.map((l) => [l.id, l.left]),
-  ]);
-
 /** By field, in the order of the form. */
 type Problems = {
   order?: string;
@@ -69,16 +61,16 @@ const chosenOf = (filled: Filled, orders: OwnOrder[]) =>
 /**
  * What the form says as it stands: the proposal it would send, and what is
  * wrong with it. Read against the orders as they are now, which the page reads
- * again every few seconds. `changed` when the chosen one is not as it was: then
- * items may be gone here that the amount and the reply still count, so nothing
- * is sent until a person was told.
+ * again every few seconds. The proposal goes with the facts of when the order
+ * was chosen: the server compares them, so an item that is gone here since does
+ * not leave the amount and the reply behind. `changed` when there are none.
  */
 export function read(filled: Filled, orders: OwnOrder[]) {
   const { action, reply } = filled;
   // A reply names no order, whatever was chosen before.
   const chosen = action !== "reply_only" && chosenOf(filled, orders);
-  const changed = !!chosen && stateOf(chosen) !== filled.seen;
   const order = chosen && possible(chosen, action) ? chosen : null;
+  const changed = order !== null && !filled.facts;
   const items = (order && takesLines(action) ? order.lines : [])
     .map((l) => ({ ...l, many: manyOf(filled, l) }))
     .filter((l) => l.many > 0);
@@ -98,7 +90,10 @@ export function read(filled: Filled, orders: OwnOrder[]) {
         centsIn(amount) || null;
 
   const problems: Problems = {};
-  if (action !== "reply_only" && !order) problems.order = "Choose an order.";
+  if (action !== "reply_only" && !order)
+    problems.order = chosen
+      ? `Order ${chosen.number} can't take this now. Choose another one.`
+      : "Choose an order.";
   if (order && takesLines(action) && !items.length)
     problems.items = "Choose at least one item.";
   // Without an item there is no amount yet, and one problem says so.
@@ -120,11 +115,6 @@ export function read(filled: Filled, orders: OwnOrder[]) {
     reply,
   };
   return { order, changed, amount, proposal, problems };
-}
-/** Takes the order as it is now, and says that it changed. */
-export function lookAgain(filled: Filled, orders: OwnOrder[]): Filled {
-  const now = chosenOf(filled, orders);
-  return { ...filled, seen: now ? stateOf(now) : "", told: true };
 }
 
 const byLine = ({ lines }: Proposal) => {
@@ -151,8 +141,8 @@ export function filledFrom(p: Proposal, orders: OwnOrder[]): Filled {
   const follows: Filled = {
     action: p.action,
     order: p.orderNumber,
-    seen: "",
-    told: false,
+    facts: null,
+    told: null,
     quantities: byLine(p),
     amount: null,
     reply: p.reply,
@@ -164,7 +154,7 @@ export function filledFrom(p: Proposal, orders: OwnOrder[]): Filled {
   const now = chosenOf(filled, orders);
   // What no longer fits its order is not dropped without a word.
   return now && sameProposal(read(filled, orders).proposal, p)
-    ? { ...filled, seen: stateOf(now) }
+    ? { ...filled, facts: now.facts }
     : filled;
 }
 const manyOf = ({ quantities }: Filled, l: OwnOrder["lines"][number]) =>
@@ -172,16 +162,17 @@ const manyOf = ({ quantities }: Filled, l: OwnOrder["lines"][number]) =>
 
 const list = new Intl.ListFormat("en-GB");
 /** Said once, beside an order that is not as it was when it was chosen. */
-function toldOf({ action, order }: Filled, still: boolean) {
-  const changed = `Order ${order} changed since you filled this in`;
+function toldOf({ action, order }: Filled, changes: string[]) {
   const again = [
     ...(takesLines(action) ? ["the items"] : []),
     ...(takesAmount(action) ? ["the amount"] : []),
     "the reply",
   ];
-  return still
-    ? `${changed}. Look again at ${list.format(again)}.`
-    : `${changed}, and it can't take this now. Choose another one.`;
+  return [
+    `Order ${order} changed since you filled this in.`,
+    ...changes,
+    `Look again at ${list.format(again)}.`,
+  ].join(" ");
 }
 
 /** Said of an action that none of the orders can take. */
@@ -222,7 +213,8 @@ export function FinishForm({
   const now = read(filled, orders);
   const { order, amount } = now;
   const problems = tried ? now.problems : {};
-  const said = filled.told ? toldOf(filled, order !== null) : problems.order;
+  const said =
+    order && filled.told ? toldOf(filled, filled.told) : problems.order;
   const first = useRef<HTMLSelectElement>(null);
   // The button that opened it is below, and is Cancel now.
   useEffect(() => first.current?.focus(), []);
@@ -272,8 +264,8 @@ export function FinishForm({
               );
               fill({
                 order: to?.number ?? null,
-                seen: to ? stateOf(to) : "",
-                told: false,
+                facts: to?.facts ?? null,
+                told: null,
                 // One typed for another order says nothing about this one.
                 amount: null,
               });

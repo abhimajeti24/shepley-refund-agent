@@ -12,10 +12,11 @@ import { getWorld } from "workflow/runtime";
 import { apiCase } from "@/api/cases";
 import { openTicket } from "@/api/tickets";
 import { story } from "@/app/(app)/cases/[id]/story";
+import { type Facts, factsOf } from "@/asks/asks";
 import { askDetail } from "@/asks/queries";
 import type { Member } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
-import { asks, cases } from "@/db/schema";
+import { asks, cases, shopActions } from "@/db/schema";
 import { answerAsk, startSampleCase, undo } from "@/flows/start";
 import { guestLimits } from "@/guest/limits";
 import type { Proposal } from "@/shop/actions";
@@ -643,8 +644,20 @@ describe("finished by hand", () => {
     clauses: [],
     reply: "We have refunded one stove and the hat.",
   };
-  const finish = (ws: string, askId: string, proposal: Proposal) =>
-    answerAsk(member(ws), askId, { choice: "change", proposal, seenHash: "" });
+  const factsNow = (ws: string) =>
+    withWorkspace(ws, (tx) => factsOf(tx, refund.orderNumber as number));
+  const finish = async (
+    ws: string,
+    askId: string,
+    proposal: Proposal,
+    facts?: Facts,
+  ) =>
+    answerAsk(member(ws), askId, {
+      choice: "change",
+      proposal,
+      seenHash: "",
+      facts: facts ?? (await factsNow(ws)),
+    });
   const sent = async () => {
     const ws = await emptyShop();
     const { caseId } = await opened(real(ws), ticket, "k1");
@@ -680,6 +693,34 @@ describe("finished by hand", () => {
     );
     expect(rows).toEqual([{ lines: refund.lines, amount_cents: amountCents }]);
     expect((await look(ws)).asks).toHaveLength(1);
+  });
+
+  test("an order that changed meanwhile stops the answer and leaves the question as it is", async () => {
+    const { ws, caseId, ask } = await sent();
+    const saw = await factsNow(ws);
+    await withWorkspace(ws, (tx) =>
+      tx.insert(shopActions).values({
+        workspaceId: ws,
+        id: "other",
+        caseId: null,
+        orderId: "o1",
+        kind: "store_credit",
+        amountCents: 6300,
+        lines: [],
+      }),
+    );
+    expect(await finish(ws, ask.id, refund, saw)).toMatchObject({
+      ok: false,
+      why: "order_changed",
+      changes: ["$63.00 in store credit was given."],
+    });
+    // A run that was woken would have put the question again by then.
+    await new Promise((r) => setTimeout(r, 4_000));
+    expect((await look(ws)).asks).toEqual([ask]);
+    expect(await finish(ws, ask.id, refund)).toEqual({ ok: true });
+    await until(async () =>
+      expect(await seenByShop(ws, caseId)).toMatchObject({ state: "closed" }),
+    );
   });
 
   test("undone, it is asked about with their own words, and a no would be read by nobody", async () => {

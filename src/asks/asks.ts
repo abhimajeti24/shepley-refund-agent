@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNotNull, max, sql, sum } from "drizzle-orm";
+import { and, desc, eq, inArray, max, min, sql, sum } from "drizzle-orm";
 import { z } from "zod";
 import { addEvent, wasUndone } from "@/agent/cases";
 import type { Member } from "@/auth/guard";
@@ -13,7 +13,9 @@ import {
   executions,
   proposals,
   shopActions,
+  shopOrderLines,
   shopOrders,
+  shopProducts,
   shopShipments,
 } from "@/db/schema";
 import { guestLimits } from "@/guest/limits";
@@ -24,51 +26,80 @@ import {
   hashProposal,
   Proposal,
   saveProposal,
-  settledLines,
+  settledByOrder,
 } from "@/shop/actions";
 import { byHand } from "./by-hand";
 import { typed } from "./limits";
 
-/** The parts of an order a person's answer rests on. */
-export type Facts = {
-  status: string;
-  refundedCents: number;
-  settled: Record<string, number>;
-  deliveredOn: string | null;
-  storeCreditCents: number;
-};
+/** The parts of an order a person's answer rests on. A browser sends them back. */
+export const Facts = z.object({
+  status: z.string().max(20),
+  refundedCents: z.int(),
+  settled: z
+    .record(z.string().max(80), z.int())
+    .refine((s) => Object.keys(s).length <= 200),
+  deliveredOn: z.string().max(10).nullable(),
+  storeCreditCents: z.int(),
+});
+export type Facts = z.infer<typeof Facts>;
+
+/** The facts of several orders, by order id, in one query for each kind. */
+export async function factsByOrder(
+  tx: Tx,
+  orders: Pick<
+    typeof shopOrders.$inferSelect,
+    "id" | "status" | "refundedCents"
+  >[],
+): Promise<Map<string, Facts>> {
+  const ids = orders.map((o) => o.id);
+  const shipped = await tx
+    .select({
+      orderId: shopShipments.orderId,
+      at: min(shopShipments.deliveredAt),
+    })
+    .from(shopShipments)
+    .where(inArray(shopShipments.orderId, ids))
+    .groupBy(shopShipments.orderId);
+  const credit = await tx
+    .select({
+      orderId: shopActions.orderId,
+      cents: sum(shopActions.amountCents).mapWith(Number),
+    })
+    .from(shopActions)
+    .where(
+      and(
+        inArray(shopActions.orderId, ids),
+        eq(shopActions.kind, "store_credit"),
+      ),
+    )
+    .groupBy(shopActions.orderId);
+  const settled = await settledByOrder(tx, ids);
+  return new Map(
+    orders.map(({ id, status, refundedCents }) => [
+      id,
+      {
+        status,
+        refundedCents,
+        settled: Object.fromEntries(settled.get(id) ?? []),
+        deliveredOn:
+          shipped
+            .find((s) => s.orderId === id)
+            ?.at?.toISOString()
+            .slice(0, 10) ?? null,
+        storeCreditCents: credit.find((c) => c.orderId === id)?.cents ?? 0,
+      },
+    ]),
+  );
+}
 
 export async function factsOf(tx: Tx, orderNumber: number): Promise<Facts> {
   const [order] = await tx
     .select()
     .from(shopOrders)
     .where(eq(shopOrders.number, orderNumber));
-  if (!order) throw new Error(`factsOf: no order ${orderNumber}`);
-  const [shipped] = await tx
-    .select({ at: shopShipments.deliveredAt })
-    .from(shopShipments)
-    .where(
-      and(
-        eq(shopShipments.orderId, order.id),
-        isNotNull(shopShipments.deliveredAt),
-      ),
-    );
-  const [credit] = await tx
-    .select({ cents: sum(shopActions.amountCents).mapWith(Number) })
-    .from(shopActions)
-    .where(
-      and(
-        eq(shopActions.orderId, order.id),
-        eq(shopActions.kind, "store_credit"),
-      ),
-    );
-  return {
-    status: order.status,
-    refundedCents: order.refundedCents,
-    settled: Object.fromEntries(await settledLines(tx, order.id)),
-    deliveredOn: shipped?.at?.toISOString().slice(0, 10) ?? null,
-    storeCreditCents: credit?.cents ?? 0,
-  };
+  const facts = order && (await factsByOrder(tx, [order])).get(order.id);
+  if (!facts) throw new Error(`factsOf: no order ${orderNumber}`);
+  return facts;
 }
 
 /**
@@ -133,6 +164,8 @@ export const Choice = z.discriminatedUnion("choice", [
     choice: z.literal("change"),
     proposal: Changed,
     seenHash: z.string(),
+    /** How the chosen order looked, where a person chose it themselves. */
+    facts: Facts.nullish(),
   }),
   z.object({
     choice: z.literal("decline"),
@@ -153,6 +186,11 @@ export type DecideResult =
     }
   | { ok: false; why: "stale"; proposalHash: string }
   | { ok: false; why: "facts_changed"; changes: string[] }
+  /**
+   * The order is not as this person saw it when they chose it. The question
+   * itself stands, so unlike `facts_changed` nothing asks it again.
+   */
+  | { ok: false; why: "order_changed"; changes: string[]; facts: Facts }
   | { ok: false; why: "refused"; problem: string };
 
 /** What is asked when there is no more recording, or no model. */
@@ -184,10 +222,14 @@ export async function changedSince(
   orderNumber: number | null,
 ): Promise<string[]> {
   if (!facts || orderNumber == null) return [];
-  return differences(facts as Facts, await factsOf(tx, orderNumber));
+  return differences(tx, facts as Facts, await factsOf(tx, orderNumber));
 }
 
-function differences(before: Facts, now: Facts): string[] {
+async function differences(
+  tx: Tx,
+  before: Facts,
+  now: Facts,
+): Promise<string[]> {
   const changes: string[] = [];
   if (now.status !== before.status)
     changes.push(`The order went from ${before.status} to ${now.status}.`);
@@ -197,17 +239,37 @@ function differences(before: Facts, now: Facts): string[] {
     changes.push(
       `The refunded total went from ${dollars(before.refundedCents)} to ${dollars(now.refundedCents)}.`,
     );
-  for (const line of new Set([
-    ...Object.keys(before.settled),
-    ...Object.keys(now.settled),
-  ])) {
-    const n = (now.settled[line] ?? 0) - (before.settled[line] ?? 0);
-    if (n) changes.push(`${n} more of ${line} was refunded or replaced.`);
+  const lines = Object.keys({ ...before.settled, ...now.settled }).filter(
+    (id) => (now.settled[id] ?? 0) !== (before.settled[id] ?? 0),
+  );
+  const names = lines.length
+    ? await tx
+        .select({ id: shopOrderLines.id, name: shopProducts.name })
+        .from(shopOrderLines)
+        .innerJoin(
+          shopProducts,
+          and(
+            eq(shopProducts.workspaceId, shopOrderLines.workspaceId),
+            eq(shopProducts.id, shopOrderLines.productId),
+          ),
+        )
+        .where(inArray(shopOrderLines.id, lines))
+    : [];
+  for (const id of lines) {
+    const n = (now.settled[id] ?? 0) - (before.settled[id] ?? 0);
+    const name = names.find((l) => l.id === id)?.name ?? "an item";
+    changes.push(
+      `${Math.abs(n)} ${n > 0 ? "more" : "fewer"} of ${name} was refunded or replaced.`,
+    );
   }
   // Asks stored before store credit was a fact have none to compare.
   const credit =
     now.storeCreditCents - (before.storeCreditCents ?? now.storeCreditCents);
   if (credit > 0) changes.push(`${dollars(credit)} in store credit was given.`);
+  else if (credit < 0)
+    changes.push(
+      `The store credit went from ${dollars(before.storeCreditCents)} to ${dollars(now.storeCreditCents)}.`,
+    );
   if (now.deliveredOn !== before.deliveredOn)
     changes.push(
       `The delivery date went from ${before.deliveredOn ?? "none"} to ${now.deliveredOn ?? "none"}.`,
@@ -286,12 +348,20 @@ export async function decide(
       if (!check.ok) return refused(check.problem);
       // The check looks no further at a reply. Where only people chose, the
       // order would be shown as this case's own, and it may be someone else's.
-      if (
-        c.proposal.action === "reply_only" &&
-        c.proposal.orderNumber !== null &&
-        (!original || (await byHand(tx, original)))
-      )
-        return refused("A reply changes no order, so it names none.");
+      const { action, orderNumber } = c.proposal;
+      if (orderNumber !== null && (!original || (await byHand(tx, original)))) {
+        if (action === "reply_only")
+          return refused("A reply changes no order, so it names none.");
+        if (!c.facts)
+          return refused(
+            "Choose the order again, so it is clear what you saw.",
+          );
+        // The check locked the order, so nothing changes it until this is stored.
+        const facts = await factsOf(tx, orderNumber);
+        const changes = await differences(tx, c.facts, facts);
+        if (changes.length)
+          return { ok: false, why: "order_changed", changes, facts };
+      }
       if (original && hashProposal(c.proposal) === original.hash)
         return refused("That is the same as what was proposed: approve it.");
       chosen = await saveProposal(tx, ask.caseId, c.proposal, member.userId);

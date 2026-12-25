@@ -1,7 +1,14 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import { story } from "@/app/(app)/cases/[id]/story";
-import { Choice, decide, openAsk, undoDecision } from "@/asks/asks";
+import {
+  Choice,
+  decide,
+  type Facts,
+  factsOf,
+  openAsk,
+  undoDecision,
+} from "@/asks/asks";
 import { askDetail, everAsked, openAsks } from "@/asks/queries";
 import { askWords, headingOf } from "@/asks/words";
 import { AuthError, type Member } from "@/auth/guard";
@@ -181,11 +188,23 @@ const undrafted = async (setup?: Setup, rule = "model_unavailable") => {
   );
   return { ws, ask };
 };
+/** How the order of c1 looks in a new shop. */
+const untouched: Facts = {
+  status: "delivered",
+  refundedCents: 0,
+  settled: {},
+  deliveredOn: null,
+  storeCreditCents: 0,
+};
 /** What the form sends. */
-const finish = (proposal: Proposal): Choice => ({
+const finish = (
+  proposal: Proposal,
+  facts: Facts | null = untouched,
+): Choice => ({
   choice: "change",
   proposal,
   seenHash: "",
+  facts,
 });
 /** Undoes what was approved on an ask, and asks about that proposal again. */
 const stoppedAgain = (
@@ -677,6 +696,166 @@ describe.concurrent("answering an ask", () => {
     });
   });
 
+  describe("an order that is not as the person saw it", () => {
+    /** Something that another ticket did to the order of c1. */
+    const meanwhile = (
+      ws: string,
+      kind: "store_credit" | "replacement" | "refund",
+      amountCents: number | null,
+    ) =>
+      withWorkspace(ws, async (tx) => {
+        await tx.insert(shopActions).values({
+          workspaceId: ws,
+          id: `other_${kind}`,
+          caseId: null,
+          orderId: "o1",
+          kind,
+          amountCents,
+          lines:
+            kind === "store_credit" ? [] : [{ lineId: "o1-hat", quantity: 1 }],
+        });
+        if (kind === "refund")
+          await tx
+            .update(shopOrders)
+            .set({ refundedCents: amountCents ?? 0 })
+            .where(eq(shopOrders.id, "o1"));
+      });
+    const credit: Proposal = {
+      ...refundHat,
+      action: "store_credit",
+      lines: [],
+    };
+    const stove: Proposal = {
+      ...refundHat,
+      lines: [{ lineId: "o1-stove", quantity: 1 }],
+    };
+
+    test.each<
+      [
+        string,
+        Parameters<typeof meanwhile>[1],
+        number | null,
+        Proposal,
+        string[],
+      ]
+    >([
+      [
+        "store credit was given",
+        "store_credit",
+        2400,
+        refundHat,
+        ["$24.00 in store credit was given."],
+      ],
+      [
+        "an item was refunded, and credit is given for it",
+        "refund",
+        2400,
+        credit,
+        [
+          "$24.00 more was refunded.",
+          "1 more of hat was refunded or replaced.",
+        ],
+      ],
+      [
+        "an item was replaced, and another is refunded",
+        "replacement",
+        null,
+        stove,
+        ["1 more of hat was refunded or replaced."],
+      ],
+    ])("%s: nothing is stored, and the next answer passes", async (_, kind, cents, proposal, changes) => {
+      const { ws, ask } = await undrafted();
+      await meanwhile(ws, kind, cents);
+      const facts = await withWorkspace(ws, (tx) => factsOf(tx, 10001));
+      expect(await answer(ws, approver(ws), ask.id, finish(proposal))).toEqual({
+        ok: false,
+        why: "order_changed",
+        changes,
+        facts,
+      });
+      expect(await stored(ws)).toEqual({
+        decisions: [],
+        proposals: [],
+        state: "waiting",
+      });
+      expect(
+        await answer(ws, approver(ws), ask.id, finish(proposal, facts)),
+      ).toEqual({ ok: true });
+    });
+
+    test("the same holds for what is chosen again after an undo", async () => {
+      const { ws, mine, ask } = await byHand("undone", onlyReply);
+      await meanwhile(ws, "store_credit", 2400);
+      expect(
+        await answer(ws, approver(ws), ask.id, {
+          choice: "change",
+          proposal: refundHat,
+          seenHash: mine.hash,
+          facts: untouched,
+        }),
+      ).toMatchObject({ ok: false, why: "order_changed" });
+    });
+
+    test("without what the person saw it is refused", async () => {
+      const { ws, ask } = await undrafted();
+      expect(
+        await answer(ws, approver(ws), ask.id, finish(refundHat, null)),
+      ).toEqual({
+        ok: false,
+        why: "refused",
+        problem: "Choose the order again, so it is clear what you saw.",
+      });
+      expect((await stored(ws)).decisions).toEqual([]);
+    });
+
+    test.each<[string, Partial<Facts>]>([
+      ["more credit than was given", { storeCreditCents: 9900 }],
+      ["more refunded than was", { refundedCents: 9900 }],
+      ["an item that does not exist", { settled: { nothing: 1 } }],
+      ["another status", { status: "processing" }],
+      ["a day it did not arrive", { deliveredOn: "2026-12-24" }],
+    ])("made up, with %s, it does not pass", async (_, part) => {
+      const { ws, ask } = await undrafted();
+      expect(
+        await answer(
+          ws,
+          approver(ws),
+          ask.id,
+          finish(refundHat, { ...untouched, ...part }),
+        ),
+      ).toMatchObject({ ok: false, why: "order_changed" });
+      expect((await stored(ws)).decisions).toEqual([]);
+    });
+
+    test("what is no such thing at all is not read", () => {
+      const reads = (facts: unknown) =>
+        Choice.safeParse({ ...finish(refundHat), facts }).success;
+      expect(reads(untouched)).toBe(true);
+      expect(reads({ ...untouched, storeCreditCents: undefined })).toBe(false);
+      expect(reads({ ...untouched, refundedCents: "0" })).toBe(false);
+      expect(reads({ ...untouched, settled: { hat: 0.5 } })).toBe(false);
+      expect(
+        reads({
+          ...untouched,
+          settled: Object.fromEntries(
+            Array.from({ length: 201 }, (_, i) => [`l${i}`, 1]),
+          ),
+        }),
+      ).toBe(false);
+    });
+
+    test("a draft of the crew's is changed without it, as before", async () => {
+      const { ws, p, ask } = await waiting();
+      expect(
+        await answer(ws, approver(ws), ask.id, {
+          choice: "change",
+          proposal: { ...refundHat, amountCents: 1000 },
+          seenHash: p.hash,
+        }),
+      ).toEqual({ ok: true });
+    });
+  });
+
   describe("what a person finished by hand, asked about again", () => {
     test("can be changed in its items too, against its own hash", async () => {
       const { ws, mine, ask } = await byHand();
@@ -692,6 +871,7 @@ describe.concurrent("answering an ask", () => {
           choice: "change",
           proposal: stove,
           seenHash: mine.hash,
+          facts: untouched,
         }),
       ).toEqual({ ok: true });
       const { decisions, proposals } = await stored(ws);
@@ -938,6 +1118,13 @@ describe.concurrent("the asks screen", () => {
           orderedOn: now,
           totalCents: 10200,
           refundedCents: 3900,
+          facts: {
+            status: "delivered",
+            refundedCents: 3900,
+            settled: { "o1-hat": 1, "o1-stove": 1 },
+            deliveredOn: null,
+            storeCreditCents: 0,
+          },
           lines: [
             {
               id: "o1-hat",
@@ -1044,6 +1231,51 @@ describe.concurrent("the asks screen", () => {
       });
     });
 
+    test("carry the facts that the server compares, each its own", async () => {
+      const { ws, ask } = await undrafted({
+        due: now,
+        delivered: new Date("2026-12-20T09:00:00Z"),
+      });
+      await more(ws, [20001, 20002]);
+      await withWorkspace(ws, (tx) =>
+        tx.insert(shopActions).values(
+          (["o1", "x20001"] as const).flatMap((orderId, i) => [
+            {
+              workspaceId: ws,
+              id: `credit_${orderId}`,
+              caseId: null,
+              orderId,
+              kind: "store_credit" as const,
+              amountCents: 500 + i,
+              lines: [],
+            },
+            {
+              workspaceId: ws,
+              id: `sent_${orderId}`,
+              caseId: null,
+              orderId,
+              kind: "replacement" as const,
+              amountCents: null,
+              lines: [{ lineId: `${orderId}-hat`, quantity: 1 }],
+            },
+          ]),
+        ),
+      );
+      const orders = (await detail(ws, ask.id))?.orders ?? [];
+      expect(orders).toHaveLength(3);
+      await withWorkspace(ws, async (tx) => {
+        for (const { number, facts } of orders)
+          expect(facts).toEqual(await factsOf(tx, number));
+      });
+      expect(orders.find((o) => o.number === 10001)?.facts).toEqual({
+        status: "delivered",
+        refundedCents: 0,
+        settled: { "o1-hat": 1 },
+        deliveredOn: "2026-12-20",
+        storeCreditCents: 500,
+      });
+    });
+
     test("hold the one chosen before, however old it is", async () => {
       const numbers = Array.from({ length: 25 }, (_, i) => 20001 + i);
       const { ws, ask } = await byHand("undone", refundHat, {
@@ -1089,6 +1321,7 @@ describe.concurrent("the asks screen", () => {
       choice: "change",
       proposal: less,
       seenHash: mine.hash,
+      facts: untouched,
     });
     const chosen = (await stored(ws)).proposals.find((p) => p.id !== mine.id);
     await execute(ws, chosen?.id as string, undefined, ask.id);

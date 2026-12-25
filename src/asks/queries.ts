@@ -10,11 +10,10 @@ import {
   shopOrders,
   shopProducts,
 } from "@/db/schema";
-import { settledLines } from "@/shop/actions";
 import { bookOf } from "@/shop/book";
 import { leftOfLine } from "@/shop/left";
 import { getOrder } from "@/shop/queries";
-import { onlyAPerson } from "./asks";
+import { type Facts, factsByOrder, onlyAPerson } from "./asks";
 import { byHand } from "./by-hand";
 import { citedWords } from "./words";
 
@@ -52,6 +51,8 @@ export type OwnOrder = {
   orderedOn: Date;
   totalCents: number;
   refundedCents: number;
+  /** Sent back with the choice, so the server sees whether they still hold. */
+  facts: Facts;
   lines: {
     id: string;
     name: string;
@@ -104,20 +105,26 @@ async function ownOrders(
     )
     .where(inArray(shopOrderLines.orderId, ids))
     .orderBy(asc(shopOrderLines.id));
-  const settled = await settledLines(tx, ...ids);
-  return orders.map((order) => ({
-    number: order.number,
-    status: order.status,
-    orderedOn: order.orderedAt,
-    totalCents: order.totalCents,
-    refundedCents: order.refundedCents,
-    lines: lines
-      .filter((l) => l.orderId === order.id)
-      .map(({ orderId: _, ...l }) => ({
-        ...l,
-        left: leftOfLine(order, l, settled),
-      })),
-  }));
+  const all = await factsByOrder(tx, orders);
+  return orders.flatMap((order) => {
+    const facts = all.get(order.id);
+    if (!facts) return [];
+    const settled = new Map(Object.entries(facts.settled));
+    return {
+      number: order.number,
+      status: order.status,
+      orderedOn: order.orderedAt,
+      totalCents: order.totalCents,
+      refundedCents: order.refundedCents,
+      facts,
+      lines: lines
+        .filter((l) => l.orderId === order.id)
+        .map(({ orderId: _, ...l }) => ({
+          ...l,
+          left: leftOfLine(order, l, settled),
+        })),
+    };
+  });
 }
 
 /** Why there is no order of the sender's to choose, in a sentence. */

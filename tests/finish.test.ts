@@ -3,11 +3,9 @@ import { describe, expect, test } from "vitest";
 import {
   type Filled,
   filledFrom,
-  lookAgain,
   notFilled,
   read,
   sameProposal,
-  stateOf,
 } from "@/app/(app)/asks/finish";
 import { openAsk } from "@/asks/asks";
 import { askDetail, type OwnOrder } from "@/asks/queries";
@@ -65,8 +63,8 @@ const everything = (action: Proposal["action"], order: OwnOrder): Filled[] =>
       [null, "0", "24", "102", "102.01"].map((amount) => ({
         action,
         order: order.number,
-        seen: stateOf(order),
-        told: false,
+        facts: order.facts,
+        told: null,
         quantities: { "o1-stove": stove, "o1-hat": hats },
         amount,
         reply: "Here you are.",
@@ -134,6 +132,13 @@ describe("what the form makes of what is typed", () => {
     orderedOn: new Date(0),
     totalCents: 10200,
     refundedCents: 0,
+    facts: {
+      status: "delivered",
+      refundedCents: 0,
+      settled: {},
+      deliveredOn: null,
+      storeCreditCents: 0,
+    },
     lines: [
       { id: "stove", name: "Stove", quantity: 2, left: 2, paidCents: 3900 },
       { id: "hat", name: "Hat", quantity: 1, left: 1, paidCents: 2400 },
@@ -143,11 +148,10 @@ describe("what the form makes of what is typed", () => {
     ...notFilled,
     action: "refund",
     order: 10001,
-    seen: stateOf(order),
+    facts: order.facts,
     quantities: { stove: 1, hat: 1 },
     reply: "Here you are.",
   };
-  const pick = (o: OwnOrder): Filled => ({ ...filled, seen: stateOf(o) });
 
   test("starts at a reply, and asks for its words", () => {
     expect(read(notFilled, [order])).toEqual({
@@ -189,7 +193,6 @@ describe("what the form makes of what is typed", () => {
 
   test("never starts at more than is left", () => {
     const partly = { ...order, refundedCents: 6100 };
-    const filled = pick(partly);
     expect(read(filled, [partly])).toMatchObject({
       amount: "41.00",
       problems: {},
@@ -212,7 +215,7 @@ describe("what the form makes of what is typed", () => {
       refundedCents: 200,
     };
     expect(
-      read({ ...pick(packed), action: "cancel_order", amount: "5" }, [packed]),
+      read({ ...filled, action: "cancel_order", amount: "5" }, [packed]),
     ).toMatchObject({
       proposal: { amountCents: 10000, lines: [] },
       problems: {},
@@ -223,7 +226,9 @@ describe("what the form makes of what is typed", () => {
     expect(read({ ...filled, action: "cancel_order" }, [order])).toMatchObject({
       order: null,
       proposal: { orderNumber: null, amountCents: null },
-      problems: { order: "Choose an order." },
+      problems: {
+        order: "Order 10001 can't take this now. Choose another one.",
+      },
     });
     expect(read({ ...filled, order: 10002 }, [order]).problems).toEqual({
       order: "Choose an order.",
@@ -244,80 +249,6 @@ describe("what the form makes of what is typed", () => {
     });
   });
 
-  describe("once the chosen order changed", () => {
-    const [stove, hat] = order.lines;
-    const noHat = { ...order, lines: [stove, { ...hat, left: 0 }] };
-    const oneStove = { ...order, lines: [{ ...stove, left: 1 }, hat] };
-    /** The next press, after the first one only said so. */
-    const next = (filled: Filled, now: OwnOrder) => {
-      expect(read(filled, [now]).changed).toBe(true);
-      return read(lookAgain(filled, [now]), [now]);
-    };
-
-    test("an amount that was typed is not sent for fewer items until a person looked", () => {
-      // Another ticket replaced the hat: that refunds nothing, so all is left.
-      expect(next({ ...filled, amount: "63" }, noHat)).toMatchObject({
-        changed: false,
-        amount: "63",
-        proposal: {
-          lines: [{ lineId: "stove", quantity: 1 }],
-          amountCents: 6300,
-        },
-        problems: {},
-      });
-    });
-
-    test("nor is a replacement of two that became one", () => {
-      const two: Filled = {
-        ...filled,
-        action: "replacement",
-        quantities: { stove: 2 },
-      };
-      expect(next(two, oneStove)).toMatchObject({
-        changed: false,
-        proposal: { lines: [{ lineId: "stove", quantity: 1 }] },
-      });
-    });
-
-    test("nor is an amount that follows the items, which the reply may name", () => {
-      expect(next(filled, noHat)).toMatchObject({
-        changed: false,
-        amount: "39.00",
-      });
-    });
-
-    test.each<[string, Partial<OwnOrder>]>([
-      ["some of it was refunded", { refundedCents: 100 }],
-      ["it was sent", { status: "in_transit" }],
-      ["its total is another", { totalCents: 10300 }],
-      ["an item that was not chosen was settled", { lines: oneStove.lines }],
-    ])("the same holds when %s", (_, part) => {
-      expect(read(filled, [{ ...order, ...part }]).changed).toBe(true);
-    });
-
-    test("it is said once, and again when it changes again", () => {
-      const told = lookAgain(filled, [noHat]);
-      expect(told.told).toBe(true);
-      expect(read(told, [noHat]).changed).toBe(false);
-      expect(read(told, [{ ...noHat, refundedCents: 100 }]).changed).toBe(true);
-    });
-
-    test("one that cannot take the action any more has to be chosen anew", () => {
-      const gone = { ...order, status: "cancelled" as const };
-      const label: Filled = { ...filled, action: "return_label" };
-      expect(next(label, gone)).toMatchObject({
-        order: null,
-        problems: { order: "Choose an order." },
-      });
-    });
-
-    test("a reply without an order does not wait for it", () => {
-      expect(read({ ...filled, action: "reply_only" }, [noHat]).changed).toBe(
-        false,
-      );
-    });
-  });
-
   describe("filled with what was chosen before", () => {
     const before: Proposal = {
       action: "refund",
@@ -333,7 +264,7 @@ describe("what the form makes of what is typed", () => {
 
     test("an amount that is the sum of the items goes on following them", () => {
       const filled = filledFrom(before, [order]);
-      expect(filled.amount).toBeNull();
+      expect(filled).toMatchObject({ amount: null, facts: order.facts });
       expect(read(filled, [order]).changed).toBe(false);
       expect(
         read({ ...filled, quantities: { hat: 1 } }, [order]).proposal,
@@ -389,12 +320,16 @@ describe("what the form makes of what is typed", () => {
       expect(sameProposal(before, { ...before, ...part })).toBe(false);
     });
 
-    test("what the order can no longer take is not dropped without a word", () => {
+    test("what the order can no longer take is said at the first press", () => {
       const now = {
         ...order,
         lines: [order.lines[0], { ...order.lines[1], left: 0 }],
       };
-      expect(read(filledFrom(before, [now]), [now]).changed).toBe(true);
+      const filled = filledFrom(before, [now]);
+      expect(read(filled, [now]).changed).toBe(true);
+      // Told, it has the facts of now, and the next press sends them.
+      const told: Filled = { ...filled, facts: now.facts, told: [] };
+      expect(read(told, [now]).changed).toBe(false);
     });
   });
 });
@@ -406,7 +341,7 @@ test("what was refunded since the form was opened is refused by the server", asy
       ...notFilled,
       action: "refund",
       order: 10001,
-      seen: stateOf(orders[0]),
+      facts: orders[0].facts,
       quantities: { "o1-hat": 1 },
       reply: "Here you are.",
     },

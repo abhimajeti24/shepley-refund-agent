@@ -124,7 +124,8 @@ export function Desk({ children }: { children: ReactNode }) {
         const approve = document.querySelector('[data-key="approve"]');
         if (!shown(approve)) return;
         e.preventDefault();
-        approve.click();
+        // Held down, it would press again whatever the first press led to.
+        if (!e.repeat) approve.click();
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;

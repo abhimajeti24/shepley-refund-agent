@@ -13,6 +13,8 @@ import { inspect } from "./inspect";
 // every ticket sent with a key goes straight to a person.
 test.describe.configure({ timeout: 120_000 });
 
+/** A press this soon after the order changed is taken for a double one. */
+const READ = 1_000;
 const PASSES_ON = "Your own system passes this on to the customer.";
 const main = (page: Page) => page.getByRole("main");
 const ask = (page: Page) => page.getByRole("article");
@@ -277,11 +279,20 @@ test("an order that changes under the form is looked at again before anything go
   await page.bringToFront();
   await expect(ask(page)).toContainText("0 of 1 left", { timeout: 30_000 });
 
-  const send57 = button(page, "Approve refund of $57.00 for order 11032");
-  await send57.click();
+  // Held down, it presses once: what the first press led to can be read.
+  await expect(
+    button(page, "Approve refund of $57.00 for order 11032"),
+  ).toBeVisible();
+  await page.keyboard.down("Control");
+  for (let i = 0; i < 30; i++) await page.keyboard.down("Enter");
   await expect(field(page, "Order")).toBeFocused();
+  for (let i = 0; i < 5; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  // Nor do two quick presses get past it.
+  await page.keyboard.press("Enter");
+  await page.keyboard.up("Control");
   await expect(field(page, "Order")).toHaveAccessibleDescription(
-    "Order 11032 changed since you filled this in. Look again at the items, the amount and the reply. $75.00 paid",
+    "Order 11032 changed since you filled this in. 1 more of Trail shirt was refunded or replaced. Look again at the items, the amount and the reply. $75.00 paid",
   );
   await expect(button(page, "Undo")).toHaveCount(0);
   await expect(field(page, "Amount")).toHaveValue("57");
@@ -289,6 +300,7 @@ test("an order that changes under the form is looked at again before anything go
     "$57.00 is on its way back to you.",
   );
   await inspect(page, "an order that changed under the form");
+  await page.waitForTimeout(READ);
   await field(page, "Amount").fill("18");
   await field(page, "Reply").fill("$18.00 is on its way back to you.");
   await button(page, "Approve refund of $18.00 for order 11032").click();
@@ -313,6 +325,7 @@ test("an order that changes under the form is looked at again before anything go
   await expect(said).toContainText(
     "Order 11032 changed while this waited, so nothing was sent.",
   );
+  await expect(said).toContainText("1 more of Pack rain cover was refunded");
   await expect(said).toContainText("what you filled in is kept.");
   await page
     .getByRole("link", { name: "Open the newer question" })
@@ -340,6 +353,85 @@ test("an order that changes under the form is looked at again before anything go
       state: "closed",
       action: { amountCents: 6900, orderNumber: 10937 },
     });
+});
+
+test("store credit from another ticket is seen by a page that did not look again", async ({
+  page,
+  request,
+}) => {
+  const { key } = await shopWithKey(page);
+  const ticket = (subject: string) =>
+    send(request, key, {
+      from: "rory.r@example.com",
+      subject,
+      message: "The day pack of order 10937 came torn.",
+    });
+  const id = await ticket("The first");
+  await openAsk(page, "Rory R.");
+  const at = page.url();
+  await button(page, "Finish it yourself").click();
+  await field(page, "Action").selectOption("Refund");
+  await field(page, "Order").selectOption("10937");
+  await field(page, "Gill 26 day pack").selectOption("1");
+  await field(page, "Reply").fill("$69.00 is on its way back to you.");
+  // A page that nobody looks at stops looking itself.
+  await page.evaluate(() =>
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "hidden",
+    }),
+  );
+
+  const other = await page.context().newPage();
+  const second = await ticket("The second");
+  await other.goto("/asks");
+  await other
+    .getByRole("navigation", { name: "Asks" })
+    .getByRole("link", { name: "No model is connected" })
+    .nth(1)
+    .click({ timeout: 30_000 });
+  await expect(ask(other)).toContainText("The second");
+  await button(other, "Finish it yourself").click();
+  await field(other, "Action").selectOption("Store credit");
+  await field(other, "Order").selectOption("10937");
+  await field(other, "Amount").fill("69");
+  await field(other, "Reply").fill("You have $69.00 in store credit.");
+  await button(other, "Approve store credit of $69.00 for order 10937").click();
+  await expect(button(other, "Undo")).toBeVisible();
+  await other.goto(`/cases/${second}`);
+  await expect(
+    main(other).getByRole("list", { name: "What happened" }),
+  ).toContainText("Gave $69.00 in store credit", { timeout: 30_000 });
+
+  const approve = button(page, "Approve refund of $69.00 for order 10937");
+  await approve.dblclick();
+  await expect(field(page, "Order")).toBeFocused();
+  await expect(field(page, "Order")).toHaveAccessibleDescription(
+    "Order 10937 changed since you filled this in. $69.00 in store credit was given. Look again at the items, the amount and the reply. $138.00 paid",
+  );
+  await page.waitForTimeout(READ);
+  await expect(button(page, "Undo")).toHaveCount(0);
+  // The same question, with all that was typed.
+  expect(page.url()).toBe(at);
+  await expect(field(page, "Gill 26 day pack")).toHaveValue("1");
+  await expect(field(page, "Reply")).toHaveValue(
+    "$69.00 is on its way back to you.",
+  );
+  await field(page, "Amount").fill("5");
+  await field(page, "Reply").fill("$5.00 is on its way back to you.");
+  await button(page, "Approve refund of $5.00 for order 10937").click();
+  await expect(page.getByText(/^Refunding \$5\.00 in \d s$/)).toBeVisible();
+  await expect
+    .poll(
+      async () =>
+        (
+          await request.get(`/api/v1/cases/${id}`, {
+            headers: { authorization: `Bearer ${key}` },
+          })
+        ).json(),
+      { timeout: 30_000 },
+    )
+    .toMatchObject({ state: "closed", action: { amountCents: 500 } });
 });
 
 test("a stranger's ticket gets a reply, by keyboard", async ({
