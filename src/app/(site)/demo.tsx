@@ -224,8 +224,10 @@ export function Demo({ demo }: { demo: Recorded }) {
               <p className="mt-1">Saved by you</p>
             </div>
             <div className={inset}>
-              {next.saved.rows.slice(uses + 1).map((r) => (
-                <p key={r.text} className="text-xl font-semibold">
+              {next.saved.rows.slice(uses + 1).map((r, i) => (
+                // A recording never reorders, and can say the same twice.
+                // biome-ignore lint/suspicious/noArrayIndexKey: see above
+                <p key={i} className="text-xl font-semibold">
                   {r.text}
                 </p>
               ))}

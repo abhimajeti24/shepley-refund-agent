@@ -17,10 +17,13 @@ export const longDay = (iso: string) =>
     timeZone: "UTC",
   }).format(new Date(iso));
 
+// A recording can say the same twice, and it never reorders: a row or a line is
+// told apart by its place.
 export const Rows = ({ rows }: { rows: ToldRow[] }) => (
   <ol className="mt-2 divide-y divide-line text-sm tabular-nums">
-    {rows.map((r) => (
-      <li key={r.text} className="py-1">
+    {rows.map((r, i) => (
+      // biome-ignore lint/suspicious/noArrayIndexKey: see above
+      <li key={i} className="py-1">
         {r.text}
         {r.quote && <> &ldquo;{r.quote}&rdquo;</>}
       </li>
@@ -44,12 +47,14 @@ export const Findings = ({
       The agents&rsquo; own words, as recorded.{left}
     </p>
     {rows.map(
-      (r) =>
+      (r, i) =>
         r.details && (
-          <div key={r.text} className="mt-3 space-y-1">
+          // biome-ignore lint/suspicious/noArrayIndexKey: see Rows
+          <div key={i} className="mt-3 space-y-1">
             <p className="font-semibold">{r.text.replace(/:$/, "")}</p>
-            {r.details.map((d) => (
-              <p key={d}>{d}</p>
+            {r.details.map((d, j) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: see Rows
+              <p key={j}>{d}</p>
             ))}
           </div>
         ),

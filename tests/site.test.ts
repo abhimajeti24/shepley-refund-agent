@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import pg from "pg";
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test, vi } from "vitest";
 import type { Role } from "@/crew/models";
@@ -30,6 +30,7 @@ import { seedAnswer } from "../evals/fixture";
 import type { Row } from "../evals/score";
 import Front from "../src/app/(site)/page";
 import Results from "../src/app/(site)/results/page";
+import { Findings, Rows } from "../src/app/(site)/told";
 import robots from "../src/app/robots";
 import { lateYes } from "./helpers/answers";
 import { calls, says, scripted } from "./helpers/model";
@@ -457,6 +458,33 @@ describe("the front page", () => {
     expect(renderToStaticMarkup(createElement(Results))).toContain(
       'id="wrong"',
     );
+  });
+
+  // A recording can say the same thing twice, and React tells rows apart by
+  // their keys. Only the browser would warn, so the keys are read here.
+  test("no two rows of a recorded case share a key", async () => {
+    const { harder } = await import("@/site/harder");
+    const { first, approved, declined, next } = demo;
+    const recorded = [
+      first,
+      approved,
+      declined,
+      next.saved,
+      next.unsaved,
+      ...harder.map((h) => h.told),
+    ];
+    const keys = (list: ReactElement[]) =>
+      list.filter(Boolean).map((e) => e.key);
+    for (const { rows } of recorded) {
+      const told = Rows({ rows }) as ReactElement<{ children: ReactElement[] }>;
+      const found = Findings({ rows }) as ReactElement<{
+        children: [ReactElement, ReactElement, ReactElement[]];
+      }>;
+      for (const list of [told.props.children, found.props.children[2]]) {
+        const its = keys(list);
+        expect(new Set(its).size, String(its)).toBe(its.length);
+      }
+    }
   });
 
   test("the harder tickets are first runs, but for the one that went wrong", async () => {
