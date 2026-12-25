@@ -59,7 +59,7 @@ export const gateRules: {
   },
   {
     rule: "volume",
-    stops: `Much has gone out already: ${customerActions90d} or more such actions for this customer recently, or ${dollars(workspaceDailyCents)} from the shop today.`,
+    stops: `Much has gone out already: ${customerActions90d} or more such actions for this customer recently, or ${dollars(workspaceDailyCents)} in money from the shop today.`,
     on: "money and goods",
   },
   {

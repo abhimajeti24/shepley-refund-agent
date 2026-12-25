@@ -167,7 +167,10 @@ export function EditLimits({
         </div>
         <div className="border-t border-line px-4 pt-5 pb-2 sm:px-6">
           <h2 className="font-semibold">When a lot has gone out</h2>
-          <p>Once this much has, a person decides, whatever the amount.</p>
+          <p>
+            Once this much has, a person decides, whatever the amount. Return
+            labels still go out, unless Always ask is on for them.
+          </p>
         </div>
         <Row
           id={`${ids}-customer`}
@@ -178,6 +181,7 @@ export function EditLimits({
         <Row
           id={`${ids}-day`}
           name={names.day}
+          note="Counts money. Replacements and return labels add nothing to it."
           field={field("day")}
           unit="in a day"
         />

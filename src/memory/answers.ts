@@ -120,10 +120,6 @@ export function stops(a: Answer, now: Date, version: number): Stop[] {
   return stopReasons.filter((reason) => why[reason]);
 }
 
-/** Whether it applies, and if not, the first reason why. */
-export const standing = (...about: Parameters<typeof stops>): Stop | "active" =>
-  stops(...about)[0] ?? "active";
-
 /** Every saved answer, newest first. */
 export const allAnswers = (tx: Tx): Promise<Answer[]> =>
   // ponytail: filtered in code; in SQL once a workspace has thousands of answers.

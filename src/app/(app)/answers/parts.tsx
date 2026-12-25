@@ -84,7 +84,11 @@ export function WhyReview({
       )}
       {stops.includes("review_due") &&
         `Not looked at for ${REVIEW_DAYS} days. `}
-      {otherDays ?? "Shepley asks until someone looks at it."}
+      {otherDays ??
+        // The other reasons stop it for every case.
+        (String(stops) === "policy_changed"
+          ? "For cases under the new policy, Shepley asks until someone looks at it."
+          : "Shepley asks until someone looks at it.")}
     </p>
   );
 }

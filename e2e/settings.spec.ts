@@ -33,6 +33,8 @@ const versions = (page: Page) =>
 const SAVED =
   /^Version \d+ is saved\. It holds from now on, for open cases too\.$/;
 const CHANGED = "The limits changed since you opened this page.";
+const COUNTS_MONEY =
+  "Counts money. Replacements and return labels add nothing to it.";
 
 async function newShop(page: Page) {
   const email = await signInAsNewPerson(page);
@@ -75,6 +77,12 @@ test("an admin lowers the refund limit, and the next case stops at it", async ({
     "What Shepley may do alone. Above these amounts, a person decides.",
   );
   await expect(main(page)).toContainText("A saved answer never lifts a limit.");
+  await expect(main(page)).toContainText(
+    "Once this much has, a person decides, whatever the amount. Return labels still go out, unless Always ask is on for them.",
+  );
+  await expect(
+    amount(page, "The whole shop in a day"),
+  ).toHaveAccessibleDescription(COUNTS_MONEY);
   await expect(
     main(page).getByText(
       "None yet. These are the limits every shop starts with.",
@@ -166,7 +174,7 @@ test("an odd amount is refused beside its field, and nothing is sent", async ({
   await button(page, "Save limits").click();
   await expect(shop).toBeFocused();
   await expect(shop).toHaveAccessibleDescription(
-    "Use an amount like 42.50, up to $100,000.",
+    `${COUNTS_MONEY} Use an amount like 42.50, up to $100,000.`,
   );
   // Far past the wait before a preview.
   await page.waitForTimeout(1_000);

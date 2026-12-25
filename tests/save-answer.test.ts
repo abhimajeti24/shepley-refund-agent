@@ -17,7 +17,7 @@ import {
 } from "@/db/schema";
 import { gate } from "@/gate/gate";
 import type { Limits } from "@/gate/limits";
-import { inForce, recordUses, standing, stops } from "@/memory/answers";
+import { inForce, recordUses, stops } from "@/memory/answers";
 import {
   type AnswerDraft,
   afterApproval,
@@ -1333,7 +1333,9 @@ describe.concurrent("confirming and stopping", () => {
       ),
     ).toEqual(gone);
     expect(await one(ws, id)).toEqual(first);
-    expect(standing(first, new Date(), builtIn.policyVersion)).toBe("retired");
+    expect(stops(first, new Date(), builtIn.policyVersion)).toEqual([
+      "retired",
+    ]);
   });
 
   test("stopping or marking an edited answer changes nothing and names the version left", async () => {

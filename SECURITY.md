@@ -61,7 +61,7 @@ Not covered: the 5 tries are counted by IP address, so an office shares them, an
 | Only an approver or an admin can save, edit, confirm or stop an answer | `tests/save-answer.test.ts`, `e2e/answers.spec.ts` |
 | Only an admin can save limits or the policy. The function that writes checks it, not only the screen | `tests/limits.test.ts`, `tests/policy-save.test.ts` |
 | Saving limits or the policy needs a sign-in from the last 24 hours | `tests/auth.test.ts`, `e2e/settings.spec.ts` |
-| The app cannot change or delete a saved version of the policy: the database refuses | `tests/tenancy.test.ts` |
+| The app cannot change or delete a saved version of the limits or the policy: the database refuses | `tests/tenancy.test.ts` |
 | A draft that names a clause the shop wrote itself goes to a person, unless it only sends a reply | `tests/gate.test.ts` |
 | A customer's message cannot write a clause into the policy | `tests/poisoning.test.ts` |
 | A case keeps the policy it opened under. The gate reads the newest limits, also for a case already open, and again right before an action goes out that no person approved | `tests/flows/case.flow.test.ts` |

@@ -31,7 +31,7 @@ type Entry = Row & { at: Date; cost?: string; used?: Used };
 
 /** Why it asked, short enough to follow "Asked:". */
 export const askedAbout: Record<string, string> = {
-  over_limit: "over the refund limit",
+  over_limit: "over the shop's limit",
   always_ask: "the shop asks to see all of these",
   refused: "the shop would refuse it",
   citation: "the policy it cited doesn't fit",

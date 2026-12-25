@@ -312,7 +312,7 @@ Exact versions are pinned at Phase 0 from the current docs.
 | `asks`, `decisions` | Question, rule fired, who answered | Unique on ask: first answer wins |
 | `executions` | One per proposal, provider result | Unique on proposal: the no-double-refund rule |
 | `answers`, `answer_uses` | Memory and where it was applied | The app cannot change an answer's words, actions or conditions |
-| `limits` | Per action, versioned | Every change logged |
+| `limits` | All limits of a shop, one row a version | Every change logged |
 
 Every tenant table carries `workspace_id` with row-level security forced on. The app connects as a role that cannot bypass it.
 
@@ -719,7 +719,7 @@ Phase 2 is split in two. 2a builds the gate, asks, the executor and durable runs
 | Phase 2 is one phase | Split: 2a (gate, asks, executor, durable runs, Asks and Case screens) and 2b (crew, Intake, Checker, Stripe test mode, score against baseline) | 2a needs no API key and no Stripe account, and every later part builds on it |
 | Gate rules 5, 6, 8, 9 | In 2a they come from the agent's own `ask_person` reason. Intake (6), workers' unknowns (5) and the Checker (8) arrive in 2b, saved answers (9) in Phase 3 | Those inputs do not exist yet. The rule order and names stay |
 | Rule 2: citation matches policy text | In 2a, every clause the proposal names must exist in the policy | Quotes arrive with policy search in Phase 3 |
-| Rule 7: unusual volume | Ask when this customer already had 3 money actions in 90 days, or the workspace has carried out $500 in money actions today | The spec names the rule but no numbers. Stored per workspace in `limits`, so a shop can change them |
+| Rule 7: unusual volume | Ask when this customer already had 3 money actions in 90 days, or $500 in money has gone out of the workspace today | The spec names the rule but no numbers. Stored per workspace in `limits`, so a shop can change them |
 | Decline: "the crew drafts a different answer" | The agent continues the same conversation, with the person's reason as the next message | One agent in 2a |
 | Ask deadline moves it to the next person | No deadline in 2a: it waits, and is never carried out by silence | Routing to people needs email asks (Phase 5) |
 | "Run a sample case" | Plays back recorded model answers through the real gate, asks and executor, and the screen says so | The live site has no model key in 2a. Recorded from a real run after Phase 1 Task 7; until then scripted, and labelled as scripted |
@@ -801,10 +801,10 @@ The design was approved on 24 December 2026. Where 5a differs from the sections 
 | An editor for a shop's own policy | Four day counts, and up to 10 clauses of the shop's own as part 8. The other wording is fixed | The gate's checks are written against it. Other words would say one thing while code checked another |
 | Tables `policies`, `policy_versions`, `clauses` | One table, `policy_versions` | A version is four numbers and a list of clauses |
 | The gate has the rules of section 5 | One more, before the limits: a draft that does more than reply and names a shop's own clause asks. No saved answer clears it | Code cannot check what such a clause means. A model that follows it and names a built-in clause is not caught |
-| Limits: one row per action | An amount and "Always ask" for each action with money or goods, only the switch for a return label, nothing for replies, and two volume limits. An amount stops at $10,000, a day at $100,000, a customer at 100 actions | A reply moves nothing. The upper bounds catch a slip of the finger |
+| Limits: one row per action | An amount and "Always ask" for each action with money or goods, only the switch for a return label, nothing for replies, and two volume limits. The one for a day counts money, so a replacement adds nothing to it. An amount stops at $10,000, a day at $100,000, a customer at 100 actions | A reply moves nothing. The upper bounds catch a slip of the finger |
 | Each change previews "would have asked 11 more times last month" | How many drafts of the last 90 days would have stopped at a limit, and how many fewer. The volume limits are not counted | The gate cannot be run again on old cases. A later rule might still ask, so nothing says "would have gone out" |
 | Not settled: which version an open case goes by | It keeps the policy it opened under. The gate reads the newest limits. Its page says what it "opened under" | A new policy must not change a question that waits. A lowered limit must hold at once |
-| An answer saved under another policy version stops until confirmed | It counts for the version of its own case, and each version a person confirmed it for. A confirm covers only the newest policy that was on the screen | An answer saved from a sample case works for the next one, whatever policy the shop has saved |
+| An answer saved under another policy version stops until confirmed | It counts for the version of its own case, and each version a person confirmed or edited it for. A confirm or an edit covers only the newest policy that was on the screen | An answer saved from a sample case works for the next one, whatever policy the shop has saved |
 | Confirming puts an answer back | A late-parcel answer cannot be confirmed when the days to report damage have changed | Its words and conditions hold the old number, and the database refuses to change them |
 | Not in this plan: sample cases under a shop's own settings | They run under the built-in policy, and the shop's limits still hold them | They are recordings made under that policy. A visitor should see their own limit work |
 | Not in this plan: two admins at once | A save made from an older version is refused, and the page shows what the other changed. Own clauses are kept or replaced as a whole list | Nobody should undo a change they have not seen. Merging clauses one by one would move the numbers that others cite |

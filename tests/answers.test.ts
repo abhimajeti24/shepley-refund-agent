@@ -11,7 +11,6 @@ import {
   overlaps,
   REVIEW_DAYS,
   type Stop,
-  standing,
   stops,
   type When,
 } from "@/memory/answers";
@@ -168,7 +167,6 @@ test.each<[string, Partial<Answer>, number, Stop[]]>([
 ])("every reason an answer stopped, in order: %s", (_, change, version, why) => {
   const a = { ...under3, ...change };
   expect(stops(a, now, version)).toEqual(why);
-  expect(standing(a, now, version)).toBe(why[0] ?? "active");
 });
 
 const seed = lateYes;

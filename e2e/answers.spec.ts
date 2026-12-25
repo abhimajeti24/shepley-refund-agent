@@ -362,6 +362,9 @@ test("a wrong mark waits under needs review, and can be taken back or edited", a
 });
 
 const onReview = "Shepley asks until someone looks at it.";
+/** With the policy as the only reason: samples keep to the built-in one. */
+const onNewPolicy =
+  "For cases under the new policy, Shepley asks until someone looks at it.";
 const CHANGED = "The policy changed. See what changed.";
 const OTHER_DAYS =
   "This answer is about 30 days, and your policy now says 45. For new cases, Shepley will ask again.";
@@ -373,11 +376,11 @@ test("an answer says every reason it stopped, and where it still counts", async 
   const usedOn = page.url();
   await savePolicy(owner, 2);
   await openAnswers(page);
-  const why = main(page).getByText(onReview);
-  await expect(why).toHaveText(`${CHANGED} ${onReview}`);
+  const why = main(page).getByText(/until someone looks at it\.$/);
+  await expect(why).toHaveText(`${CHANGED} ${onNewPolicy}`);
   await main(page).getByRole("link", { name: "See cases" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(YES);
-  await expect(why).toHaveText(`${CHANGED} ${onReview}`);
+  await expect(why).toHaveText(`${CHANGED} ${onNewPolicy}`);
   const counts = main(page).getByText(/^It still counts/);
   await expect(counts).toHaveText(
     "It still counts for sample cases and for cases opened under a policy it was given or confirmed for.",

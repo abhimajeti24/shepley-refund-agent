@@ -3,7 +3,7 @@
 import { eq, max } from "drizzle-orm";
 import type { Tx } from "@/db/client";
 import { cases, limits, policyVersions } from "@/db/schema";
-import { type Action, defaultLimits, type Limits } from "@/gate/limits";
+import { type Action, overDefaults } from "@/gate/limits";
 import {
   type Amounts,
   type Book,
@@ -54,10 +54,7 @@ async function limitsAt(tx: Tx, version: number) {
     .from(limits)
     .where(eq(limits.version, version));
   if (!found) throw new Error("No such limits version");
-  const values: Limits = {
-    ...defaultLimits,
-    ...(found.values as Partial<Limits>),
-  };
+  const values = overDefaults(found.values);
   const amount = (a: keyof Amounts) => values[a].maxCents ?? builtInAmounts[a];
   const amounts: Amounts = {
     refund: amount("refund"),

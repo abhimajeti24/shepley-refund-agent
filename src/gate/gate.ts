@@ -10,6 +10,7 @@ import {
   shopActions,
   shopOrders,
 } from "@/db/schema";
+import { plural } from "@/lib/format";
 import {
   allows,
   clears,
@@ -228,7 +229,9 @@ export async function atVolume(
   if (count >= customerActions90d)
     return ask(
       "volume",
-      `This customer already had ${count} money actions in 90 days.`,
+      customerActions90d === 0
+        ? "The shop lets no money action through by itself, so a person decides."
+        : `This customer already had ${plural(count, "money action")} in 90 days.`,
     );
   // ponytail: "today" is the UTC day; a shop's own time zone when shops have one.
   const today = new Date(now);
@@ -242,7 +245,9 @@ export async function atVolume(
   return total >= workspaceDailyCents
     ? ask(
         "volume",
-        `${dollars(total)} has already gone out today, past the ${dollars(workspaceDailyCents)} a day the shop expects.`,
+        workspaceDailyCents === 0
+          ? "The shop lets no money out by itself, so a person decides."
+          : `${dollars(total)} has already gone out today, past the ${dollars(workspaceDailyCents)} a day the shop expects.`,
       )
     : null;
 }

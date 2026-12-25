@@ -12,7 +12,12 @@ import {
   shopProducts,
 } from "@/db/schema";
 import { type GateResult, gate } from "@/gate/gate";
-import { atLimit, currentLimits, defaultLimits } from "@/gate/limits";
+import {
+  atLimit,
+  currentLimits,
+  defaultLimits,
+  type Limits,
+} from "@/gate/limits";
 import { kinds, type OpenQuestion } from "@/memory/questions";
 import { type Proposal, saveProposal } from "@/shop/actions";
 import { gateRules } from "@/site/facts";
@@ -62,6 +67,8 @@ const earlier =
 const limitsVersion = (version: number, values: object) => async (tx: Tx) => {
   await tx.insert(limits).values({ workspaceId, version, values, author: "o" });
 };
+const volume = (change: Partial<Limits["volume"]>) =>
+  limitsVersion(1, { volume: { ...defaultLimits.volume, ...change } });
 /** The shop's own policy, saved as version 2, which this case opened under. */
 const ownPolicy =
   (own: Parameters<typeof savePolicy>[2]) =>
@@ -292,6 +299,39 @@ const rows: Row[] = [
     {},
     earlier("o1", 10, 40, 89),
     { result: "ask", rule: "volume" },
+  ],
+  [
+    "one money action is said as one",
+    {},
+    async (tx) => {
+      await volume({ customerActions90d: 1 })(tx);
+      await earlier("o1", 10)(tx);
+    },
+    {
+      result: "ask",
+      rule: "volume",
+      why: "This customer already had 1 money action in 90 days.",
+    },
+  ],
+  [
+    "a limit of 0 for a customer asks, and says what the shop set",
+    {},
+    volume({ customerActions90d: 0 }),
+    {
+      result: "ask",
+      rule: "volume",
+      why: "The shop lets no money action through by itself, so a person decides.",
+    },
+  ],
+  [
+    "a day of $0 asks, and says what the shop set",
+    {},
+    volume({ workspaceDailyCents: 0 }),
+    {
+      result: "ask",
+      rule: "volume",
+      why: "The shop lets no money out by itself, so a person decides.",
+    },
   ],
   [
     "money actions older than 90 days do not count",
