@@ -39,10 +39,10 @@ export default function Api() {
       lead={
         <>
           <p>
-            Your own system sends a ticket with a key. It reads the case from
-            time to time, and passes the reply on to your customer. Call it from
-            your server, never from a web page: a key in a page is a key for
-            everyone.
+            Your own system sends a ticket with a key. Each ticket opens a case.
+            Your system reads the case until it is done, and passes the reply on
+            to your customer. Call it from your server, never from a web page: a
+            key in a page is a key for everyone.
           </p>
           <p className="rounded-sm border border-slate bg-paper px-4 py-3">
             On this site no model is connected. A ticket you send goes straight
@@ -78,6 +78,14 @@ export default function Api() {
           title: "Send a ticket",
           body: (
             <>
+              <p>
+                Send a POST request with a JSON body and the three headers
+                below. Give each ticket an <Name>Idempotency-Key</Name> of its
+                own.{" "}
+                <a href="#again" className={link}>
+                  Why it matters
+                </a>
+              </p>
               <p>
                 The examples are for a Unix shell, with your key in{" "}
                 <Name>SHEPLEY_KEY</Name>. The customer and the order in this one
@@ -123,7 +131,8 @@ export default function Api() {
           body: (
             <>
               <p>
-                With the <Name>id</Name> in <Name>CASE_ID</Name>:
+                Send a GET request, here with the <Name>id</Name> in{" "}
+                <Name>CASE_ID</Name>:
               </p>
               <Code label="Reading a case">{curlCase(origin)}</Code>
               <p>While a person is asked, the case looks like this:</p>
@@ -140,8 +149,9 @@ export default function Api() {
                 system has to deliver it.
               </p>
               <p>
-                {product.name} does not call your system back. A person can take
-                days to answer, so read the case again from time to time.
+                {product.name} does not call your system back, and a person can
+                take days to answer. Read each open case once a minute at most,
+                and stop at a final state.
               </p>
               <Names
                 head={["Field", "What it holds"]}
@@ -162,9 +172,18 @@ export default function Api() {
                     means: `What the shop did, once it has. \`type\` is ${types}. \`amountCents\` is in US cents, and null for a replacement or a return label.`,
                   },
                   {
+                    name: "reply",
+                    means:
+                      "The text for your customer. Null until the case is closed.",
+                  },
+                  {
                     name: "question",
                     means:
                       "What a person is asked, while the state is `waiting`. It can be null for a moment even then. Then read the case again.",
+                  },
+                  {
+                    name: "openedAt",
+                    means: "When the ticket came. All times are in UTC.",
                   },
                   {
                     name: "url",
@@ -209,10 +228,12 @@ export default function Api() {
           body: (
             <>
               <p>
-                If you get status 500 or no answer at all, send the same request
-                again with the same <Name>Idempotency-Key</Name>. A second case
-                is never opened. Keep trying for a few minutes: after a fault,
-                the first tries can be refused for about a minute.
+                If you get a status of 500 or above, or no answer at all, send
+                the same request again with the same{" "}
+                <Name>Idempotency-Key</Name>. Until one try gets 201, the ticket
+                may wait with nobody working on it. A second case is never
+                opened. Keep trying for a few minutes: after a fault, the first
+                tries can be refused for about a minute.
               </p>
               <p>
                 You choose the <Name>Idempotency-Key</Name>, such as the
@@ -235,8 +256,9 @@ export default function Api() {
           body: (
             <>
               <p>
-                Every error has a code and a sentence. An address or a method
-                that does not exist gets a plain 404 or 405 without them.
+                An error has a code and a sentence. Two kinds come without them:
+                an error of the host, such as 502 or 504, and a plain 404 or 405
+                for an address or a method that does not exist.
               </p>
               <Code label="An error">
                 {JSON.stringify(

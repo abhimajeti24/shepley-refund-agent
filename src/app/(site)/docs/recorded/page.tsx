@@ -27,7 +27,10 @@ export default function Recorded() {
                 <dd>
                   What the models say in the sample cases and on the front page.
                   They said it in real runs, and the screen gives the date. No
-                  model is connected, so none reads a ticket that you send.
+                  model is connected, so none reads a ticket that you send. If
+                  you decline in a sample case, the agents do not read your
+                  reason. What they do next is a recording too, or the recording
+                  ends and you finish the case.
                 </dd>
               </div>
               <div>
@@ -41,10 +44,10 @@ export default function Recorded() {
                 <dt className="font-semibold">Real</dt>
                 <dd>
                   In a shop you open, the rules, the database, the API, the
-                  saved answers and what happens after you answer. Each case is
-                  a durable run: it can wait days for you, and after a crash it
-                  goes on from where it was. The cases on the front page were
-                  worked beforehand.
+                  saved answers, and what is carried out after you approve. Each
+                  case is a durable run: it waits for you as long as the shop is
+                  open, and after a crash it goes on from where it was. The
+                  cases on the front page were worked beforehand.
                 </dd>
               </div>
             </dl>
@@ -71,7 +74,8 @@ export default function Recorded() {
                 <a href={file("evals/README.md")} className={link}>
                   scores
                 </a>{" "}
-                come from runs with real models. They list every mistake. The{" "}
+                come from runs with real models. They list every mistake on the
+                cases that were kept apart from tuning. The{" "}
                 <Link href="/results" prefetch={false} className={link}>
                   Results
                 </Link>{" "}

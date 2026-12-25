@@ -1,6 +1,7 @@
 import type { ApiCase } from "@/api/cases";
 import type { ApiErrorCode, caseStates } from "@/api/facts";
 import type { TicketForm } from "@/api/tickets";
+import type { Days } from "@/shop/policy";
 
 // What the docs pages say of the code, beside the code's own lists. Types only
 // from what reaches the database. tests/docs.test.ts holds each part to the code.
@@ -49,6 +50,13 @@ export const undoSeconds = 5;
 export const signInHours = 24;
 /** The days in which one customer's actions are counted. */
 export const volumeDays = 90;
+/** From when each day count of the policy counts. */
+export const countedFrom: Record<keyof Days, string> = {
+  returnDays: "From the delivery.",
+  reportDays: "From the order.",
+  lostAfterDays: "From the day it was due.",
+  priceClaimDays: "From the order.",
+};
 
 /**
  * From a customer of every sample shop, about an order of theirs. It stands
@@ -115,7 +123,7 @@ export const states: Record<
   working: {
     final: false,
     means:
-      "Shepley has the case. It is new, or its action is about to go out, or an admin has stopped all runs.",
+      "Shepley has the case. It is new, or the agents are at work on it, or its action is about to go out, or an admin has stopped all runs.",
   },
   waiting: {
     final: false,
@@ -128,7 +136,7 @@ export const states: Record<
   in_doubt: {
     final: true,
     means:
-      "The action may or may not have gone through. A person has to look at the order.",
+      "The action may or may not have gone through. A person has to look at the order. No reply will come. Somebody has to write to your customer.",
   },
   closed: {
     final: true,
@@ -138,7 +146,7 @@ export const states: Record<
   taken_over: {
     final: true,
     means:
-      "A person deals with it from here, without Shepley. No reply will come.",
+      "A person deals with it from here, without Shepley. No reply will come. Somebody has to write to your customer.",
   },
 };
 
@@ -148,7 +156,7 @@ export const errorAdvice: Record<ApiErrorCode, string> = {
   idempotency_key_missing: "Choose one for each ticket.",
   bad_key:
     "Check the Authorization header. A missing, a wrong and a revoked key get this same answer.",
-  shop_full: "Cases that are open already can still be read.",
+  shop_full: "Every case it has can still be read.",
   not_found:
     "Check the id, and that the key is of the shop the ticket was sent to.",
   key_reused: "Give each new ticket an Idempotency-Key of its own.",

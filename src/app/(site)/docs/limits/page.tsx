@@ -2,12 +2,18 @@ import Link from "next/link";
 import { most as mostOfLimits } from "@/gate/bounds";
 import { defaultLimits } from "@/gate/limits";
 import { guestLimits } from "@/guest/limits";
-import { dayCounts, dayNames, limited, limitNames } from "@/lib/changes";
+import {
+  dayCounts,
+  dayNames,
+  limited,
+  limitNames,
+  shopDayNote,
+} from "@/lib/changes";
 import { plural, shortDollars } from "@/lib/format";
 
 import { most } from "@/shop/clause";
 import { builtInDays } from "@/shop/policy";
-import { signInHours, volumeDays } from "@/site/docs";
+import { countedFrom, signInHours, volumeDays } from "@/site/docs";
 import { DocsPage, link, metadataOf } from "../parts";
 
 export const metadata = metadataOf("/docs/limits");
@@ -31,7 +37,7 @@ const totals: Row[] = [
     "The whole shop in a day",
     shortDollars(volume.workspaceDailyCents),
     shortDollars(mostOfLimits.dayCents),
-    "Replacements add nothing to it.",
+    `${shopDayNote} A day starts at midnight UTC.`,
   ],
   [
     `One customer in ${plural(volumeDays, "day")}`,
@@ -43,6 +49,7 @@ const days: Row[] = dayCounts.map((key) => [
   dayNames[key],
   plural(builtInDays[key], "day"),
   plural(most.days, "day"),
+  countedFrom[key],
 ]);
 
 export default function Limits() {
@@ -99,8 +106,8 @@ export default function Limits() {
               </p>
               <p>
                 Code sees only the clauses that a draft names. A draft that
-                follows your clause but names a built-in one is judged by the
-                built-in one.
+                follows your clause but names only built-in ones is not stopped
+                for it, and can go out alone.
               </p>
             </>
           ),

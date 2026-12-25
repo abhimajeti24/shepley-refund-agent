@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { guestLimits } from "@/guest/limits";
 import { product } from "@/lib/product";
 import { undoSeconds } from "@/site/docs";
 import { gateRules, heldTo } from "@/site/facts";
@@ -41,9 +43,10 @@ export default function Decides() {
                 <div>
                   <dt className="font-semibold">A person</dt>
                   <dd>
-                    Whoever is asked can approve the draft, change it, decline
-                    it or take the case over. If there is no draft, they can
-                    write the action and the reply themselves.
+                    An approver or an admin. They can approve the draft, change
+                    it, decline it or take the case over. If there is no draft,
+                    they can write the action and the reply themselves. Where no
+                    model can carry on, there is no Decline.
                   </dd>
                 </div>
               </dl>
@@ -69,7 +72,11 @@ export default function Decides() {
               <p>
                 The first rule that applies stops the draft, and a person is
                 asked. If none applies, the draft goes out alone. The amounts
-                here are the ones a shop starts with.
+                here are{" "}
+                <Link href="/docs/limits" prefetch={false} className={link}>
+                  the ones a shop starts with
+                </Link>
+                .
               </p>
               <ol className="space-y-4">
                 {gateRules.map(({ rule, stops, on }, i) => (
@@ -101,14 +108,15 @@ export default function Decides() {
               <p>
                 An approved action waits {undoSeconds} seconds before it goes
                 out. Press <strong>Undo</strong> in that time and it does not.
-                The case then asks what should happen instead.
+                The case then asks what should happen instead. A guest shop has{" "}
+                {guestLimits.undos} undos.
               </p>
               <p>
                 Right before an action goes out, {product.name} looks at the
                 order once more. If the order has changed since the action was
                 allowed, nothing goes out and a person is asked again. This is
                 not one of the rules above. It also holds for what a person
-                approved.
+                approved, but not for a plain reply.
               </p>
               <p>
                 What the gate let through alone waits as long, without an Undo
@@ -151,7 +159,9 @@ export default function Decides() {
               <p>
                 Two cases about one order cannot refund the same item twice
                 either. The sample shop refuses the second refund, whoever
-                approved it.
+                approved it. Store credit is not tied to an item, so two cases
+                can each give some. The order on the screen does not show credit
+                given before.
               </p>
             </>
           ),

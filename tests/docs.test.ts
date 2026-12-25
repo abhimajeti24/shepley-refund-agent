@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync } from "node:fs";
 import { eq } from "drizzle-orm";
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -6,23 +6,30 @@ import { describe, expect, test, vi } from "vitest";
 import { type ApiCase, apiCase } from "@/api/cases";
 import { apiErrors, caseStates, keyLimits, ticketLimits } from "@/api/facts";
 import { TicketForm } from "@/api/tickets";
-import { openAsk } from "@/asks/asks";
+import { decide, openAsk } from "@/asks/asks";
 import { isFresh } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
 import { cases } from "@/db/schema";
 import { most as mostOfLimits } from "@/gate/bounds";
 import { defaultLimits, LimitsForm } from "@/gate/limits";
 import { guestLimits } from "@/guest/limits";
-import { dayCounts, dayNames, limited, limitNames } from "@/lib/changes";
+import {
+  dayCounts,
+  dayNames,
+  limited,
+  limitNames,
+  shopDayNote,
+} from "@/lib/changes";
 import { shortDollars } from "@/lib/format";
 import { product } from "@/lib/product";
-import { saveProposal } from "@/shop/actions";
+import { checkProposal, saveProposal } from "@/shop/actions";
 import { most } from "@/shop/clause";
 import { execute } from "@/shop/executor";
-import { builtInDays } from "@/shop/policy";
+import { builtInDays, writePolicy } from "@/shop/policy";
 import { buildSampleShop } from "@/shop/sample";
 import {
   caseExamples,
+  countedFrom,
   curlCase,
   curlTicket,
   docsPages,
@@ -205,6 +212,69 @@ describe("the API page", () => {
       );
   });
 
+  test("a state marked final is one that nobody and nothing moves a case out of", async () => {
+    for (const state of caseStates.filter((s) => s !== "executing")) {
+      const ws = await shop();
+      const moves = await withWorkspace(ws, async (tx) => {
+        const { id: askId } = await openAsk(tx, {
+          caseId: "case1",
+          proposalId: null,
+          rule: "model_unavailable",
+          question: "Shall I?",
+          found: [],
+          wouldDo: "",
+        });
+        await tx.update(cases).set({ state }).where(eq(cases.id, "case1"));
+        // What carries an action out looks at the case with this first.
+        const goesOut = await checkProposal(tx, "case1", {
+          action: "reply_only",
+          orderNumber: null,
+          lines: [],
+          amountCents: null,
+          clauses: [],
+          reply: "Hello.",
+        });
+        const answered = await decide(
+          tx,
+          { userId: "u1", workspaceId: ws, role: "admin" },
+          askId,
+          { choice: "take_over" },
+        );
+        return (
+          goesOut.ok || (typeof answered === "object" && answered.ok === true)
+        );
+      });
+      expect(!moves, state).toBe(states[state].final);
+    }
+  });
+
+  test("no code puts a case in the state that the page calls unused", () => {
+    // The list of states, its database rule, and a page that would show it.
+    const naming = globSync("src/**/*.{ts,tsx}")
+      .map((file) => file.replaceAll("\\", "/"))
+      .filter((file) => /["'`]executing["'`]/.test(readFileSync(file, "utf8")));
+    expect(naming.sort()).toEqual([
+      "src/api/facts.ts",
+      "src/app/(app)/cases/[id]/page.tsx",
+      "src/db/schema.ts",
+    ]);
+    expect(states.executing.means).toMatch(/^Not used/);
+  });
+
+  test("names the headers that the routes read and send", () => {
+    for (const [header, file] of [
+      ["Idempotent-Replayed", "src/app/api/v1/tickets/route.ts"],
+      ["Retry-After", "src/api/route.ts"],
+    ]) {
+      expect(api).toContain(header);
+      expect(readFileSync(file, "utf8")).toContain(`"${header}`);
+    }
+    expect(readFileSync("src/app/api/v1/tickets/route.ts", "utf8")).toContain(
+      '"Idempotent-Replayed": "true"',
+    );
+    expect(api).toContain("Idempotent-Replayed: true");
+  });
+
   test("its numbers are the code's", () => {
     for (const said of [
       `${keyLimits.perMinute} requests a minute`,
@@ -214,6 +284,7 @@ describe("the API page", () => {
       `1 to ${ticketLimits.message.toLocaleString("en-US")} characters`,
       `1 to ${ticketLimits.idempotencyKey} printable ASCII characters`,
       `${ticketLimits.bodyBytes / 1024} KB`,
+      `A guest shop has ${keyLimits.guestActive} at a time, and ${keyLimits.guestEver} in all.`,
       `${guestLimits.samples} cases`,
       `${guestLimits.hours} hours`,
     ])
@@ -225,6 +296,17 @@ describe("the API page", () => {
       "Call it from your server, never from a web page: a key in a page is a key for everyone.",
       `${product.name} never writes to your customer.`,
       "It works until someone revokes it, also when that person has left.",
+      "Each ticket opens a case.",
+      "Send a POST request",
+      "Give each ticket an Idempotency-Key of its own.",
+      "Send a GET request",
+      // The host can fail without our own form of an error.
+      "a status of 500 or above, or no answer at all",
+      "Until one try gets 201, the ticket may wait with nobody working on it.",
+      "an error of the host, such as 502 or 504",
+      "stop at a final state",
+      // Nobody is told by Shepley, however it ends.
+      "Somebody has to write to your customer.",
     ])
       expect(api).toContain(said);
   });
@@ -248,6 +330,9 @@ describe("the other pages", () => {
       `Date.now() + ${undoSeconds}_000`,
     );
     expect(shown["/docs/decides"]).toContain(`waits ${undoSeconds} seconds`);
+    expect(shown["/docs/decides"]).toContain(
+      `A guest shop has ${guestLimits.undos} undos`,
+    );
   });
 
   test("a sign-in is good for changing settings as long as the page says", () => {
@@ -301,8 +386,27 @@ describe("the other pages", () => {
     const page = shown["/docs/limits"];
     for (const key of dayCounts)
       expect(page).toContain(
-        `${dayNames[key]} ${builtInDays[key]} days ${most.days} days`,
+        `${dayNames[key]} ${countedFrom[key]} ${builtInDays[key]} days ${most.days} days`,
       );
+    // Where each count starts, in the policy's own words.
+    const policy = writePolicy(
+      { returnDays: 11, reportDays: 12, lostAfterDays: 13, priceClaimDays: 14 },
+      [],
+    );
+    expect(countedFrom).toEqual({
+      returnDays: "From the delivery.",
+      reportDays: "From the order.",
+      lostAfterDays: "From the day it was due.",
+      priceClaimDays: "From the order.",
+    });
+    for (const said of [
+      "within 11 days of delivery",
+      "within 12 days of ordering",
+      "13 or more days after its due date",
+      "Within 14 days of ordering",
+    ])
+      expect(policy).toContain(said);
+    expect(page).toContain(`${shopDayNote} A day starts at midnight UTC.`);
     for (const said of [
       `up to ${most.clauses} clauses`,
       `up to ${most.characters} characters`,
@@ -312,12 +416,30 @@ describe("the other pages", () => {
   });
 });
 
+test("what is said of a no, of credit and of who may answer", () => {
+  expect(shown["/docs/decides"]).toContain("An approver or an admin.");
+  expect(shown["/docs/decides"]).toContain(
+    "Where no model can carry on, there is no Decline.",
+  );
+  expect(shown["/docs/decides"]).toContain(
+    "Store credit is not tied to an item, so two cases can each give some.",
+  );
+  expect(shown["/docs/recorded"]).toContain(
+    "If you decline in a sample case, the agents do not read your reason.",
+  );
+  // A guest shop is gone before days have passed.
+  expect(shown["/docs/recorded"]).not.toContain("wait days");
+  expect(shown["/docs/limits"]).toContain(
+    "names only built-in ones is not stopped for it, and can go out alone",
+  );
+});
+
 describe("all five", () => {
   test("no number is typed into a page, but for what never changes", () => {
     // Styles, headings, code that counts, the least a text may hold, a
     // status, a field's name.
     const allowed =
-      /className="[^"]*"|<\/?h\d|i \+ 1|null,\s*2,?|\b1 to\b|status (201|500)|404 or 405|customerActions90d|\/ 1024|min-h-11/g;
+      /className="[^"]*"|<\/?h\d|i \+ 1|null,\s*2,?|\b1 to\b|status 201|try gets 201|status of 500 or above|502 or 504|404 or 405|customerActions90d|\/ 1024|min-h-11/g;
     for (const { href } of docsPages) {
       const typed = readFileSync(`src/app/(site)${href}/page.tsx`, "utf8");
       expect(typed.replace(allowed, "").match(/.*\d.*/g), href).toBeNull();

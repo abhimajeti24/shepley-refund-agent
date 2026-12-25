@@ -32,9 +32,10 @@ export default function Start() {
               <ol className="list-decimal space-y-3 pl-6 marker:text-slate">
                 <li>
                   Press <strong>Open a guest shop</strong> at the top of this
-                  page. It asks for no email. You get a sample shop of your own,
-                  with made-up customers and orders. It is deleted after{" "}
-                  {guestLimits.hours} hours.
+                  page. The shop opens in its place, so keep this page open in
+                  another tab. It asks for no email. You get a sample shop of
+                  your own, with made-up customers and orders. It is deleted
+                  after {guestLimits.hours} hours.
                 </li>
                 <li>
                   Press <strong>Run a sample case</strong>. A customer&rsquo;s
