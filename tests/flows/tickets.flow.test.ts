@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { getRun, type Run, start } from "workflow/api";
+import { HookConflictError, WorkflowStartError } from "workflow/errors";
 import { getWorld } from "workflow/runtime";
 import { openTicket } from "@/api/tickets";
 import { story } from "@/app/(app)/cases/[id]/story";
@@ -129,6 +130,20 @@ const thenNoDatabase = async (go: () => Promise<Run<unknown>>) => {
   vi.mocked(withWorkspace).mockRejectedValueOnce(lost());
   return run;
 };
+/** Runs that start now stay pending: their first message arrives when told to. */
+async function lateMessages() {
+  const world = await getWorld();
+  const send = world.queue.bind(world);
+  const late: (() => Promise<unknown>)[] = [];
+  const queue = vi.spyOn(world, "queue").mockImplementation(async (...args) => {
+    late.push(() => send(...args));
+    return { messageId: null };
+  });
+  return async () => {
+    queue.mockRestore();
+    await Promise.all(late.splice(0).map((go) => go()));
+  };
+}
 /** Everyone who calls waits here until this many have. */
 function meeting(size: number) {
   const { promise, resolve } = Promise.withResolvers<void>();
@@ -252,6 +267,124 @@ describe("the same request twice", () => {
     expect((await runsOf(ws)).ids).toEqual([]);
     await asked(ws);
     expect((await look(ws)).cases).toMatchObject([{ runId }]);
+  });
+
+  const statusOf = (runId: string) => getRun(runId).status;
+  const untouched = {
+    cases: [{ state: "working", runId: null }],
+    asks: [],
+  };
+
+  test("two at once, and the run has not begun: neither fails", async () => {
+    const ws = await emptyShop();
+    const deliver = await lateMessages();
+    const both = meeting(2);
+    for (let i = 0; i < 2; i++) nextStart((go) => both().then(go));
+    const [a, b] = await Promise.all([
+      opened(real(ws), ticket, "k1"),
+      opened(real(ws), ticket, "k1"),
+    ]).finally(deliver);
+    expect(a.caseId).toBe(b.caseId);
+    const { tried, ids } = await runsOf(ws);
+    expect([tried, ids.length]).toEqual([2, 1]);
+    await asked(ws);
+    expect((await look(ws)).cases).toMatchObject([{ runId: ids[0] }]);
+  });
+
+  test("the run begins while the repeat looks for it: the repeat writes it down", async () => {
+    const ws = await emptyShop();
+    const deliver = await lateMessages();
+    const { runId, letGo } = await diedAfterStart(real(ws));
+    await letGo();
+    expect(await statusOf(runId)).toBe("pending");
+    const repeat = opened(real(ws), ticket, "k1");
+    const early = await Promise.race([
+      repeat,
+      new Promise<"looks">((late) => setTimeout(() => late("looks"), 1200)),
+    ]);
+    await deliver();
+    expect(early).toBe("looks");
+    expect(await repeat).toMatchObject({ repeated: true });
+    await asked(ws);
+    expect((await look(ws)).cases).toMatchObject([{ runId }]);
+  });
+
+  test("the run's first message is lost: the repeat fails too, until the library wakes the run", async () => {
+    const ws = await emptyShop();
+    const queue = vi.spyOn(await getWorld(), "queue").mockRejectedValue(lost());
+    let runId = "";
+    nextStart((go) =>
+      go().catch((e) => {
+        if (WorkflowStartError.is(e)) runId = e.runId;
+        throw e;
+      }),
+    );
+    await expect(openTicket(real(ws), ticket, "k1"))
+      .rejects.toThrow()
+      .finally(() => queue.mockRestore());
+    expect(await statusOf(runId)).toBe("pending");
+
+    await expect(openTicket(real(ws), ticket, "k1")).rejects.toThrow(runId);
+    const left = await look(ws);
+    expect(left).toMatchObject(untouched);
+    expect(await statusOf(runId)).toBe("pending");
+
+    // The library sends the message again once the run is a minute old.
+    const now = Date.now;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now() + 61e3);
+    expect(
+      await openTicket(real(ws), ticket, "k1").finally(() =>
+        clock.mockRestore(),
+      ),
+    ).toEqual({ caseId: left.cases[0].id, repeated: true });
+    await asked(ws);
+    expect((await look(ws)).cases).toMatchObject([{ runId }]);
+    expect(await runsOf(ws)).toEqual({ tried: 3, ids: [] });
+  });
+
+  /** A start is refused for a run that nobody can find. */
+  const refusedForNobody = () => {
+    throw new HookConflictError("case:x", "wrun_01ARZ3NDEKTSV4RRFFQ69G5FAV");
+  };
+
+  test("the conflict names no run at all: the repeat fails, and the next one starts the run", async () => {
+    const ws = await emptyShop();
+    vi.mocked(start).mockRejectedValueOnce(lost());
+    await expect(openTicket(real(ws), ticket, "k1")).rejects.toThrow();
+    nextStart(async () => refusedForNobody());
+    await expect(openTicket(real(ws), ticket, "k1")).rejects.toThrow(
+      "already in use",
+    );
+    const left = await look(ws);
+    expect(left).toMatchObject(untouched);
+    // The library has let go of the token.
+    expect(await openTicket(real(ws), ticket, "k1")).toEqual({
+      caseId: left.cases[0].id,
+      repeated: true,
+    });
+    const { ids } = await runsOf(ws);
+    expect(ids).toHaveLength(1);
+    await asked(ws);
+    expect((await look(ws)).cases).toMatchObject([{ runId: ids[0] }]);
+  });
+
+  test("the run cannot be read, but its case has moved on: there is nothing to do", async () => {
+    const ws = await emptyShop();
+    vi.mocked(start).mockRejectedValueOnce(lost());
+    await expect(openTicket(guest(ws), ticket, "k1")).rejects.toThrow();
+    nextStart(async () => {
+      await owner.query(
+        "update cases set state = 'closed' where workspace_id = $1",
+        [ws],
+      );
+      refusedForNobody();
+    });
+    expect(await opened(guest(ws), ticket, "k1")).toMatchObject({
+      repeated: true,
+    });
+    expect((await look(ws)).cases).toMatchObject([
+      { state: "closed", runId: null },
+    ]);
   });
 
   test.each([

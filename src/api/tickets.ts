@@ -41,10 +41,11 @@ export const TicketForm: z.ZodType<{
  * of a shop: the same ticket again gives the same case, also when both arrive
  * at once. Another ticket under that key is "key_reused". "shop_full" when a
  * guest's shop has had all the cases it may.
- * Throws when the run does not start. The case is stored then, and stays
- * "working" without a run: whoever sent it hears of the error and sends it
- * again, and that starts the run. A sample goes to a person instead, because
- * nobody sends a sample again.
+ * Throws when the run does not start, or an earlier request left one that does
+ * not begin. The case is stored then, and stays "working" with no run written
+ * down: whoever sent it hears of the error and sends it again, until a run is
+ * at work. A sample goes to a person instead, because nobody sends a sample
+ * again.
  */
 export async function openTicket(
   shop: { workspaceId: string; guest: boolean },

@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
-import { start } from "workflow/api";
+import { getRun, start } from "workflow/api";
 import { HookConflictError } from "workflow/errors";
 import { openCase } from "@/agent/cases";
 import { type Choice, decide, undoDecision } from "@/asks/asks";
@@ -21,11 +21,33 @@ import { caseFlow } from "./case";
 import { fromTemplate, type SampleName, samples } from "./samples";
 import { wake } from "./wake";
 
+/** How often a refused start looks again for the run that has the case, and after how long. */
+const LOOKS = 10;
+const LOOK_AGAIN_MS = 500;
+
+/** Whether this run is past its start. One that cannot be read may never have been one. */
+const hasBegun = (runId: string) =>
+  getRun(runId).status.then(
+    (status) => status !== "pending",
+    () => false,
+  );
+
+/** Whether the start that won has written its run down, or the case has moved on. */
+const needsNoRun = (workspaceId: string, caseId: string) =>
+  withWorkspace(workspaceId, async (tx) => {
+    const [c] = await tx
+      .select({ state: cases.state, runId: cases.runId })
+      .from(cases)
+      .where(eq(cases.id, caseId));
+    return c?.state !== "working" || c.runId !== null;
+  });
+
 /**
  * Starts a case's durable run and writes down which it is. A case has one run,
  * however often and however simultaneously this is called: any later call is
- * told of the first one's. With `forget`, what the run was told and what it
- * found is deleted when it ends.
+ * told of the first one's, and throws when that one neither begins nor is
+ * written down within a few seconds. With `forget`, what the run was told and
+ * what it found is deleted when it ends.
  */
 export async function startCase(
   workspaceId: string,
@@ -49,9 +71,18 @@ export async function startCase(
   } catch (e) {
     if (!HookConflictError.is(e) || !e.conflictingRunId) throw e;
     runId = e.conflictingRunId;
+    // That run may have lost its first message, or never have become a run.
+    // Written down, it would keep every later call from starting the case. So
+    // this fails instead, and the next call comes here again: by then the
+    // library sends the message once more, or lets another run have the case.
+    for (let looks = 0; !(await hasBegun(runId)); looks++) {
+      if (await needsNoRun(workspaceId, caseId)) return { runId };
+      if (looks === LOOKS) throw e;
+      await new Promise((again) => setTimeout(again, LOOK_AGAIN_MS));
+    }
   }
-  // The run is at work either way, so failing here must not look as if it were
-  // not. The next call for this case learns its run from the conflict.
+  // Started just now, or begun before: failing here must not look as if the
+  // case had no run. The next call for it learns its run from the conflict.
   await withWorkspace(workspaceId, (tx) =>
     tx.update(cases).set({ runId }).where(eq(cases.id, caseId)),
   ).catch((e) => logError(`run of ${caseId}`, e));
