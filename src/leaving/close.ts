@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, lt, ne, sql } from "drizzle-orm";
-import { createHook, sleep } from "workflow";
+import { createHook, RetryableError, sleep } from "workflow";
 import { deleteRuns, getHookByToken, getRun, start } from "workflow/api";
 import { HookNotFoundError } from "workflow/errors";
 import {
@@ -101,21 +101,21 @@ export async function finishClosing(id: string): Promise<void> {
   "use step";
   const left = await leftOf(id);
   if (!left) return;
-  // One that cannot be woken must not keep the others' data: it is cancelled.
-  // It fails at the end all the same, since a run nobody wrote down has only
-  // its hook.
-  let unwoken: unknown;
-  await wakeAll(left.hooks).catch((e) => {
-    unwoken = e;
-  });
-  await erase([...left.runIds, ...(await unwritten(left.hooks))]);
-  if (unwoken) throw unwoken;
+  // One that fails must not keep the others' data: all are tried first. A wake
+  // that failed counts too, since a run nobody wrote down has only its hook.
+  const failed: unknown[] = [];
+  await wakeAll(left.hooks).catch((e) => failed.push(e));
+  const found = await unwritten(left.hooks, failed);
+  await erase([...left.runIds, ...found], failed);
+  if (failed.length) throw toThrow(failed);
   await forget(id);
 }
 
 /**
  * Closes guest shops that outlived their own run by an hour, and finishes the
  * deletions of an hour ago whose own run did not. The next press does the rest.
+ * One that fails goes to the back and has to wait an hour: some can never be
+ * finished, and those must not hold up the others.
  */
 export async function sweep(now: Date): Promise<void> {
   "use step";
@@ -136,11 +136,20 @@ export async function sweep(now: Date): Promise<void> {
   const unfinished = await authDb
     .select({ id: closing.id })
     .from(closing)
-    .where(lt(closing.createdAt, hoursAgo(1)))
-    .orderBy(asc(closing.createdAt))
+    .where(lt(closing.triedAt, hoursAgo(1)))
+    .orderBy(asc(closing.triedAt))
     .limit(5);
+  // Of two sweeps at once, one gets it: the other finds it taken just now.
+  const take = async (id: string) => {
+    const taken = await authDb
+      .update(closing)
+      .set({ triedAt: now })
+      .where(and(eq(closing.id, id), lt(closing.triedAt, hoursAgo(1))))
+      .returning({ id: closing.id });
+    if (taken.length) await finishClosing(id);
+  };
   for (const { id } of unfinished)
-    await finishClosing(id).catch((e) => logError("finishing a deletion", e));
+    await take(id).catch((e) => logError("finishing a deletion", e));
 }
 
 /**
@@ -225,6 +234,11 @@ async function deleteAll(
 ): Promise<boolean> {
   const runIds: string[] = [];
   if (shop) {
+    // ponytail: this takes a second connection while it holds the shop's row.
+    // Five tickets for that shop at this moment can hold all of that pool and
+    // wait for the row. Then this gives up after ten seconds, nothing is
+    // deleted, and asking again works. If it happens, take that connection
+    // before the lock.
     const runs = await withWorkspace(shop, runsIn);
     hooks.push(...runs.hooks);
     runIds.push(...runs.runIds);
@@ -303,6 +317,12 @@ const inLots = <T>(all: T[]) =>
 /** The token a run was started with. Nothing in the run waits on it. */
 const isStart = (token: string) => token.startsWith("case:");
 
+/** The host may have said how long to wait. The step does so only for that error. */
+const toThrow = (failed: unknown[]) =>
+  failed
+    .filter((e) => RetryableError.is(e))
+    .sort((a, b) => +b.retryAfter - +a.retryAfter)[0] ?? failed[0];
+
 /**
  * Each run finds its shop gone and ends. A wake that fails must not keep the
  * others from theirs, so it is thrown only after all were tried.
@@ -313,11 +333,14 @@ async function wakeAll(hooks: string[]): Promise<void> {
     await Promise.all(
       lot.map((token) => wake(token).catch((e) => failed.push(e))),
     );
-  if (failed.length) throw failed[0];
+  if (failed.length) throw toThrow(failed);
 }
 
-/** The runs that only the token of their start names. */
-async function unwritten(hooks: string[]): Promise<string[]> {
+/** The runs that only the token of their start names. Adds to `failed`. */
+async function unwritten(
+  hooks: string[],
+  failed: unknown[],
+): Promise<string[]> {
   const runIds: string[] = [];
   for (const lot of inLots(hooks.filter(isStart)))
     await Promise.all(
@@ -326,30 +349,40 @@ async function unwritten(hooks: string[]): Promise<string[]> {
           runIds.push((await getHookByToken(token)).runId);
         } catch (e) {
           // Its run never started, or it is from before runs had such a token.
-          if (!HookNotFoundError.is(e)) throw e;
+          if (!HookNotFoundError.is(e)) failed.push(e);
         }
       }),
     );
   return runIds;
 }
 
-/** Deletes what the host stored of these runs. One that still goes is cancelled first. */
-async function erase(runIds: string[]): Promise<void> {
+/**
+ * Deletes what the host stored of these runs. One that still goes is cancelled
+ * first. Adds to `failed`.
+ */
+async function erase(runIds: string[], failed: unknown[]): Promise<void> {
   let left = 0;
   for (const lot of inLots([...new Set(runIds)])) {
-    const still = await kept(lot);
-    if (!still.length) continue;
-    // One that ended meanwhile cannot be cancelled: the second look tells.
-    await Promise.all(
-      still.map((id) =>
-        getRun(id)
-          .cancel()
-          .catch(() => {}),
-      ),
-    );
-    left += (await kept(still)).length;
+    try {
+      const still = await kept(lot);
+      if (!still.length) continue;
+      // One that ended meanwhile cannot be cancelled: the second look tells.
+      await Promise.all(
+        still.map((id) =>
+          getRun(id)
+            .cancel()
+            .catch(() => {}),
+        ),
+      );
+      left += (await kept(still)).length;
+    } catch (e) {
+      // In a step, `deleteRuns` throws for one run that can be tried again, and
+      // does not say which of its lot still go. The sweep, which is no step, is
+      // told, and cancels those.
+      failed.push(e);
+    }
   }
-  if (left) throw new Error(`${left} run(s) could not be deleted`);
+  if (left) failed.push(new Error(`${left} run(s) could not be deleted`));
 }
 
 /** Tries to delete these, and gives those that still have their data. */

@@ -192,7 +192,8 @@ export const closing = auth.table("closing", {
   id: text("id").primaryKey(),
   hooks: jsonb("hooks").$type<string[]>().notNull(),
   runIds: jsonb("run_ids").$type<string[]>().notNull(),
-  createdAt: at("created_at").notNull().defaultNow(),
+  /** When it was written down, and from then on when a sweep last took it. */
+  triedAt: at("tried_at").notNull().defaultNow(),
 });
 
 export const rateLimit = auth.table("rate_limit", {

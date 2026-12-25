@@ -559,4 +559,54 @@ describe("the runs of a deleted workspace", () => {
     await finishClosing(id);
     expect(await holding(id)).toEqual([]);
   });
+
+  test("in the durable run, too, one run and one lookup that fail hold up no other, and the host's wait counts", async () => {
+    const all = unknown(250);
+    const world = await getWorld();
+    // The steps have their own copy of the SDK's calls, but the same host.
+    const really = world.runs.deleteDataMany?.bind(world.runs);
+    if (!really) throw new Error("this host deletes nothing");
+    let stuck = true;
+    const asked: { first: string; size: number; at: number }[] = [];
+    vi.spyOn(world.runs, "deleteDataMany").mockImplementation(async (r) => {
+      asked.push({ first: r.runIds[0], size: r.runIds.length, at: Date.now() });
+      const { summary, results } = await really(r);
+      return {
+        summary,
+        results: results.map((one) =>
+          stuck && one.runId === all[0]
+            ? {
+                runId: all[0],
+                outcome: "failed",
+                code: "busy",
+                retryable: true,
+              }
+            : one,
+        ),
+      };
+    });
+    const lookUp = world.hooks.getByToken.bind(world.hooks);
+    vi.spyOn(world.hooks, "getByToken").mockImplementation(async (token) => {
+      if (stuck && token === "case:lost") throw new Error("connection lost");
+      return lookUp(token);
+    });
+    const id = await note(["case:lost"], all);
+    const run = await start(finishFlow, [id]);
+    await run.wakeUp({ correlationIds: [await waitForSleep(run)] });
+    // The first try asks for all of them, and for the one in trouble again.
+    const last = await until(async () => {
+      const found = asked.find(({ first }) => first === all[200]);
+      expect(found).toBeDefined();
+      return found as (typeof asked)[number];
+    });
+    expect(asked.map(({ size }) => size)).toEqual([100, 1, 100, 50]);
+    expect(await holding(id)).toEqual(["auth.closing"]);
+    stuck = false;
+    await ended(run);
+    expect(await holding(id)).toEqual([]);
+    // Ten seconds from the failure in the first hundred, not one.
+    const again = asked[4];
+    expect(again).toMatchObject({ first: all[0], size: 100 });
+    expect(again.at - last.at).toBeGreaterThan(8000);
+  });
 });

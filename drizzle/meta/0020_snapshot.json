@@ -285,8 +285,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "created_at": {
-          "name": "created_at",
+        "tried_at": {
+          "name": "tried_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true,

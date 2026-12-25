@@ -1,7 +1,13 @@
 import { waitForHook, waitForSleep } from "@workflow/vitest";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { getHookByToken, getRun, type Run, start } from "workflow/api";
+import {
+  deleteRuns,
+  getHookByToken,
+  getRun,
+  type Run,
+  start,
+} from "workflow/api";
 import { getWorld } from "workflow/runtime";
 import { openCase } from "@/agent/cases";
 import { makeKey } from "@/api/keys";
@@ -38,7 +44,7 @@ vi.mock("next/headers", () => ({ headers: async () => asking }));
 // Each works as it is, until a test makes one call of it fail.
 vi.mock("workflow/api", async (real) => {
   const it = await real<typeof import("workflow/api")>();
-  return { ...it, start: vi.fn(it.start) };
+  return { ...it, start: vi.fn(it.start), deleteRuns: vi.fn(it.deleteRuns) };
 });
 vi.mock("@/shop/seed", async (real) => {
   const it = await real<typeof import("@/shop/seed")>();
@@ -696,7 +702,7 @@ describe("what is left is written down first", () => {
 
 describe("sweeping", () => {
   const aged = (id: string, minutes: number) =>
-    owner.query("update auth.closing set created_at = $2 where id = $1", [
+    owner.query("update auth.closing set tried_at = $2 where id = $1", [
       id,
       new Date(Date.now() - minutes * 60_000),
     ]);
@@ -721,6 +727,83 @@ describe("sweeping", () => {
     expect(await runs[1].status).toBe("running");
     await closeShop(young.member.userId);
     await ended(runs[1]);
+  });
+
+  /** A deletion that has this one run left to delete, last tried this long ago. */
+  const unfinished = async (runId: string, minutes: number) => {
+    const id = crypto.randomUUID();
+    await owner.query(
+      "insert into auth.closing (id, hooks, run_ids) values ($1, '[]', $2)",
+      [id, JSON.stringify([runId])],
+    );
+    await aged(id, minutes);
+    return id;
+  };
+  const runId = (n: number) => `wrun_01ARZ3NDEKTSV4RRFFQ69G5FA${n}`;
+  const forgetAll = (ids: string[]) =>
+    owner.query("delete from auth.closing where id = any($1)", [ids]);
+
+  test("five that can never be finished hold up no newer one, and are tried once an hour", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const ids: string[] = [];
+    for (let n = 0; n < 6; n++) ids.push(await unfinished(runId(n), 120 - n));
+    vi.mocked(deleteRuns).mockImplementation(async (asked) => ({
+      summary: {} as never,
+      results: asked.map((id) =>
+        id === runId(5)
+          ? { runId: id, outcome: "deleted" }
+          : { runId: id, outcome: "failed", code: "no", retryable: false },
+      ),
+    }));
+    const now = new Date();
+    try {
+      await sweep(now);
+      expect(log).toHaveBeenCalledTimes(5);
+      expect(await noteOf(ids[5])).toBeDefined();
+      await sweep(now);
+      expect(await noteOf(ids[5])).toBeUndefined();
+      // Each has had its try for this hour.
+      vi.mocked(deleteRuns).mockClear();
+      await sweep(now);
+      expect(deleteRuns).not.toHaveBeenCalled();
+      // An hour later. A sweep ahead of time would take what other tests have
+      // just written down.
+      for (const id of ids) await aged(id, 61);
+      await sweep(now);
+      const tried = vi
+        .mocked(deleteRuns)
+        .mock.calls.flatMap(([asked]) => asked);
+      expect([...new Set(tried)].sort()).toEqual([0, 1, 2, 3, 4].map(runId));
+      for (const id of ids.slice(0, 5)) expect(await noteOf(id)).toBeDefined();
+    } finally {
+      await forgetAll(ids);
+    }
+  });
+
+  test("two sweeps at once: one of them takes it", async () => {
+    const id = await unfinished(runId(6), 120);
+    // Both have found it, and both want it, before either has it.
+    const client = await owner.connect();
+    try {
+      await client.query("begin");
+      await client.query(
+        "select 1 from auth.closing where id = $1 for update",
+        [id],
+      );
+      const both = [sweep(new Date()), sweep(new Date())];
+      await until(async () => {
+        const { rowCount } = await owner.query(
+          `select 1 from pg_stat_activity
+           where cardinality(pg_blocking_pids(pid)) > 0 and query like '%"closing"%'`,
+        );
+        expect(rowCount).toBe(2);
+      }).finally(() => client.query("commit"));
+      await Promise.all(both);
+    } finally {
+      client.release();
+      await forgetAll([id]);
+    }
+    expect(deleteRuns).toHaveBeenCalledTimes(1);
   });
 
   test("a real workspace whose last run did not start: it is deleted all the same, and the sweep does the rest", async () => {
