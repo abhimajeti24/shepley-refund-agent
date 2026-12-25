@@ -205,7 +205,7 @@ export async function story(tx: Tx, caseId: string, member: Member) {
     });
   for (const a of asked) {
     const why =
-      !["facts_changed", "undone"].includes(a.rule) &&
+      !["facts_changed", "undone", "broken"].includes(a.rule) &&
       a.found.includes(orderChanged)
         ? "Asked because the order changed"
         : "Asked";

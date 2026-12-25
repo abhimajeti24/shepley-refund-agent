@@ -40,6 +40,7 @@ import { setStopped } from "@/shop/stop";
 import { seedAnswer } from "../../evals/fixture";
 import { lateYes } from "../helpers/answers";
 import { workedBy2b } from "../helpers/crew-2b";
+import { owner } from "../helpers/db";
 import { toolUse } from "../helpers/model";
 import {
   openedUnder,
@@ -167,6 +168,14 @@ async function asked(run: Run<unknown>, ws: string): Promise<string> {
     await new Promise((done) => setTimeout(done, 100));
   }
   throw new Error(`ask ${id} was never stored`);
+}
+/** How far the run's first step of this name is. */
+async function stepOf(run: Run<unknown>, name: string) {
+  const { data: steps } = await (await getWorld()).steps.list({
+    runId: run.runId,
+    resolveData: "none",
+  });
+  return steps.find((s) => s.stepName.endsWith(`//${name}`))?.status;
 }
 const answer = (ws: string, askId: string, c: Choice, userId = "u1") =>
   answerAsk({ userId, workspaceId: ws, role: "approver" }, askId, c);
@@ -1333,7 +1342,7 @@ describe.concurrent("a case as a durable run", () => {
      * Both held by a stop, which then ends for one run at a time, so the test
      * knows which goes first.
      */
-    async function oneAfterTheOther(
+    async function lettingOneGoFirst(
       ws: string,
       [first, second]: { run: Run<unknown>; caseId: string }[],
       inBetween = async () => {},
@@ -1343,6 +1352,12 @@ describe.concurrent("a case as a durable run", () => {
         await letItGo(run);
         const id = await draftOf(ws, caseId);
         await waitForHook(run, { token: `resume:${id}` });
+        // It looks once more before it waits, and must still find the stop.
+        await vi.waitFor(
+          async () =>
+            expect(await stepOf(run, "stoppedStep")).toBe("completed"),
+          { timeout: 30_000, interval: 100 },
+        );
         ids.push(id);
       }
       await withWorkspace(ws, (tx) => setStopped(tx, admin(ws), false));
@@ -1350,7 +1365,13 @@ describe.concurrent("a case as a durable run", () => {
       expect(await first.run.returnValue).toBe("closed");
       await inBetween();
       await wake(`resume:${ids[1]}`);
-      const askId = await asked(second.run, ws);
+    }
+    /** The same, up to what the second then asks. */
+    async function oneAfterTheOther(
+      ...[ws, both, inBetween]: Parameters<typeof lettingOneGoFirst>
+    ) {
+      await lettingOneGoFirst(ws, both, inBetween);
+      const askId = await asked(both[1].run, ws);
       return (await all(ws)).asks.find((x) => x.id === askId);
     }
 
@@ -1459,6 +1480,92 @@ describe.concurrent("a case as a durable run", () => {
 
       // Told so, a person can still say yes.
       expect(await approve(ws, ask?.id ?? "")).toEqual({ ok: true });
+      await letItGo(mine.run);
+      expect(await mine.run.returnValue).toBe("closed");
+      expect((await all(ws)).actions).toHaveLength(2);
+    });
+
+    /** Makes every try at a step throw, whatever is tried on case1. */
+    const linesLost = {
+      breaks: `update proposals set lines = '[null]' where case_id = 'case1'`,
+      repairs: `update proposals set lines = '${JSON.stringify(refundHat.lines)}'
+                where case_id = 'case1'`,
+    };
+    test.for([
+      { name: "the executor", limit: 1000, undone: false, ...linesLost },
+      {
+        name: "the gate's second look at the agent's own",
+        limit: 3000,
+        undone: false,
+        ...linesLost,
+      },
+      {
+        name: "the look at an undo, and then the look at what broke",
+        limit: 1000,
+        undone: true,
+        breaks: "update shop_orders set number = 19999 where id = 'o1'",
+        repairs: "update shop_orders set number = 10001 where id = 'o1'",
+      },
+      {
+        name: "the putting of a question that said it",
+        limit: 1000,
+        undone: true,
+        // Without an outcome, that step looks for its warning in Intake's turn.
+        breaks: `update case_events set data = case kind when 'outcome' then '{}'
+                   else data - 'content' || jsonb_build_object('kept', data->'content') end
+                 where case_id = 'case1' and (kind = 'outcome' or data->>'role' = 'intake')`,
+        repairs: `update case_events
+                  set data = data - 'kept' || jsonb_build_object('content', data->'kept')
+                  where case_id = 'case1' and data ? 'kept'`,
+      },
+    ])("breaks after the other went out: the question says what changed. It is $name", async (c) => {
+      const ws = await twoTickets(credit, c.limit);
+      const mine = { run: await begin(ws), caseId: "case1" };
+      const other = { run: await begin(ws, "case2"), caseId: "case2" };
+      const sql = (text: string) =>
+        owner.query(`${text} and workspace_id = $1`, [ws]);
+      await stopAll(admin(ws), true);
+      const askId = c.limit === 1000 ? await asked(mine.run, ws) : "";
+      if (askId) await approve(ws, askId);
+      await approve(ws, await asked(other.run, ws));
+      await lettingOneGoFirst(ws, [other, mine], async () => {
+        if (c.undone) expect(await stopIt(ws, askId)).toBe("undone");
+        expect((await sql(c.breaks)).rowCount).toBeGreaterThan(0);
+      });
+      const until = <T>(check: () => Promise<T>) =>
+        vi.waitFor(check, { timeout: 40_000, interval: 200 });
+      await until(async () =>
+        expect(["completed", "failed"]).toContain(
+          await stepOf(mine.run, "brokenStep"),
+        ),
+      );
+      await sql(c.repairs);
+      const ask = await until(async () => {
+        // Where that look failed too, the run waits a minute before the next.
+        await mine.run.wakeUp();
+        const found = (await all(ws)).asks.find((a) => a.rule === "broken");
+        if (!found) throw new Error("not asked yet");
+        return found;
+      });
+      expect(ask).toMatchObject({
+        caseId: "case1",
+        proposalId: await draftOf(ws, "case1"),
+        facts: { storeCreditCents: 3900 },
+      });
+      expect(ask.found.slice(0, 2)).toEqual([
+        "The order changed while this waited:",
+        "$39.00 in store credit was given.",
+      ]);
+      const timeline = await withWorkspace(ws, (tx) =>
+        story(tx, "case1", approver(ws)),
+      );
+      // It was asked because it broke, whatever changed.
+      expect(timeline?.entries.map((e) => e.text).join()).not.toContain(
+        "Asked because",
+      );
+
+      // Told so, a person can still say yes, and it goes out once.
+      expect(await approve(ws, ask.id)).toEqual({ ok: true });
       await letItGo(mine.run);
       expect(await mine.run.returnValue).toBe("closed");
       expect((await all(ws)).actions).toHaveLength(2);

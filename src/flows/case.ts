@@ -51,12 +51,13 @@ const UNDO = "5s";
 const MOST_HELD = 10;
 
 /** What the run does next. */
-type Next =
+type Doing =
   | { work: true }
   | { proposalId: string }
   | { ask: Question }
-  | Allowed
-  | { broken: string | null };
+  | Allowed;
+/** Or what it was doing, where a step of that is out of retries. */
+type Next = Doing | { broken: Doing };
 /** What may go out, and what allowed it: a person's answer, or the gate alone. */
 type Allowed =
   | { execute: string; askId: string }
@@ -90,16 +91,17 @@ export async function caseFlow(
       // A step out of retries: a person gets the case, with the proposal in
       // play. If even that fails, wait a minute before each new try.
       if (++failures > 1) await sleep("1m");
-      next = { broken: inPlay(next) };
+      // What it was doing goes along, however often: it knows what the order
+      // was like when the action was allowed.
+      next = "broken" in next ? next : { broken: next };
     }
   }
 }
 
-function inPlay(next: Next): string | null {
-  if ("proposalId" in next) return next.proposalId;
-  if ("ask" in next) return next.ask.proposalId;
-  if ("execute" in next) return next.execute;
-  if ("broken" in next) return next.broken;
+function inPlay(doing: Doing): string | null {
+  if ("proposalId" in doing) return doing.proposalId;
+  if ("ask" in doing) return doing.ask.proposalId;
+  if ("execute" in doing) return doing.execute;
   return null;
 }
 
@@ -289,12 +291,18 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
   };
 }
 
+/**
+ * The new ask keeps the order as it is now, so what changed since the action
+ * was allowed is said here or never. If the shop had already acted, that is
+ * this very action, and a person must see it before they approve it again.
+ */
 async function brokenStep(
   workspaceId: string,
   caseId: string,
-  proposalId: string | null,
+  doing: Doing,
 ): Promise<Question> {
   "use step";
+  const proposalId = inPlay(doing);
   return withWorkspace(workspaceId, async (tx) => {
     const notes = await tx
       .select({ data: caseEvents.data })
@@ -306,11 +314,21 @@ async function brokenStep(
     const [p] = proposalId
       ? await tx.select().from(proposals).where(eq(proposals.id, proposalId))
       : [];
+    let changed: string[] = [];
+    if ("execute" in doing && p) {
+      const facts = doing.askId === null ? doing.facts : null;
+      const seen = await factsAllowed(tx, caseId, doing.askId, facts);
+      const changes = await changedSince(tx, seen, p.orderNumber);
+      if (changes.length) changed = [orderChanged, ...changes];
+    }
+    // A question that said so, and could not be put.
+    if ("ask" in doing && doing.ask.found[0] === orderChanged)
+      changed = doing.ask.found;
     return {
       proposalId,
       rule: "broken",
       question: "I couldn't finish this one. What should happen?",
-      found: notes.flatMap(({ data }) => noted(data as Note)),
+      found: [...changed, ...notes.flatMap(({ data }) => noted(data as Note))],
       wouldDo: p ? inWords(p) : "",
     };
   });
