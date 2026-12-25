@@ -1,13 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 import { describe, expect, test } from "vitest";
-import {
-  keyLimits,
-  listKeys,
-  makeKey,
-  revokeKey,
-  useKey as spend,
-} from "@/api/keys";
+import { checkKey, keyLimits, listKeys, makeKey, revokeKey } from "@/api/keys";
 import type { Member } from "@/auth/guard";
 import { bareWorkspace, owner } from "./helpers/db";
 
@@ -76,7 +70,7 @@ describe("making a key", () => {
     const who = await admin();
     const { id } = await made(who);
     const other = { ...who, role };
-    expect(await makeKey(other, "Till")).toBe("forbidden");
+    expect((await makeKey(other, "Till")) === "forbidden").toBe(true);
     expect(await revokeKey(other, id)).toBe("forbidden");
     expect(await listKeys(other)).toEqual([]);
     expect((await rows(who.workspaceId)).length).toBe(1);
@@ -85,7 +79,7 @@ describe("making a key", () => {
   test("a name is 1 to 60 characters", async () => {
     const who = await admin();
     for (const name of ["", "   ", "a".repeat(61), "a\0b"])
-      expect(await makeKey(who, name)).toBe("bad_name");
+      expect((await makeKey(who, name)) === "bad_name").toBe(true);
     expect((await rows(who.workspaceId)).length).toBe(0);
     await made(who, "a");
     await made(who, "a".repeat(60));
@@ -95,10 +89,10 @@ describe("making a key", () => {
     const who = await admin();
     const first = await made(who);
     for (let i = 1; i < keyLimits.active; i++) await made(who);
-    expect(await makeKey(who, "One more")).toBe("too_many");
+    expect((await makeKey(who, "One more")) === "too_many").toBe(true);
     expect(await revokeKey(who, first.id)).toBe("ok");
     await made(who);
-    expect(await makeKey(who, "One more")).toBe("too_many");
+    expect((await makeKey(who, "One more")) === "too_many").toBe(true);
   });
 
   test("a guest has one, also when two are asked for at once", async () => {
@@ -106,14 +100,14 @@ describe("making a key", () => {
     const both = await Promise.all([makeKey(who, "a"), makeKey(who, "b")]);
     expect(both.filter((r) => r === "too_many").length).toBe(1);
     expect((await rows(who.workspaceId)).length).toBe(1);
-    expect(await makeKey(who, "c")).toBe("too_many");
+    expect((await makeKey(who, "c")) === "too_many").toBe(true);
   });
 
   test("a guest makes 20 in all, revoked ones too", async () => {
     const who = await admin({ guest: true });
     for (let i = 0; i < keyLimits.guestEver; i++)
       expect(await revokeKey(who, (await made(who)).id)).toBe("ok");
-    expect(await makeKey(who, "One more")).toBe("too_many");
+    expect((await makeKey(who, "One more")) === "too_many").toBe(true);
   });
 });
 
@@ -147,13 +141,27 @@ describe("the list and revoking", () => {
     expect((await listKeys(who)).map((k) => k.by)).toEqual([null]);
   });
 
+  test("a long list is cut at 100, and the active ones stay on it", async () => {
+    const who = await admin();
+    const { id } = await made(who);
+    await owner.query(
+      `insert into auth.api_key (id, organization_id, name, prefix, hash, revoked_at)
+       select gen_random_uuid()::text, $1, 'old', 'shp_', gen_random_uuid()::text, now()
+       from generate_series(1, 120)`,
+      [who.workspaceId],
+    );
+    const listed = await listKeys(who);
+    expect(listed.length).toBe(100);
+    expect(listed[0].id).toBe(id);
+  });
+
   test("another shop's key is not there", async () => {
     const [a, b] = [await admin(), await admin()];
     const { id, key } = await made(a);
     expect(await listKeys(b)).toEqual([]);
     expect(await revokeKey(b, id)).toBe("not_found");
     expect(await revokeKey(b, randomUUID())).toBe("not_found");
-    expect(await spend(bearer(key))).toMatchObject({ keyId: id });
+    expect(await checkKey(bearer(key))).toMatchObject({ keyId: id });
   });
 
   test("a revoked key is revoked once", async () => {
@@ -187,14 +195,13 @@ describe("the list and revoking", () => {
   });
 });
 
-// Imported as `spend`: the lint rule takes anything named use* for a React hook.
 describe("using a key", () => {
   test("gives its shop, and says whether it is a guest's", async () => {
     for (const guest of [false, true]) {
       const who = await admin({ guest });
       const { key, id } = await made(who);
       const at = new Date("2026-12-25T09:00:00Z");
-      expect(await spend(bearer(key), at)).toEqual({
+      expect(await checkKey(bearer(key), at)).toEqual({
         workspaceId: who.workspaceId,
         keyId: id,
         guest,
@@ -217,8 +224,8 @@ describe("using a key", () => {
       key,
       "",
     ])
-      expect(await spend(new Headers({ authorization }))).toBe("bad_key");
-    expect(await spend(new Headers())).toBe("bad_key");
+      expect(await checkKey(new Headers({ authorization }))).toBe("bad_key");
+    expect(await checkKey(new Headers())).toBe("bad_key");
     expect((await rows(who.workspaceId))[0].window_count).toBe(0);
   });
 
@@ -226,7 +233,7 @@ describe("using a key", () => {
     const who = await admin();
     const { key, id } = await made(who);
     await revokeKey(who, id);
-    expect(await spend(bearer(key))).toBe("bad_key");
+    expect(await checkKey(bearer(key))).toBe("bad_key");
   });
 
   test("60 requests a minute, counted from the first one", async () => {
@@ -234,14 +241,31 @@ describe("using a key", () => {
     const { key } = await made(who);
     // Past the minute the key was made in: the window starts with a request.
     const start = Date.now() + 30_000;
-    const at = (ms: number) => spend(bearer(key), new Date(start + ms));
+    const at = (ms: number) => checkKey(bearer(key), new Date(start + ms));
     for (let i = 0; i < keyLimits.perMinute; i++)
       expect(await at(i === 0 ? 0 : 40_000)).toHaveProperty("keyId");
     expect(await at(40_000)).toEqual({ retryAfter: 20 });
     expect(await at(59_999)).toEqual({ retryAfter: 1 });
     expect((await listKeys(who))[0].lastUsedAt).toEqual(
-      new Date(start + 59_999),
+      new Date(start + 40_000),
     );
+    expect(await at(60_000)).toHaveProperty("keyId");
+  });
+
+  test("once refused, the database is not asked until the minute is over", async () => {
+    const who = await admin();
+    const { key } = await made(who);
+    const start = Date.now() + 30_000;
+    const at = (ms: number) => checkKey(bearer(key), new Date(start + ms));
+    for (let i = 0; i < keyLimits.perMinute; i++) await at(0);
+    expect(await at(40_000)).toEqual({ retryAfter: 20 });
+    // Asked now, the database would let it through.
+    await owner.query(
+      "update auth.api_key set window_count = 0 where organization_id = $1",
+      [who.workspaceId],
+    );
+    expect(await at(50_500)).toEqual({ retryAfter: 10 });
+    expect((await rows(who.workspaceId))[0].window_count).toBe(0);
     expect(await at(60_000)).toHaveProperty("keyId");
   });
 
@@ -250,7 +274,7 @@ describe("using a key", () => {
     const { key } = await made(who);
     const now = new Date();
     const all = await Promise.all(
-      Array.from({ length: 70 }, () => spend(bearer(key), now)),
+      Array.from({ length: 70 }, () => checkKey(bearer(key), now)),
     );
     const through = all.filter((r) => typeof r === "object" && "keyId" in r);
     expect(through.length).toBe(60);

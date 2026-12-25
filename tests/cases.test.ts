@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { readCase } from "@/agent/cases";
+import { openCase, readCase } from "@/agent/cases";
 import { withWorkspace } from "@/db/client";
+import { shopCustomers } from "@/db/schema";
 import { checkProposal, type Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { limits } from "@/shop/policy";
@@ -9,6 +10,7 @@ import { cases } from "../evals/cases";
 import { buildCase, type EvalCase, evalNow } from "../evals/fixture";
 import { rightAnswer } from "./helpers/answers";
 import { bareWorkspace } from "./helpers/db";
+import { now, shop } from "./helpers/shop";
 
 const { products } = buildSampleShop(evalNow);
 const price = (sku: string) =>
@@ -169,5 +171,36 @@ test.concurrent.for(
     orderNumber: parts.order,
     amountCents: parts.amountCents ?? null,
     items: parts.items ?? [],
+  });
+});
+
+describe("who wrote a ticket", () => {
+  const opened = (ws: string, fromEmail: string) =>
+    withWorkspace(ws, async (tx) => {
+      const id = await openCase(tx, { fromEmail, subject: "S", message: "M" });
+      return readCase(tx, id);
+    });
+
+  test("the customer with that address, whatever its capitals", async () => {
+    expect(await opened(await shop(), "C1@Example.COM")).toMatchObject({
+      customerId: "c1",
+      fromEmail: "C1@Example.COM",
+    });
+  });
+
+  test("nobody, when two addresses differ only in capitals", async () => {
+    const ws = await shop();
+    await withWorkspace(ws, (tx) =>
+      tx.insert(shopCustomers).values({
+        workspaceId: ws,
+        id: "c3",
+        name: "c3",
+        email: "C1@example.com",
+        createdAt: now,
+      }),
+    );
+    expect(await opened(ws, "c1@example.com")).toMatchObject({
+      customerId: null,
+    });
   });
 });

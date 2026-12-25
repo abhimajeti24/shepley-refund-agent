@@ -1,18 +1,40 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { makeKey } from "@/api/keys";
 import { requireMember } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
-import { shopCustomers, shopOrders } from "@/db/schema";
+import { cases, shopCustomers, shopOrders } from "@/db/schema";
 import { createWorkspace, newEmail, signIn } from "./helpers/auth";
 import { owner } from "./helpers/db";
 
-type Shop = { workspaceId: string; headers: Headers; canaryId: string };
+// A ticket that is taken starts a run, and none runs here.
+vi.mock("workflow/api", async (real) => ({
+  ...(await real<typeof import("workflow/api")>()),
+  start: vi.fn(async () => ({ runId: `wrun_${Math.random()}` })),
+}));
+
+type Shop = {
+  workspaceId: string;
+  headers: Headers;
+  canaryId: string;
+  key: string;
+};
 type Case = {
   /** What shop B asks for, aimed at shop A's data. */
   url: (a: Shop) => string;
   params?: (a: Shop) => Record<string, string>;
   /** The same request for something that exists nowhere. */
   missing?: { url: string; params: Record<string, string> };
+  /** Opened by an API key, not by a session. */
+  as?: "key";
+  /** What is sent, by shop A and by the others. */
+  body?: (shop: Shop, a: Shop) => unknown;
+};
+
+const canaryTicket = {
+  from: "canary@example.com",
+  subject: "Isolation Canary",
+  message: "Please help.",
 };
 
 // Every exported method of every route file must be listed here.
@@ -31,6 +53,20 @@ const routes: Record<string, "public" | "auth" | Case> = {
     url: (a) => `/api/shop/customers/${a.canaryId}`,
     params: (a) => ({ id: a.canaryId }),
     missing: { url: "/api/shop/customers/nobody", params: { id: "nobody" } },
+  },
+  // Shop A sends its ticket again. Another shop, under the same
+  // Idempotency-Key, sends its own and gets a case of its own.
+  "POST v1/tickets": {
+    as: "key",
+    url: () => "/api/v1/tickets",
+    body: (shop, a) =>
+      shop === a ? canaryTicket : { ...canaryTicket, subject: "Our own" },
+  },
+  "GET v1/cases/[id]": {
+    as: "key",
+    url: (a) => `/api/v1/cases/case-${a.canaryId}`,
+    params: (a) => ({ id: `case-${a.canaryId}` }),
+    missing: { url: "/api/v1/cases/nothing", params: { id: "nothing" } },
   },
 };
 
@@ -57,13 +93,37 @@ const call = (
   url: string,
   params: Record<string, string> = {},
   headers = new Headers(),
-) =>
-  handlers[key](
+  body?: unknown,
+) => {
+  const sent = new Headers(headers);
+  if (body) {
+    sent.set("content-type", "application/json");
+    sent.set("idempotency-key", "canary");
+  }
+  return handlers[key](
     new Request(`http://localhost:3000${url}`, {
       method: key.split(" ")[0],
-      headers,
+      headers: sent,
+      body: body ? JSON.stringify(body) : undefined,
     }),
     { params: Promise.resolve(params) },
+  );
+};
+/** A request as this shop makes it: with its session, or with its key. */
+const ask = (
+  key: string,
+  route: Case,
+  shop: Shop,
+  { url = route.url(a), params = route.params?.(a) } = {},
+) =>
+  call(
+    key,
+    url,
+    params,
+    route.as === "key"
+      ? new Headers({ authorization: `Bearer ${shop.key}` })
+      : shop.headers,
+    route.body?.(shop, a),
   );
 
 let a: Shop;
@@ -87,10 +147,16 @@ beforeAll(async () => {
     ["Shop A", "Shop B", "Guest shop to be"].map(async (name) => ({
       ...(await createWorkspace(await signIn(newEmail()), name)),
       canaryId: `canary-${randomUUID()}`,
+      key: "",
     })),
   );
   await setGuest(guest, true);
   expect((await requireMember(guest.headers)).guest).toBe(true);
+  for (const shop of [a, b, guest]) {
+    const made = await makeKey(await requireMember(shop.headers), "Isolation");
+    if (typeof made === "string") throw new Error(made);
+    shop.key = made.key;
+  }
   // Both shops come from the same generator, so ordinary rows look alike.
   // This one exists only in shop A.
   await withWorkspace(a.workspaceId, async (tx) => {
@@ -111,6 +177,15 @@ beforeAll(async () => {
       cardLast4: "0000",
       orderedAt: new Date(),
     });
+    await tx.insert(cases).values({
+      workspaceId: a.workspaceId,
+      id: `case-${a.canaryId}`,
+      fromEmail: canaryTicket.from,
+      subject: canaryTicket.subject,
+      message: canaryTicket.message,
+      state: "closed",
+      idempotencyKey: "canary",
+    });
   });
 });
 
@@ -121,21 +196,46 @@ test("every route and method is listed", () =>
   expect(Object.keys(handlers).sort()).toEqual(Object.keys(routes).sort()));
 
 describe.concurrent.each(tenant)("%s", (key, route) => {
+  const open = route.as === "key";
+
   test("signed out is 401", async () => {
-    const res = await call(key, route.url(a), route.params?.(a));
+    const res = await call(
+      key,
+      route.url(a),
+      route.params?.(a),
+      new Headers(),
+      route.body?.(a, a),
+    );
     expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: "signed_out" });
+    expect(await res.json()).toMatchObject({
+      error: open ? "bad_key" : "signed_out",
+    });
+  });
+
+  test("is not opened by the other way in", async () => {
+    // A session does not open a route for keys, nor a key one for sessions.
+    const res = await call(
+      key,
+      route.url(a),
+      route.params?.(a),
+      open ? a.headers : new Headers({ authorization: `Bearer ${a.key}` }),
+      route.body?.(a, a),
+    );
+    expect(res.status).toBe(401);
+    expect(await res.json()).toMatchObject({
+      error: open ? "bad_key" : "signed_out",
+    });
   });
 
   test("shop A can read it, so the next test is not passing on nothing", async () => {
-    const res = await call(key, route.url(a), route.params?.(a), a.headers);
-    expect(res.status).toBe(200);
+    const res = await ask(key, route, a);
+    expect(res.status).toBe(route.body ? 201 : 200);
     expect(await res.text()).toContain("Isolation Canary");
   });
 
   test.for(others)("%s never receives shop A's data", async ([, as]) => {
-    const res = await call(key, route.url(a), route.params?.(a), as().headers);
-    expect(res.status).toBe(route.missing ? 404 : 200);
+    const res = await ask(key, route, as());
+    expect(res.status).toBe(route.missing ? 404 : route.body ? 201 : 200);
     const body = await res.text();
     expect(body).not.toContain("Isolation Canary");
     expect(body).not.toContain(a.canaryId);
@@ -147,13 +247,8 @@ describe.concurrent.each(tenant)("%s", (key, route) => {
     "%s finds shop A's record exactly like one that does not exist",
     async ([, as]) => {
       const [foreign, missing] = await Promise.all([
-        call(key, route.url(a), route.params?.(a), as().headers),
-        call(
-          key,
-          route.missing?.url as string,
-          route.missing?.params,
-          as().headers,
-        ),
+        ask(key, route, as()),
+        ask(key, route, as(), route.missing),
       ]);
       expect(foreign.status).toBe(404);
       expect(missing.status).toBe(404);

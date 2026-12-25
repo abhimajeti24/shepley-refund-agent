@@ -1,0 +1,456 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, afterEach, describe, expect, test, vi } from "vitest";
+import { start } from "workflow/api";
+import { apiErrors } from "@/api/facts";
+import { makeKey, revokeKey } from "@/api/keys";
+import { GET } from "@/app/api/v1/cases/[id]/route";
+import { POST } from "@/app/api/v1/tickets/route";
+import { openAsk } from "@/asks/asks";
+import { withWorkspace } from "@/db/client";
+import { asks, cases, decisions } from "@/db/schema";
+import { saveProposal } from "@/shop/actions";
+import { execute } from "@/shop/executor";
+import { owner } from "./helpers/db";
+import { shop } from "./helpers/shop";
+
+// No workflow runs here: a start gives a run id and nothing else happens.
+vi.mock("workflow/api", async (real) => ({
+  ...(await real<typeof import("workflow/api")>()),
+  start: vi.fn(async () => ({ runId: `wrun_${Math.random()}` })),
+}));
+
+// A failing assertion prints what it was given, so a key is never given to one.
+
+const guests: string[] = [];
+// Guests are counted, and pnpm test runs the guest tests on this database next.
+afterAll(() =>
+  owner.query(
+    `update auth."user" set guest = false where id = any($1::text[])`,
+    [guests],
+  ),
+);
+afterEach(() => vi.restoreAllMocks());
+
+/** A shop with its sample orders, no case, and a key to it. */
+async function keyed({ guest = false } = {}) {
+  const ws = await shop();
+  await owner.query("delete from cases where workspace_id = $1", [ws]);
+  // A guest's shop has its guest's id.
+  const userId = guest ? ws : randomUUID();
+  if (guest) guests.push(userId);
+  await owner.query(
+    `insert into auth."user" (id, name, email, guest) values ($1, 'Test', $2, $3)`,
+    [userId, `${userId}@example.com`, guest],
+  );
+  const member = {
+    userId,
+    workspaceId: ws,
+    role: "admin" as const,
+    ...(guest && { guest }),
+  };
+  const made = await makeKey(member, "Till");
+  if (typeof made === "string") throw new Error(made);
+  return { ws, member, key: made.key, keyId: made.id };
+}
+
+const ticket = {
+  from: "c1@example.com",
+  subject: "Torn hat",
+  message: "It came torn. SECRET-WORDS",
+};
+
+type Sent = {
+  authorization?: string | null;
+  idempotency?: string | null;
+  type?: string | null;
+  length?: string;
+  body?: BodyInit;
+};
+function post(key: string, sent: Sent = {}) {
+  const {
+    authorization = `Bearer ${key}`,
+    idempotency = "order-1",
+    type = "application/json",
+    length,
+    body = JSON.stringify(ticket),
+  } = sent;
+  const headers = new Headers();
+  if (authorization !== null) headers.set("authorization", authorization);
+  if (idempotency !== null) headers.set("idempotency-key", idempotency);
+  if (type !== null) headers.set("content-type", type);
+  if (length !== undefined) headers.set("content-length", length);
+  const req = new Request("http://localhost:3000/api/v1/tickets", {
+    method: "POST",
+    headers,
+    body,
+    duplex: "half",
+  } as RequestInit);
+  return POST(req, { params: Promise.resolve({}) });
+}
+const read = (key: string, id: string) =>
+  GET(
+    new Request(`http://localhost:3000/api/v1/cases/${id}`, {
+      headers: { authorization: `Bearer ${key}` },
+    }),
+    { params: Promise.resolve({ id }) },
+  );
+
+/** The status, the code and the sentence of an error. */
+async function failed(res: Response) {
+  expect(res.headers.get("cache-control")).toBe("private, no-store");
+  const { error, message, ...more } = await res.json();
+  expect(more).toEqual({});
+  return [res.status, error, message];
+}
+const bad = (message: string) => [400, "bad_request", message];
+const usual = (code: keyof typeof apiErrors) => [
+  apiErrors[code].status,
+  code,
+  apiErrors[code].message,
+];
+const casesOf = async (ws: string) =>
+  (await owner.query("select id from cases where workspace_id = $1", [ws]))
+    .rows;
+
+test("the codes and statuses are the ones promised", () =>
+  expect(
+    Object.fromEntries(
+      Object.entries(apiErrors).map(([code, e]) => [code, e.status]),
+    ),
+  ).toEqual({
+    bad_request: 400,
+    idempotency_key_missing: 400,
+    bad_key: 401,
+    shop_full: 403,
+    not_found: 404,
+    key_reused: 409,
+    too_large: 413,
+    too_many_requests: 429,
+    internal: 500,
+  }));
+
+test("a ticket is answered with its case, and the same again with the same", async () => {
+  const { ws, key } = await keyed();
+  const first = await post(key);
+  expect(first.status).toBe(201);
+  expect(first.headers.get("cache-control")).toBe("private, no-store");
+  expect(first.headers.get("idempotent-replayed")).toBeNull();
+  expect(first.headers.get("access-control-allow-origin")).toBeNull();
+  const made = await first.json();
+  const [{ id }] = await casesOf(ws);
+  expect(made).toEqual({
+    id,
+    state: "working",
+    subject: "Torn hat",
+    openedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/),
+    action: null,
+    reply: null,
+    question: null,
+    url: `http://localhost:3000/cases/${id}`,
+  });
+
+  const again = await post(key, {
+    type: "Application/JSON; charset=utf-8",
+  });
+  expect(again.status).toBe(201);
+  expect(again.headers.get("idempotent-replayed")).toBe("true");
+  expect(await again.json()).toEqual(made);
+  expect(await casesOf(ws)).toHaveLength(1);
+
+  const got = await read(key, id);
+  expect(got.status).toBe(200);
+  expect(got.headers.get("cache-control")).toBe("private, no-store");
+  expect(await got.json()).toEqual(made);
+});
+
+test("a missing, malformed, unknown and revoked key get the same answer", async () => {
+  const { ws, member, key, keyId } = await keyed();
+  const unknown = `shp_${"a".repeat(43)}`;
+  const answers = [
+    await post(key, { authorization: null }),
+    await post(key, { authorization: "Bearer nothing" }),
+    await post(unknown),
+  ];
+  expect((await revokeKey(member, keyId)) === "ok").toBe(true);
+  answers.push(await post(key), await read(key, "case1"));
+  for (const res of answers)
+    expect(await failed(res)).toEqual(usual("bad_key"));
+  expect(await casesOf(ws)).toEqual([]);
+});
+
+test("the Idempotency-Key: missing, and not 1 to 200 printable characters", async () => {
+  const { ws, key } = await keyed();
+  for (const idempotency of [null, "", "  "])
+    expect(await failed(await post(key, { idempotency }))).toEqual(
+      usual("idempotency_key_missing"),
+    );
+  for (const idempotency of ["a".repeat(201), "a\tb", "caf\u00e9"])
+    expect(await failed(await post(key, { idempotency }))).toEqual(
+      bad("Idempotency-Key: 1 to 200 printable ASCII characters"),
+    );
+  expect(await casesOf(ws)).toEqual([]);
+  expect(
+    (await post(key, { idempotency: "a ~".padEnd(200, "!") })).status,
+  ).toBe(201);
+});
+
+test("a body that is not a ticket is refused by the name of what is wrong, and never repeated", async () => {
+  const { ws, key } = await keyed();
+  const notObject = "The body is not a JSON object.";
+  const unstorable = "no NUL characters and no half of an emoji";
+  const long = "f".repeat(61);
+  for (const [body, message] of [
+    ["SECRET-WORDS", notObject],
+    ["", notObject],
+    ["[]", notObject],
+    ["null", notObject],
+    ['"SECRET-WORDS"', notObject],
+    // Not UTF-8.
+    [new Uint8Array([0x22, 0xff, 0x22]), notObject],
+    [{}, "from: an email address of at most 254 characters"],
+    [
+      { ...ticket, from: "SECRET-WORDS" },
+      "from: an email address of at most 254 characters",
+    ],
+    [{ ...ticket, subject: "" }, "subject: 1 to 200 characters"],
+    [{ ...ticket, subject: 7 }, "subject: 1 to 200 characters"],
+    [{ ...ticket, subject: "a\0b" }, `subject: ${unstorable}`],
+    [
+      { ...ticket, message: "m".repeat(10_001) },
+      "message: 1 to 10,000 characters",
+    ],
+    [{ ...ticket, [long]: "SECRET-WORDS" }, `Unknown field: ${"f".repeat(60)}`],
+    [{ form: "a@example.com" }, "Unknown field: form"],
+  ] as const) {
+    const sent =
+      typeof body === "string" || body instanceof Uint8Array
+        ? body
+        : JSON.stringify(body);
+    expect(await failed(await post(key, { body: sent as BodyInit }))).toEqual(
+      bad(message),
+    );
+  }
+  for (const type of [null, "text/plain", "application/jsonp"])
+    expect(await failed(await post(key, { type }))).toEqual(
+      bad("Content-Type must be application/json."),
+    );
+  expect(await casesOf(ws)).toEqual([]);
+});
+
+describe("a body of more than 64 KB", () => {
+  /** A ticket padded with spaces to this many bytes: fine but for its size. */
+  const padded = (bytes: number) => JSON.stringify(ticket).padEnd(bytes, " ");
+
+  test.each([
+    ["no Content-Length", undefined],
+    ["a Content-Length that says less", "10"],
+    ["a Content-Length that says so", "65537"],
+  ])("is too large with %s", async (_, length) => {
+    const { ws, key } = await keyed();
+    expect(
+      await failed(await post(key, { body: padded(65_537), length })),
+    ).toEqual(usual("too_large"));
+    expect(await casesOf(ws)).toEqual([]);
+  });
+
+  test("65,536 bytes are taken, whatever Content-Length says", async () => {
+    const { key } = await keyed();
+    const res = await post(key, { body: padded(65_536), length: "999999" });
+    expect(res.status).toBe(201);
+  });
+
+  test("is dropped at the bound, not read to its end", async () => {
+    const { key } = await keyed();
+    let sent = 0;
+    const cancelled = vi.fn();
+    const endless = new ReadableStream({
+      pull(to) {
+        sent += 1024;
+        // Ends after 1 MB, so that reading it all fails the test, not the run.
+        if (sent > 1_048_576) to.close();
+        else to.enqueue(new Uint8Array(1024).fill(32));
+      },
+      cancel: cancelled,
+    });
+    expect(await failed(await post(key, { body: endless }))).toEqual(
+      usual("too_large"),
+    );
+    expect(cancelled).toHaveBeenCalled();
+    expect(sent).toBeLessThan(80_000);
+  });
+});
+
+test("another ticket under the same Idempotency-Key is key_reused", async () => {
+  const { ws, key } = await keyed();
+  await post(key);
+  const other = JSON.stringify({ ...ticket, subject: "Torn stove" });
+  expect(await failed(await post(key, { body: other }))).toEqual(
+    usual("key_reused"),
+  );
+  expect(await casesOf(ws)).toHaveLength(1);
+});
+
+test("a guest's full shop takes no more", async () => {
+  const { ws, key } = await keyed({ guest: true });
+  await withWorkspace(ws, (tx) =>
+    tx.insert(cases).values(
+      Array.from({ length: 10 }, (_, i) => ({
+        workspaceId: ws,
+        id: `full${i}`,
+        fromEmail: "c1@example.com",
+        subject: "Help",
+        message: "Please help.",
+        state: "closed" as const,
+      })),
+    ),
+  );
+  expect(await failed(await post(key))).toEqual(usual("shop_full"));
+});
+
+test("a case that is nowhere is not_found, a NUL in its id too", async () => {
+  const { key } = await keyed();
+  for (const id of ["case_nothing", "case\0"])
+    expect(await failed(await read(key, id))).toEqual(usual("not_found"));
+});
+
+test("the 61st request of a minute is told how long to wait", async () => {
+  const { ws, key } = await keyed();
+  for (let i = 0; i < 60; i++) expect((await read(key, "no")).status).toBe(404);
+  const res = await post(key);
+  const wait = Number(res.headers.get("retry-after"));
+  expect(wait).toBeGreaterThan(0);
+  expect(wait).toBeLessThanOrEqual(60);
+  expect(await failed(res)).toEqual(usual("too_many_requests"));
+  expect(await casesOf(ws)).toEqual([]);
+});
+
+test("an error inside is a plain sentence, and a log line without what was sent", async () => {
+  const { key } = await keyed();
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  // As Drizzle throws: the query's parameters around the reason.
+  vi.mocked(start).mockRejectedValueOnce(
+    new Error(`Failed query, params: ${ticket.from},${ticket.message}`, {
+      cause: new Error("connection lost"),
+    }),
+  );
+  expect(await failed(await post(key))).toEqual(usual("internal"));
+  expect(log.mock.calls).toEqual([["POST /api/v1/tickets: connection lost"]]);
+  // And the same again gets through.
+  const again = await post(key);
+  expect(again.status).toBe(201);
+  expect(again.headers.get("idempotent-replayed")).toBe("true");
+});
+
+describe("what came of a ticket", () => {
+  async function sent() {
+    const who = await keyed();
+    const { id } = await (await post(who.key)).json();
+    const now = async () => {
+      const text = await (await read(who.key, id)).text();
+      expect(text).not.toContain(ticket.from);
+      expect(text).not.toContain("SECRET-WORDS");
+      return JSON.parse(text);
+    };
+    return { ...who, id: id as string, now };
+  }
+  const reply = "We have refunded your hat.";
+  const draft = (ws: string, id: string) =>
+    withWorkspace(ws, (tx) =>
+      saveProposal(
+        tx,
+        id,
+        {
+          action: "refund",
+          orderNumber: 10001,
+          lines: [{ lineId: "o1-hat", quantity: 1 }],
+          amountCents: 2400,
+          clauses: ["4.1"],
+          reply,
+        },
+        "agent",
+      ),
+    );
+  const ask = (ws: string, id: string, question: string, proposalId?: string) =>
+    withWorkspace(ws, (tx) =>
+      openAsk(tx, {
+        caseId: id,
+        proposalId: proposalId ?? null,
+        rule: "over_limit",
+        question,
+        found: [],
+        wouldDo: "",
+      }),
+    );
+
+  test("while it waits: the open question, and no action or reply of a draft", async () => {
+    const { ws, id, now } = await sent();
+    const { id: proposalId } = await draft(ws, id);
+    const earlier = await ask(ws, id, "Was it answered?", proposalId);
+    await ask(ws, id, "Shall I refund the hat?", proposalId);
+    await withWorkspace(ws, async (tx) => {
+      await tx.insert(decisions).values({
+        workspaceId: ws,
+        askId: earlier.id,
+        choice: "approve",
+        userId: "u1",
+      });
+      // Newer than the open one, so time alone would pick it.
+      await tx.insert(asks).values({
+        workspaceId: ws,
+        id: "ask_later",
+        caseId: id,
+        rule: "over_limit",
+        question: "Answered too",
+        found: [],
+        wouldDo: "",
+        createdAt: new Date(Date.now() + 60_000),
+      });
+      await tx.insert(decisions).values({
+        workspaceId: ws,
+        askId: "ask_later",
+        choice: "approve",
+        userId: "u1",
+      });
+    });
+    expect(await now()).toMatchObject({
+      state: "waiting",
+      action: null,
+      reply: null,
+      question: {
+        text: "Shall I refund the hat?",
+        askedAt: expect.stringMatching(/Z$/),
+      },
+    });
+  });
+
+  test("a question is there only while the case waits", async () => {
+    const { ws, id, now } = await sent();
+    await ask(ws, id, "Shall I?");
+    await owner.query(
+      "update cases set state = 'taken_over' where workspace_id = $1",
+      [ws],
+    );
+    expect(await now()).toMatchObject({
+      state: "taken_over",
+      question: null,
+    });
+  });
+
+  test("closed: what the shop did and the reply, and no question", async () => {
+    const { ws, id, now } = await sent();
+    const { id: proposalId } = await draft(ws, id);
+    await ask(ws, id, "Shall I?", proposalId);
+    // As a person's approval leaves it.
+    await owner.query(
+      "update cases set state = 'working' where workspace_id = $1",
+      [ws],
+    );
+    expect(await execute(ws, proposalId)).toBe("done");
+    expect(await now()).toMatchObject({
+      state: "closed",
+      action: { type: "refund", orderNumber: 10001, amountCents: 2400 },
+      reply,
+      question: null,
+    });
+  });
+});

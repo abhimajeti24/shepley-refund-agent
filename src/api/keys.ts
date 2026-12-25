@@ -5,14 +5,9 @@ import { hasRole } from "@/auth/roles";
 import { apiKey } from "@/db/auth-schema";
 import { authDb, authTransaction } from "@/db/client";
 import { dropData } from "@/lib/log";
+import { keyLimits } from "./facts";
 
-export const keyLimits = {
-  active: 10,
-  guestActive: 1,
-  guestEver: 20,
-  perMinute: 60,
-  name: 60,
-} as const;
+export { keyLimits };
 
 export type KeyRow = {
   id: string;
@@ -74,23 +69,27 @@ export async function makeKey(
   }).catch(dropData);
 }
 
-/** Active keys before revoked ones, each newest first. */
+/** Active keys before revoked ones, each newest first, 100 at most. */
 export async function listKeys(member: Member): Promise<KeyRow[]> {
   if (!hasRole(member.role, "admin")) return [];
-  return authDb
-    .select({
-      id: apiKey.id,
-      name: apiKey.name,
-      prefix: apiKey.prefix,
-      by: apiKey.createdBy,
-      createdAt: apiKey.createdAt,
-      lastUsedAt: apiKey.lastUsedAt,
-      revokedAt: apiKey.revokedAt,
-    })
-    .from(apiKey)
-    .where(eq(apiKey.organizationId, member.workspaceId))
-    .orderBy(sql`${apiKey.revokedAt} is not null`, desc(apiKey.createdAt))
-    .catch(dropData);
+  return (
+    authDb
+      .select({
+        id: apiKey.id,
+        name: apiKey.name,
+        prefix: apiKey.prefix,
+        by: apiKey.createdBy,
+        createdAt: apiKey.createdAt,
+        lastUsedAt: apiKey.lastUsedAt,
+        revokedAt: apiKey.revokedAt,
+      })
+      .from(apiKey)
+      .where(eq(apiKey.organizationId, member.workspaceId))
+      .orderBy(sql`${apiKey.revokedAt} is not null`, desc(apiKey.createdAt))
+      // A script may make and revoke one on every deploy.
+      .limit(100)
+      .catch(dropData)
+  );
 }
 
 /** A key already revoked is `not_found`: there is nothing left to stop. */
@@ -117,15 +116,29 @@ export async function revokeKey(
 const bearer = /^Bearer (shp_[A-Za-z0-9_-]{43})$/;
 
 /**
+ * Keys over their minute, by hash, and until when. They are answered from here,
+ * so that too many requests cost the database nothing. Only keys that exist get
+ * in. One revoked meanwhile still hears "too many" until its time is over.
+ */
+const refused = new Map<string, number>();
+
+const wait = (until: number, now: Date) => ({
+  retryAfter: Math.ceil((until - now.getTime()) / 1000),
+});
+
+/**
  * Who a request's key belongs to, counted against its minute. The hash names
  * the key, so this is the one query that does not know the workspace yet.
  */
-export async function useKey(
+export async function checkKey(
   headers: Headers,
   now = new Date(),
 ): Promise<KeyUse | "bad_key" | { retryAfter: number }> {
   const key = bearer.exec(headers.get("authorization") ?? "")?.[1];
   if (!key) return "bad_key";
+  const hash = hashOf(key);
+  const until = refused.get(hash);
+  if (until !== undefined && now.getTime() < until) return wait(until, now);
   const at = sql`${now.toISOString()}::timestamptz`;
   // A minute runs from the first request in it, not from when the key was made.
   const over = sql`(${apiKey.windowCount} = 0 or ${apiKey.windowStart} <= ${at} - interval '60 seconds')`;
@@ -137,7 +150,7 @@ export async function useKey(
       windowCount: sql`case when ${over} then 1 else ${apiKey.windowCount} + 1 end`,
       lastUsedAt: now,
     })
-    .where(and(eq(apiKey.hash, hashOf(key)), isNull(apiKey.revokedAt)))
+    .where(and(eq(apiKey.hash, hash), isNull(apiKey.revokedAt)))
     .returning({
       workspaceId: apiKey.organizationId,
       keyId: apiKey.id,
@@ -150,7 +163,13 @@ export async function useKey(
   if (!used) return "bad_key";
   const { count: requests, start, ...use } = used;
   if (requests <= keyLimits.perMinute) return use;
-  const left = Math.ceil((start.getTime() + 60_000 - now.getTime()) / 1000);
   // Another server's clock may be a little off.
-  return { retryAfter: Math.min(60, Math.max(1, left)) };
+  const left = Math.min(
+    60_000,
+    Math.max(1000, start.getTime() + 60_000 - now.getTime()),
+  );
+  for (const [other, end] of refused)
+    if (end <= now.getTime()) refused.delete(other);
+  refused.set(hash, now.getTime() + left);
+  return wait(now.getTime() + left, now);
 }

@@ -1,6 +1,10 @@
 import { and, eq, sql } from "drizzle-orm";
 import { getRun, start } from "workflow/api";
-import { HookConflictError } from "workflow/errors";
+import {
+  HookConflictError,
+  RunExpiredError,
+  WorkflowRunNotFoundError,
+} from "workflow/errors";
 import { openCase } from "@/agent/cases";
 import { type Choice, decide, undoDecision } from "@/asks/asks";
 import { AuthError, type Member } from "@/auth/guard";
@@ -29,7 +33,13 @@ const LOOK_AGAIN_MS = 500;
 const hasBegun = (runId: string) =>
   getRun(runId).status.then(
     (status) => status !== "pending",
-    () => false,
+    (e) => {
+      // No such run, or one whose records are gone, as a guest's are: nothing
+      // is wrong. A service that does not answer should show.
+      if (!WorkflowRunNotFoundError.is(e) && !RunExpiredError.is(e))
+        logError(`run ${runId}`, e);
+      return false;
+    },
   );
 
 /** Whether the start that won has written its run down, or the case has moved on. */

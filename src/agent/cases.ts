@@ -33,7 +33,8 @@ export type CaseDetail = Ticket & {
 const workspaceId = sql<string>`current_setting('app.workspace_id', true)`;
 
 /**
- * Stores a ticket. The customer is whoever has exactly this address, or nobody.
+ * Stores a ticket. The customer is whoever has this address, whatever its
+ * capitals, or nobody. The case keeps the address as it was sent.
  * It arrives at `at`, or now. It runs under the shop's newest policy and limits,
  * or, when its turns are `recorded`, under the built-in ones they were made with.
  */
@@ -46,7 +47,7 @@ export async function openCase(
   const senders = await tx
     .select({ id: shopCustomers.id })
     .from(shopCustomers)
-    .where(eq(shopCustomers.email, ticket.fromEmail))
+    .where(sql`lower(${shopCustomers.email}) = lower(${ticket.fromEmail})`)
     .limit(2);
   const { policyVersion, limitsVersion } = recorded
     ? builtIn

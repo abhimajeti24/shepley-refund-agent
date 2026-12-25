@@ -2,7 +2,12 @@ import Anthropic from "@anthropic-ai/sdk";
 import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { getRun, type Run, start } from "workflow/api";
-import { HookConflictError, WorkflowStartError } from "workflow/errors";
+import {
+  HookConflictError,
+  RunExpiredError,
+  WorkflowRunNotFoundError,
+  WorkflowStartError,
+} from "workflow/errors";
 import { getWorld } from "workflow/runtime";
 import { openTicket } from "@/api/tickets";
 import { story } from "@/app/(app)/cases/[id]/story";
@@ -385,6 +390,33 @@ describe("the same request twice", () => {
     expect((await look(ws)).cases).toMatchObject([
       { state: "closed", runId: null },
     ]);
+  });
+
+  test.each([
+    ["is not there", new WorkflowRunNotFoundError("wrun_x"), 0],
+    ["has expired", new RunExpiredError("gone"), 0],
+    ["gets no answer", new Error("the service refuses"), 1],
+  ])("a run that %s is read as not begun, logged only if unexpected", async (_, error, lines) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const ws = await emptyShop();
+    vi.mocked(start).mockRejectedValueOnce(lost());
+    await expect(openTicket(real(ws), ticket, "k1")).rejects.toThrow();
+    const read = vi.spyOn((await getWorld()).runs, "get");
+    read.mockRejectedValueOnce(error);
+    nextStart(async () => {
+      await owner.query(
+        "update cases set state = 'closed' where workspace_id = $1",
+        [ws],
+      );
+      refusedForNobody();
+    });
+    expect(
+      await opened(real(ws), ticket, "k1").finally(() => read.mockRestore()),
+    ).toMatchObject({ repeated: true });
+    expect(log.mock.calls).toEqual(
+      Array(lines).fill([expect.stringContaining("the service refuses")]),
+    );
+    log.mockRestore();
   });
 
   test.each([

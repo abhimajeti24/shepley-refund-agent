@@ -4,15 +4,9 @@ import { openCase } from "@/agent/cases";
 import { withWorkspace } from "@/db/client";
 import { cases } from "@/db/schema";
 import { isFull, oneAtATime, startCase } from "@/flows/start";
+import { ticketLimits } from "./facts";
 
-/** How much one ticket may hold, in characters, and its request in bytes. */
-export const ticketLimits = {
-  from: 254,
-  subject: 200,
-  message: 10_000,
-  idempotencyKey: 200,
-  bodyBytes: 65_536,
-} as const;
+export { ticketLimits };
 
 /**
  * Postgres cannot store a NUL. Of half an emoji it would store something else,
