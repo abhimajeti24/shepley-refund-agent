@@ -1,6 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { waitForHook, waitForSleep } from "@workflow/vitest";
 import { eq, sql } from "drizzle-orm";
+import pg from "pg";
 import { describe, expect, test, vi } from "vitest";
 import { getHookByToken, getRun, type Run, start } from "workflow/api";
 import { getWorld } from "workflow/runtime";
@@ -39,6 +40,7 @@ import { sampleShopProvider } from "@/shop/provider";
 import { setStopped } from "@/shop/stop";
 import { seedAnswer } from "../../evals/fixture";
 import { lateYes } from "../helpers/answers";
+import { person } from "../helpers/auth";
 import { workedBy2b } from "../helpers/crew-2b";
 import { owner } from "../helpers/db";
 import { toolUse } from "../helpers/model";
@@ -49,6 +51,28 @@ import {
   savePolicy,
   shop,
 } from "../helpers/shop";
+
+// The steps run in this process, from a bundle of their own that no mock
+// reaches. So their mail goes the way it goes when live, with a key nobody has,
+// and ends at this stand-in.
+vi.hoisted(() => {
+  process.env.MAIL_TRANSPORT = "resend";
+  process.env.RESEND_API_KEY = "made-up";
+  process.env.MAIL_FROM = "Shepley <mail@example.com>";
+});
+type Sent = { to: string; subject: string; text: string; key: string | null };
+/** Every try at a mail, oldest first. */
+const tried: Sent[] = [];
+/** What the stand-in does for an address before it says yes. */
+const instead = new Map<string, () => Promise<Response | undefined>>();
+vi.stubGlobal("fetch", async (url: unknown, init?: RequestInit) => {
+  if (url !== "https://api.resend.com/emails")
+    throw new Error("A test tried to reach the network");
+  const mail = JSON.parse(String(init?.body)) as Omit<Sent, "key">;
+  const key = new Headers(init?.headers).get("Idempotency-Key");
+  tried.push({ ...mail, key });
+  return (await instead.get(mail.to)?.()) ?? Response.json({ id: "sent" });
+});
 
 let ids = 0;
 /** One recorded answer from the single agent's model. */
@@ -1207,7 +1231,8 @@ describe.concurrent("a case as a durable run", () => {
     });
     const run = await begin(ws);
     const askId = await asked(run, ws);
-    // Nothing is timed while a person decides: the ask waits as long as it takes.
+    // Nobody in this shop wants a mail, so nothing is timed while a person
+    // decides: the ask waits as long as it takes.
     await expect(waitForSleep(run, { timeout: 1500 })).rejects.toThrow();
     const [p] = (await look(ws)).asks;
     await answer(ws, askId, {
@@ -1920,6 +1945,238 @@ describe.concurrent("a case as a durable run", () => {
     await letItGo(run);
     expect(await run.returnValue).toBe("closed");
     expect(await look(ws)).toMatchObject({ actions: [{ kind: "refund" }] });
+  });
+
+  describe("the mail while it waits", () => {
+    const [seconds, minutes, hours] = [1000, 60_000, 3_600_000];
+    const until = <T>(check: () => T | Promise<T>) =>
+      vi.waitFor(check, { timeout: 40_000, interval: 100 });
+    const eventsOf = async (run: Run<unknown>) =>
+      (
+        await (
+          await getWorld()
+        ).events.list({
+          runId: run.runId,
+          pagination: { limit: 1000 },
+          resolveData: "all",
+        })
+      ).data;
+    /** The run's sleeps that are not over, and how long each is. */
+    async function sleeps(run: Run<unknown>) {
+      const events = await eventsOf(run);
+      return events.flatMap((e) =>
+        e.eventType === "wait_created" &&
+        !events.some(
+          (o) =>
+            o.eventType === "wait_completed" &&
+            o.correlationId === e.correlationId,
+        )
+          ? [
+              {
+                id: e.correlationId,
+                length: +new Date(e.eventData.resumeAt) - +e.createdAt,
+              },
+            ]
+          : [],
+      );
+    }
+    /**
+     * The pending sleep of this length. The one before an answer still runs
+     * beside the five seconds for undo, so the first one found will not do.
+     */
+    const sleeping = (run: Run<unknown>, length: number) =>
+      until(async () => {
+        const found = (await sleeps(run)).find(
+          (s) => Math.abs(s.length - length) < length / 2,
+        );
+        if (!found) throw new Error(`no sleep of ${length} ms`);
+        return found.id;
+      });
+    /** Lets a sleep of this length be over at once. */
+    async function pass(run: Run<unknown>, length: number) {
+      const id = await sleeping(run, length);
+      await run.wakeUp({ correlationIds: [id] });
+      await until(async () =>
+        expect((await sleeps(run)).map((s) => s.id)).not.toContain(id),
+      );
+    }
+    const mailed = (to: string) => tried.filter((m) => m.to === to);
+    const stepsOf = async (run: Run<unknown>) => {
+      const { data } = await (await getWorld()).steps.list({
+        runId: run.runId,
+        resolveData: "none",
+      });
+      return data.map((s) => s.stepName.split("//").at(-1)).sort();
+    };
+    /** A case that waits, in a shop with one admin. */
+    async function waiting(who?: Parameters<typeof person>[2]) {
+      const ws = await replayed(crew(refundHat), { refundLimit: 1000 });
+      const { userId, email } = await person(ws, "admin", who);
+      const run = await begin(ws);
+      return { ws, userId, email, run, askId: await asked(run, ws) };
+    }
+    /** The run goes on with the approval, once. */
+    async function goesOut(ws: string, run: Run<unknown>) {
+      await pass(run, 5 * seconds);
+      await wentOut(ws, run);
+    }
+    async function wentOut(ws: string, run: Run<unknown>) {
+      expect(await run.returnValue).toBe("closed");
+      expect(await look(ws)).toMatchObject({
+        refunded: 2400,
+        asks: [{ rule: "over_limit" }],
+        actions: [{ kind: "refund" }],
+      });
+    }
+
+    test("one after five minutes, one more after a day, and then it still waits for the answer", async () => {
+      const { ws, userId, email, run, askId } = await waiting();
+      await sleeping(run, 5 * minutes);
+      expect(mailed(email)).toEqual([]);
+
+      await pass(run, 5 * minutes);
+      await sleeping(run, 24 * hours);
+      const first = {
+        subject: "A case is waiting for you: refund of $24.00",
+        text: expect.stringContaining(`/asks/${askId}`),
+        key: `ask-mail/${askId}/${userId}/first`,
+      };
+      expect(mailed(email)).toMatchObject([first]);
+
+      await pass(run, 24 * hours);
+      await until(() => expect(mailed(email)).toHaveLength(2));
+      expect(mailed(email)[1]).toMatchObject({
+        subject: "Still waiting: refund of $24.00",
+        key: `ask-mail/${askId}/${userId}/reminder`,
+      });
+      await expect(waitForSleep(run, { timeout: 1500 })).rejects.toThrow();
+      expect(await run.status).toBe("running");
+
+      expect(await approve(ws, askId)).toEqual({ ok: true });
+      await goesOut(ws, run);
+      expect(mailed(email)).toHaveLength(2);
+    });
+
+    test("answered within the five minutes: none, also when they are over", async () => {
+      const { ws, email, run, askId } = await waiting();
+      await sleeping(run, 5 * minutes);
+      expect(await approve(ws, askId)).toEqual({ ok: true });
+      await sleeping(run, 5 * seconds);
+      await pass(run, 5 * minutes);
+      await wentOut(ws, run);
+      expect(mailed(email)).toEqual([]);
+      expect(await stepsOf(run)).not.toContain("mailAskStep");
+    });
+
+    test.for([
+      { name: "the first mail", mails: 1 },
+      { name: "the reminder", mails: 2 },
+    ])("answered while $name is being sent: it goes on with that answer", async ({
+      mails,
+    }) => {
+      const { ws, email, run, askId } = await waiting();
+      if (mails === 2) {
+        await pass(run, 5 * minutes);
+        await sleeping(run, 24 * hours);
+      }
+      const { promise, resolve } = Promise.withResolvers<undefined>();
+      instead.set(email, () => promise);
+      await pass(run, mails === 1 ? 5 * minutes : 24 * hours);
+      await until(() => expect(mailed(email)).toHaveLength(mails));
+      // Stored, and the run woken, before the mail is through.
+      expect(await approve(ws, askId)).toEqual({ ok: true });
+      expect((await eventsOf(run)).map((e) => e.eventType)).toContain(
+        "hook_received",
+      );
+      expect(await stepsOf(run)).not.toContain("decisionStep");
+      resolve(undefined);
+      await goesOut(ws, run);
+      expect(mailed(email)).toHaveLength(mails);
+    });
+
+    test("sending fails on every try: the case waits on and can be answered, and no log names anyone", async () => {
+      // Kept here: the other tests that run beside this one clear a mock's calls.
+      const lines: string[] = [];
+      const print = console.error;
+      const log = vi.spyOn(console, "error").mockImplementation((...args) => {
+        lines.push(args.join(" "));
+        print(...args);
+      });
+      const { ws, email, run, askId } = await waiting();
+      instead.set(email, async () =>
+        Response.json(
+          { name: "rate_limit_exceeded", message: `not to ${email}` },
+          { status: 429 },
+        ),
+      );
+      await pass(run, 5 * minutes);
+      await sleeping(run, 24 * hours);
+      expect(mailed(email)).toHaveLength(4);
+      expect(new Set(mailed(email).map((m) => m.key)).size).toBe(1);
+      log.mockRestore();
+      expect(
+        lines.filter(
+          (l) => l === "ask mail: mail was not accepted: rate_limit_exceeded",
+        ),
+      ).toHaveLength(4);
+      expect(lines.join("\n")).not.toContain(email);
+
+      expect((await look(ws)).state).toBe("waiting");
+      expect(await approve(ws, askId)).toEqual({ ok: true });
+      await goesOut(ws, run);
+    });
+
+    test("nobody can say who wants mail: the ask stands, and the mail looks again", async () => {
+      const ws = await replayed(crew(refundHat), { refundLimit: 1000 });
+      const { email } = await person(ws, "admin");
+      // Of all that asks a pool itself, only this shop's looks fail.
+      const query = pg.Pool.prototype.query;
+      const lost = vi
+        .spyOn(pg.Pool.prototype, "query")
+        .mockImplementation(function (this: pg.Pool, ...args: unknown[]) {
+          const [q, values] = args as [{ text?: string }, unknown[]?];
+          return q.text?.includes("ask_mail") && values?.includes(ws)
+            ? Promise.reject(new Error("connection lost"))
+            : Reflect.apply(query, this, args);
+        } as typeof query);
+      const run = await begin(ws);
+      await asked(run, ws);
+      await sleeping(run, 5 * minutes);
+      lost.mockRestore();
+      await pass(run, 5 * minutes);
+      await until(() => expect(mailed(email)).toHaveLength(1));
+      expect((await look(ws)).asks).toMatchObject([{ rule: "over_limit" }]);
+    });
+
+    test("its shop is deleted while it sleeps: no mail, and it ends", async () => {
+      const { ws, email, run, askId } = await waiting();
+      await sleeping(run, 5 * minutes);
+      await authDb.delete(organization).where(eq(organization.id, ws));
+      await pass(run, 5 * minutes);
+      await sleeping(run, 24 * hours);
+      expect(await stepOf(run, "mailAskStep")).toBe("completed");
+      await wake(`ask:${askId}`);
+      expect(await run.returnValue).toBe("gone");
+      expect(mailed(email)).toEqual([]);
+    });
+
+    test.for([
+      { name: "a guest", who: { guest: true } },
+      { name: "someone who turned it off", who: { off: true } },
+    ])("the run of $name has no sleep and no step more than before", async ({
+      who,
+    }) => {
+      const { ws, email, run, askId } = await waiting(who);
+      await expect(waitForSleep(run, { timeout: 1500 })).rejects.toThrow();
+      const before = ["agentStep", "gateStep", "openAskStep"];
+      expect(await stepsOf(run)).toEqual(before);
+      expect(await approve(ws, askId)).toEqual({ ok: true });
+      await goesOut(ws, run);
+      expect(await stepsOf(run)).toEqual(
+        [...before, "decisionStep", "executeStep"].sort(),
+      );
+      expect(mailed(email)).toEqual([]);
+    });
   });
 
   test("with no recording and no model key, a person gets the case", async () => {

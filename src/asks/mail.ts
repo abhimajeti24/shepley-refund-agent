@@ -121,7 +121,11 @@ export function askMail(
   };
 }
 
-/** How many mails about asks one person gets in a UTC day. Sign-in links share the host's 100. */
+/**
+ * How many mails about asks one person gets in a UTC day. Sign-in links share
+ * the host's 100. A mail that failed keeps its place, so after an outage a
+ * person may get none for the rest of that day. The app still shows the case.
+ */
 const MOST_A_DAY = 20;
 const DAY = 86_400_000;
 /** Resend forgets a key after 24 hours, and would then deliver a repeat as a second mail. */

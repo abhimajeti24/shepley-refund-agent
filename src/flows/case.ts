@@ -16,6 +16,7 @@ import {
   openAsk,
 } from "@/asks/asks";
 import { byHand } from "@/asks/by-hand";
+import { type MailKind, mailAsk, wanting } from "@/asks/mail";
 import {
   inWords,
   orderChanged,
@@ -37,6 +38,7 @@ import {
 } from "@/db/schema";
 import { gate, UNREAD, warning } from "@/gate/gate";
 import { env } from "@/lib/env";
+import { logError } from "@/lib/log";
 import { recordUses } from "@/memory/answers";
 import type { CaseState } from "@/shop/actions";
 import { execute } from "@/shop/executor";
@@ -47,6 +49,11 @@ const MODEL = "claude-opus-5-5";
 const EFFORT = "medium";
 /** How long a person has to stop an action before it goes out. */
 const UNDO = "5s";
+/** How long a case waits before people are told by mail, and then once more. */
+const MAILS = [
+  ["5m", "first"],
+  ["24h", "reminder"],
+] as const;
 /** How often a case may be held at its action before a person has it. */
 const MOST_HELD = 10;
 
@@ -120,7 +127,7 @@ async function pass(
   return carryOut(workspaceId, caseId, next, held);
 }
 
-/** Opens the ask and waits for a person's answer. */
+/** Opens the ask and waits for a person's answer, telling them by mail that it waits. */
 async function putToPerson(
   workspaceId: string,
   caseId: string,
@@ -132,8 +139,18 @@ async function putToPerson(
     token: `ask:${askId}`,
   });
   await answered.getConflict();
-  await openAskStep(workspaceId, caseId, askId, question);
-  await answered;
+  const { mail } = await openAskStep(workspaceId, caseId, askId, question);
+  // Made once and raced each time: an answer that comes while a mail is being
+  // sent would go to the wait of the race before, and be lost.
+  const answer = answered.then(() => true as const);
+  if (mail)
+    for (const [wait, kind] of MAILS) {
+      if (await Promise.race([answer, sleep(wait).then(() => false as const)]))
+        break;
+      // Only news: the case waits all the same when it cannot be sent.
+      await mailAskStep(workspaceId, askId, kind).catch(() => {});
+    }
+  await answer;
   answered.dispose();
   const decided = await decisionStep(workspaceId, askId);
   if (decided === "gone") return "gone";
@@ -428,12 +445,13 @@ async function aboutStep(
   };
 }
 
+/** Puts the ask, and says whether anyone wants a mail about it. */
 async function openAskStep(
   workspaceId: string,
   caseId: string,
   askId: string,
   question: Question,
-) {
+): Promise<{ mail: boolean }> {
   "use step";
   await withWorkspace(workspaceId, async (tx) => {
     let said = await warningOf(tx, caseId);
@@ -444,7 +462,29 @@ async function openAskStep(
     const found = [...new Set([...said, ...question.found])];
     await openAsk(tx, { id: askId, caseId, ...question, found });
   });
+  // The ask is there, so not knowing this must not break the case. The step
+  // that mails looks for itself.
+  const people = await wanting(workspaceId).catch((e) =>
+    logError("who wants ask mail", e),
+  );
+  return { mail: people?.length !== 0 };
 }
+
+/**
+ * ponytail: a shop's people are mailed one after another, 10 seconds each at
+ * most, and the host stops a step after 300. Should all of them hang, that is
+ * enough for about 25 people. The way out for a larger shop: a step for each.
+ */
+async function mailAskStep(workspaceId: string, askId: string, kind: MailKind) {
+  "use step";
+  try {
+    await mailAsk(workspaceId, askId, kind, new Date());
+  } catch (e) {
+    logError("ask mail", e);
+    throw e;
+  }
+}
+mailAskStep.maxRetries = 3;
 
 /** The crew's warning about the case's message, if it has one. */
 async function warningOf(tx: Tx, caseId: string): Promise<string[]> {

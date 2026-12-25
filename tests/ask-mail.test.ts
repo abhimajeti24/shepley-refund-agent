@@ -4,7 +4,6 @@ import { setTimeout as wait } from "node:timers/promises";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { askMail, mailAsk, wanting } from "@/asks/mail";
 import { gateRules, reasonWords } from "@/asks/words";
-import type { Role } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
 import {
   askMails,
@@ -17,7 +16,7 @@ import {
 import type { Action } from "@/gate/limits";
 import { env } from "@/lib/env";
 import { MailRefused, sendMail } from "@/lib/mail";
-import { newEmail } from "./helpers/auth";
+import { newEmail, person } from "./helpers/auth";
 import { bareWorkspace, owner } from "./helpers/db";
 
 // Each works as it is, until a test makes one call of it fail.
@@ -125,30 +124,6 @@ To stop these mails, open ${env.BETTER_AUTH_URL}/account`,
       "It needs a person's answer.",
     ));
 });
-
-/** Someone in this shop, added the way a version from before the column does it. */
-async function person(
-  ws: string,
-  role: Role,
-  { guest = false, off = false } = {},
-) {
-  const [userId, email] = [randomUUID(), newEmail(role)];
-  await owner.query(
-    `insert into auth."user" (id, name, email, guest) values ($1, 'P', $2, $3)`,
-    [userId, email, guest],
-  );
-  await owner.query(
-    `insert into auth.member (id, organization_id, user_id, role, created_at)
-     values ($1, $2, $1, $3, now())`,
-    [userId, ws, role],
-  );
-  if (off)
-    await owner.query(
-      "update auth.member set ask_mail = false where user_id = $1",
-      [userId],
-    );
-  return { userId, email };
-}
 
 type Spec = {
   rule?: string;

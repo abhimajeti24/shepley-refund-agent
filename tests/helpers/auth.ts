@@ -1,7 +1,9 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { GET, POST } from "@/app/api/auth/[...all]/route";
+import type { Role } from "@/auth/roles";
 import { env } from "@/lib/env";
+import { owner } from "./db";
 
 export const newEmail = (name = "person") =>
   `${name}-${randomUUID()}@example.com`;
@@ -77,4 +79,28 @@ export async function createWorkspace(headers: Headers, name: string) {
   );
   if (!res.ok) throw new Error(`workspace: ${res.status} ${await res.text()}`);
   return { workspaceId: (await res.json()).id as string, headers };
+}
+
+/** Someone in this shop, added the way a version from before the column does it. */
+export async function person(
+  ws: string,
+  role: Role,
+  { guest = false, off = false } = {},
+) {
+  const [userId, email] = [randomUUID(), newEmail(role)];
+  await owner.query(
+    `insert into auth."user" (id, name, email, guest) values ($1, 'P', $2, $3)`,
+    [userId, email, guest],
+  );
+  await owner.query(
+    `insert into auth.member (id, organization_id, user_id, role, created_at)
+     values ($1, $2, $1, $3, now())`,
+    [userId, ws, role],
+  );
+  if (off)
+    await owner.query(
+      "update auth.member set ask_mail = false where user_id = $1",
+      [userId],
+    );
+  return { userId, email };
 }
