@@ -3,6 +3,8 @@ import { expect, type Page } from "@playwright/test";
 
 /** No serious axe findings, and nothing wider than the window on a small phone. */
 export async function inspect(page: Page, screen: string) {
+  // After a link the title comes a moment later than the page.
+  await expect(page).toHaveTitle(/./);
   // The front page leaves out what is far off the screen. Colours there do not
   // finish fading, and axe cannot judge all of them, so here nothing is left out.
   await page.evaluate(() => {
@@ -16,14 +18,18 @@ export async function inspect(page: Page, screen: string) {
     await page.emulateMedia({ colorScheme });
     // Colours fade when the theme changes. Measure them once they have arrived.
     // What is tied to the scroll position never finishes by itself.
-    await page.evaluate(() =>
-      Promise.all(
+    // A page that is drawn again can break one off and start another.
+    await page.evaluate(async () => {
+      const running = () =>
         document
           .getAnimations()
-          .filter((a) => a.timeline === document.timeline)
-          .map((a) => a.finished),
-      ),
-    );
+          .filter(
+            (a) =>
+              a.timeline === document.timeline && a.playState === "running",
+          );
+      while (running().length)
+        await Promise.allSettled(running().map((a) => a.finished));
+    });
     const { violations } = await new AxeBuilder({ page }).analyze();
     const found = violations
       .filter((v) => v.impact === "serious" || v.impact === "critical")
