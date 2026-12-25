@@ -5,9 +5,11 @@ import {
   actsTurns,
   colleague,
   expect,
+  nameWorkspace,
   playActs,
   recording,
   saying,
+  signInAsNewPerson,
   test,
   textOf,
   underVersions,
@@ -263,3 +265,40 @@ test("only admins see Stop all runs", async ({ page, browser }) => {
   await approver.reload();
   await expect(approver.getByText("Runs are stopped.")).toHaveCount(0);
 });
+
+for (const name of ["Stop all runs", "Runs stopped. Resume"])
+  test(`"${name}" in a tab of one shop changes nothing in another`, async ({
+    page,
+  }) => {
+    const context = page.context();
+    const pressed = (tab: Page) => tab.getByRole("button", { name });
+    /** A new shop, on a page that does not ask for news, with this button. */
+    const open = async (tab: Page, shop: string) => {
+      await signInAsNewPerson(tab);
+      await nameWorkspace(tab, shop);
+      await tab.goto("/account");
+      if (name !== "Stop all runs")
+        await tab.getByRole("button", { name: "Stop all runs" }).click();
+      await expect(pressed(tab)).toBeVisible();
+    };
+    await open(page, "First shop");
+    const first = await context.cookies();
+    await context.clearCookies();
+    const other = await context.newPage();
+    await open(other, "Second shop");
+
+    // The page becomes the other shop's, whose own button says the same.
+    const header = page.getByRole("banner");
+    await expect(header).toContainText("First shop");
+    await pressed(page).click();
+    await expect(header).toContainText("Second shop");
+    await expect(pressed(page)).toBeVisible();
+    await other.reload();
+    await expect(pressed(other)).toBeVisible();
+
+    await context.clearCookies();
+    await context.addCookies(first);
+    await page.reload();
+    await expect(header).toContainText("First shop");
+    await expect(pressed(page)).toBeVisible();
+  });

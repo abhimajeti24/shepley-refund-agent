@@ -7,11 +7,16 @@ import { withWorkspace } from "@/db/client";
 import { stopAll } from "@/flows/start";
 import { stopped } from "@/shop/stop";
 
-/** Stops or resumes all runs. Bound to what the button said, so two clicks agree. */
-async function setRuns(stop: boolean) {
+/**
+ * Stops or resumes all runs. Bound to what the button said, so two clicks agree,
+ * and to the workspace it was drawn for, which is only compared. After a sign-in
+ * to another one, a press changes nothing and brings that one's page.
+ */
+async function setRuns(workspace: string, stop: boolean) {
   "use server";
   try {
-    await stopAll(await requireMember(await headers(), "admin"), stop);
+    const member = await requireMember(await headers(), "admin");
+    if (member.workspaceId === workspace) await stopAll(member, stop);
   } catch (e) {
     // Someone no longer an admin sees the notice instead, after the refresh.
     if (!(e instanceof AuthError)) throw e;
@@ -35,7 +40,10 @@ export async function StopAll() {
       </p>
     ) : null;
   return (
-    <form action={setRuns.bind(null, !paused)} className="my-2">
+    <form
+      action={setRuns.bind(null, member.workspaceId, !paused)}
+      className="my-2"
+    >
       <button
         type="submit"
         className={`min-h-11 cursor-pointer rounded-sm px-4 transition-colors ${
