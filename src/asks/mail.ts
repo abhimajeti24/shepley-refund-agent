@@ -1,4 +1,5 @@
 import { and, asc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import type { Member } from "@/auth/guard";
 import { hasRole, ROLES } from "@/auth/roles";
 import { member, user } from "@/db/auth-schema";
 import { authDb, withWorkspace } from "@/db/client";
@@ -15,6 +16,11 @@ import { stillWaits } from "./queries";
 export type MailKind = "first" | "reminder";
 type Recipient = { userId: string; email: string };
 
+const mayAnswer = inArray(
+  member.role,
+  ROLES.filter((role) => hasRole(role, "approver")),
+);
+
 /** The addresses are read from the sign-in tables: approvers and admins who want mail, no guests. */
 export async function wanting(workspaceId: string): Promise<Recipient[]> {
   return authDb
@@ -24,16 +30,47 @@ export async function wanting(workspaceId: string): Promise<Recipient[]> {
     .where(
       and(
         eq(member.organizationId, workspaceId),
-        inArray(
-          member.role,
-          ROLES.filter((role) => hasRole(role, "approver")),
-        ),
+        mayAnswer,
         eq(member.askMail, true),
         eq(user.guest, false),
       ),
     )
     .orderBy(asc(user.id))
     .catch(dropData);
+}
+
+/** Someone's own row, if its role gets mail now. The session may be behind it. */
+const ownRow = ({ userId, workspaceId }: Member) =>
+  and(
+    eq(member.userId, userId),
+    eq(member.organizationId, workspaceId),
+    mayAnswer,
+  );
+
+/** Whether someone wants mail. Null for those who get none anyway. */
+export async function wantsMail(who: Member): Promise<boolean | null> {
+  if (who.guest) return null;
+  const [row] = await authDb
+    .select({ on: member.askMail })
+    .from(member)
+    .where(ownRow(who))
+    .catch(dropData);
+  return row?.on ?? null;
+}
+
+/** Someone turns their own mails on or off. */
+export async function setAskMail(
+  who: Member,
+  on: boolean,
+): Promise<"ok" | "forbidden"> {
+  if (who.guest) return "forbidden";
+  const changed = await authDb
+    .update(member)
+    .set({ askMail: on })
+    .where(ownRow(who))
+    .returning({ id: member.id })
+    .catch(dropData);
+  return changed.length ? "ok" : "forbidden";
 }
 
 /** Why an ask waits, after "Why: ". A forgotten gate rule does not compile. */
@@ -126,7 +163,7 @@ export function askMail(
  * the host's 100. A mail that failed keeps its place, so after an outage a
  * person may get none for the rest of that day. The app still shows the case.
  */
-const MOST_A_DAY = 20;
+export const MOST_A_DAY = 20;
 const DAY = 86_400_000;
 /** Resend forgets a key after 24 hours, and would then deliver a repeat as a second mail. */
 const REPEATS_FOR = 23 * 3_600_000;

@@ -1,10 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
+import { refresh } from "next/cache";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { askMail, mailAsk, wanting } from "@/asks/mail";
+import { askMailAction } from "@/app/(app)/(settings)/account/actions";
+import Account from "@/app/(app)/(settings)/account/page";
+import { askMail, mailAsk, setAskMail, wanting, wantsMail } from "@/asks/mail";
 import { gateRules, reasonWords } from "@/asks/words";
-import { withWorkspace } from "@/db/client";
+import type { Role } from "@/auth/roles";
+import { authDb, withWorkspace } from "@/db/client";
 import {
   askMails,
   asks,
@@ -15,15 +20,27 @@ import {
 } from "@/db/schema";
 import type { Action } from "@/gate/limits";
 import { env } from "@/lib/env";
-import { MailRefused, sendMail } from "@/lib/mail";
-import { newEmail, person } from "./helpers/auth";
+import { MailRefused, onlyReachesOwner, sendMail } from "@/lib/mail";
+import { newEmail, person, signIn } from "./helpers/auth";
 import { bareWorkspace, owner } from "./helpers/db";
 
 // Each works as it is, until a test makes one call of it fail.
 vi.mock("@/lib/mail", async (real) => {
   const it = await real<typeof import("@/lib/mail")>();
-  return { ...it, sendMail: vi.fn(it.sendMail) };
+  return {
+    ...it,
+    sendMail: vi.fn(it.sendMail),
+    onlyReachesOwner: vi.fn(it.onlyReachesOwner),
+  };
 });
+// What Next.js gives a page and an action.
+let asking = new Headers();
+vi.mock("next/headers", () => ({ headers: async () => asking }));
+vi.mock("next/cache", () => ({ refresh: vi.fn() }));
+vi.mock("next/navigation", async (real) => ({
+  ...(await real<typeof import("next/navigation")>()),
+  useRouter: () => ({}),
+}));
 afterEach(() => {
   vi.resetAllMocks();
   vi.restoreAllMocks();
@@ -291,6 +308,158 @@ describe("who gets it", () => {
     const admin = await person(ws, "admin");
     await mailAsk(ws, await ask(other), "first", now);
     expect(mailTo(admin)).toEqual([]);
+  });
+});
+
+describe("the switch", () => {
+  /** Everyone in these shops, and whether they want mail. */
+  const allIn = async (...shops: string[]) =>
+    Object.fromEntries(
+      (
+        await owner.query(
+          "select user_id, ask_mail from auth.member where organization_id = any($1)",
+          [shops],
+        )
+      ).rows.map((r) => [r.user_id, r.ask_mail]),
+    );
+  /** As the session says it, which may be behind the row. */
+  const as = (
+    { userId }: { userId: string },
+    workspaceId: string,
+    role: Role,
+  ) => ({
+    userId,
+    workspaceId,
+    role,
+  });
+
+  test.each([
+    "approver",
+    "admin",
+  ] as const)("an %s turns their own off and on, and nobody else's", async (role) => {
+    const [ws, other] = await Promise.all([bareWorkspace(), bareWorkspace()]);
+    const one = await person(ws, role);
+    await person(ws, role);
+    await person(ws, "approver", { off: true });
+    await person(other, role);
+    const me = as(one, ws, role);
+    const before = await allIn(ws, other);
+    expect(await wantsMail(me)).toBe(true);
+
+    expect(await setAskMail(me, false)).toBe("ok");
+    expect(await allIn(ws, other)).toEqual({ ...before, [one.userId]: false });
+    expect(await wantsMail(me)).toBe(false);
+    expect((await wanting(ws)).map((p) => p.userId)).not.toContain(one.userId);
+    // Pressed in a second tab too.
+    expect(await setAskMail(me, false)).toBe("ok");
+
+    expect(await setAskMail(me, true)).toBe("ok");
+    expect(await allIn(ws, other)).toEqual(before);
+    expect((await wanting(ws)).map((p) => p.userId)).toContain(one.userId);
+  });
+
+  test("a viewer and a guest have none, whatever the session still says", async () => {
+    const [ws, other] = await Promise.all([bareWorkspace(), bareWorkspace()]);
+    const viewer = await person(ws, "viewer");
+    const guest = await person(ws, "admin", { guest: true });
+    const elsewhere = await person(other, "admin");
+    const before = await allIn(ws, other);
+    for (const who of [
+      as(viewer, ws, "viewer"),
+      as(viewer, ws, "admin"),
+      { ...as(guest, ws, "admin"), guest: true as const },
+      as(elsewhere, ws, "admin"),
+      as({ userId: randomUUID() }, ws, "admin"),
+    ]) {
+      expect(await setAskMail(who, false)).toBe("forbidden");
+      expect(await wantsMail(who)).toBeNull();
+    }
+    expect(await allIn(ws, other)).toEqual(before);
+  });
+
+  /** Signed in, and the person the action and the page then see. */
+  async function signedIn(role: Role, options?: { off: boolean }) {
+    const ws = await bareWorkspace();
+    const one = await person(ws, role, options);
+    asking = await signIn(one.email);
+    return { ...one, ws };
+  }
+  const page = async () =>
+    renderToStaticMarkup(await Account()).replaceAll("&#x27;", "'");
+  const LABEL = "Mail me when a case waits";
+  const NOTE =
+    "After five minutes, and once more after a day. At most 20 a day.";
+  const OWNER_ONLY = "This site's mail reaches only its owner for now.";
+
+  test.each([
+    "approver",
+    "admin",
+  ] as const)("an %s sees it, as it is", async (role) => {
+    const { userId } = await signedIn(role);
+    const on = await page();
+    expect(on).toMatch(/<h2[^>]*>Email<\/h2>/);
+    expect(on).toContain(LABEL);
+    expect(on).toContain(NOTE);
+    expect(on).not.toContain(OWNER_ONLY);
+    expect(on).toMatch(/<input[^>]* checked=""/);
+    await owner.query(
+      "update auth.member set ask_mail = false where user_id = $1",
+      [userId],
+    );
+    expect(await page()).not.toMatch(/<input[^>]* checked=""/);
+  });
+
+  test("a site whose mail reaches only its owner says so there", async () => {
+    await signedIn("admin");
+    vi.mocked(onlyReachesOwner).mockReturnValue(true);
+    expect(await page()).toContain(`${NOTE} ${OWNER_ONLY}`);
+  });
+
+  test("a viewer does not see it", async () => {
+    await signedIn("viewer");
+    const shown = await page();
+    expect(shown).toContain("Passkeys");
+    expect(shown).not.toMatch(/<h2[^>]*>Email<\/h2>|Mail me|<input/);
+  });
+
+  test("a press is saved for whoever is signed in, and for nobody else", async () => {
+    const { userId, ws } = await signedIn("admin");
+    expect(await askMailAction(userId, false)).toBeUndefined();
+    expect(await allIn(ws)).toEqual({ [userId]: false });
+    // Next.js sends the page again with the reply, and that shows the state.
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    // The screen of someone who has signed out since, in the same browser.
+    expect(await askMailAction(randomUUID(), true)).toEqual({
+      problem: "You are signed in as someone else now. Reload the page.",
+    });
+    expect(await askMailAction(userId, "yes")).toEqual({
+      problem: "That could not be read. Reload the page and try again.",
+    });
+    expect(await allIn(ws)).toEqual({ [userId]: false });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  test("a save that is refused or fails says why", async () => {
+    const { userId, ws } = await signedIn("admin");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(authDb, "update").mockImplementationOnce(() => {
+      throw new Error("connection lost");
+    });
+    expect(await askMailAction(userId, false)).toEqual({
+      problem: "Something went wrong. Try again.",
+    });
+    expect(log.mock.calls).toEqual([["ask mail switch: connection lost"]]);
+
+    await owner.query(
+      "update auth.member set role = 'viewer' where user_id = $1",
+      [userId],
+    );
+    expect(await askMailAction(userId, false)).toEqual({
+      problem: "Only approvers and admins get these mails.",
+    });
+    expect(await allIn(ws)).toEqual({ [userId]: true });
+    expect(refresh).not.toHaveBeenCalled();
   });
 });
 

@@ -7,6 +7,7 @@ import {
   followLink,
   linkFor,
   nameWorkspace,
+  setRole,
   signedInADayAgo,
   signInAsNewPerson,
   test,
@@ -703,6 +704,139 @@ test("before scripts run, a press saves nothing", async ({ browser }) => {
   await bare.waitForTimeout(1_000);
   await expect(bare).toHaveURL("/limits");
   await context.close();
+});
+
+test.describe("the mails about waiting cases", () => {
+  const LABEL = "Mail me when a case waits";
+  const NOTE =
+    "After five minutes, and once more after a day. At most 20 a day.";
+  const part = (page: Page) =>
+    main(page).getByRole("region", { name: "Email", exact: true });
+  const mailMe = (page: Page) =>
+    part(page).getByRole("checkbox", { name: LABEL, exact: true });
+  const said = (page: Page) => part(page).getByRole("status");
+  /** Everything the page says from here on, each with the state it is said beside. */
+  const listen = (page: Page) =>
+    part(page).evaluateHandle((el) => {
+      const heard: [string | null, boolean | undefined][] = [];
+      new MutationObserver(() =>
+        heard.push([
+          el.querySelector("output")?.textContent ?? null,
+          el.querySelector("input")?.checked,
+        ]),
+      ).observe(el, { childList: true, characterData: true, subtree: true });
+      return heard;
+    });
+
+  test("turned off by keyboard on a small phone, they stay off", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 700 });
+    await newShop(page);
+    await page.goto("/account");
+    await expect(mailMe(page)).toBeChecked();
+    await expect(mailMe(page)).toHaveAccessibleDescription(NOTE);
+    // A reply that comes when it is let through.
+    const reply = Promise.withResolvers<void>();
+    await page.route("**/account", async (route) => {
+      if (route.request().method() === "POST") await reply.promise;
+      await route.fallback();
+    });
+    const sent = countSent(page);
+    const heard = await listen(page);
+    await page
+      .getByRole("navigation", { name: "Settings" })
+      .getByRole("link", { name: "API keys" })
+      .focus();
+    await page.keyboard.press("Tab");
+    await expect(mailMe(page)).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(said(page)).toHaveText("Saving…");
+    await expect(mailMe(page)).toHaveAttribute("aria-disabled", "true");
+    // Held meanwhile, and not lost from under the keyboard.
+    await page.keyboard.press("Space");
+    await part(page).getByText(LABEL).click({ force: true });
+    await expect(mailMe(page)).not.toBeChecked();
+    await expect(mailMe(page)).toBeFocused();
+    reply.resolve();
+    await expect(said(page)).toHaveText("Saved.");
+    await expect(mailMe(page)).toBeFocused();
+    expect(await heard.jsonValue()).toEqual([
+      ["Saving…", false],
+      ["Saved.", false],
+    ]);
+    expect(sent).toHaveLength(1);
+    await inspect(page, "mails just turned off");
+
+    // The browser's own way back shows what is saved, not what was there before.
+    await page
+      .getByRole("navigation", { name: "Settings" })
+      .getByRole("link", { name: "Limits" })
+      .click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Limits");
+    await page.goBack();
+    await expect(mailMe(page)).not.toBeChecked();
+    await page.reload();
+    await expect(mailMe(page)).not.toBeChecked();
+    await expect(said(page)).toHaveText("");
+    // And on again, by its words.
+    await part(page).getByText(LABEL).click();
+    await expect(said(page)).toHaveText("Saved.");
+    await page.reload();
+    await expect(mailMe(page)).toBeChecked();
+  });
+
+  test("a save that fails goes back, and says why", async ({ page }) => {
+    const email = await newShop(page);
+    await page.goto("/account");
+    await page.route("**/account", (route) =>
+      route.request().method() === "POST" ? route.abort() : route.fallback(),
+    );
+    const heard = await listen(page);
+    const LOST =
+      "No reply came back, so this may or may not have gone through. Reload the page to see.";
+    await mailMe(page).click();
+    await expect(said(page)).toHaveText(LOST);
+    await expect(mailMe(page)).toBeChecked();
+    expect(await heard.jsonValue()).toEqual([
+      ["Saving…", false],
+      [LOST, true],
+    ]);
+    await inspect(page, "mails with a lost reply");
+    await page.unroute("**/account");
+
+    // Made a viewer since the page was opened.
+    await setRole(email, "viewer");
+    await mailMe(page).click();
+    await expect(said(page)).toHaveText(
+      "Only approvers and admins get these mails.",
+    );
+    await expect(mailMe(page)).toBeChecked();
+    await page.reload();
+    await expect(
+      main(page).getByRole("heading", { name: "Passkeys" }),
+    ).toBeVisible();
+    await expect(part(page)).toHaveCount(0);
+    await expect(main(page).getByRole("checkbox")).toHaveCount(0);
+
+    await setRole(email, "approver");
+    await page.reload();
+    await expect(mailMe(page)).toBeChecked();
+    await page.context().clearCookies();
+    await mailMe(page).click();
+    await expect(page).toHaveURL(/\/sign-in$/);
+  });
+
+  test("before scripts run, it cannot be pressed", async ({ browser }) => {
+    const context = await browser.newContext({
+      javaScriptEnabled: false,
+      storageState: ACCOUNT,
+    });
+    const bare = await context.newPage();
+    await bare.goto("/account");
+    await expect(mailMe(bare)).toBeDisabled();
+    await context.close();
+  });
 });
 
 test.describe("the policy", () => {
