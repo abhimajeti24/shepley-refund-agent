@@ -3,7 +3,9 @@ import { costMicros } from "../src/agent/cost";
 import { cost } from "../src/app/(app)/cases/state";
 import {
   actsTurns,
+  askedAgain,
   colleague,
+  declinedAndParked,
   expect,
   nameWorkspace,
   playActs,
@@ -221,6 +223,26 @@ test("a case under the shop's own policy and limits says which, and another says
     );
   }
   await inspect(page, "a case under the shop's own policy");
+});
+
+test("a case parked again before its next question is there still updates by itself", async ({
+  page,
+}) => {
+  await withAsks(page);
+  await page.goto("/cases");
+  await maya(page).click();
+  const question = page.getByRole("link", { name: "Open the question" });
+  await expect(question).toBeVisible();
+  const first = await question.getAttribute("href");
+  const caseId = page.url().split("/").at(-1) as string;
+  await declinedAndParked(caseId);
+  await page.reload();
+  await expect(
+    page.getByText("Running. This page updates by itself while you use it."),
+  ).toBeVisible();
+  await expect(question).toHaveCount(0);
+  await askedAgain(caseId);
+  await expect(question).toHaveAttribute("href", `${first}_again`);
 });
 
 test("filters stay in the URL", async ({ page }) => {

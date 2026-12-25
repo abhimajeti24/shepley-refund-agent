@@ -221,6 +221,25 @@ export const addKeys = (
     [owner, count, state === "revoked"],
   );
 
+/** Declines a case's one ask, and leaves the case parked with no other yet. */
+export const declinedAndParked = (caseId: string) =>
+  changeOne(
+    `insert into decisions (workspace_id, ask_id, choice, reason, user_id)
+     select workspace_id, id, 'decline', 'Not this time.', 'someone'
+     from asks where case_id = $1`,
+    [caseId],
+  );
+/** Puts a case's one ask again. */
+export const askedAgain = (caseId: string) =>
+  changeOne(
+    `insert into asks
+       (workspace_id, id, case_id, proposal_id, rule, question, found, would_do)
+     select workspace_id, id || '_again', case_id, proposal_id, rule, question,
+       found, would_do
+     from asks where case_id = $1`,
+    [caseId],
+  );
+
 /** Makes the case of an ask one that was opened under this version of the policy. */
 export const askedUnder = (askId: string, version: number) =>
   changeOne(

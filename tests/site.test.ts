@@ -29,6 +29,7 @@ import {
 import { seedAnswer } from "../evals/fixture";
 import type { Row } from "../evals/score";
 import Front from "../src/app/(site)/page";
+import Privacy from "../src/app/(site)/privacy/page";
 import Results from "../src/app/(site)/results/page";
 import { Findings, Rows } from "../src/app/(site)/told";
 import robots from "../src/app/robots";
@@ -203,6 +204,26 @@ describe("the Results page", () => {
       "results/solo-sonnet-2b.json",
     ])
       expect(html).toContain(`/blob/main/evals/${file}"`);
+  });
+});
+
+describe("the Privacy page", () => {
+  const privacy = words(renderToStaticMarkup(createElement(Privacy)));
+
+  test("only the sample shop is called made up, not what a key sends", () => {
+    expect(privacy).not.toContain("The shop in it is made up");
+    expect(privacy).toContain(
+      "The sample shop is made up: its customers, orders and messages too. A ticket sent with an API key is whatever its sender puts in it.",
+    );
+  });
+
+  test("everything that is kept of a key and of a ticket is named", () => {
+    expect(privacy).toContain(
+      "Apart from those characters it keeps only a hash of the key, which cannot be turned back into it.",
+    );
+    expect(privacy).toContain(
+      "with the customer\u2019s email address, the subject and the message. The Idempotency-Key it was sent under is kept too. The sender chooses that one, so it may name an order or a person.",
+    );
   });
 });
 

@@ -19,8 +19,9 @@ export default function Privacy() {
     <div className="max-w-prose">
       <h1 className="text-3xl font-semibold">Privacy</h1>
       <p className="mt-3">
-        What this site keeps about you. The shop in it is made up: its
-        customers, orders and messages too.
+        What this site keeps about you. The sample shop is made up: its
+        customers, orders and messages too. A ticket sent with an API key is
+        whatever its sender puts in it.
       </p>
 
       <Part title="A guest shop">
@@ -69,13 +70,15 @@ export default function Privacy() {
         <p>
           For each key a shop makes, the site keeps its name, its first{" "}
           {keyLimits.prefix} characters, who made it, and when it was made, last
-          used and revoked. Of the key itself it keeps only a hash, which cannot
-          be turned back into the key. To hold a key to {keyLimits.perMinute}{" "}
-          requests a minute, it counts them.
+          used and revoked. Apart from those characters it keeps only a hash of
+          the key, which cannot be turned back into it. To hold a key to{" "}
+          {keyLimits.perMinute} requests a minute, it counts them.
         </p>
         <p>
           Every ticket sent with a key is kept in the shop as a case, with the
-          customer&rsquo;s email address and message.
+          customer&rsquo;s email address, the subject and the message. The
+          Idempotency-Key it was sent under is kept too. The sender chooses that
+          one, so it may name an order or a person.
         </p>
         <p>
           A revoked key stays in the shop&rsquo;s list. All of this is deleted

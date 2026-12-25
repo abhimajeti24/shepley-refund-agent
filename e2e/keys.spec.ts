@@ -285,6 +285,31 @@ test("a key that is revoked while it is on the screen is not offered any more", 
   await expect(name(page)).toBeVisible();
 });
 
+test("a key that is revoked elsewhere is taken off the screen, with the reason", async ({
+  page,
+}) => {
+  await newShop(page);
+  const key = await make(page);
+  const other = await page.context().newPage();
+  await other.goto("/keys");
+  await button(other, "Revoke “Till”").click();
+  await button(other, "Revoke it").click();
+  await expect(revoked(other)).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Stop all runs" }).click();
+  await expect(revoked(page)).toHaveCount(1);
+  await expect(shown(page)).toHaveCount(0);
+  const why = main(page).getByRole("status").filter({ hasText: "Till" });
+  await expect(why).toHaveText(
+    "“Till” was revoked from another page, so it is not shown any more.",
+  );
+  expect(await left(page, key)).toBe(false);
+  await inspect(page, "a key revoked elsewhere");
+  // The next one takes the place of the sentence.
+  await make(page, "Office");
+  await expect(why).toHaveCount(0);
+});
+
 test("where the clipboard refuses, the page does not say Copied", async ({
   page,
 }) => {
@@ -359,6 +384,24 @@ test("a second press makes no second key, and does not put the first one away", 
   expect(sent).toHaveLength(1);
   await page.reload();
   await expect(active(page)).toHaveCount(1);
+});
+
+test("while a key is being made, the button says so", async ({ page }) => {
+  await newShop(page);
+  let reply = () => {};
+  const held = new Promise<void>((resolve) => {
+    reply = resolve;
+  });
+  await page.route("**/keys", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue();
+  });
+  await name(page).fill("Till");
+  await button(page, "Make a key").click();
+  await expect(button(page, "Making…")).toBeFocused();
+  await expect(button(page, "Making…")).toBeDisabled();
+  reply();
+  await expect(shown(page)).toBeFocused();
 });
 
 test("two tabs revoke the same key: the second hears that it is already revoked", async ({

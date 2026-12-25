@@ -44,7 +44,7 @@ export const apiErrors = {
     status: 403,
     message: "This shop has had all the cases a guest may open.",
   },
-  not_found: { status: 404, message: "There is no case with this id." },
+  not_found: { status: 404, message: "No ticket sent with a key has this id." },
   key_reused: {
     status: 409,
     message: "This Idempotency-Key was sent before with another ticket.",

@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNotNull } from "drizzle-orm";
 import type { Tx } from "@/db/client";
 import { asks, cases, decisions, shopActions, shopOrders } from "@/db/schema";
 import type { Action } from "@/gate/limits";
@@ -28,6 +28,7 @@ export type ApiCase = {
   url: string;
 };
 
+/** Only of a ticket that was sent with a key, whichever key of the shop. */
 export async function apiCase(tx: Tx, id: string): Promise<ApiCase | null> {
   // One query: read after the state, an answer given in between would leave
   // "waiting" with no question. An ask that was put again never gets an answer,
@@ -54,7 +55,7 @@ export async function apiCase(tx: Tx, id: string): Promise<ApiCase | null> {
         eq(decisions.askId, asks.id),
       ),
     )
-    .where(eq(cases.id, id))
+    .where(and(eq(cases.id, id), isNotNull(cases.idempotencyKey)))
     .orderBy(desc(asks.createdAt))
     .limit(1);
   if (!found) return null;

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, afterEach, describe, expect, test, vi } from "vitest";
 import { start } from "workflow/api";
+import { openCase } from "@/agent/cases";
 import { apiErrors } from "@/api/facts";
 import { makeKey, revokeKey } from "@/api/keys";
 import { GET } from "@/app/api/v1/cases/[id]/route";
@@ -361,6 +362,44 @@ test("a case that is nowhere is not_found, a NUL in its id too", async () => {
   const { key } = await keyed();
   for (const id of ["case_nothing", "case\0"])
     expect(await failed(await read(key, id))).toEqual(usual("not_found"));
+});
+
+test("a key reads every ticket sent with a key of its shop, and no other case", async () => {
+  const { ws, member, key } = await keyed();
+  const { id } = await (await post(key)).json();
+  const second = await makeKey(member, "Office");
+  if (typeof second === "string") throw new Error(second);
+  expect((await read(second.key, id)).status).toBe(200);
+
+  // As a sample is opened: the shop's own, and nobody sent it.
+  const sample = await withWorkspace(ws, async (tx) => {
+    const caseId = await openCase(tx, {
+      fromEmail: ticket.from,
+      subject: ticket.subject,
+      message: ticket.message,
+    });
+    await openAsk(tx, {
+      caseId,
+      proposalId: null,
+      rule: "over_limit",
+      question: "Shall I refund the hat?",
+      found: [],
+      wouldDo: "",
+    });
+    return caseId;
+  });
+  const [theirs, nowhere] = await Promise.all(
+    [sample, "case_nothing"].map(async (id) => {
+      const res = await read(key, id);
+      return [res.status, [...res.headers], await res.text()];
+    }),
+  );
+  expect(theirs).toEqual(nowhere);
+  expect(nowhere).toEqual([
+    404,
+    expect.anything(),
+    '{"error":"not_found","message":"No ticket sent with a key has this id."}',
+  ]);
 });
 
 test("the 61st request of a minute is told how long to wait", async () => {

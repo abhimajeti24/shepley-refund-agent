@@ -69,6 +69,8 @@ export function Keys({
   /** Those made here, until the page is read again. */
   const [added, setAdded] = useState<Listed[]>([]);
   const [said, setSaid] = useState("");
+  /** The name of one that was taken off the screen. */
+  const [taken, setTaken] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
 
   // A browser may keep the whole page as it is, for its back button.
@@ -81,6 +83,12 @@ export function Keys({
   // made since. After this, its back button asks the server again.
   useEffect(() => () => router.refresh(), [router]);
 
+  // By another admin, or in another tab.
+  if (shown && keys.some((k) => k.id === shown.id && k.revoked)) {
+    setShown(null);
+    setTaken(shown.name);
+  }
+
   const all = [
     ...added.filter((a) => !keys.some((k) => k.id === a.id)),
     ...keys,
@@ -91,6 +99,10 @@ export function Keys({
 
   return (
     <>
+      <output className={`block wrap-anywhere ${taken && "mt-4"}`}>
+        {taken &&
+          `“${taken}” was revoked from another page, so it is not shown any more.`}
+      </output>
       {shown ? (
         <ShownKey
           made={shown}
@@ -116,6 +128,7 @@ export function Keys({
               }
               onMade={(made) => {
                 setSaid("");
+                setTaken("");
                 setShown(made);
                 setAdded((others) => [
                   {
@@ -159,7 +172,11 @@ export function Keys({
                   workspace={workspace}
                   listed={k}
                   onRevoked={(words) => {
-                    if (shown?.id === k.id) setShown(null);
+                    if (shown?.id === k.id) {
+                      setShown(null);
+                      // The list may have come before this answer.
+                      setTaken("");
+                    }
                     setSaid(words);
                     heading.current?.focus();
                   }}
@@ -284,7 +301,7 @@ function MakeKey({
         disabled={unready}
         className="mt-5"
       >
-        Make a key
+        {busy ? "Making…" : "Make a key"}
       </Button>
     </form>
   );

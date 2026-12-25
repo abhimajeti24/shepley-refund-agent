@@ -30,7 +30,11 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
   );
   if (!c) notFound();
   const approver = hasRole(member.role, "approver");
-  const running = c.state === "working" || c.state === "executing";
+  const running =
+    c.state === "working" ||
+    c.state === "executing" ||
+    // Parked, with the question about to be put.
+    (c.state === "waiting" && !c.openAskId);
   const ownPolicy = c.policyVersion !== builtIn.policyVersion;
   const ownLimits = c.limitsVersion !== builtIn.limitsVersion;
 
