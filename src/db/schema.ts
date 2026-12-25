@@ -12,6 +12,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { SampleName } from "../flows/samples.ts";
 import type { When } from "../memory/answers.ts";
@@ -204,9 +205,16 @@ export const cases = pgTable(
     policyVersion: integer("policy_version").notNull().default(1),
     limitsVersion: integer("limits_version").notNull().default(0),
     createdAt: at("created_at").notNull().defaultNow(),
+    /** What the shop's own system sent it under, so a repeat opens no second. */
+    idempotencyKey: text("idempotency_key"),
+    /** The durable run that works it. */
+    runId: text("run_id"),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.id] }),
+    uniqueIndex("cases_idempotency")
+      .on(t.workspaceId, t.idempotencyKey)
+      .where(sql`${t.idempotencyKey} is not null`),
     index("cases_customer").on(t.workspaceId, t.customerId),
     foreignKey({
       name: "cases_customer_fk",

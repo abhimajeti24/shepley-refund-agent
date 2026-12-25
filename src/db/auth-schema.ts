@@ -154,6 +154,32 @@ export const passkey = auth.table(
   (t) => [index("passkey_user_id_idx").on(t.userId)],
 );
 
+/**
+ * A key for a shop's own system. Only its hash is stored. Looked up before the
+ * workspace is known, so it lives here: every other query names the workspace.
+ */
+export const apiKey = auth.table(
+  "api_key",
+  {
+    id: text("id").primaryKey(),
+    organizationId: organizationId(),
+    name: text("name").notNull(),
+    /** Its first 12 characters, to tell one key from another. */
+    prefix: text("prefix").notNull(),
+    hash: text("hash").notNull().unique(),
+    createdBy: text("created_by").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    createdAt: at("created_at").notNull().defaultNow(),
+    lastUsedAt: at("last_used_at"),
+    revokedAt: at("revoked_at"),
+    /** The minute being counted, and the requests in it. */
+    windowStart: at("window_start").notNull().defaultNow(),
+    windowCount: integer("window_count").notNull().default(0),
+  },
+  (t) => [index("api_key_organization_id_idx").on(t.organizationId)],
+);
+
 export const rateLimit = auth.table("rate_limit", {
   id: text("id").primaryKey(),
   key: text("key").notNull().unique(),

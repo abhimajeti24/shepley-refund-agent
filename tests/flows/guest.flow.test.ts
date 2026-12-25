@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { getHookByToken, getRun, type Run, start } from "workflow/api";
 import { getWorld } from "workflow/runtime";
 import { openCase } from "@/agent/cases";
+import { makeKey } from "@/api/keys";
 import { closeShopAction } from "@/app/(app)/(settings)/account/actions";
 import { runSampleAction } from "@/app/(app)/asks/actions";
 import { decide } from "@/asks/asks";
@@ -422,8 +423,10 @@ describe("closing a guest shop", () => {
     const closing = await waitingOn(`close:${member.userId}`);
     const waiting = await asked(member);
     const refund = await acting(member);
+    await makeKey(member, "Till");
     expect(await rowsOf(member)).toEqual(
       expect.arrayContaining([
+        "auth.api_key",
         "auth.member",
         "auth.organization",
         "auth.session",
