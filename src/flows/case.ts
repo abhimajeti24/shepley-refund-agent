@@ -58,13 +58,12 @@ const MAILS = [
 const MOST_HELD = 10;
 
 /** What the run does next. */
-type Doing =
+type Next =
   | { work: true }
   | { proposalId: string }
   | { ask: Question }
-  | Allowed;
-/** Or what it was doing, where a step of that is out of retries. */
-type Next = Doing | { broken: Doing };
+  | Allowed
+  | { broken: string | null };
 /** What may go out, and what allowed it: a person's answer, or the gate alone. */
 type Allowed =
   | { execute: string; askId: string }
@@ -84,31 +83,37 @@ export async function caseFlow(
   "use workflow";
   let next: Next = { work: true };
   const held = { times: 0 };
+  // What was last allowed. It knows what the order was like then, however often
+  // what comes after it breaks.
+  let allowed: Allowed | null = null;
   let failures = 0;
   while (true) {
+    const broke = "broken" in next;
+    if ("execute" in next) allowed = next;
     try {
-      const after = await pass(workspaceId, caseId, next, held);
+      const after = await pass(workspaceId, caseId, next, held, allowed);
       if (typeof after === "string") return after;
       next = after;
-      failures = 0;
+      // Knowing what to ask is not yet asking it: that can still fail.
+      if (!broke) failures = 0;
     } catch {
       // A shop can be deleted under its run: then nothing is left to do. A
       // look that fails says nothing, so the run goes on.
       if (await goneStep(workspaceId, caseId).catch(() => false)) return "gone";
       // A step out of retries: a person gets the case, with the proposal in
-      // play. If even that fails, wait a minute before each new try.
-      if (++failures > 1) await sleep("1m");
-      // What it was doing goes along, however often: it knows what the order
-      // was like when the action was allowed.
-      next = "broken" in next ? next : { broken: next };
+      // play. If even that fails, wait before each new try, a minute longer
+      // each time and an hour at most: every try costs events at the host.
+      if (++failures > 1) await sleep(`${Math.min(failures - 1, 60)}m`);
+      next = { broken: inPlay(next) };
     }
   }
 }
 
-function inPlay(doing: Doing): string | null {
-  if ("proposalId" in doing) return doing.proposalId;
-  if ("ask" in doing) return doing.ask.proposalId;
-  if ("execute" in doing) return doing.execute;
+function inPlay(next: Next): string | null {
+  if ("proposalId" in next) return next.proposalId;
+  if ("ask" in next) return next.ask.proposalId;
+  if ("execute" in next) return next.execute;
+  if ("broken" in next) return next.broken;
   return null;
 }
 
@@ -117,10 +122,13 @@ async function pass(
   caseId: string,
   next: Next,
   held: { times: number },
+  allowed: Allowed | null,
 ): Promise<Next | End> {
   if ("work" in next) return agentStep(workspaceId, caseId);
   if ("broken" in next)
-    return { ask: await brokenStep(workspaceId, caseId, next.broken) };
+    return {
+      ask: await brokenStep(workspaceId, caseId, next.broken, allowed),
+    };
   if ("ask" in next) return putToPerson(workspaceId, caseId, next.ask);
   if ("proposalId" in next)
     return gateStep(workspaceId, caseId, next.proposalId);
@@ -309,17 +317,19 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
 }
 
 /**
- * The new ask keeps the order as it is now, so what changed since the action
- * was allowed is said here or never. If the shop had already acted, that is
- * this very action, and a person must see it before they approve it again.
+ * The new ask keeps the order as it is now, so what changed since a person was
+ * last asked about this proposal is said here or never. Where nobody was, it
+ * counts from when the proposal was allowed. If the shop had already acted, the
+ * change is this very action, and a person must see it before they approve it
+ * again.
  */
 async function brokenStep(
   workspaceId: string,
   caseId: string,
-  doing: Doing,
+  proposalId: string | null,
+  allowed: Allowed | null,
 ): Promise<Question> {
   "use step";
-  const proposalId = inPlay(doing);
   return withWorkspace(workspaceId, async (tx) => {
     const notes = await tx
       .select({ data: caseEvents.data })
@@ -331,21 +341,30 @@ async function brokenStep(
     const [p] = proposalId
       ? await tx.select().from(proposals).where(eq(proposals.id, proposalId))
       : [];
-    let changed: string[] = [];
-    if ("execute" in doing && p) {
-      const facts = doing.askId === null ? doing.facts : null;
-      const seen = await factsAllowed(tx, caseId, doing.askId, facts);
-      const changes = await changedSince(tx, seen, p.orderNumber);
-      if (changes.length) changed = [orderChanged, ...changes];
+    let changes: string[] = [];
+    if (p) {
+      const [asked] = await tx
+        .select({ facts: asks.facts })
+        .from(asks)
+        .where(and(eq(asks.caseId, caseId), eq(asks.proposalId, p.id)))
+        .orderBy(desc(asks.createdAt))
+        .limit(1);
+      let seen: unknown = asked?.facts;
+      if (!asked && allowed?.execute === p.id) {
+        const { askId } = allowed;
+        const facts = askId === null ? allowed.facts : null;
+        seen = await factsAllowed(tx, caseId, askId, facts);
+      }
+      changes = await changedSince(tx, seen, p.orderNumber);
     }
-    // A question that said so, and could not be put.
-    if ("ask" in doing && doing.ask.found[0] === orderChanged)
-      changed = doing.ask.found;
     return {
       proposalId,
       rule: "broken",
       question: "I couldn't finish this one. What should happen?",
-      found: [...changed, ...notes.flatMap(({ data }) => noted(data as Note))],
+      found: [
+        ...(changes.length ? [orderChanged, ...changes] : []),
+        ...notes.flatMap(({ data }) => noted(data as Note)),
+      ],
       wouldDo: p ? inWords(p) : "",
     };
   });

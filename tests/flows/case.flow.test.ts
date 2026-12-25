@@ -74,6 +74,31 @@ vi.stubGlobal("fetch", async (url: unknown, init?: RequestInit) => {
   return (await instead.get(mail.to)?.()) ?? Response.json({ id: "sent" });
 });
 
+/** Queries that lose their connection while they are in here: a part of the text, and of a value. */
+const lost = new Set<{ text: string; value: string }>();
+for (const at of [pg.Pool.prototype, pg.Client.prototype]) {
+  const query = at.query as (...args: unknown[]) => unknown;
+  at.query = function (this: unknown, ...args: unknown[]) {
+    const [q, values] = args as [{ text?: string } | undefined, unknown];
+    const gone = [...lost].some(
+      ({ text, value }) =>
+        q?.text?.includes(text) &&
+        Array.isArray(values) &&
+        values.some((v) => typeof v === "string" && v.includes(value)),
+    );
+    return gone
+      ? Promise.reject(new Error("connection lost"))
+      : query.apply(this, args);
+  } as typeof at.query;
+}
+/** Until it is called, these fail. */
+function lose(...queries: { text: string; value: string }[]) {
+  for (const q of queries) lost.add(q);
+  return () => {
+    for (const q of queries) lost.delete(q);
+  };
+}
+
 let ids = 0;
 /** One recorded answer from the single agent's model. */
 const turn = (name: string, input: unknown) =>
@@ -178,6 +203,57 @@ const begin = (ws: string, caseId = "case1") => start(caseFlow, [ws, caseId]);
 async function letItGo(run: Run<unknown>) {
   const sleep = await waitForSleep(run);
   await getRun(run.runId).wakeUp({ correlationIds: [sleep] });
+}
+const [seconds, minutes, hours] = [1000, 60_000, 3_600_000];
+const until = <T>(check: () => T | Promise<T>) =>
+  vi.waitFor(check, { timeout: 40_000, interval: 100 });
+const eventsOf = async (run: Run<unknown>) =>
+  (
+    await (
+      await getWorld()
+    ).events.list({
+      runId: run.runId,
+      pagination: { limit: 1000 },
+      resolveData: "all",
+    })
+  ).data;
+/** The run's sleeps that are not over, and how long each is. */
+async function sleeps(run: Run<unknown>) {
+  const events = await eventsOf(run);
+  return events.flatMap((e) =>
+    e.eventType === "wait_created" &&
+    !events.some(
+      (o) =>
+        o.eventType === "wait_completed" && o.correlationId === e.correlationId,
+    )
+      ? [
+          {
+            id: e.correlationId,
+            length: +new Date(e.eventData.resumeAt) - +e.createdAt,
+          },
+        ]
+      : [],
+  );
+}
+/**
+ * The pending sleep of this length. The one before an answer still runs
+ * beside the five seconds for undo, so the first one found will not do.
+ */
+const sleeping = (run: Run<unknown>, length: number) =>
+  until(async () => {
+    const found = (await sleeps(run)).find(
+      (s) => Math.abs(s.length - length) < length / 2,
+    );
+    if (!found) throw new Error(`no sleep of ${length} ms`);
+    return found.id;
+  });
+/** Lets a sleep of this length be over at once. */
+async function pass(run: Run<unknown>, length: number) {
+  const id = await sleeping(run, length);
+  await run.wakeUp({ correlationIds: [id] });
+  await until(async () =>
+    expect((await sleeps(run)).map((s) => s.id)).not.toContain(id),
+  );
 }
 /** The ask the run now waits on, once stored: its wake is registered first. */
 async function asked(run: Run<unknown>, ws: string): Promise<string> {
@@ -1510,6 +1586,15 @@ describe.concurrent("a case as a durable run", () => {
       expect((await all(ws)).actions).toHaveLength(2);
     });
 
+    /** The question about what broke, once it is put. */
+    const askedAbout = (ws: string, run: Run<unknown>) =>
+      until(async () => {
+        // Where the look at what broke failed too, the run waits before the next.
+        await run.wakeUp();
+        const found = (await all(ws)).asks.find((a) => a.rule === "broken");
+        if (!found) throw new Error("not asked yet");
+        return found;
+      });
     /** Makes every try at a step throw, whatever is tried on case1. */
     const linesLost = {
       breaks: `update proposals set lines = '[null]' where case_id = 'case1'`,
@@ -1557,21 +1642,13 @@ describe.concurrent("a case as a durable run", () => {
         if (c.undone) expect(await stopIt(ws, askId)).toBe("undone");
         expect((await sql(c.breaks)).rowCount).toBeGreaterThan(0);
       });
-      const until = <T>(check: () => Promise<T>) =>
-        vi.waitFor(check, { timeout: 40_000, interval: 200 });
       await until(async () =>
         expect(["completed", "failed"]).toContain(
           await stepOf(mine.run, "brokenStep"),
         ),
       );
       await sql(c.repairs);
-      const ask = await until(async () => {
-        // Where that look failed too, the run waits a minute before the next.
-        await mine.run.wakeUp();
-        const found = (await all(ws)).asks.find((a) => a.rule === "broken");
-        if (!found) throw new Error("not asked yet");
-        return found;
-      });
+      const ask = await askedAbout(ws, mine.run);
       expect(ask).toMatchObject({
         caseId: "case1",
         proposalId: await draftOf(ws, "case1"),
@@ -1595,6 +1672,132 @@ describe.concurrent("a case as a durable run", () => {
       expect(await mine.run.returnValue).toBe("closed");
       expect((await all(ws)).actions).toHaveLength(2);
     });
+
+    test("approved, and the run cannot read that while the other goes out: the question says what changed", async () => {
+      const ws = await twoTickets(credit, 1000);
+      const [mine, other] = [await begin(ws), await begin(ws, "case2")];
+      const askId = await asked(mine, ws);
+      const theirs = await asked(other, ws);
+      const read = lose({ text: `"decisions"."choice"`, value: askId });
+      expect(await approve(ws, askId)).toEqual({ ok: true });
+      // Nor can it look at what broke, until the other is out.
+      const p = await draftOf(ws, "case1");
+      const looked = lose({ text: `from "proposals"`, value: p });
+      await approve(ws, theirs);
+      await letItGo(other);
+      expect(await other.returnValue).toBe("closed");
+      await until(async () =>
+        expect(await stepOf(mine, "decisionStep")).toBe("failed"),
+      );
+      read();
+      looked();
+      const ask = await askedAbout(ws, mine);
+      expect(ask).toMatchObject({ caseId: "case1", proposalId: p });
+      expect(ask.found.slice(0, 2)).toEqual([
+        "The order changed while this waited:",
+        "$39.00 in store credit was given.",
+      ]);
+    });
+
+    test.for([
+      {
+        name: "says so",
+        before: false,
+        told: "$39.00 in store credit was given.",
+      },
+      {
+        name: "says what is new since the question that told of the first change",
+        before: true,
+        told: "$5.00 more was refunded.",
+      },
+    ])("the order changed under a question, and putting it again fails for good: the next $name", async ({
+      before,
+      told,
+    }) => {
+      const ws = await twoTickets(credit, 1000);
+      const [mine, other] = [await begin(ws), await begin(ws, "case2")];
+      let askId = await asked(mine, ws);
+      await approve(ws, await asked(other, ws));
+      await letItGo(other);
+      expect(await other.returnValue).toBe("closed");
+      const changed = { ok: false, why: "facts_changed" };
+      if (before) {
+        expect(await approve(ws, askId)).toMatchObject(changed);
+        askId = await asked(mine, ws);
+        await withWorkspace(ws, (tx) =>
+          tx
+            .update(shopOrders)
+            .set({ refundedCents: 500 })
+            .where(eq(shopOrders.id, "o1")),
+        );
+      }
+      const again = lose({ text: `select "facts" from "asks"`, value: askId });
+      expect(await approve(ws, askId)).toMatchObject(changed);
+      const ask = await askedAbout(ws, mine);
+      again();
+      expect(ask.found).toEqual(["The order changed while this waited:", told]);
+    });
+  });
+
+  test("the shop acted, and that cannot be written down: the question shows the refund itself", async () => {
+    const reply = "Refunded, and only this test says it so.";
+    const ws = await replayed(crew({ ...refundHat, reply }), {
+      refundLimit: 1000,
+    });
+    const run = await begin(ws);
+    await approve(ws, await asked(run, ws));
+    const closing = lose({ text: `update "cases"`, value: reply });
+    await letItGo(run);
+    const ask = await until(async () => {
+      const found = (await look(ws)).asks.find((a) => a.rule === "broken");
+      if (!found) throw new Error("not asked yet");
+      return found;
+    });
+    closing();
+    expect(ask.found).toEqual([
+      "The order changed while this waited:",
+      "$24.00 more was refunded.",
+      "1 more of hat was refunded or replaced.",
+    ]);
+    // So a second yes would be a second refund, and the shop has none left.
+    expect(await approve(ws, ask.id)).toMatchObject({
+      ok: false,
+      why: "refused",
+    });
+    expect(await look(ws)).toMatchObject({
+      refunded: 2400,
+      actions: [{ kind: "refund" }],
+    });
+  });
+
+  test("a question that cannot be put: it waits longer before each new try, and then a person has it", async () => {
+    const reply = "On its way, and only this test says it so.";
+    const ws = await replayed(crew({ ...refundHat, reply }), {
+      refundLimit: 1000,
+    });
+    const put = lose({ text: `insert into "asks"`, value: reply });
+    const run = await begin(ws);
+    const waits: number[] = [];
+    while (waits.length < 3) {
+      const { id, length } = await until(async () => {
+        const [found] = await sleeps(run);
+        if (!found) throw new Error("it does not wait");
+        return found;
+      });
+      waits.push(Math.round(length / minutes));
+      if (waits.length === 3) put();
+      await run.wakeUp({ correlationIds: [id] });
+      await until(async () =>
+        expect((await sleeps(run)).map((s) => s.id)).not.toContain(id),
+      );
+    }
+    expect(waits).toEqual([1, 2, 3]);
+    await until(async () =>
+      expect(await look(ws)).toMatchObject({
+        state: "waiting",
+        asks: [{ rule: "broken" }],
+      }),
+    );
   });
 
   test("a choice made by hand, and the order changes before it goes out: it says what changed", async () => {
@@ -1948,58 +2151,6 @@ describe.concurrent("a case as a durable run", () => {
   });
 
   describe("the mail while it waits", () => {
-    const [seconds, minutes, hours] = [1000, 60_000, 3_600_000];
-    const until = <T>(check: () => T | Promise<T>) =>
-      vi.waitFor(check, { timeout: 40_000, interval: 100 });
-    const eventsOf = async (run: Run<unknown>) =>
-      (
-        await (
-          await getWorld()
-        ).events.list({
-          runId: run.runId,
-          pagination: { limit: 1000 },
-          resolveData: "all",
-        })
-      ).data;
-    /** The run's sleeps that are not over, and how long each is. */
-    async function sleeps(run: Run<unknown>) {
-      const events = await eventsOf(run);
-      return events.flatMap((e) =>
-        e.eventType === "wait_created" &&
-        !events.some(
-          (o) =>
-            o.eventType === "wait_completed" &&
-            o.correlationId === e.correlationId,
-        )
-          ? [
-              {
-                id: e.correlationId,
-                length: +new Date(e.eventData.resumeAt) - +e.createdAt,
-              },
-            ]
-          : [],
-      );
-    }
-    /**
-     * The pending sleep of this length. The one before an answer still runs
-     * beside the five seconds for undo, so the first one found will not do.
-     */
-    const sleeping = (run: Run<unknown>, length: number) =>
-      until(async () => {
-        const found = (await sleeps(run)).find(
-          (s) => Math.abs(s.length - length) < length / 2,
-        );
-        if (!found) throw new Error(`no sleep of ${length} ms`);
-        return found.id;
-      });
-    /** Lets a sleep of this length be over at once. */
-    async function pass(run: Run<unknown>, length: number) {
-      const id = await sleeping(run, length);
-      await run.wakeUp({ correlationIds: [id] });
-      await until(async () =>
-        expect((await sleeps(run)).map((s) => s.id)).not.toContain(id),
-      );
-    }
     const mailed = (to: string) => tried.filter((m) => m.to === to);
     const stepsOf = async (run: Run<unknown>) => {
       const { data } = await (await getWorld()).steps.list({
@@ -2129,20 +2280,11 @@ describe.concurrent("a case as a durable run", () => {
     test("nobody can say who wants mail: the ask stands, and the mail looks again", async () => {
       const ws = await replayed(crew(refundHat), { refundLimit: 1000 });
       const { email } = await person(ws, "admin");
-      // Of all that asks a pool itself, only this shop's looks fail.
-      const query = pg.Pool.prototype.query;
-      const lost = vi
-        .spyOn(pg.Pool.prototype, "query")
-        .mockImplementation(function (this: pg.Pool, ...args: unknown[]) {
-          const [q, values] = args as [{ text?: string }, unknown[]?];
-          return q.text?.includes("ask_mail") && values?.includes(ws)
-            ? Promise.reject(new Error("connection lost"))
-            : Reflect.apply(query, this, args);
-        } as typeof query);
+      const found = lose({ text: "ask_mail", value: ws });
       const run = await begin(ws);
       await asked(run, ws);
       await sleeping(run, 5 * minutes);
-      lost.mockRestore();
+      found();
       await pass(run, 5 * minutes);
       await until(() => expect(mailed(email)).toHaveLength(1));
       expect((await look(ws)).asks).toMatchObject([{ rule: "over_limit" }]);
