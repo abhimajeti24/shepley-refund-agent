@@ -172,6 +172,7 @@ export function SaveMessage<V>({
   message: { ref, barred, problem, since, now, told, onFocus },
   changes,
   touched,
+  undoes,
 }: {
   what: Setting;
   message: Saving<V>["message"];
@@ -179,6 +180,8 @@ export function SaveMessage<V>({
   changes: (before: V, after: V) => string[];
   /** Whether the form holds something that is not saved. */
   touched: boolean;
+  /** What a save would undo of theirs, in words. */
+  undoes?: string;
 }) {
   if (!barred && !problem && !since) return null;
   return (
@@ -211,7 +214,7 @@ export function SaveMessage<V>({
           {/* Beside another problem it would not help, or not be sure. */}
           {touched && !barred && !problem && told && (
             <p className="mt-1">
-              Your changes are not saved. Save again to keep them.
+              Your changes are not saved. Save again to keep them. {undoes}
             </p>
           )}
         </div>

@@ -430,7 +430,8 @@ function AnswerForm({
           {endsForNew && (
             <p className="mt-1">
               {many ? "One or more of the old ones" : "The old one"} also
-              counted for new cases. Shepley will ask at those again.
+              counted for new cases. If you replace {many ? "them" : "it"},
+              Shepley will ask at those again.
             </p>
           )}
           <div className="mt-3 flex flex-wrap gap-3">
@@ -590,11 +591,13 @@ export const OtherAnswers = ({ others }: { others: Other[] }) => (
 
 const SAVED = "Saved. Shepley will use it from now on.";
 /** The same of an answer that new cases do not use, because the policy changed. */
-const Counts = ({ samples, otherDays }: NotForNew) => (
+const Counts = ({ samples, otherCounts, otherDays }: NotForNew) => (
   <>
-    Saved. It counts for {samples && "sample cases and for "}cases that were
-    already open.{" "}
-    {otherDays ?? (
+    Saved. It counts for {samples && "sample cases and for "}cases opened under
+    the same policy as this one.{" "}
+    {(otherCounts
+      ? "For new cases, the other answer still counts."
+      : otherDays) ?? (
       <>
         For new cases, someone has to confirm it on{" "}
         <Link

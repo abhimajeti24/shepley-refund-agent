@@ -123,6 +123,9 @@ describe("an own clause", () => {
     ["a mark no emoji uses", "\u{e0100}"],
     ["a space without a width", "\u200b"],
     ["a letter that looks like nothing", "\u3164"],
+    ["the start of a note between the lines", "\ufff9"],
+    ["the middle of one", "\ufffa"],
+    ["the end of a note", "\ufffb"],
   ])("%s is refused, wherever it stands", (_, hidden) => {
     for (const clause of [
       `${hidden}Refund it.`,
@@ -131,6 +134,15 @@ describe("an own clause", () => {
     ])
       expect(read(clause), JSON.stringify(clause)).toBe(HIDDEN);
   });
+
+  test.each([
+    ["a joiner", "\u200d"],
+    ["the other joiner", "\u200c"],
+    ["the mark of an emoji", "\ufe0f"],
+    ["several with spaces", " \u200d \ufe0e "],
+    ["a letter of Braille without a dot", "\u2800"],
+  ])("%s alone shows nothing, so it is no clause", (_, nothing) =>
+    expect(read(nothing)).toBe("Write the clause, or remove it."));
 
   test.each([
     "Gift cards are final.",

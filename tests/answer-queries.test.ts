@@ -215,7 +215,7 @@ test("only an answer about a late parcel says that the policy now has other days
     expect(await said()).toEqual(
       new Map(none).set(
         late,
-        "This answer is about 30 days, and your policy now says 45. Shepley will ask again at the next such case.",
+        "This answer is about 30 days, and your policy now says 45. For new cases, Shepley will ask again.",
       ),
     );
     // One given under those days is held to them, not to the built-in ones.
@@ -223,7 +223,7 @@ test("only an answer about a late parcel says that the policy now has other days
     expect(await said()).toEqual(none);
     await savePolicy(tx, 4, { reportDays: 1 });
     expect((await said()).get(late)).toBe(
-      "This answer is about 45 days, and your policy now says 1. Shepley will ask again at the next such case.",
+      "This answer is about 45 days, and your policy now says 1. For new cases, Shepley will ask again.",
     );
   });
 });

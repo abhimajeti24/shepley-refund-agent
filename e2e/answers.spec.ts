@@ -281,6 +281,8 @@ test("a wrong mark waits under needs review, and can be taken back or edited", a
 
 const onReview = "Shepley asks until someone looks at it.";
 const CHANGED = "The policy changed. See what changed.";
+const OTHER_DAYS =
+  "This answer is about 30 days, and your policy now says 45. For new cases, Shepley will ask again.";
 
 test("an answer says every reason it stopped, and where it still counts", async ({
   page,
@@ -296,7 +298,7 @@ test("an answer says every reason it stopped, and where it still counts", async 
   await expect(why).toHaveText(`${CHANGED} ${onReview}`);
   const counts = main(page).getByText(/^It still counts/);
   await expect(counts).toHaveText(
-    "It still counts for sample cases and for cases that were already open.",
+    "It still counts for sample cases and for cases opened under a policy it was given or confirmed for.",
   );
   await expect(
     main(page).getByRole("link", { name: "See what changed" }),
@@ -316,7 +318,7 @@ test("an answer says every reason it stopped, and where it still counts", async 
   await changeAnswer(owner, "policy_version = 2");
   await page.reload();
   await expect(counts).toHaveText(
-    "It still counts for cases that were already open.",
+    "It still counts for cases opened under a policy it was given or confirmed for.",
   );
 
   // A second reason that this page has not shown.
@@ -350,7 +352,7 @@ test("an answer about a late parcel can only be stopped once the policy has othe
   await savePolicy(owner, 2, 45);
   const onlyStops = async () => {
     await expect(main(page).getByText(/^The policy changed\./)).toHaveText(
-      `${CHANGED} This answer is about 30 days, and your policy now says 45. Shepley will ask again at the next such case.`,
+      `${CHANGED} ${OTHER_DAYS}`,
     );
     await expect(button(page, "Stop using")).toBeVisible();
     await expect(button(page, "Still right")).toHaveCount(0);
@@ -376,26 +378,34 @@ test("an answer about a late parcel can only be stopped once the policy has othe
 test("an answer saved on a case from before the policy changed says where it counts", async ({
   page,
 }) => {
-  const owner = await withAsks(page, 2);
+  const owner = await withAsks(page, 3);
   await savePolicy(owner, 2);
   await approve(page);
   await button(page, "Save answer").click();
   const said = main(page).getByText(/^Saved\./);
+  const SAMPLES =
+    "Saved. It counts for sample cases and for cases opened under the same policy as this one.";
   await expect(said).toHaveText(
-    "Saved. It counts for sample cases and for cases that were already open. For new cases, someone has to confirm it on Answers.",
+    `${SAMPLES} For new cases, someone has to confirm it on Answers.`,
   );
   await expect(button(page, "Undo")).toHaveCount(0, afterUndo);
   await inspect(page, "an answer that new cases do not use");
 
-  // The other case came in under version 2. The next has other days.
+  // The next case came in under version 2. The newest has other days.
   await savePolicy(owner, 3, 45);
   await expect(page).toHaveURL(/\/asks\/[^/]+$/);
   await askedUnder(page.url().split("/").at(-1) as string, 2);
   await approve(page);
   await button(page, "Save answer").click();
   await expect(said).toHaveText(
-    "Saved. It counts for cases that were already open. This answer is about 30 days, and your policy now says 45. Shepley will ask again at the next such case.",
+    `Saved. It counts for cases opened under the same policy as this one. ${OTHER_DAYS}`,
   );
+
+  // A sample keeps to the built-in policy, and so to these 30 days.
+  await approve(page);
+  await expect(button(page, "Replace it")).toBeVisible(afterUndo);
+  await button(page, "Replace it").click();
+  await expect(said).toHaveText(`${SAMPLES} ${OTHER_DAYS}`);
 });
 
 test("replacing the one answer that new cases use says so before the press", async ({
@@ -412,7 +422,7 @@ test("replacing the one answer that new cases use says so before the press", asy
     name: "You already have an answer for some of these cases",
   });
   await expect(other).toContainText(
-    "The old one also counted for new cases. Shepley will ask at those again.",
+    "The old one also counted for new cases. If you replace it, Shepley will ask at those again.",
     afterUndo,
   );
   await inspect(page, "an answer to replace that new cases use");
@@ -437,6 +447,22 @@ test("replacing the one answer that new cases use says so before the press", asy
       name: "See what changed (opens in a new tab)",
     }),
   ).toHaveAttribute("target", "_blank");
+});
+
+test("an answer beside one that new cases use does not ask to be confirmed", async ({
+  page,
+}) => {
+  const owner = await withAsks(page, 2);
+  await approve(page);
+  await save(page);
+  await savePolicy(owner, 2);
+  // As one given under the new policy, so it stands in nobody's way here.
+  await changeAnswer(owner, "policy_version = 2");
+  await approve(page);
+  await button(page, "Save answer").click();
+  await expect(main(page).getByText(/^Saved\./)).toHaveText(
+    "Saved. It counts for sample cases and for cases opened under the same policy as this one. For new cases, the other answer still counts.",
+  );
 });
 
 const wasEdited =

@@ -31,11 +31,19 @@ function daysIn(text: string): number | null {
 
 /** A clause in the form. Its key stays with it, whatever is typed or removed. */
 type Own = { key: number; text: string };
-type Form = { days: Record<keyof Days, string>; own: Own[] };
+type Form = {
+  days: Record<keyof Days, string>;
+  own: Own[];
+  /** Someone else saved other clauses, and these stayed. */
+  stayed: boolean;
+};
 const newKey = (own: Own[]) => Math.max(-1, ...own.map((o) => o.key)) + 1;
 /** These clauses in the places of the ones the form has. */
 const inPlaceOf = (own: Own[], clauses: string[]): Own[] =>
   clauses.map((text, i) => ({ key: own[i]?.key ?? newKey(own) + i, text }));
+const cleaned = (own: Own[]) => own.map((o) => oneLine(o.text));
+const same = (some: string[], others: string[]) =>
+  JSON.stringify(some) === JSON.stringify(others);
 const written = (days: Days) => each(dayCounts, (d) => String(days[d]));
 
 /**
@@ -57,27 +65,27 @@ export function EditPolicy({
   const [form, setForm] = useState<Form>({
     days: written(policy.days),
     own: inPlaceOf([], policy.clauses),
+    stayed: false,
   });
   const saving = useSaving({
     workspace,
     value: policy,
     version,
     send: savePolicyAction,
-    takeOver: (before, now) =>
-      setForm({
-        days: taken(form.days, written(before.days), written(now.days)),
-        own:
-          JSON.stringify(form.own.map((o) => o.text)) ===
-          JSON.stringify(before.clauses)
-            ? inPlaceOf(form.own, now.clauses)
-            : form.own,
-      }),
+    takeOver: (before, now) => {
+      const days = taken(form.days, written(before.days), written(now.days));
+      // Where they changed no clause, the fields keep even a space just typed.
+      if (same(before.clauses, now.clauses)) return setForm({ ...form, days });
+      const stayed = !same(cleaned(form.own), before.clauses);
+      const own = stayed ? form.own : inPlaceOf(form.own, now.clauses);
+      setForm({ days, own, stayed });
+    },
   });
   const { tried } = saving;
   const unready = useBeforeScripts();
 
   const days = each(dayCounts, (d) => daysIn(form.days[d]));
-  const clauses = form.own.map((o) => oneLine(o.text));
+  const clauses = cleaned(form.own);
   const wrong = [
     ...dayCounts
       .filter((d) => days[d] === null)
@@ -113,6 +121,7 @@ export function EditPolicy({
             ? { ...o, text: oneLine(o.text) }
             : o,
         ),
+        stayed: false,
       })),
     );
   }
@@ -235,6 +244,11 @@ export function EditPolicy({
           message={saving.message}
           changes={policyChanges}
           touched={touched}
+          undoes={
+            form.stayed && !same(clauses, saving.base.value.clauses)
+              ? "Saving puts your clauses in place of theirs."
+              : undefined
+          }
         />
         <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
           <Button
@@ -296,7 +310,6 @@ function Clause({
         <textarea
           id={id}
           rows={3}
-          maxLength={most.characters}
           value={text}
           onChange={(e) => onChange(e.target.value)}
           aria-invalid={problem ? true : undefined}

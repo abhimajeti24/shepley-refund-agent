@@ -90,8 +90,10 @@ export type Refused = {
 };
 /** Set on what new cases do not use yet, because the policy changed since its case. */
 export type NotForNew = {
-  /** Whether it counts for sample cases, beside those that were open already. */
+  /** Whether it counts for sample cases, beside those opened under its case's policy. */
   samples: boolean;
+  /** Another answer does count for some of them, so nobody can confirm this one. */
+  otherCounts: boolean;
   /** Why nobody can confirm it for new cases. Null when a person can. */
   otherDays: string | null;
 };
@@ -537,6 +539,8 @@ export async function saveAnswer(
     id: made.id,
     notForNew: {
       samples: countsFor(made, builtIn.policyVersion),
+      otherCounts:
+        (await colliding(tx, made, [newest], now, made.id)).length > 0,
       otherDays: await otherDays(tx, made, newest),
     },
   };

@@ -1215,7 +1215,7 @@ const unseen = (before: string) => ({
 const about = (days: number, now: number) => ({
   ok: false,
   why: "refused",
-  problem: `This answer is about ${days} days, and your policy now says ${now}. Shepley will ask again at the next such case.`,
+  problem: `This answer is about ${days} days, and your policy now says ${now}. For new cases, Shepley will ask again.`,
 });
 
 describe.concurrent("answers and the versions of the policy", () => {
@@ -1323,7 +1323,7 @@ describe.concurrent("answers and the versions of the policy", () => {
     ).toEqual({
       ok: true,
       id: expect.any(String),
-      notForNew: { samples: true, otherDays: null },
+      notForNew: { samples: true, otherCounts: false, otherDays: null },
     });
     const { askId: c } = await ask(ws, "case3", { under: 2 });
     const { askId: d } = await ask(ws, "case4", { under: 2 });
@@ -1337,8 +1337,47 @@ describe.concurrent("answers and the versions of the policy", () => {
     ).toEqual({
       ok: true,
       id: expect.any(String),
-      notForNew: { samples: false, otherDays: about(30, 45).problem },
+      notForNew: {
+        samples: false,
+        otherCounts: false,
+        otherDays: about(30, 45).problem,
+      },
     });
+  });
+
+  test.each([
+    ["kept as a different question", true],
+    ["kept, and stopped for new cases itself", false],
+  ])("a save says when another answer counts for new cases: %s", async (_, otherCounts) => {
+    const { ws, a, b } = await twoQuiet();
+    const old = await saved(ws, { askId: a }, await offered(ws, a));
+    await policy(ws, 2);
+    if (otherCounts) await confirm(ws, old);
+    const made = await save(ws, { askId: b }, await offered(ws, b), {
+      ids: [old],
+      choice: "different",
+    });
+    if (typeof made === "string" || !made.ok) throw new Error("Not saved.");
+    expect(made.notForNew).toEqual({
+      samples: true,
+      otherCounts,
+      otherDays: null,
+    });
+    // Nobody can confirm this one while the other counts there.
+    expect(await confirm(ws, made.id)).toMatchObject(
+      otherCounts ? { why: "overlap", with: [{ id: old }] } : { ok: true },
+    );
+  });
+
+  test("a save says so of one that it never stood in the way of, too", async () => {
+    const { ws, askId: a } = await late();
+    await policy(ws, 2);
+    const { askId: b } = await ask(ws, "case2", { under: 2 });
+    const since = await saved(ws, { askId: b }, await offered(ws, b));
+    const made = await save(ws, { askId: a }, await offered(ws, a));
+    if (typeof made === "string" || !made.ok) throw new Error("Not saved.");
+    expect(made.notForNew).toMatchObject({ samples: true, otherCounts: true });
+    expect(await confirm(ws, made.id)).toMatchObject({ with: [{ id: since }] });
   });
 
   test("what stands in the way says when only it counts for new cases", async () => {

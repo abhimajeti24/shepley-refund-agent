@@ -95,7 +95,7 @@ export default async function AnswerPage({
               It still counts for{" "}
               {countsFor(answer, builtIn.policyVersion) &&
                 "sample cases and for "}
-              cases that were already open.
+              cases opened under a policy it was given or confirmed for.
             </p>
           )}
           {answer.retiredAt && (

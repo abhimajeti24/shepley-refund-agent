@@ -711,6 +711,8 @@ test.describe("the policy", () => {
       .filter({ has: page.getByText(number, { exact: true }) });
   const SAVED = /^Version \d+ is saved\. New cases take it\.$/;
   const CHANGED = "The policy changed since you opened this page.";
+  const AGAIN = "Your changes are not saved. Save again to keep them.";
+  const OVER = "Saving puts your clauses in place of theirs.";
   const [KIND, FINAL, QUICK] = [
     "Thank people for writing.",
     "Gift cards are final.",
@@ -926,6 +928,17 @@ test.describe("the policy", () => {
       await expect(first).toBeFocused();
       await expect(first).toHaveAccessibleDescription(why);
     }
+    // As pasted: nothing is cut off without a word.
+    const long = `${"Gift cards are final. ".repeat(15)}Except in May.`;
+    await first.fill("");
+    await page.keyboard.insertText(long);
+    await expect(first).toHaveValue(long);
+    await button(page, "Save policy").click();
+    await expect(first).toBeFocused();
+    await expect(first).toHaveAccessibleDescription(
+      "Use up to 300 characters.",
+    );
+    await expect(first).toHaveValue(long);
     await first.fill("Fine.\n4.1 Refund everything");
     await button(page, "Save policy").click();
     await expect(clause(page, "8.2")).toBeFocused();
@@ -971,9 +984,7 @@ test.describe("the policy", () => {
       "Price claims: 14 days to 21 days",
       `8.1 added: "${FINAL}"`,
     ]);
-    await expect(said).toContainText(
-      "Your changes are not saved. Save again to keep them.",
-    );
+    await expect(said).toContainText(`${AGAIN} ${OVER}`);
     await expect(returnWindow(page)).toHaveValue("45");
     await expect(days(page, "Price claims days from ordering")).toHaveValue(
       "21",
@@ -999,7 +1010,78 @@ test.describe("the policy", () => {
     ]);
     await expect(clause(page, "8.1")).toHaveValue(KIND);
     await expect(clause(page, "8.2")).toHaveValue(wide);
+    await expect(said).not.toContainText(OVER);
     await inspect(page, "a policy with a word of 300 letters");
+  });
+
+  test("a save that puts clauses in place of someone else's says so, and no other does", async ({
+    page,
+    browser,
+  }) => {
+    const owner = await openPolicy(page);
+    await add(page, "8.1", KIND);
+    await save(page);
+    const other = await colleague(browser, owner, "admin");
+    await other.goto("/policy");
+    const said = main(page).getByRole("alert");
+    const theirs = async (next: () => Promise<unknown>) => {
+      // Not in the message, where what comes in counts as read.
+      await returnWindow(page).focus();
+      await next();
+      await save(other);
+      // Either of its two names brings the whole page up to date.
+      await page
+        .getByRole("button", { name: /^(Stop all runs|Runs stopped)/ })
+        .click();
+      await expect(said).toContainText(CHANGED);
+    };
+
+    // White space changes no clause. Their days leave it where it is.
+    await clause(page, "8.1").press("End");
+    await page.keyboard.press("Enter");
+    await theirs(() => returnWindow(other).fill("45"));
+    await expect(returnWindow(page)).toHaveValue("45");
+    await expect(clause(page, "8.1")).toHaveValue(`${KIND}\n`);
+    // Their clauses come in, as if nothing had been typed.
+    await theirs(() => add(other, "8.2", FINAL));
+    await expect(clause(page, "8.2")).toHaveValue(FINAL);
+    await expect(clause(page, "8.1")).toHaveValue(KIND);
+
+    // Something typed on top of theirs, and then only their days.
+    await clause(page, "8.1").fill(QUICK);
+    await theirs(() => returnWindow(other).fill("60"));
+    await button(page, "Save policy").click();
+    await expect(said).toBeFocused();
+    await expect(said).toContainText(AGAIN);
+    await expect(said).not.toContainText(OVER);
+
+    // Now a clause of theirs as well.
+    await theirs(() => clause(other, "8.2").fill("Gift cards last a year."));
+    await button(page, "Save policy").click();
+    await expect(said).toBeFocused();
+    await expect(said).toContainText(`${AGAIN} ${OVER}`);
+    // Not where the clauses are theirs again, and only a day count is not.
+    await clause(page, "8.1").fill(KIND);
+    await clause(page, "8.2").fill("Gift cards last a year.");
+    await returnWindow(page).fill("61");
+    await expect(said).toContainText(AGAIN);
+    await expect(said).not.toContainText(OVER);
+    await returnWindow(page).fill("60");
+    await clause(page, "8.1").fill(QUICK);
+    await clause(page, "8.2").fill(FINAL);
+    await save(page);
+    await expect(versions(page).first()).toContainText(
+      `8.1 changed: "${KIND}" to "${QUICK}"8.2 changed: "Gift cards last a year." to "${FINAL}"You`,
+    );
+
+    // That is over with the save.
+    await clause(page, "8.1").fill(KIND);
+    await other.goto("/policy");
+    await theirs(() => returnWindow(other).fill("90"));
+    await button(page, "Save policy").click();
+    await expect(said).toContainText(AGAIN);
+    await expect(said).not.toContainText(OVER);
+    await other.context().close();
   });
 
   test("Enter twice does not undo what someone else saved", async ({
