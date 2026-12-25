@@ -6,11 +6,11 @@ import type { Choice } from "@/asks/asks";
 import { typed } from "@/asks/limits";
 import { Button } from "@/components/button";
 import { actionNames, centsIn, dollars, verbs } from "@/lib/format";
-import type { Offer } from "@/memory/save";
+import type { After } from "@/memory/save";
 import { SavePanel } from "../answers/answer-form";
 import { ifLost, noReply } from "../answers/buttons";
 import { decideAction, runSampleAction } from "./actions";
-import { type Going, useDesk } from "./keys";
+import { type Going, useDesk, usePanelFocus } from "./keys";
 
 type Action =
   | "refund"
@@ -89,7 +89,7 @@ export function Decide({
   level,
   closed,
   onlyTakeOver,
-  offer,
+  after,
 }: {
   askId: string;
   next: string | null;
@@ -103,8 +103,8 @@ export function Decide({
   closed: string | null;
   /** No answer would carry this case on, so none is offered. */
   onlyTakeOver: boolean;
-  /** The answer that can be saved now that it is approved, if any. */
-  offer: Offer | null;
+  /** The answer to save now that it is approved, or why there is none. */
+  after: After | null;
 }) {
   const desk = useDesk();
   const ids = useId();
@@ -184,9 +184,9 @@ export function Decide({
     if (done)
       desk.decided(
         "Approved.",
-        done.offer ? askId : next,
+        done.stay ? askId : next,
         going(askId, shown),
-        done.offer,
+        done.stay,
       );
   }
 
@@ -424,16 +424,47 @@ export function Decide({
           </>
         )}
       </div>
-      {offer && (
+      {after && "offer" in after && (
         <SavePanel
           askId={askId}
-          offer={offer}
+          offer={after.offer}
           next={next}
           level={level}
           hold={busy}
         />
       )}
+      {after && "atLimit" in after && (
+        <NothingToSave why={after.atLimit} next={next} />
+      )}
     </>
+  );
+}
+
+/** Where the answer to save would be, on an ask that a limit stopped first. */
+function NothingToSave({ why, next }: { why: string; next: string | null }) {
+  const { moveOn } = useDesk();
+  const words = usePanelFocus<HTMLParagraphElement>();
+  return (
+    <div className="border-t border-line px-4 py-5 sm:px-6">
+      <p
+        ref={words}
+        tabIndex={-1}
+        // Leaves room for the way on, which is below it.
+        className="max-w-prose scroll-mt-32 scroll-mb-24 focus:outline-none"
+      >
+        {why}
+      </p>
+      <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
+        <Button onClick={() => moveOn(next, null)}>Go on</Button>
+        <Link
+          href="/limits"
+          prefetch={false}
+          className="inline-flex min-h-11 items-center text-carbon underline underline-offset-4 hover:no-underline"
+        >
+          Open Limits
+        </Link>
+      </div>
+    </div>
   );
 }
 
@@ -452,6 +483,7 @@ function Full({ text, most }: { text: string; most: number }) {
 
 /** Starts the next sample case, and leads to it: it may close by itself. */
 export function RunSample({ primary = false }: { primary?: boolean }) {
+  const { moving, started } = useDesk();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<ReactNode>(null);
   async function run() {
@@ -459,12 +491,15 @@ export function RunSample({ primary = false }: { primary?: boolean }) {
     setBusy(true);
     const made = await runSampleAction().catch(ifLost({ problem: noReply }));
     setBusy(false);
+    if (!("problem" in made)) started();
     setNote(
       "problem" in made ? (
         <span data-problem>{made.problem}</span>
       ) : (
         <>
-          Started. If it needs a person, it will wait here.{" "}
+          {made.closes
+            ? "Started. A saved answer covers this one, so it should close by itself."
+            : "Started. If it needs a person, it will wait here."}{" "}
           <Link
             href={`/cases/${made.caseId}`}
             prefetch={false}
@@ -472,6 +507,7 @@ export function RunSample({ primary = false }: { primary?: boolean }) {
           >
             Open the case
           </Link>
+          {made.closes && " to see the answer used."}
         </>
       ),
     );
@@ -480,7 +516,7 @@ export function RunSample({ primary = false }: { primary?: boolean }) {
     <div className="mt-4">
       <Button
         kind={primary ? "primary" : "secondary"}
-        busy={busy}
+        busy={busy || moving}
         onClick={run}
       >
         Run a sample case

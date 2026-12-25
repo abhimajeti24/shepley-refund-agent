@@ -177,6 +177,13 @@ export const savePolicy = (owner: string, version: number, reportDays = 30) =>
       }),
     ],
   );
+/** Saves a version of the limits in this person's shop, with this one for refunds. */
+export const limitRefunds = (owner: string, maxCents: number) =>
+  changeOne(
+    `insert into limits (workspace_id, version, values, author)
+     values ((${shopOf}), 1, $2, 'someone')`,
+    [owner, JSON.stringify({ refund: { maxCents, alwaysAsk: false } })],
+  );
 /** Makes this person's one sign-in a day old. By this machine's clock, as the app does. */
 export const signedInADayAgo = (email: string) =>
   changeOne(

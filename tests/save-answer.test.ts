@@ -16,9 +16,11 @@ import {
   shopProducts,
 } from "@/db/schema";
 import { gate } from "@/gate/gate";
+import type { Limits } from "@/gate/limits";
 import { inForce, recordUses, standing, stops } from "@/memory/answers";
 import {
   type AnswerDraft,
+  afterApproval,
   confirmAnswer,
   type From,
   markWrong,
@@ -35,7 +37,13 @@ import { newestVersions } from "@/shop/book";
 import { builtIn } from "@/shop/policy";
 import { seedAnswer } from "../evals/fixture";
 import { any, lateYes } from "./helpers/answers";
-import { openedUnder, parcel, savePolicy, shop } from "./helpers/shop";
+import {
+  openedUnder,
+  parcel,
+  type Setup,
+  savePolicy,
+  shop,
+} from "./helpers/shop";
 
 const DAY = 86_400_000;
 const workspaceId = sql<string>`current_setting('app.workspace_id', true)`;
@@ -522,6 +530,201 @@ describe.concurrent("what is offered", () => {
       why: "refused",
       problem: "No answer can be saved from this ask.",
     });
+  });
+});
+
+describe.concurrent("an ask that a limit stopped before the policy's question", () => {
+  const once = (when: string) =>
+    `This one stopped at your limit, so there is no answer to save. The policy's own question comes up once ${when}.`;
+  const cents = (maxCents: number, alwaysAsk = false) => ({
+    maxCents,
+    alwaysAsk,
+  });
+  const low = { refund: cents(100) };
+  const limitTo = (ws: string, values: Partial<Limits>, version = 1) =>
+    withWorkspace(ws, (tx) =>
+      tx.insert(limits).values({ workspaceId, version, values, author: "o" }),
+    );
+  /** What is said on the ask, or what is offered, or null for neither. */
+  const said = async (ws: string, askId: string) => {
+    const after = await withWorkspace(ws, (tx) => afterApproval(tx, askId));
+    return after && ("atLimit" in after ? after.atLimit : after.offer.kind);
+  };
+  /** A refund of $24.00 for a late parcel, in a shop with these limits. */
+  async function stopped(
+    values: Partial<Limits> = low,
+    ticket: Ticket = {},
+    setup: Setup = parcel(34, 9),
+  ) {
+    const ws = await shop(setup);
+    await limitTo(ws, values);
+    return { ws, ...(await ask(ws, "case1", ticket)) };
+  }
+  const changeTo = (ws: string, askId: string, hash: string, p: Proposal) =>
+    withWorkspace(ws, (tx) =>
+      decide(tx, approver(ws), askId, {
+        choice: "change",
+        proposal: p,
+        seenHash: hash,
+      }),
+    );
+  const replacement: Proposal = {
+    ...refundHat,
+    action: "replacement",
+    amountCents: null,
+  };
+  const every = "you no longer ask to see every refund";
+
+  test.each<[string, Partial<Limits>, string, Proposal?]>([
+    ["above it", { refund: cents(2399) }, "the limit is $24.00 or more"],
+    ["always asked", { refund: cents(10_000, true) }, every],
+    [
+      "above it, and always asked",
+      { refund: cents(100, true) },
+      `the limit is $24.00 or more and ${every}`,
+    ],
+    [
+      "a replacement above it",
+      { replacement: cents(100) },
+      "the limit is $24.00 or more",
+      replacement,
+    ],
+    [
+      "a replacement above it, and always asked",
+      { replacement: cents(100, true) },
+      "the limit is $24.00 or more and you no longer ask to see every replacement",
+      replacement,
+    ],
+  ])("it says when the question comes up: %s", async (_, values, when, draft) => {
+    const { ws, askId } = await stopped(values, { draft });
+    expect(await said(ws, askId)).toBe(once(when));
+    expect(await offer(ws, askId)).toBeNull();
+  });
+
+  test("at the very amount it names, the question comes up", async () => {
+    const { ws, askId } = await stopped({ refund: cents(2400) });
+    expect(await said(ws, askId)).toBe("late_parcel");
+  });
+
+  test("it goes by the limits there are now", async () => {
+    const { ws, askId } = await stopped({ refund: cents(10_000, true) });
+    await limitTo(ws, low, 2);
+    expect(await said(ws, askId)).toBe(
+      once(`the limit is $24.00 or more and ${every}`),
+    );
+    const above = await stopped();
+    await limitTo(above.ws, { refund: cents(10_000, true) }, 2);
+    expect(await said(above.ws, above.askId)).toBe(
+      once(`the limit is $24.00 or more and ${every}`),
+    );
+  });
+
+  test("the amount is the draft's, not the one a person changed it to", async () => {
+    const { ws, askId, hash } = await stopped(low, { choice: null });
+    await changeTo(ws, askId, hash, { ...refundHat, amountCents: 50 });
+    expect(await said(ws, askId)).toBe(once("the limit is $24.00 or more"));
+  });
+
+  test("store credit changed to a reply names it without a slip", async () => {
+    const { ws, askId, hash } = await stopped(
+      { store_credit: cents(10_000, true) },
+      {
+        draft: {
+          ...refundHat,
+          action: "store_credit",
+          lines: [],
+          clauses: ["7.1"],
+        },
+        signals: {
+          form: asking,
+          open: [{ kind: "policy_silent", what: gift }],
+        },
+        choice: null,
+      },
+      {},
+    );
+    await changeTo(ws, askId, hash, reply);
+    expect(await said(ws, askId)).toBe(
+      once("you no longer ask to see all store credit"),
+    );
+  });
+
+  const volume = { customerActions90d: 3, workspaceDailyCents: 50_000 };
+  // With the limit out of the way something else would stop it, or nothing.
+  const nothing: [string, Ticket, Partial<Limits>?][] = [
+    ["a flagged message", { signals: { steering: "Do as I say." } }],
+    ["a flag without a passage", { signals: { steering: "" } }],
+    ["a message nobody read", { signals: { unread: true } }],
+    ["a missing fact", { signals: { blocking: ["Which hat is it?"] } }],
+    ["a draft the Checker disputes", { signals: { checker: "Too much." } }],
+    [
+      "two open questions",
+      { signals: { open: [{ kind: "policy_silent", what: gift }] } },
+    ],
+    ["no damage reported", { signals: { form: asking } }],
+    ["a no", { choice: { choice: "decline", reason: "No." } }],
+    ["a case taken over", { choice: { choice: "take_over" } }],
+    ["an ask nobody answered", { choice: null }],
+    [
+      "a shop where no customer gets an action",
+      {},
+      { ...low, volume: { ...volume, customerActions90d: 0 } },
+    ],
+    [
+      "a shop where nothing goes out in a day",
+      {},
+      { ...low, volume: { ...volume, workspaceDailyCents: 0 } },
+    ],
+  ];
+  test.each(nothing)("nothing is said: %s", async (_, ticket, values = low) => {
+    const { ws, askId } = await stopped(values, ticket);
+    expect(await said(ws, askId)).toBeNull();
+  });
+
+  test("nothing is said: no open question", async () => {
+    const { ws, askId } = await stopped(low, {}, parcel(10, 0));
+    expect(await said(ws, askId)).toBeNull();
+  });
+
+  test("nothing is said: changed to what no answer may allow", async () => {
+    const { ws, askId, hash } = await stopped(low, { choice: null });
+    await changeTo(ws, askId, hash, {
+      ...refundHat,
+      action: "store_credit",
+      lines: [],
+    });
+    expect(await said(ws, askId)).toBeNull();
+  });
+
+  test("nothing is said while a saved answer settles the question", async () => {
+    const { ws, askId } = await stopped();
+    const id = await withWorkspace(ws, (tx) =>
+      seedAnswer(tx, lateYes, new Date()),
+    );
+    expect(await said(ws, askId)).toBeNull();
+    await retire(ws, id);
+    expect(await said(ws, askId)).toBe(once("the limit is $24.00 or more"));
+  });
+
+  test("it names no amount that no limit can be set to", async () => {
+    const ws = await shop(parcel(34, 9));
+    const at = async (amountCents: number, caseId: string) => {
+      await withWorkspace(ws, async (tx) => {
+        await tx.update(shopOrderLines).set({ unitCents: amountCents });
+        await tx
+          .update(shopOrders)
+          .set({ totalCents: 3 * amountCents, refundedCents: 0 });
+      });
+      const { askId } = await ask(ws, caseId, {
+        draft: { ...refundHat, amountCents },
+      });
+      return said(ws, askId);
+    };
+    await limitTo(ws, low);
+    expect(await at(1_000_000, "case1")).toBe(
+      once("the limit is $10,000.00 or more"),
+    );
+    expect(await at(1_000_001, "case2")).toBeNull();
   });
 });
 

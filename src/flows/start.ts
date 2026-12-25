@@ -6,9 +6,15 @@ import { AuthError, type Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
 import { type Tx, withWorkspace } from "@/db/client";
 import { asks, cases, decisions, proposals } from "@/db/schema";
+import { atVolume } from "@/gate/gate";
+import { atLimit, currentLimits } from "@/gate/limits";
 import { guestLimits } from "@/guest/limits";
+import { allows, inForce, matches } from "@/memory/answers";
+import { everUsed } from "@/memory/queries";
+import { type QuestionFacts, raises } from "@/memory/questions";
+import { builtIn } from "@/shop/policy";
 import { placeOrder } from "@/shop/scenario";
-import { setStopped } from "@/shop/stop";
+import { setStopped, stopped } from "@/shop/stop";
 import { caseFlow } from "./case";
 import { fromTemplate, type SampleName, samples } from "./samples";
 import { wake } from "./wake";
@@ -28,6 +34,10 @@ export async function startCase(
   return { runId: run.runId };
 }
 
+/** Whether a guest's shop has had all its samples. It has no other cases. */
+const isFull = async (tx: Tx, member: Member): Promise<boolean> =>
+  !!member.guest && (await tx.$count(cases)) >= guestLimits.samples;
+
 /**
  * Opens a sample case in this shop and starts its run. Its turns are played
  * back, so it needs no key and spends nothing. "full" when a guest's shop has
@@ -45,9 +55,7 @@ export async function startSampleCase(
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext('samples:' || ${member.workspaceId}))`,
     );
-    // A guest's shop has no other cases.
-    if (member.guest && (await tx.$count(cases)) >= guestLimits.samples)
-      return null;
+    if (await isFull(tx, member)) return null;
     const { recording, scene, ticket } = samples[which];
     // One moment for both, so the order and the turns agree on the day.
     const placed = await placeOrder(tx, scene, now.getTime());
@@ -125,6 +133,54 @@ export async function nextSample(
     })
     .from(cases);
   return started.again <= started.flagged ? "again" : "flagged";
+}
+
+/**
+ * The saved answers that should close this sample by itself, by the rules of
+ * the gate as they are now. The order is not placed yet, so its facts are the
+ * scene's.
+ */
+async function closedBy(
+  tx: Tx,
+  which: SampleName,
+  now: Date,
+): Promise<string[]> {
+  const { product, ...days } = samples[which].scene;
+  const facts: QuestionFacts = {
+    daysSinceOrder: days.orderedDaysAgo,
+    daysSinceDelivery: days.orderedDaysAgo - days.deliveredAfter,
+    daysLate: days.deliveredAfter - days.dueAfter,
+    finalSale: false,
+    categories: [product.category],
+    orderStatus: "delivered",
+    intent: "damaged_or_wrong",
+  };
+  if (!raises("late_parcel", facts, builtIn.days)) return [];
+  const question = {
+    kind: "late_parcel",
+    what: "",
+    facts,
+    known: true,
+  } as const;
+  const about = (await inForce(tx, now, builtIn.policyVersion)).filter((a) =>
+    matches(a, question),
+  );
+  if (!about.length || !about.every((a) => allows(a, "refund"))) return [];
+  const limits = await currentLimits(tx);
+  const held =
+    atLimit(limits, "refund", product.priceCents) ??
+    (await atVolume(tx, limits, null, now));
+  return held || (await stopped(tx)) ? [] : about.map((a) => a.id);
+}
+
+/**
+ * The sample a visitor gets next, and the saved answers that should close it.
+ * Once a case has closed on one, nobody needs to be told: then it names none.
+ */
+export async function comesNext(tx: Tx, member: Member, now = new Date()) {
+  const which = await nextSample(tx);
+  const told = (await everUsed(tx)) || (await isFull(tx, member));
+  return { which, closedBy: told ? [] : await closedBy(tx, which, now) };
 }
 
 /**

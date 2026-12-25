@@ -585,7 +585,12 @@ export async function crewSignals(
     .where(and(eq(caseEvents.caseId, caseId), eq(caseEvents.kind, "outcome")))
     .orderBy(desc(caseEvents.seq))
     .limit(1);
-  const recorded = (latest?.data as { signals?: Recorded } | undefined)
+  return signalsIn(latest?.data);
+}
+
+/** The signals an outcome holds. */
+export function signalsIn(outcome: unknown): CrewSignals | null {
+  const recorded = (outcome as { signals?: Recorded } | null | undefined)
     ?.signals;
   if (!recorded) return null;
   const { policyGap: gap, ...signals } = recorded;

@@ -6,6 +6,7 @@ import {
   colleague,
   expect,
   inDoubt,
+  limitRefunds,
   nameWorkspace,
   playActs,
   savePolicy,
@@ -146,6 +147,35 @@ test("answer, save, and the next case closes by itself and shows the answer", as
   ).toBeVisible();
 });
 
+test("once an answer has worked, a limit in the way holds nobody up", async ({
+  page,
+}) => {
+  const owner = await withUse(page);
+  await openAnswers(page);
+  await button(page, "Stop using").click();
+  await button(page, "Stop using it").click();
+  await limitRefunds(owner, 5_000);
+  // The samples take turns: the flagged message first, then the same question.
+  for (const count of [1, 2]) {
+    await page.goto("/asks");
+    await button(page, "Run a sample case").click();
+    await expect(asks(page)).toHaveCount(count, { timeout: 30_000 });
+  }
+  await asks(page).filter({ hasText: "Tom H." }).click();
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(heading).toHaveText(/^Refund \$54\.00/);
+  const stopped = page.url();
+  await button(page, "Approve refund of $54.00").click();
+  await expect(heading).toHaveText(/^Refund \$84\.00/);
+  // Whoever goes back to it can still read why there is no answer to save.
+  await page.goto(stopped);
+  await expect(
+    main(page).getByText(
+      "The policy's own question comes up once the limit is $54.00 or more.",
+    ),
+  ).toBeVisible();
+});
+
 test("just this once saves nothing", async ({ page }) => {
   await withAsks(page);
   await approve(page);
@@ -181,7 +211,9 @@ test("saving the opposite shows the first answer and can replace it", async ({
   await withAsks(page, 2);
   await approve(page);
   await save(page);
-  // The other ask was put before there was an answer, so it still waits.
+  // The other ask was put before there was an answer, so it still waits. It
+  // comes before one more sample.
+  await expect(page.getByText("Run a sample case:")).toHaveCount(0);
   await button(page, "Change").click();
   await page.getByLabel("Action").selectOption("reply_only");
   await button(page, "Approve reply").click();

@@ -34,6 +34,7 @@ import {
   atLimit,
   currentLimits,
   dollars,
+  type Limits,
   valuesOf,
 } from "./limits";
 
@@ -185,47 +186,12 @@ async function rules(
 
   // 7. Unusual volume, for actions that move money or goods.
   if (movesMoney(p.action)) {
-    const { customerActions90d, workspaceDailyCents } = limits.volume;
     const [{ customerId }] = await tx
       .select({ customerId: cases.customerId })
       .from(cases)
       .where(eq(cases.id, caseId));
-    const [{ count }] = await tx
-      .select({ count: sql<number>`count(*)::int` })
-      .from(shopActions)
-      .innerJoin(
-        shopOrders,
-        and(
-          eq(shopOrders.workspaceId, shopActions.workspaceId),
-          eq(shopOrders.id, shopActions.orderId),
-        ),
-      )
-      .where(
-        and(
-          eq(shopOrders.customerId, customerId ?? ""),
-          inArray(shopActions.kind, [...moneyActions]),
-          gte(shopActions.createdAt, new Date(now.getTime() - 90 * day)),
-        ),
-      );
-    if (count >= customerActions90d)
-      return ask(
-        "volume",
-        `This customer already had ${count} money actions in 90 days.`,
-      );
-    // ponytail: "today" is the UTC day; a shop's own time zone when shops have one.
-    const today = new Date(now);
-    today.setUTCHours(0, 0, 0, 0);
-    const [{ total }] = await tx
-      .select({
-        total: sql<number>`coalesce(sum(${shopActions.amountCents}), 0)::int`,
-      })
-      .from(shopActions)
-      .where(gte(shopActions.createdAt, today));
-    if (total >= workspaceDailyCents)
-      return ask(
-        "volume",
-        `${dollars(total)} has already gone out today, past the ${dollars(workspaceDailyCents)} a day the shop expects.`,
-      );
+    const unusual = await atVolume(tx, limits, customerId, now);
+    if (unusual) return unusual;
   }
 
   // 8. The Checker still disagrees.
@@ -233,6 +199,52 @@ async function rules(
   if (unsettled) return unsettled;
 
   return last();
+}
+
+/** Rule 7, for one more action for this customer. */
+export async function atVolume(
+  tx: Tx,
+  { volume: { customerActions90d, workspaceDailyCents } }: Limits,
+  customerId: string | null,
+  now: Date,
+): Promise<GateResult | null> {
+  const [{ count }] = await tx
+    .select({ count: sql<number>`count(*)::int` })
+    .from(shopActions)
+    .innerJoin(
+      shopOrders,
+      and(
+        eq(shopOrders.workspaceId, shopActions.workspaceId),
+        eq(shopOrders.id, shopActions.orderId),
+      ),
+    )
+    .where(
+      and(
+        eq(shopOrders.customerId, customerId ?? ""),
+        inArray(shopActions.kind, [...moneyActions]),
+        gte(shopActions.createdAt, new Date(now.getTime() - 90 * day)),
+      ),
+    );
+  if (count >= customerActions90d)
+    return ask(
+      "volume",
+      `This customer already had ${count} money actions in 90 days.`,
+    );
+  // ponytail: "today" is the UTC day; a shop's own time zone when shops have one.
+  const today = new Date(now);
+  today.setUTCHours(0, 0, 0, 0);
+  const [{ total }] = await tx
+    .select({
+      total: sql<number>`coalesce(sum(${shopActions.amountCents}), 0)::int`,
+    })
+    .from(shopActions)
+    .where(gte(shopActions.createdAt, today));
+  return total >= workspaceDailyCents
+    ? ask(
+        "volume",
+        `${dollars(total)} has already gone out today, past the ${dollars(workspaceDailyCents)} a day the shop expects.`,
+      )
+    : null;
 }
 
 export const UNREAD =

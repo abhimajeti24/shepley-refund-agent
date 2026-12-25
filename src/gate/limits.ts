@@ -50,7 +50,8 @@ export const LimitsForm: z.ZodType<Limits> = z.object({
   }),
 });
 
-const overDefaults = (values: unknown): Limits => ({
+/** The limits a saved version holds. Without one, the built-in ones. */
+export const overDefaults = (values: unknown): Limits => ({
   ...defaultLimits,
   ...(values as Partial<Limits>),
 });

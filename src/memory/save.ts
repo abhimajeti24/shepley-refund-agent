@@ -4,19 +4,23 @@ import { z } from "zod";
 import { wasUndone } from "@/agent/cases";
 import type { Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
-import { crewSignals } from "@/crew/run";
+import { type CrewSignals, signalsIn } from "@/crew/run";
 import type { Tx } from "@/db/client";
 import {
   answers,
   answerUses,
   asks,
+  caseEvents,
   cases,
   decisions,
+  limits,
+  policyVersions,
   proposals,
 } from "@/db/schema";
-import type { Action } from "@/gate/limits";
+import { most } from "@/gate/bounds";
+import { type Action, overDefaults, valuesOf } from "@/gate/limits";
 import { guestLimits } from "@/guest/limits";
-import { plural } from "@/lib/format";
+import { actionNouns, dollars, plural } from "@/lib/format";
 import { Proposal } from "@/shop/actions";
 import { bookOf, newestVersions } from "@/shop/book";
 import { builtIn, type Days } from "@/shop/policy";
@@ -25,6 +29,7 @@ import {
   allAnswers,
   countsFor,
   holds,
+  inForce,
   matches,
   mayAllow,
   otherDays,
@@ -100,7 +105,13 @@ export type NotForNew = {
 /** Set when an answer in the way counts for new cases and the one to save does not. */
 type EndsForNew = { endsForNew?: true };
 export type SaveResult =
-  | { ok: true; id: string; notForNew?: NotForNew }
+  | {
+      ok: true;
+      id: string;
+      notForNew?: NotForNew;
+      /** The next sample case should close on it, and none has on any yet. */
+      closesNext?: boolean;
+    }
   | ({ ok: false; why: "overlap"; with: Answer[] } & EndsForNew)
   | Refused;
 
@@ -223,8 +234,23 @@ function prefill(
   };
 }
 
+/** What is on an approved ask: an answer to save, or why a limit left none. */
+export type After = { offer: Offer } | { atLimit: string };
+
 /** The answer a person is asked to save after approving or changing, if any. */
 export async function offerFor(tx: Tx, askId: string): Promise<Offer | null> {
+  const after = await afterApproval(tx, askId);
+  return after && "offer" in after ? after.offer : null;
+}
+
+/**
+ * What approving or changing an ask leads to, if anything. A page that looks
+ * every few seconds asks this each time, so one query reads all it can.
+ */
+export async function afterApproval(
+  tx: Tx,
+  askId: string,
+): Promise<After | null> {
   const drafted = alias(proposals, "drafted");
   const [ask] = await tx
     .select({
@@ -238,9 +264,26 @@ export async function offerFor(tx: Tx, askId: string): Promise<Offer | null> {
         action: drafted.action,
         orderNumber: drafted.orderNumber,
         lines: drafted.lines,
+        amountCents: drafted.amountCents,
       },
+      policyVersion: cases.policyVersion,
+      // None for the built-in version.
+      days: policyVersions.days,
+      outcome: sql<unknown>`(select ${caseEvents.data} from ${caseEvents} where ${caseEvents.caseId} = ${asks.caseId} and ${caseEvents.kind} = 'outcome' order by ${caseEvents.seq} desc limit 1)`,
+      limits: sql<unknown>`(select ${limits.values} from ${limits} order by ${limits.version} desc limit 1)`,
     })
     .from(asks)
+    .innerJoin(
+      cases,
+      and(eq(cases.workspaceId, asks.workspaceId), eq(cases.id, asks.caseId)),
+    )
+    .leftJoin(
+      policyVersions,
+      and(
+        eq(policyVersions.workspaceId, cases.workspaceId),
+        eq(policyVersions.version, cases.policyVersion),
+      ),
+    )
     .innerJoin(
       decisions,
       and(
@@ -265,26 +308,18 @@ export async function offerFor(tx: Tx, askId: string): Promise<Offer | null> {
     )
     .where(eq(asks.id, askId));
   const [question, ...others] = ask?.open ?? [];
+  const limited = ask?.rule === "over_limit" || ask?.rule === "always_ask";
   if (
     !question ||
     others.length ||
     !question.known ||
-    question.kind !== ask.rule ||
+    (question.kind !== ask.rule && !limited) ||
     !mayAllow[question.kind].includes(ask.action)
   )
     return null;
-  if (await wasUndone(tx, ask.caseId, askId)) return null;
-  const [saved] = await tx
-    .select({ id: answers.id })
-    .from(answers)
-    .where(eq(answers.fromAsk, askId))
-    .limit(1);
-  if (saved) return null;
   // The facts are those of the order the draft was about, and of no other.
-  if (
-    ask.order !== null &&
-    ask.order !== draftOrder(ask.drafted, await crewSignals(tx, ask.caseId))
-  )
+  const crew = signalsIn(ask.outcome);
+  if (ask.order !== null && ask.order !== draftOrder(ask.drafted, crew))
     return null;
   // Nor of other lines of it. A reply has none.
   const ids = (lines: Proposal["lines"]) =>
@@ -295,16 +330,75 @@ export async function offerFor(tx: Tx, askId: string): Promise<Offer | null> {
     ids(ask.lines) !== ids(ask.drafted.lines)
   )
     return null;
-  const { days } = await bookOf(tx, ask.caseId);
-  const draft = prefill(question, ask.action, days);
+  const draft = prefill(question, ask.action, ask.days ?? builtIn.days);
   // Never offer what could not be saved.
   if (problemWith(question.kind, draft, question.facts)) return null;
+  if (limited) {
+    const once = await behindLimit(tx, { ...ask, question, crew });
+    if (!once) return null;
+    return {
+      atLimit: `This one stopped at your limit, so there is no answer to save. The policy's own question comes up once ${once}.`,
+    };
+  }
+  if (await wasUndone(tx, ask.caseId, askId)) return null;
+  const [saved] = await tx
+    .select({ id: answers.id })
+    .from(answers)
+    .where(eq(answers.fromAsk, askId))
+    .limit(1);
+  if (saved) return null;
   return {
-    kind: question.kind,
-    may: mayAllow[question.kind],
-    draft,
-    facts: question.facts,
+    offer: {
+      kind: question.kind,
+      may: mayAllow[question.kind],
+      draft,
+      facts: question.facts,
+    },
   };
+}
+
+/**
+ * What has to be so for a draft like this one to come to its open question,
+ * when a limit stopped it before that. Null when it never would, because the
+ * gate would stop it for something else, or a saved answer settles it.
+ */
+async function behindLimit(
+  tx: Tx,
+  ask: {
+    rule: string;
+    drafted: Pick<Proposal, "action" | "lines" | "amountCents">;
+    question: OpenQuestion;
+    crew: CrewSignals | null;
+    limits: unknown;
+    policyVersion: number;
+  },
+): Promise<string | null> {
+  const { rule, drafted, question, crew } = ask;
+  if (
+    crew &&
+    (crew.blocking.length ||
+      crew.unread ||
+      crew.steering !== null ||
+      crew.checker !== null)
+  )
+    return null;
+  const { volume, ...limited } = overDefaults(ask.limits);
+  if (!volume.customerActions90d || !volume.workspaceDailyCents) return null;
+  const saved = await inForce(tx, new Date(), ask.policyVersion);
+  if (saved.some((a) => matches(a, question))) return null;
+
+  const { maxCents, alwaysAsk } = limited[drafted.action];
+  const [value] = await valuesOf(tx, [drafted]);
+  const once: string[] = [];
+  if (rule === "over_limit" || (maxCents !== null && value > maxCents)) {
+    if (value > most.actionCents) return null;
+    once.push(`the limit is ${dollars(value)} or more`);
+  }
+  if (rule === "always_ask" || alwaysAsk)
+    once.push(
+      `you no longer ask to see ${drafted.action === "store_credit" ? "all store credit" : `every ${actionNouns[drafted.action]}`}`,
+    );
+  return once.join(" and ");
 }
 
 /**

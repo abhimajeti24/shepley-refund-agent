@@ -5,7 +5,7 @@ import { askDetail, openAsks } from "@/asks/queries";
 import { pageMember } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
-import { offerFor } from "@/memory/save";
+import { afterApproval } from "@/memory/save";
 import { AskList, AskView, Panes } from "../screen";
 
 export const metadata: Metadata = { title: "Ask" };
@@ -14,14 +14,15 @@ export default async function Ask({ params }: PageProps<"/asks/[id]">) {
   const { id } = await params;
   const member = await pageMember(`/asks/${id}`);
   const approver = hasRole(member.role, "approver");
-  const { open, detail, offer } = await withWorkspace(
+  const { open, detail, after } = await withWorkspace(
     member.workspaceId,
     async (tx) => {
       const detail = await askDetail(tx, id);
       return {
         open: await openAsks(tx),
         detail,
-        offer: approver && detail?.decision ? await offerFor(tx, id) : null,
+        after:
+          approver && detail?.decision ? await afterApproval(tx, id) : null,
       };
     },
   );
@@ -49,7 +50,7 @@ export default async function Ask({ params }: PageProps<"/asks/[id]">) {
             member={member}
             level={1}
             next={next}
-            offer={offer}
+            after={after}
           />
         }
       />

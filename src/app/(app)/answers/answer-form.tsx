@@ -16,7 +16,7 @@ import { actionNames, intentWords, plural, statusWords } from "@/lib/format";
 import type { When } from "@/memory/answers";
 import type { Kind } from "@/memory/questions";
 import type { From, NotForNew, Offer, Seen, Settled } from "@/memory/save";
-import { useDesk } from "../asks/keys";
+import { useDesk, usePanelFocus } from "../asks/keys";
 import {
   type Changed,
   type Other,
@@ -590,6 +590,7 @@ export const OtherAnswers = ({ others }: { others: Other[] }) => (
 );
 
 const SAVED = "Saved. Shepley will use it from now on.";
+const TRY_IT = "Run a sample case: this answer should close it by itself.";
 /** The same of an answer that new cases do not use, because the policy changed. */
 const Counts = ({ samples, otherCounts, otherDays }: NotForNew) => (
   <>
@@ -628,12 +629,8 @@ export function SavePanel({
   /** The decision is still on its way back. */
   hold: boolean;
 }) {
-  const { online, undoing, moveOn, offers, claimFocus } = useDesk();
-  const heading = useRef<HTMLHeadingElement>(null);
-  // The page can show the panel before the desk hears of the decision, or after.
-  useEffect(() => {
-    if (offers && claimFocus("panel")) heading.current?.focus();
-  }, [offers, claimFocus]);
+  const { online, undoing, moveOn } = useDesk();
+  const heading = usePanelFocus<HTMLHeadingElement>();
   return (
     <div className="border-t border-line px-4 py-5 sm:px-6">
       <AnswerForm
@@ -644,8 +641,11 @@ export function SavePanel({
         heading={heading}
         off={!online}
         hold={hold || undoing}
-        done={({ notForNew }) =>
-          moveOn(next, notForNew ? <Counts {...notForNew} /> : SAVED)
+        done={({ notForNew, closesNext }) =>
+          notForNew
+            ? moveOn(next, <Counts {...notForNew} />)
+            : // The next ask, if there is one, comes before a sample.
+              moveOn(next, SAVED, closesNext && !next ? TRY_IT : undefined)
         }
         instead={
           <Button onClick={() => moveOn(next, null)}>Just this once</Button>

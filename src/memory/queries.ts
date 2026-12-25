@@ -78,6 +78,23 @@ async function carriedOut(
     .orderBy(desc(answerUses.createdAt), asc(answerUses.caseId));
 }
 
+/** Whether a case has closed on a saved answer, so that people here have seen it work. */
+export async function everUsed(tx: Tx): Promise<boolean> {
+  const [used] = await tx
+    .select({ caseId: answerUses.caseId })
+    .from(answerUses)
+    .innerJoin(
+      cases,
+      and(
+        eq(cases.workspaceId, answerUses.workspaceId),
+        eq(cases.id, answerUses.caseId),
+        eq(cases.state, "closed"),
+      ),
+    )
+    .limit(1);
+  return Boolean(used);
+}
+
 /** Answers, each with the subject of the case it was marked wrong on. */
 const withMark = (tx: Tx) =>
   tx

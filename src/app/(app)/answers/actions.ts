@@ -7,6 +7,7 @@ import { type Member, requireMember } from "@/auth/guard";
 import { nameOf } from "@/auth/names";
 import { turnAway } from "@/auth/page";
 import { type Tx, withWorkspace } from "@/db/client";
+import { comesNext } from "@/flows/start";
 import { actionsInWords, day, whenInWords } from "@/lib/format";
 import { logError } from "@/lib/log";
 import type { Answer } from "@/memory/answers";
@@ -137,7 +138,10 @@ export async function previewAction(
   }
 }
 
-/** Saves an answer from an approved ask, or an edit of a saved one. */
+/**
+ * Saves an answer from an approved ask, or an edit of a saved one. A first save
+ * also says whether the next sample case should close on it.
+ */
 export async function saveAnswerAction(
   from: From,
   draft: unknown,
@@ -147,9 +151,20 @@ export async function saveAnswerAction(
   const read = AnswerDraft.safeParse(draft);
   const said = Settled.optional().safeParse(settled);
   if (!source.success || !read.success || !said.success) return unread;
-  return change("save answer", (tx, member) =>
-    saveAnswer(tx, member, source.data, read.data, new Date(), said.data),
-  );
+  return change("save answer", async (tx, member) => {
+    const saved = await saveAnswer(
+      tx,
+      member,
+      source.data,
+      read.data,
+      new Date(),
+      said.data,
+    );
+    if (typeof saved === "string" || !saved.ok || "answerId" in source.data)
+      return saved;
+    const { closedBy } = await comesNext(tx, member);
+    return { ...saved, closesNext: closedBy.includes(saved.id) };
+  });
 }
 
 /** Keeps an answer that needed review, if it still is as the person saw it. */

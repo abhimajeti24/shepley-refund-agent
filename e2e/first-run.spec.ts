@@ -11,6 +11,144 @@ import {
   signInAsNewPerson,
   test,
 } from "./fixtures";
+import { inspect } from "./inspect";
+
+/** A button or a link on the page itself, found by its words alone. */
+const button = (page: Page, name: string) =>
+  page.getByRole("main").getByRole("button", { name, exact: true });
+const link = (page: Page, name: string | RegExp) =>
+  page.getByRole("main").getByRole("link", { name });
+
+test.describe("from the front page to a case that closes on their answer", () => {
+  test.describe.configure({ timeout: 120_000 });
+
+  /** Presses only what the screen names. No step opens an address. */
+  async function followTheScreen(page: Page) {
+    const main = page.getByRole("main");
+    await expect(main).toContainText("The sample case shows how");
+    await button(page, "Run a sample case").click();
+    await link(page, /^Refund \$95\.00 on order \d+\?/).click({
+      timeout: 30_000,
+    });
+    await button(page, "Approve refund of $95.00").click();
+    await expect(main).toContainText("Use this answer next time?");
+    await button(page, "Save answer").click();
+
+    const next =
+      "Saved. Shepley will use it from now on. Run a sample case: this answer should close it by itself.";
+    await expect(main.getByText(next)).toBeInViewport();
+    await button(page, "Run a sample case").click();
+    await expect(page).toHaveURL(/\/asks$/);
+    await expect(
+      main.getByText(
+        "Started. A saved answer covers this one, so it should close by itself.",
+      ),
+    ).toBeInViewport();
+    // What it said about this sample is not true of the one after it.
+    await expect(main.getByText("Run a sample case:")).toHaveCount(0);
+    await link(page, "Open the case").click();
+
+    const rows = page
+      .getByRole("list", { name: "What happened" })
+      .getByRole("listitem");
+    await expect(rows.last()).toContainText("Refunded $54.00", {
+      timeout: 40_000,
+    });
+    await expect(rows.filter({ hasText: /^Asked:/ })).toHaveCount(0);
+    const used = rows.nth(-2);
+    await expect(used).toContainText(
+      "Count the 30 days from delivery, not from the order.",
+    );
+    await expect(used.getByText("Used a saved answer")).toHaveCSS(
+      "background-color",
+      "rgb(249, 180, 194)",
+    );
+  }
+
+  test("a new person gets from signing up to a case that closes on their answer", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.getByRole("link", { name: "Sign in" }).click();
+    const email = newEmail();
+    await askForLink(page, email);
+    await followLink(page, await linkFor(email));
+    await nameWorkspace(page);
+    // On a slow line the old page and its buttons stay a while.
+    await page.route("**/asks?_rsc=*", async (route) => {
+      await page.waitForTimeout(1_000);
+      await route.continue();
+    });
+    await followTheScreen(page);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  });
+
+  test.describe("on a phone", () => {
+    test.use({ viewport: { width: 375, height: 700 } });
+    test("so does a guest", async ({ page }) => {
+      await page.goto("/");
+      await page
+        .getByRole("button", { name: "Open a guest shop" })
+        .first()
+        .click();
+      await expect(page).toHaveURL(/\/asks$/, { timeout: 30_000 });
+      await followTheScreen(page);
+    });
+  });
+
+  test("a limit in the way says so where the offer would be, and when the question comes up", async ({
+    page,
+  }) => {
+    const main = page.getByRole("main");
+    const menu = page.getByRole("navigation", { name: "Main" });
+    async function limitTo(amount: string) {
+      await menu.getByRole("link", { name: "Settings" }).click();
+      await page
+        .getByRole("navigation", { name: "Settings" })
+        .getByRole("link", { name: "Limits" })
+        .click();
+      await main.getByRole("textbox", { name: "Refund" }).fill(amount);
+      await button(page, "Save limits").click();
+      await expect(main.getByText(/^Version \d is saved\./)).toBeVisible();
+      await menu.getByRole("link", { name: "Asks" }).click();
+    }
+    await signInAsNewPerson(page);
+    await nameWorkspace(page);
+    await limitTo("50");
+    await button(page, "Run a sample case").click();
+    // On a phone the decision fills the screen.
+    await page.setViewportSize({ width: 375, height: 700 });
+    await link(page, /^Refund \$95\.00 on order \d+\?/).click({
+      timeout: 30_000,
+    });
+    await button(page, "Approve refund of $95.00").click();
+    const why = main.getByText(
+      "This one stopped at your limit, so there is no answer to save. The policy's own question comes up once the limit is $95.00 or more.",
+    );
+    await expect(why).toBeFocused();
+    await expect(why).toBeInViewport();
+    await expect(button(page, "Go on")).toBeInViewport({ ratio: 1 });
+    await expect(button(page, "Undo")).toBeVisible();
+    await expect(button(page, "Save answer")).toHaveCount(0);
+    await expect(link(page, "Open Limits")).toHaveAttribute("href", "/limits");
+    await inspect(page, "an ask that stopped at a limit");
+    await button(page, "Go on").click();
+    await expect(main.getByText("Nothing needs you.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Asks" })).toBeFocused();
+
+    // With the limit there, the next one comes to the policy's question.
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await limitTo("95");
+    await button(page, "Run a sample case").click();
+    await expect(
+      main.getByText("Started. If it needs a person, it will wait here."),
+    ).toBeVisible();
+    await button(page, "Approve refund of $54.00").click({ timeout: 30_000 });
+    await expect(
+      page.getByRole("heading", { name: "Use this answer next time?" }),
+    ).toBeFocused();
+  });
+});
 
 test("a new person reaches a full shop", async ({ page }) => {
   await page.goto("/");

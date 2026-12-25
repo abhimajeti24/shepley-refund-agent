@@ -10,7 +10,7 @@ import {
   proposals,
 } from "@/db/schema";
 import { recordUses } from "@/memory/answers";
-import { answerDetail, listAnswers, usedOn } from "@/memory/queries";
+import { answerDetail, everUsed, listAnswers, usedOn } from "@/memory/queries";
 import { seedAnswer } from "../evals/fixture";
 import { lateYes } from "./helpers/answers";
 import { bareWorkspace } from "./helpers/db";
@@ -103,6 +103,18 @@ test("only a use whose action went out, or may have, is shown and counted", asyn
     expect(await usedOn(tx, "in_doubt")).toHaveLength(1);
     for (const caseId of ["none", "pending", "refused", "undone"])
       expect(await usedOn(tx, caseId)).toEqual([]);
+  });
+});
+
+test("an answer has worked once a case that used it is closed", async () => {
+  const ws = await bareWorkspace();
+  await withWorkspace(ws, async (tx) => {
+    const id = await seedAnswer(tx, lateYes, now);
+    expect(await everUsed(tx)).toBe(false);
+    await use(tx, id, "pending", "pending");
+    expect(await everUsed(tx)).toBe(false);
+    await use(tx, id, "done", "done");
+    expect(await everUsed(tx)).toBe(true);
   });
 });
 

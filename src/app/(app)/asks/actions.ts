@@ -8,20 +8,21 @@ import { requireMember } from "@/auth/guard";
 import { nameOf } from "@/auth/names";
 import { turnAway } from "@/auth/page";
 import { withWorkspace } from "@/db/client";
-import { answerAsk, nextSample, startSampleCase, undo } from "@/flows/start";
+import { answerAsk, comesNext, startSampleCase, undo } from "@/flows/start";
 import { guestLimits } from "@/guest/limits";
 import { logError } from "@/lib/log";
-import { offerFor } from "@/memory/save";
+import { everUsed } from "@/memory/queries";
+import { afterApproval } from "@/memory/save";
 
 /**
  * A person answers an ask. The session decides the workspace and the role;
  * what the browser sends is read as untrusted. Then the case's run wakes. An
- * approval also says whether its answer can be saved for the next case.
+ * approval also says whether to stay on its ask.
  */
 export async function decideAction(
   askId: string,
   c: Choice,
-): Promise<(DecideResult & { offer?: boolean }) | "not_found" | "forbidden"> {
+): Promise<(DecideResult & { stay?: boolean }) | "not_found" | "forbidden"> {
   let member: Awaited<ReturnType<typeof requireMember>>;
   try {
     member = await requireMember(await headers(), "approver");
@@ -44,7 +45,7 @@ export async function decideAction(
     if (typeof result === "object" && !result.ok && result.why === "answered")
       return { ...result, by: await nameOf(result.by, member) };
     if (typeof result === "object" && result.ok)
-      return { ...result, offer: await canSave(member.workspaceId, id.data) };
+      return { ...result, stay: await stays(member.workspaceId, id.data) };
     return result;
   } catch (e) {
     logError("decide", e);
@@ -56,11 +57,17 @@ export async function decideAction(
   }
 }
 
-/** Looked up once the decision has committed, which stands whatever this finds. */
-async function canSave(workspaceId: string, askId: string): Promise<boolean> {
+/**
+ * Whether there is something to do on the ask just approved: an answer to save,
+ * or, until one has closed a case, to read why there is none. Looked up once the
+ * decision has committed, which stands whatever this finds.
+ */
+async function stays(workspaceId: string, askId: string): Promise<boolean> {
   try {
-    const offer = await withWorkspace(workspaceId, (tx) => offerFor(tx, askId));
-    return offer !== null;
+    return await withWorkspace(workspaceId, async (tx) => {
+      const after = await afterApproval(tx, askId);
+      return !!after && ("offer" in after || !(await everUsed(tx)));
+    });
   } catch (e) {
     logError("offer", e);
     return false;
@@ -88,9 +95,12 @@ export async function undoAction(
   return result;
 }
 
-/** Starts the next sample case, and says which case that is. */
+/**
+ * Starts the next sample case, and says which case that is, and whether a saved
+ * answer should close it.
+ */
 export async function runSampleAction(): Promise<
-  { caseId: string } | { problem: string }
+  { caseId: string; closes: boolean } | { problem: string }
 > {
   let member: Awaited<ReturnType<typeof requireMember>>;
   try {
@@ -100,14 +110,16 @@ export async function runSampleAction(): Promise<
     return { problem: "Only approvers can run a sample case." };
   }
   try {
-    const which = await withWorkspace(member.workspaceId, nextSample);
+    const { which, closedBy } = await withWorkspace(member.workspaceId, (tx) =>
+      comesNext(tx, member),
+    );
     const made = await startSampleCase(member, which);
     if (made === "full")
       return {
         problem: `This guest shop has run its ${guestLimits.samples} sample cases. The ones on the front page still work.`,
       };
     refresh();
-    return made;
+    return { ...made, closes: closedBy.length > 0 };
   } catch (e) {
     logError("sample", e);
     return { problem: "The sample case didn't start. Try again in a minute." };

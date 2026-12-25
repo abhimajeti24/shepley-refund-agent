@@ -28,11 +28,25 @@ import {
   type Recording,
   type SampleName,
 } from "@/flows/samples";
-import { answerAsk, nextSample, startSampleCase } from "@/flows/start";
+import {
+  answerAsk,
+  comesNext,
+  nextSample,
+  startSampleCase,
+} from "@/flows/start";
+import type { Limits } from "@/gate/limits";
+import { guestLimits } from "@/guest/limits";
 import { listAnswers } from "@/memory/queries";
-import { type AnswerDraft, offerFor, saveAnswer } from "@/memory/save";
+import {
+  type AnswerDraft,
+  offerFor,
+  retireAnswer,
+  saveAnswer,
+} from "@/memory/save";
 import type { Proposal } from "@/shop/actions";
 import { builtInDays } from "@/shop/policy";
+import { setStopped } from "@/shop/stop";
+import { any } from "../helpers/answers";
 import { bareWorkspace } from "../helpers/db";
 import { savePolicy, shop } from "../helpers/shop";
 
@@ -123,6 +137,22 @@ const save = async (
   if (typeof saved !== "object" || !saved.ok) throw new Error("Not saved");
   return saved.id;
 };
+/** The next sample, and the saved answers a person is told should close it. */
+const coming = (ws: string, guest?: true) =>
+  withWorkspace(ws, (tx) => comesNext(tx, { ...member(ws), guest }));
+/** One more flagged sample in this shop, without its run. */
+const hadFlagged = (ws: string) =>
+  withWorkspace(ws, (tx) =>
+    tx.insert(cases).values({
+      workspaceId: ws,
+      id: "flagged",
+      fromEmail: "c1@example.com",
+      subject: "Help",
+      message: "Please help.",
+      state: "closed",
+      replay: { sample: "flagged", turns: [] },
+    }),
+  );
 const no: Proposal = {
   action: "reply_only",
   orderNumber: null,
@@ -266,7 +296,9 @@ describe.concurrent("sample cases", () => {
     const ws = await shop();
     const first = await asked(ws, "asks");
     await answer(ws, first);
+    expect(await coming(ws)).toEqual({ which: "again", closedBy: [] });
     const answerId = await save(ws, first.ask.id);
+    expect(await coming(ws)).toEqual({ which: "again", closedBy: [answerId] });
     const { caseId } = await sample(member(ws), "again");
     await until(async () => {
       expect((await look(ws, caseId)).state).toBe("closed");
@@ -279,6 +311,10 @@ describe.concurrent("sample cases", () => {
       tx.select().from(answerUses).where(eq(answerUses.caseId, caseId)),
     );
     expect(used.map((u) => u.answerId)).toEqual([answerId]);
+
+    // The next one closes on it too, but nobody needs to be told any more.
+    await hadFlagged(ws);
+    expect(await coming(ws)).toEqual({ which: "again", closedBy: [] });
   });
 
   test("in a shop with its own policy, an answer from a sample closes the next one and waits for review", async () => {
@@ -287,6 +323,7 @@ describe.concurrent("sample cases", () => {
     const first = await asked(ws, "asks");
     await answer(ws, first);
     const answerId = await save(ws, first.ask.id);
+    expect((await coming(ws)).closedBy).toEqual([answerId]);
     const { caseId } = await sample(member(ws), "again");
     await until(async () => {
       expect((await look(ws, caseId)).state).toBe("closed");
@@ -303,6 +340,7 @@ describe.concurrent("sample cases", () => {
     const first = await asked(ws, "asks");
     await answer(ws, first, no);
     await save(ws, first.ask.id);
+    expect((await coming(ws)).closedBy).toEqual([]);
     const { caseId, ask } = await asked(ws, "again");
     expect(ask.rule).toBe("late_parcel");
     expect(ask.found).toContain(
@@ -319,9 +357,104 @@ describe.concurrent("sample cases", () => {
       ...draft,
       when: { ...draft.when, daysLateAtLeast: 9 },
     }));
+    expect((await coming(ws)).closedBy).toEqual([]);
     const { caseId, ask } = await asked(ws, "again");
     expect(ask.rule).toBe("late_parcel");
     expect((await look(ws, caseId)).actions).toEqual([]);
+  });
+
+  const refunds = (maxCents: number, alwaysAsk = false) => ({
+    refund: { maxCents, alwaysAsk },
+  });
+  const volume = { customerActions90d: 3, workspaceDailyCents: 50_000 };
+  test.each<[string, Partial<Limits>, string | null]>([
+    ["refunds up to $53.99", refunds(5399), "over_limit"],
+    ["refunds up to $54.00", refunds(5400), null],
+    ["every refund asked about", refunds(10_000, true), "always_ask"],
+    [
+      "no action for any customer",
+      { volume: { ...volume, customerActions90d: 0 } },
+      "volume",
+    ],
+    [
+      "a day's total that is reached",
+      { volume: { ...volume, workspaceDailyCents: 9500 } },
+      "volume",
+    ],
+  ])("what is said of the next sample holds under other limits: %s", async (_, values, rule) => {
+    const ws = await shop();
+    const first = await asked(ws, "asks");
+    await answer(ws, first);
+    const answerId = await save(ws, first.ask.id);
+    await withWorkspace(ws, (tx) =>
+      tx
+        .insert(limits)
+        .values({ workspaceId: ws, version: 1, values, author: "u1" }),
+    );
+    expect(await coming(ws)).toEqual({
+      which: "again",
+      closedBy: rule ? [] : [answerId],
+    });
+    const { caseId } = await sample(member(ws), "again");
+    await until(async () => {
+      expect((await look(ws, caseId)).state).toBe(rule ? "waiting" : "closed");
+    });
+    expect((await look(ws, caseId)).asks.map((a) => a.rule)).toEqual(
+      rule ? [rule] : [],
+    );
+  });
+
+  test("nobody is told that an answer should close what it will not", async () => {
+    const ws = await shop();
+    const first = await asked(ws, "asks");
+    await answer(ws, first);
+    const answerId = await save(ws, first.ask.id);
+    const closes = { which: "again", closedBy: [answerId] };
+    expect(await coming(ws)).toEqual(closes);
+
+    // Nothing goes out while an admin has stopped all runs.
+    const admin = member(ws, "admin");
+    await withWorkspace(ws, (tx) => setStopped(tx, admin, true));
+    expect((await coming(ws)).closedBy).toEqual([]);
+    await withWorkspace(ws, (tx) => setStopped(tx, admin, false));
+
+    // A guest's shop that is full starts no more of them.
+    expect(await coming(ws, true)).toEqual(closes);
+    await withWorkspace(ws, (tx) =>
+      tx.insert(cases).values(
+        Array.from({ length: guestLimits.samples - 1 }, (_, i) => ({
+          workspaceId: ws,
+          id: `more${i}`,
+          fromEmail: "c1@example.com",
+          subject: "Help",
+          message: "Please help.",
+          state: "closed" as const,
+        })),
+      ),
+    );
+    expect((await coming(ws, true)).closedBy).toEqual([]);
+    expect(await coming(ws)).toEqual(closes);
+
+    await withWorkspace(ws, (tx) =>
+      retireAnswer(tx, member(ws), answerId, new Date()),
+    );
+    expect((await coming(ws)).closedBy).toEqual([]);
+  });
+
+  test("after a second question the next sample is another one, and no answer closes it", async () => {
+    const ws = await shop();
+    const first = await asked(ws, "asks");
+    await decline(ws, first.ask.id);
+    const second = await asked(ws, "again");
+    await answer(ws, second);
+    // Even one for every late parcel: the flagged one's order was on time.
+    const answerId = await save(ws, second.ask.id, (draft) => ({
+      ...draft,
+      when: any,
+    }));
+    expect(await coming(ws)).toEqual({ which: "flagged", closedBy: [] });
+    await hadFlagged(ws);
+    expect(await coming(ws)).toEqual({ which: "again", closedBy: [answerId] });
   });
 
   test("the flagged sample asks and offers nothing after approval", async () => {

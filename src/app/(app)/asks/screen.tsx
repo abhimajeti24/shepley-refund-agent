@@ -8,7 +8,7 @@ import { nameOf } from "@/auth/names";
 import { hasRole } from "@/auth/roles";
 import { Moss } from "@/components/moss";
 import { verbs } from "@/lib/format";
-import type { Offer } from "@/memory/save";
+import type { After } from "@/memory/save";
 import { Decide, RunSample, type Shown } from "./ask-detail";
 import { Heading, LastChecked } from "./keys";
 
@@ -93,14 +93,14 @@ export async function AskView({
   member,
   level,
   next,
-  offer = null,
+  after = null,
 }: {
   detail: AskDetail;
   member: Member;
   level: 1 | 2;
   next: string | null;
-  /** The answer this person can save from it, if any. */
-  offer?: Offer | null;
+  /** What this person finds on it once it is approved, if anything. */
+  after?: After | null;
 }) {
   const { ask, proposal, decision, order } = detail;
   const { why, found, cited } = askWords(detail);
@@ -201,7 +201,7 @@ export async function AskView({
         level={level === 1 ? 2 : 3}
         closed={closed}
         onlyTakeOver={onlyTakeOver.includes(ask.rule)}
-        offer={offer}
+        after={after}
       />
     </article>
   );
