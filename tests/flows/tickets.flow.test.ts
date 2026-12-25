@@ -419,6 +419,23 @@ describe("the same request twice", () => {
     log.mockRestore();
   });
 
+  test("a service that never answers is logged once, however often it is asked", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const ws = await emptyShop();
+    vi.mocked(start).mockRejectedValueOnce(lost());
+    await expect(openTicket(real(ws), ticket, "k1")).rejects.toThrow();
+    const read = vi.spyOn((await getWorld()).runs, "get");
+    read.mockRejectedValue(new Error("the service refuses"));
+    nextStart(async () => refusedForNobody());
+    await expect(openTicket(real(ws), ticket, "k1"))
+      .rejects.toThrow("already in use")
+      .finally(() => read.mockRestore());
+    expect(log.mock.calls).toEqual([
+      [expect.stringContaining("the service refuses")],
+    ]);
+    log.mockRestore();
+  });
+
   test.each([
     ["a shop", real],
     ["a guest's shop, which forgets its runs", guest],

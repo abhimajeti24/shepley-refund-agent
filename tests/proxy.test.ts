@@ -48,7 +48,7 @@ test("every request gets a new nonce, and the page is told which", () => {
   );
 });
 
-test("only the pictures of Moss go without the policy, and only they keep for a day", async () => {
+test("only the pictures of Moss and the way in for tickets go without the policy, and only the pictures keep for a day", async () => {
   const passes = (url: string) => goesThrough({ config, nextConfig, url });
   const keeps = async (path: string) => {
     const url = `http://localhost${path}`;
@@ -67,10 +67,21 @@ test("only the pictures of Moss go without the policy, and only they keep for a 
     "/moss/nopewebp",
     "/moss/a/b.webp",
     "/a/moss/b.webp",
+    // Nothing else under it: an unknown address there is a page.
+    "/api/v1/ticketsx",
+    "/api/v1/tickets/nope",
+    "/api/v1/nope",
+    "/api/v1/cases/nope",
+    "/a/api/v1/tickets",
   ]) {
     expect(passes(page), page).toBe(true);
-    expect(await keeps(page), page).toBe(null);
+    expect(await keeps(page), page).toBe(
+      page.startsWith("/api/v1/") ? "private, no-store" : null,
+    );
   }
+  // The proxy would read its whole body before anyone looked at the key.
+  expect(passes("/api/v1/tickets")).toBe(false);
+  expect(await keeps("/api/v1/tickets")).toBe("private, no-store");
   for (const file of ["/moss/gather-00.webp", "/moss/stuck.webp"]) {
     expect(passes(file), file).toBe(false);
     expect(await keeps(file), file).toBe("public, max-age=86400");
@@ -109,6 +120,11 @@ test("fixed headers go on every response, and pictures of Moss keep for a day", 
     {
       source: "/moss/:file([^/]+\\.webp)",
       headers: [{ key: "Cache-Control", value: "public, max-age=86400" }],
+    },
+    // Also on what Next.js answers there by itself, such as a 405.
+    {
+      source: "/api/v1/:path*",
+      headers: [{ key: "Cache-Control", value: "private, no-store" }],
     },
   ]);
 });

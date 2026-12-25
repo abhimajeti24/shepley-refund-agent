@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import pg from "pg";
 import { afterAll, afterEach, describe, expect, test, vi } from "vitest";
 import { start } from "workflow/api";
 import { apiErrors } from "@/api/facts";
@@ -94,6 +95,36 @@ const read = (key: string, id: string) =>
     }),
     { params: Promise.resolve({ id }) },
   );
+
+const query = pg.Client.prototype.query as (...args: unknown[]) => unknown;
+const textOf = (asked: unknown) =>
+  typeof asked === "string" ? asked : (asked as { text?: string }).text;
+/** Every query with these words in it fails. */
+const failOn = (words: string) =>
+  vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (
+    this: pg.Client,
+    ...args: unknown[]
+  ) {
+    return textOf(args[0])?.includes(words)
+      ? Promise.reject(new Error("connection lost"))
+      : query.apply(this, args);
+  } as never);
+/** `then` runs once, after the first query with these words has its rows. */
+function onceAfter(words: string, then: () => Promise<void>) {
+  let done = false;
+  vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (
+    this: pg.Client,
+    ...args: unknown[]
+  ) {
+    const rows = query.apply(this, args);
+    if (done || !textOf(args[0])?.includes(words)) return rows;
+    done = true;
+    return (rows as Promise<unknown>).then(async (found) => {
+      await then();
+      return found;
+    });
+  } as never);
+}
 
 /** The status, the code and the sentence of an error. */
 async function failed(res: Response) {
@@ -247,9 +278,10 @@ describe("a body of more than 64 KB", () => {
     ["a Content-Length that says so", "65537"],
   ])("is too large with %s", async (_, length) => {
     const { ws, key } = await keyed();
-    expect(
-      await failed(await post(key, { body: padded(65_537), length })),
-    ).toEqual(usual("too_large"));
+    const res = await post(key, { body: padded(65_537), length });
+    // What is left unread would hold up the next request on this connection.
+    expect(res.headers.get("connection")).toBe("close");
+    expect(await failed(res)).toEqual(usual("too_large"));
     expect(await casesOf(ws)).toEqual([]);
   });
 
@@ -339,6 +371,16 @@ test("an error inside is a plain sentence, and a log line without what was sent"
   const again = await post(key);
   expect(again.status).toBe(201);
   expect(again.headers.get("idempotent-replayed")).toBe("true");
+});
+
+test("the log names the route, not what the caller put in the address", async () => {
+  const { key } = await keyed();
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  failOn('from "cases"');
+  expect(await failed(await read(key, "kim@example.com"))).toEqual(
+    usual("internal"),
+  );
+  expect(log.mock.calls).toEqual([["GET /api/v1/cases: connection lost"]]);
 });
 
 describe("what came of a ticket", () => {
@@ -433,6 +475,26 @@ describe("what came of a ticket", () => {
     expect(await now()).toMatchObject({
       state: "taken_over",
       question: null,
+    });
+  });
+
+  test("an answer given while it is read does not leave it waiting with no question", async () => {
+    const { ws, id, now } = await sent();
+    const { id: askId } = await ask(ws, id, "Shall I?");
+    // A person answers as soon as the case has been read.
+    onceAfter('from "cases"', async () => {
+      await owner.query(
+        "insert into decisions (workspace_id, ask_id, choice, user_id) values ($1, $2, 'approve', 'u1')",
+        [ws, askId],
+      );
+      await owner.query(
+        "update cases set state = 'working' where workspace_id = $1",
+        [ws],
+      );
+    });
+    expect(await now()).toMatchObject({
+      state: "waiting",
+      question: { text: "Shall I?" },
     });
   });
 

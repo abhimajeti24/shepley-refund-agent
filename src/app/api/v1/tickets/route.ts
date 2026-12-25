@@ -23,7 +23,9 @@ async function json(req: Request): Promise<unknown> {
     if (size > ticketLimits.bodyBytes) {
       // Not waited for: the answer does not depend on it.
       reader.cancel().catch(() => {});
-      throw new ApiError("too_large");
+      // Without this, the next request on the connection gets no answer: what
+      // was left unread is in its way.
+      throw new ApiError("too_large", undefined, { Connection: "close" });
     }
     chunks.push(value);
   }

@@ -30,14 +30,13 @@ const LOOKS = 10;
 const LOOK_AGAIN_MS = 500;
 
 /** Whether this run is past its start. One that cannot be read may never have been one. */
-const hasBegun = (runId: string) =>
+const hasBegun = (runId: string, unread: (e: unknown) => void) =>
   getRun(runId).status.then(
     (status) => status !== "pending",
     (e) => {
       // No such run, or one whose records are gone, as a guest's are: nothing
       // is wrong. A service that does not answer should show.
-      if (!WorkflowRunNotFoundError.is(e) && !RunExpiredError.is(e))
-        logError(`run ${runId}`, e);
+      if (!WorkflowRunNotFoundError.is(e) && !RunExpiredError.is(e)) unread(e);
       return false;
     },
   );
@@ -85,7 +84,13 @@ export async function startCase(
     // Written down, it would keep every later call from starting the case. So
     // this fails instead, and the next call comes here again: by then the
     // library sends the message once more, or lets another run have the case.
-    for (let looks = 0; !(await hasBegun(runId)); looks++) {
+    // Once is enough: every look would say the same.
+    let told = false;
+    const tell = (failed: unknown) => {
+      if (!told) logError(`run ${runId}`, failed);
+      told = true;
+    };
+    for (let looks = 0; !(await hasBegun(runId, tell)); looks++) {
       if (await needsNoRun(workspaceId, caseId)) return { runId };
       if (looks === LOOKS) throw e;
       await new Promise((again) => setTimeout(again, LOOK_AGAIN_MS));

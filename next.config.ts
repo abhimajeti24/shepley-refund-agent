@@ -38,6 +38,11 @@ export const nextConfig: NextConfig = {
       source: "/moss/:file([^/]+\\.webp)",
       headers: [{ key: "Cache-Control", value: "public, max-age=86400" }],
     },
+    // The routes say this themselves. Next.js answers a wrong method without.
+    {
+      source: "/api/v1/:path*",
+      headers: [{ key: "Cache-Control", value: "private, no-store" }],
+    },
   ],
 };
 

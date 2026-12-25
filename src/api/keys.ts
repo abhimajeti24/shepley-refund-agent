@@ -164,10 +164,7 @@ export async function checkKey(
   const { count: requests, start, ...use } = used;
   if (requests <= keyLimits.perMinute) return use;
   // Another server's clock may be a little off.
-  const left = Math.min(
-    60_000,
-    Math.max(1000, start.getTime() + 60_000 - now.getTime()),
-  );
+  const left = Math.min(60_000, start.getTime() + 60_000 - now.getTime());
   for (const [other, end] of refused)
     if (end <= now.getTime()) refused.delete(other);
   refused.set(hash, now.getTime() + left);

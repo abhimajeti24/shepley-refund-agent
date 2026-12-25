@@ -41,7 +41,9 @@ export function keyRoute<P = Record<string, never>>(
       return res;
     } catch (e) {
       const known = e instanceof ApiError;
-      if (!known) logError(`${req.method} ${new URL(req.url).pathname}`, e);
+      // /api/v1 and the route's name. What follows is the caller's own words.
+      const route = new URL(req.url).pathname.split("/").slice(0, 4).join("/");
+      if (!known) logError(`${req.method} ${route}`, e);
       const { code, message, headers } = known ? e : new ApiError("internal");
       return Response.json(
         { error: code, message },

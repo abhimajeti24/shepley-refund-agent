@@ -269,6 +269,16 @@ describe("using a key", () => {
     expect(await at(60_000)).toHaveProperty("keyId");
   });
 
+  test("refused in the last second, it is let through as the next minute starts", async () => {
+    const who = await admin();
+    const { key } = await made(who);
+    const start = Date.now() + 30_000;
+    const at = (ms: number) => checkKey(bearer(key), new Date(start + ms));
+    for (let i = 0; i < keyLimits.perMinute; i++) await at(0);
+    expect(await at(59_900)).toEqual({ retryAfter: 1 });
+    expect(await at(60_000)).toHaveProperty("keyId");
+  });
+
   test("of 70 at the same moment, 60 get through", async () => {
     const who = await admin();
     const { key } = await made(who);
