@@ -116,7 +116,7 @@ export async function runSampleAction(): Promise<
     const made = await startSampleCase(member, which);
     if (made === "full")
       return {
-        problem: `This guest shop has run its ${guestLimits.samples} sample cases. The ones on the front page still work.`,
+        problem: `A guest shop opens ${guestLimits.samples} cases, sample cases and tickets together, and this one has them. The cases on the front page still work.`,
       };
     refresh();
     return { ...made, closes: closedBy.length > 0 };

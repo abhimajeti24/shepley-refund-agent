@@ -1,3 +1,4 @@
+import { globSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
 
@@ -28,6 +29,22 @@ test("a refused mail is an error, not a silent success", async () => {
   await expect(
     sendMail({ to: "a@example.com", subject: "s", text: "t" }),
   ).rejects.toThrow(/validation_error/);
+});
+
+test("nothing but the sign-in sends mail, so a customer gets none", () => {
+  const naming = (what: RegExp) =>
+    globSync("src/**/*.{ts,tsx}")
+      .map((file) => file.replaceAll("\\", "/"))
+      .filter((file) => what.test(readFileSync(file, "utf8")))
+      .sort();
+  expect(naming(/\bsendMail\b/)).toEqual([
+    "src/auth/server.ts",
+    "src/lib/mail.ts",
+  ]);
+  expect(naming(/from "resend"/)).toEqual(["src/lib/mail.ts"]);
+  // And that one sends nothing but the link.
+  const signIn = readFileSync("src/auth/server.ts", "utf8");
+  expect(signIn.match(/\bsendMail\(/g)).toHaveLength(1);
 });
 
 test("only mail from Resend's shared address reaches nobody but the owner", async () => {

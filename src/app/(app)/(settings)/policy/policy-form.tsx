@@ -273,7 +273,7 @@ function inWords({ answers, forGood }: Stops) {
   if (!answers) return "No saved answer stops.";
   const one = answers === 1;
   const all = forGood === answers;
-  const stop = `${plural(answers, "saved answer")} ${one ? "stops" : "stop"} for new cases`;
+  const stop = `${plural(answers, "saved answer")} ${one ? "stops" : "stop"} for cases under the new policy`;
   const confirm = `until someone confirms ${one ? "it" : "them"}`;
   const late = `about late parcels and cannot be confirmed. Shepley will ask again.`;
   if (!forGood) return `${stop} ${confirm}.`;

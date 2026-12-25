@@ -134,11 +134,12 @@ describe("the list and revoking", () => {
     expect(listed[2].revokedAt).toBeInstanceOf(Date);
   });
 
-  test("a key stays when the person who made it is gone", async () => {
+  test("a key stays, and works, when the person who made it is gone", async () => {
     const who = await admin();
-    await made(who);
+    const { key, id } = await made(who);
     await owner.query(`delete from auth."user" where id = $1`, [who.userId]);
     expect((await listKeys(who)).map((k) => k.by)).toEqual([null]);
+    expect(await checkKey(bearer(key))).toMatchObject({ keyId: id });
   });
 
   test("a long list is cut at 100, and the active ones stay on it", async () => {

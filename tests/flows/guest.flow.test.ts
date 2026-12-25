@@ -808,7 +808,7 @@ describe("what a guest has only so much of", () => {
     asking = headers;
     expect(await runSampleAction()).toEqual({
       problem:
-        "This guest shop has run its 10 sample cases. The ones on the front page still work.",
+        "A guest shop opens 10 cases, sample cases and tickets together, and this one has them. The cases on the front page still work.",
     });
     expect(await count(member)).toEqual({ cases: 10, orders: 1201 });
   });

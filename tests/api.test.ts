@@ -411,7 +411,8 @@ test("the 61st request of a minute is told how long to wait", async () => {
   expect(wait).toBeLessThanOrEqual(60);
   expect(await failed(res)).toEqual(usual("too_many_requests"));
   expect(await casesOf(ws)).toEqual([]);
-});
+  // One after the other, they take most of the usual 20 seconds.
+}, 60_000);
 
 test("an error inside is a plain sentence, and a log line without what was sent", async () => {
   const { key } = await keyed();

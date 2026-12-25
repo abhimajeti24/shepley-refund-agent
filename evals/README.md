@@ -248,7 +248,7 @@ Every run is in [`results`](results), one row each. A test builds these five tab
 
 ## Run it yourself
 
-This is the only command in the project that spends money. It needs `ANTHROPIC_API_KEY` in `.env.local`. It sets $0.60 of the budget aside for each case it starts, so that it stops before it can pass the budget.
+This is the only command in the project that spends money. It needs `ANTHROPIC_API_KEY` in `.env.local`. With that key and `LIVE_MODEL=on` the app itself spends money too. The live site has neither. The command sets $0.60 of the budget aside for each case it starts, so that it stops before it can pass the budget.
 
 ```bash
 # The crew, on the 20 development cases about saved answers. About $0.35.

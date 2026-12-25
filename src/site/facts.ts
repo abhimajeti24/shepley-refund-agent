@@ -118,7 +118,7 @@ export const promises: { text: string; file: string; test: string }[] = [
     test: "never receives shop A's data",
   },
   {
-    text: "No model moves money. Code carries out a draft that the gate or a person let through, and only once.",
+    text: "No model moves money. Code carries out what the gate or a person let through, and only once.",
     file: "tests/executor.test.ts",
     test: "run twice, it refunds once",
   },

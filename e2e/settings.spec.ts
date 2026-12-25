@@ -783,13 +783,15 @@ test.describe("the policy", () => {
     const stops = (words: string) =>
       main(page).getByText(words, { exact: true });
     await expect(
-      stops("1 saved answer stops for new cases until someone confirms it."),
+      stops(
+        "1 saved answer stops for cases under the new policy until someone confirms it.",
+      ),
     ).toBeVisible();
     const report = days(page, "Reporting damage days from ordering");
     await report.fill("60");
     await expect(
       stops(
-        "1 saved answer stops for new cases. It is about late parcels and cannot be confirmed. Shepley will ask again.",
+        "1 saved answer stops for cases under the new policy. It is about late parcels and cannot be confirmed. Shepley will ask again.",
       ),
     ).toBeVisible();
     await report.fill("30");

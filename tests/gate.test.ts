@@ -330,7 +330,7 @@ const rows: Row[] = [
     {
       result: "ask",
       rule: "volume",
-      why: "The shop lets no money out by itself, so a person decides.",
+      why: "The shop's total for a day is $0, so a person decides.",
     },
   ],
   [

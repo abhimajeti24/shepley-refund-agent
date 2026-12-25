@@ -79,6 +79,7 @@ Three rules hold in every version:
 - **Saved answers.** After approving, a person can save the answer for the next case. It can be edited, stopped, or marked wrong on a case that used it. After a policy change it is no longer used for cases under the new policy, and after 180 days not at all, until a person confirms it. A late-parcel answer cannot be confirmed once the days to report damage change. Two questions can never be saved, because the policy leaves them to a person each time: a parcel marked delivered that the customer says never came, and compensation as goodwill.
 - **Runs that survive a crash.** A case can wait days for an answer and pick up where it was, and a refund is never paid twice.
 - **A crew.** A supervisor calls in workers that each do one thing: read the message, read the orders, find the clauses, write the draft, check it. Code compares every quote from the policy with the policy itself. None of them can carry anything out.
+- **An API.** A shop's own system sends tickets with a key and reads what came of them. The [docs](https://shepley-refund-agent.vercel.app/docs/api) say how.
 - **Cases.** Every case's timeline in words, step by step, with the model cost of each turn. An admin can stop all runs at once.
 
 ## How well it works
@@ -123,13 +124,13 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 
 **Removed means removed.** Your role is read from the database on every request, so taking someone out of a workspace works from their next click.
 
-**No model can move money.** The agent only proposes. [`src/gate/gate.ts`](src/gate/gate.ts) decides whether to act or ask, and [`src/shop/executor.ts`](src/shop/executor.ts) is the only code that carries anything out.
+**No model can move money.** The agent only proposes, and a person can choose the action instead. [`src/gate/gate.ts`](src/gate/gate.ts) decides whether to act or ask, and [`src/shop/executor.ts`](src/shop/executor.ts) is the only code that carries anything out.
 
 **A saved answer is matched by code, not by likeness.** Its conditions are a short list of facts, such as how late the parcel was, and [`src/memory/answers.ts`](src/memory/answers.ts) compares them with the case at hand. There is no similarity search, because "looks like it" is not good enough when money moves. A saved answer can let a refund or a replacement go out for only two questions, which code recognizes from the order: a late parcel, and damage on a final-sale item. Whether the message reports damage is still a model's reading. For a question the policy never mentions, a model has to say that two questions are the same, so there a saved answer can only send a reply.
 
 **Only a person's button writes to memory.** [`tests/poisoning.test.ts`](tests/poisoning.test.ts) sends tickets that ask to be remembered or pretend to be a saved answer, and checks that nothing is saved. A flagged message is never offered for saving. Once an answer is saved, [the database](drizzle/0012_answers_security.sql) refuses any change to its words, actions or conditions, so an edit makes a new answer and old cases keep the words they were closed on.
 
-**A saved answer never lifts a limit or a warning.** It settles the one question it was given for. A shop's own clause behind money or goods, a large amount, a missing fact, a message that tries to steer, unusual volume, an objection from the Checker or an earlier "no" still ask, as if the answer were not there. [`tests/gate.test.ts`](tests/gate.test.ts) tries each of them with a matching answer.
+**A saved answer never lifts a limit or a warning.** It settles the one question it was given for. A message that tries to steer, an objection from the Checker or an earlier "no" still ask, as if the answer were not there. So do a shop's own clause, a large amount, a missing fact and unusual volume, unless the draft only sends a reply. [`tests/gate.test.ts`](tests/gate.test.ts) tries each of them with a matching answer.
 
 **A refund is never paid twice.** The executor claims, acts and records in three separate steps, with the execution's id as the idempotency key. [`tests/executor.test.ts`](tests/executor.test.ts) breaks the connection right after the shop acted and checks that the retry finds the refund instead of paying again. [The same crashes](tests/razorpay/executor.razorpay.test.ts) are tested against Razorpay's real test mode.
 
@@ -155,7 +156,7 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 | 2b. Crew | A supervisor with workers, [scored against the single agent](evals/README.md), refunds proved on Razorpay's test mode | Built |
 | 3. Memory | Saved answers, [scored](evals/README.md), and policy quotes checked by code | Built |
 | 4. Landing page | A front page with Moss in 3D, the guest shop and a Results page | Built |
-| 5. Service | The shop's own policy and limits, then API keys, asks by email, and plans with billing in test mode | First of four parts built |
+| 5. Service | The shop's own policy and limits, then API keys, asks by email, and plans with billing in test mode | Two of four parts built |
 | 6. Hardening | Attack suite, published results | Planned |
 
 Phase 1 came before the crew on purpose, so that the results could say whether several agents beat one. They say: barely, and mostly on safety. A search over the policy waits until a shop has one too long for the prompt. The [plan](docs/PLAN.md) has the reasoning, the failure cases and the costs.
@@ -189,7 +190,7 @@ The browser tests run in Chromium only. The last of them fail when the front pag
 
 | Folder | Holds |
 |---|---|
-| `src/app` | Pages and API routes |
+| `src/app`, `src/api` | Pages and API routes, and what a key can do |
 | `src/site` | The data behind the front page, the Results page and the docs |
 | `src/guest` | Guest shops: how one is opened, limited and deleted |
 | `src/auth` | Sign-in, roles and the check that runs before every request |

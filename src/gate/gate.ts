@@ -246,7 +246,7 @@ export async function atVolume(
     ? ask(
         "volume",
         workspaceDailyCents === 0
-          ? "The shop lets no money out by itself, so a person decides."
+          ? "The shop's total for a day is $0, so a person decides."
           : `${dollars(total)} has already gone out today, past the ${dollars(workspaceDailyCents)} a day the shop expects.`,
       )
     : null;

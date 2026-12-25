@@ -310,6 +310,7 @@ Exact versions are pinned at Phase 0 from the current docs.
 | `shop_actions` | What was done in the sample shop | **Insert only.** Unique on case: one action each |
 | `proposals` | Exact action, reply, hash | Never edited. A change creates a new row |
 | `asks`, `decisions` | Question, rule fired, who answered | Unique on ask: first answer wins |
+| `api_key` | The keys of a shop's own system | In the `auth` schema. Holds a hash, never the key |
 | `executions` | One per proposal, provider result | Unique on proposal: the no-double-refund rule |
 | `answers`, `answer_uses` | Memory and where it was applied | The app cannot change an answer's words, actions or conditions |
 | `limits` | All limits of a shop, one row a version | Every change logged |
@@ -792,7 +793,7 @@ The design for this phase was approved on 23 December 2026. Where it, or the bui
 
 ### Changes made in Phase 5a
 
-Phase 5 is built in four parts, each released by itself, because each changes the production database: 5a limits and policy, 5b API keys and docs, 5c email asks and leaving, 5d plans and billing. The Shopify development store is left out for now. It needs a store to try it on.
+Phase 5 is built in four parts, each released by itself, because each changes the production database: 5a limits and policy, 5b API keys and docs, 5c email asks and leaving, 5d plans and billing. The owner has put off the Shopify development store. It needs a store to try it on.
 
 The design was approved on 24 December 2026. Where 5a differs from the sections above:
 
@@ -811,7 +812,27 @@ The design was approved on 24 December 2026. Where 5a differs from the sections 
 | Navigation: Limits, Connections and Settings | One entry, Settings, holds Account, Limits and Policy | Five entries fit a phone |
 | After an approval, the answer is offered for judgement questions | When a limit stopped the draft first, the page says why there is nothing to save, and what would bring the policy's question up | A person who followed the first run would otherwise find nothing to save and no reason |
 
-**State, 25 December 2026.** 5a is built. It made no model call. With the built-in policy and limits every prompt is the same as before, byte for byte, so the crew is still `crew-c544bbcd` and its scores stand. 5b, 5c and 5d are not built.
+**State, 25 December 2026.** 5a is built. It made no model call. With the built-in policy and limits every prompt is the same as before, byte for byte, so the crew is still `crew-c544bbcd` and its scores stand.
+
+### Changes made in Phase 5b
+
+Where 5b differs from the sections above:
+
+| The spec says | 5b does | Why |
+|---|---|---|
+| API keys, and no more than that | A key opens two addresses. One sends a ticket, the other reads a case that was sent with a key of the same shop. It has no role | A key that gets out must not answer a question or change a limit |
+| Row-level security on every table with a shop's data | Keys are with the sign-in tables, as a SHA-256 hash and the first 12 characters. Every query on them names the shop, but for the one that finds whose key it is | The app's own database role must not read them |
+| Not in this plan: whose key it is | The shop's. It works until someone revokes it, also when the person who made it has left | A shop's system must not stop because a person left |
+| Not in this plan: the same ticket twice | Each ticket is sent with an `Idempotency-Key`. The same one again gives the same case, and starts its run if the first try could not | A sender that hears nothing has to be able to try again |
+| Act, reply, close | Shepley sends a customer nothing. The reply is in the case, and the shop's own system reads it and passes it on. Shepley does not call that system | Mail reaches only the owner, and a shop has its own way to write to its customers |
+| The crew works each ticket | Without a model a ticket goes to a person. A model gets it only with `LIVE_MODEL=on` and a key for the model, and the live site has neither | Anyone can send a ticket, so a key for the model must not be enough to spend money |
+| Approve, change, decline or take over | Where nobody drafted anything, a person can also choose the action, the order and the items, and write the reply | Before, such a ticket could only be taken over |
+| Decline: the crew drafts a different answer | Decline is not offered once a case has asked because no model is connected or its recording is over | Nobody would read the reason, and the same question would come back |
+| Facts are read again before acting | They are read when a person answers, and once more right before the action goes out, whoever allowed it. A plain reply is not held to them | Two tickets about one order could both be approved within the five seconds |
+| Not in this plan: what a guest can use up with a key | Tickets count with the sample cases, 10 in all. One active key, and 20 ever | A ticket uses the host's free plan as a sample case does |
+| Docs, one of the public pages | Five pages under `/docs`. Tests compare their rules, numbers, errors and examples with the code | A page must not say something else than the code does |
+
+**State, 25 December 2026.** 5b is built. It made no model call, and the crew is still `crew-c544bbcd`. 5c and 5d are not built.
 
 ### README at launch
 

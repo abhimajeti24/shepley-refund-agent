@@ -176,9 +176,9 @@ export default function Limits() {
               </p>
               <p>
                 After a change of the policy, a saved answer no longer counts
-                for new cases until a person confirms it. An answer about a late
-                parcel cannot be confirmed once the days for reporting damage
-                have changed.
+                for cases under the new policy until a person confirms it. An
+                answer about a late parcel cannot be confirmed once the days for
+                reporting damage have changed.
               </p>
             </>
           ),
