@@ -5,6 +5,8 @@ import { withWorkspace } from "@/db/client";
 import {
   answers,
   answerUses,
+  askMails,
+  asks,
   caseEvents,
   cases,
   limits,
@@ -362,6 +364,58 @@ test("versions of the policy and the limits stay in their workspace, and are not
     [ws],
   );
   expect(rows).toEqual([{ policy: 0, limits: 0 }]);
+});
+
+test("mails about asks stay in their workspace, and are not rewritten", async () => {
+  const [ws, other] = await Promise.all([workedCase(), bareWorkspace()]);
+  const mail = {
+    workspaceId: ws,
+    askId: "ask1",
+    userId: "u1",
+    kind: "first" as const,
+  };
+  await withWorkspace(ws, async (tx) => {
+    await tx.insert(asks).values({
+      workspaceId: ws,
+      id: "ask1",
+      caseId: "case1",
+      rule: "stuck",
+      question: "What now?",
+      found: [],
+      wouldDo: "",
+    });
+    await tx.insert(askMails).values(mail);
+  });
+  const seen = (workspaceId: string) =>
+    withWorkspace(workspaceId, (tx) => tx.$count(askMails));
+  expect([await seen(ws), await seen(other)]).toEqual([1, 0]);
+
+  const refused = (
+    workspaceId: string,
+    run: Parameters<typeof withWorkspace>[1],
+  ) => reason(withWorkspace(workspaceId, run));
+  const add = (workspaceId: string, change: object) =>
+    refused(workspaceId, (tx) =>
+      tx.insert(askMails).values({ ...mail, ...change }),
+    );
+  expect(await add(other, { userId: "u2" })).toMatch(/row-level security/);
+  expect(await add(other, { workspaceId: other })).toMatch(/foreign key/);
+  expect(await add(ws, {})).toMatch(/duplicate key/);
+  expect(await add(ws, { kind: "third" })).toMatch(/ask_mails_kind/);
+  expect([
+    await refused(ws, (tx) => tx.update(askMails).set({ kind: "reminder" })),
+    await refused(ws, (tx) => tx.delete(askMails)),
+  ]).toEqual([
+    "permission denied for table ask_mails",
+    "permission denied for table ask_mails",
+  ]);
+
+  await owner.query("delete from auth.organization where id = $1", [ws]);
+  const { rows } = await owner.query(
+    "select count(*)::int n from ask_mails where workspace_id = $1",
+    [ws],
+  );
+  expect(rows).toEqual([{ n: 0 }]);
 });
 
 test("one action per case, ever", async () => {

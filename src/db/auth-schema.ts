@@ -107,6 +107,8 @@ export const member = auth.table(
     organizationId: organizationId(),
     userId: userId(),
     role: role().notNull(),
+    /** Wants a mail when a case waits. Better Auth does not know it: the default fills it in. */
+    askMail: boolean("ask_mail").notNull().default(true),
     createdAt: at("created_at").notNull(),
   },
   (t) => [

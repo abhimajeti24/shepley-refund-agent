@@ -20,7 +20,14 @@ import { citedWords } from "./words";
 /** No newer question about the same case: an older one was put again. */
 const newest = sql`not exists (select 1 from asks later where later.case_id = ${asks.caseId} and later.created_at > ${asks.createdAt})`;
 
-/** What waits on a person: unanswered, on a waiting case, in its newest form. Oldest first. */
+/** An ask that waits: unanswered, on a waiting case, in its newest form. For a query that joins all three. */
+export const stillWaits = and(
+  eq(cases.state, "waiting"),
+  isNull(decisions.askId),
+  newest,
+);
+
+/** What waits on a person, oldest first. */
 export async function openAsks(tx: Tx) {
   return tx
     .select({
@@ -33,7 +40,7 @@ export async function openAsks(tx: Tx) {
     .innerJoin(cases, eq(cases.id, asks.caseId))
     .leftJoin(shopCustomers, eq(shopCustomers.id, cases.customerId))
     .leftJoin(decisions, eq(decisions.askId, asks.id))
-    .where(and(eq(cases.state, "waiting"), isNull(decisions.askId), newest))
+    .where(stillWaits)
     .orderBy(asc(asks.createdAt), asc(asks.id));
 }
 export type OpenAsk = Awaited<ReturnType<typeof openAsks>>[number];

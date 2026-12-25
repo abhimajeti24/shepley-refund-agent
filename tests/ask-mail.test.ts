@@ -1,0 +1,533 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { setTimeout as wait } from "node:timers/promises";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { askMail, mailAsk, wanting } from "@/asks/mail";
+import { gateRules, reasonWords } from "@/asks/words";
+import type { Role } from "@/auth/roles";
+import { withWorkspace } from "@/db/client";
+import {
+  askMails,
+  asks,
+  cases,
+  decisions,
+  proposals,
+  shopCustomers,
+} from "@/db/schema";
+import type { Action } from "@/gate/limits";
+import { env } from "@/lib/env";
+import { MailRefused, sendMail } from "@/lib/mail";
+import { newEmail } from "./helpers/auth";
+import { bareWorkspace, owner } from "./helpers/db";
+
+// Each works as it is, until a test makes one call of it fail.
+vi.mock("@/lib/mail", async (real) => {
+  const it = await real<typeof import("@/lib/mail")>();
+  return { ...it, sendMail: vi.fn(it.sendMail) };
+});
+vi.mock("node:timers/promises", async (real) => {
+  const it = await real<typeof import("node:timers/promises")>();
+  return { ...it, setTimeout: vi.fn(it.setTimeout) };
+});
+afterEach(() => {
+  vi.resetAllMocks();
+  vi.restoreAllMocks();
+});
+
+/** Every reason an ask can be stored with. */
+const rules = [...new Set([...gateRules, ...Object.keys(reasonWords)])];
+const refund = { action: "refund" as const, amountCents: 9500 };
+const whyIn = (text: string) => text.match(/^Why: (.+)$/m)?.[1];
+
+describe("what the mail says", () => {
+  test("the first mail, word for word", () => {
+    expect(
+      askMail({ id: "ask_123", rule: "over_limit" }, refund, "first"),
+    ).toEqual({
+      subject: "A case is waiting for you: refund of $95.00",
+      text: `Shepley stopped at a case and needs a person.
+
+Why: it is above what Shepley may do alone.
+It would do: a refund of $95.00.
+
+${env.BETTER_AUTH_URL}/asks/ask_123
+
+You decide on that page, where you see the whole case. This mail leaves out the customer and what they wrote.
+
+To stop these mails, open ${env.BETTER_AUTH_URL}/account`,
+    });
+  });
+
+  test("without a draft it names no action", () => {
+    const { subject, text } = askMail(
+      { id: "ask_123", rule: "model_unavailable" },
+      null,
+      "first",
+    );
+    expect(subject).toBe("A case is waiting for you");
+    expect(text).toContain("\n\nWhy: no model is connected here.\n\nhttp");
+    expect(text).not.toContain("It would do");
+  });
+
+  test("the reminder says that a day has passed", () => {
+    const ask = { id: "ask_123", rule: "over_limit" };
+    const { subject, text } = askMail(ask, refund, "reminder");
+    expect(subject).toBe("Still waiting: refund of $95.00");
+    expect(text).toMatch(/^This case has waited for a day\. /);
+    // Everything after the opening is the same.
+    const rest = (t: string) => t.slice(t.indexOf("\n"));
+    expect(rest(text)).toBe(rest(askMail(ask, refund, "first").text));
+    expect(askMail(ask, null, "reminder").subject).toBe(
+      "Still waiting: a case for you",
+    );
+  });
+
+  test.each<[Action, number | null, string, string]>([
+    ["refund", 9500, "a refund of $95.00", "refund of $95.00"],
+    ["store_credit", 2000, "$20.00 in store credit", "$20.00 in store credit"],
+    ["replacement", null, "a replacement", "replacement"],
+    ["return_label", null, "a return label", "return label"],
+    [
+      "cancel_order",
+      9500,
+      "cancelling the order and refunding $95.00",
+      "cancelling the order and refunding $95.00",
+    ],
+    ["reply_only", null, "a reply", "reply"],
+    // The shop refuses a draft like these three, and a person is asked about it.
+    ["refund", null, "a refund", "refund"],
+    ["store_credit", null, "store credit", "store credit"],
+    ["cancel_order", null, "cancelling the order", "cancelling the order"],
+  ])("%s with %s cents", (action, amountCents, words, short) => {
+    const { subject, text } = askMail(
+      { id: "ask_123", rule: "refused" },
+      { action, amountCents },
+      "first",
+    );
+    expect(text).toContain(`\nIt would do: ${words}.\n`);
+    expect(subject).toBe(`A case is waiting for you: ${short}`);
+  });
+
+  test("every reason has a sentence of its own", () => {
+    const said = rules.map((rule) =>
+      whyIn(askMail({ id: "ask_123", rule }, null, "first").text),
+    );
+    expect(rules.length).toBeGreaterThan(20);
+    expect(new Set(said).size).toBe(rules.length);
+    for (const why of said) {
+      expect(why).toMatch(/^(it|the|a|no|Shepley)\b[^;!\u2014]*\.$/);
+      expect(why).not.toMatch(/\b(I|me|my|you)\b/);
+    }
+  });
+
+  test.each([
+    "nobody_knows",
+    "constructor",
+    "",
+  ])("a reason nobody knows is not repeated: %j", (rule) =>
+    expect(whyIn(askMail({ id: "a", rule }, null, "first").text)).toBe(
+      "It needs a person's answer.",
+    ));
+});
+
+/** Someone in this shop, added the way a version from before the column does it. */
+async function person(
+  ws: string,
+  role: Role,
+  { guest = false, off = false } = {},
+) {
+  const [userId, email] = [randomUUID(), newEmail(role)];
+  await owner.query(
+    `insert into auth."user" (id, name, email, guest) values ($1, 'P', $2, $3)`,
+    [userId, email, guest],
+  );
+  await owner.query(
+    `insert into auth.member (id, organization_id, user_id, role, created_at)
+     values ($1, $2, $1, $3, now())`,
+    [userId, ws, role],
+  );
+  if (off)
+    await owner.query(
+      "update auth.member set ask_mail = false where user_id = $1",
+      [userId],
+    );
+  return { userId, email };
+}
+
+type Spec = {
+  rule?: string;
+  draft?: boolean;
+  words?: string;
+  orderNumber?: number;
+};
+/** Asks that wait, each on a case of its own. */
+async function open(ws: string, specs: Spec[]) {
+  const made = specs.map(
+    ({ rule = "over_limit", draft = true, words = "x", orderNumber = 1 }) => {
+      const id = `ask_${randomUUID()}`;
+      const own = { workspaceId: ws, id };
+      return {
+        id,
+        case: {
+          ...own,
+          fromEmail: `${words}@example.com`,
+          subject: words,
+          message: words,
+          reply: words,
+          state: "waiting" as const,
+        },
+        proposal: draft && {
+          ...own,
+          caseId: id,
+          action: "refund" as const,
+          orderNumber,
+          lines: [{ lineId: words, quantity: 1 }],
+          amountCents: 9500,
+          clauses: [words],
+          reply: words,
+          hash: words,
+          author: words,
+        },
+        ask: {
+          ...own,
+          caseId: id,
+          proposalId: draft ? id : null,
+          rule,
+          question: words,
+          found: [words],
+          wouldDo: words,
+          facts: { words },
+        },
+      };
+    },
+  );
+  const drafts = made.flatMap((m) => m.proposal || []);
+  await withWorkspace(ws, async (tx) => {
+    await tx.insert(cases).values(made.map((m) => m.case));
+    if (drafts.length) await tx.insert(proposals).values(drafts);
+    await tx.insert(asks).values(made.map((m) => m.ask));
+  });
+  return made.map((m) => m.id);
+}
+const ask = async (ws: string, spec: Spec = {}) => (await open(ws, [spec]))[0];
+
+type Line = { to: string; subject: string; text: string; key?: string };
+/** What went to these people, oldest first. */
+const mailTo = (...people: { email: string }[]): Line[] => {
+  const file = env.MAIL_FILE as string;
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l) as Line)
+    .filter((m) => people.some((p) => p.email === m.to));
+};
+const rowsIn = async (ws: string) =>
+  (
+    await owner.query(
+      "select ask_id, user_id, kind, created_at from ask_mails where workspace_id = $1",
+      [ws],
+    )
+  ).rows;
+const now = new Date("2026-12-25T12:00:00Z");
+const at = (iso: string) => new Date(iso);
+
+describe("who gets it", () => {
+  test("approvers and admins who want it, of this shop, and no guest", async () => {
+    const [ws, other] = await Promise.all([bareWorkspace(), bareWorkspace()]);
+    const admin = await person(ws, "admin");
+    const approver = await person(ws, "approver");
+    await person(ws, "viewer");
+    await person(ws, "approver", { off: true });
+    await person(ws, "admin", { guest: true });
+    await person(other, "admin");
+    const found = await wanting(ws);
+    expect(found).toHaveLength(2);
+    expect(found).toEqual(expect.arrayContaining([admin, approver]));
+  });
+
+  test("two people get one each, and not again", async () => {
+    const ws = await bareWorkspace();
+    const people = [
+      await person(ws, "admin"),
+      await person(ws, "approver"),
+      await person(ws, "viewer"),
+      await person(ws, "approver", { off: true }),
+    ];
+    const id = await ask(ws);
+    await mailAsk(ws, id, "first", now);
+    const sent = mailTo(...people);
+    expect(sent.map((m) => m.to).sort()).toEqual(
+      [people[0].email, people[1].email].sort(),
+    );
+    for (const { userId, email } of people.slice(0, 2))
+      expect(mailTo({ email })).toEqual([
+        {
+          to: email,
+          ...askMail({ id, rule: "over_limit" }, refund, "first"),
+          key: `ask-mail/${id}/${userId}/first`,
+        },
+      ]);
+    expect(await rowsIn(ws)).toHaveLength(2);
+    expect((await rowsIn(ws))[0].created_at).toEqual(now);
+
+    await mailAsk(ws, id, "first", now);
+    expect(mailTo(...people)).toHaveLength(2);
+    // The reminder is a mail of its own, once too.
+    await mailAsk(ws, id, "reminder", now);
+    await mailAsk(ws, id, "reminder", now);
+    expect(mailTo(...people)).toHaveLength(4);
+  });
+
+  test("the customer of the case gets none", async () => {
+    const ws = await bareWorkspace();
+    const admin = await person(ws, "admin");
+    const customer = { email: newEmail("customer") };
+    const id = await ask(ws);
+    await withWorkspace(ws, async (tx) => {
+      await tx.insert(shopCustomers).values({
+        workspaceId: ws,
+        id: "c1",
+        name: "C",
+        email: customer.email,
+        createdAt: now,
+      });
+      await tx
+        .update(cases)
+        .set({ customerId: "c1", fromEmail: customer.email });
+    });
+    await mailAsk(ws, id, "first", now);
+    expect(mailTo(admin)).toHaveLength(1);
+    expect(mailTo(customer)).toEqual([]);
+  });
+
+  test("a guest's shop gives none and writes no row", async () => {
+    const ws = await bareWorkspace();
+    const guest = await person(ws, "admin", { guest: true });
+    await mailAsk(ws, await ask(ws), "first", now);
+    expect(mailTo(guest)).toEqual([]);
+    expect(await rowsIn(ws)).toEqual([]);
+  });
+
+  test("another shop's ask gives none", async () => {
+    const [ws, other] = await Promise.all([bareWorkspace(), bareWorkspace()]);
+    const admin = await person(ws, "admin");
+    await mailAsk(ws, await ask(other), "first", now);
+    expect(mailTo(admin)).toEqual([]);
+  });
+});
+
+test("nothing planted in a case gets into its mail, whatever the reason", async () => {
+  // The reason itself too: one that nobody knows is not repeated.
+  const planted = [...rules, "canary"];
+  const sent = await Promise.all(
+    planted.map(async (rule) => {
+      const ws = await bareWorkspace();
+      await owner.query(
+        "update auth.organization set name = 'canary' where id = $1",
+        [ws],
+      );
+      const admin = await person(ws, "admin");
+      const id = await ask(ws, { rule, words: "canary", orderNumber: 987654 });
+      await mailAsk(ws, id, "first", now);
+      await mailAsk(ws, id, "reminder", now);
+      return mailTo(admin);
+    }),
+  );
+  for (const mails of sent) {
+    expect(mails).toHaveLength(2);
+    expect(JSON.stringify(mails)).not.toMatch(/canary|987654/i);
+  }
+});
+
+describe("when it is not sent", () => {
+  const answered = (ws: string, askId: string) =>
+    withWorkspace(ws, (tx) =>
+      tx.insert(decisions).values({
+        workspaceId: ws,
+        askId,
+        choice: "decline",
+        reason: "No.",
+        userId: "u1",
+      }),
+    );
+
+  test.each([
+    { name: "it was answered", change: answered },
+    {
+      name: "its case no longer waits",
+      change: (ws: string) =>
+        withWorkspace(ws, (tx) =>
+          tx.update(cases).set({ state: "taken_over" }),
+        ),
+    },
+    {
+      name: "it was put again",
+      change: (ws: string, id: string) =>
+        withWorkspace(ws, (tx) =>
+          tx.insert(asks).values({
+            workspaceId: ws,
+            id: `${id}-again`,
+            caseId: id,
+            rule: "facts_changed",
+            question: "?",
+            found: [],
+            wouldDo: "",
+          }),
+        ),
+    },
+    {
+      name: "its shop is gone",
+      change: (ws: string) =>
+        owner.query("delete from auth.organization where id = $1", [ws]),
+    },
+  ])("$name", async ({ change }) => {
+    const ws = await bareWorkspace();
+    const admin = await person(ws, "admin");
+    const id = await ask(ws);
+    await change(ws, id);
+    await mailAsk(ws, id, "first", now);
+    expect(mailTo(admin)).toEqual([]);
+    expect(await rowsIn(ws)).toEqual([]);
+  });
+
+  test("it was answered while the mail to the one before went out", async () => {
+    const ws = await bareWorkspace();
+    const people = [await person(ws, "admin"), await person(ws, "admin")];
+    const id = await ask(ws);
+    const send = vi.mocked(sendMail).getMockImplementation() as typeof sendMail;
+    vi.mocked(sendMail).mockImplementationOnce(async (mail) => {
+      await answered(ws, id);
+      return send(mail);
+    });
+    await mailAsk(ws, id, "first", now);
+    expect(mailTo(...people)).toHaveLength(1);
+  });
+
+  test("a person gets 20 in a UTC day, of both kinds together", async () => {
+    const ws = await bareWorkspace();
+    const [admin, approver] = [
+      await person(ws, "admin"),
+      await person(ws, "approver"),
+    ];
+    const ids = await open(ws, Array(12).fill({}));
+    const { userId } = admin;
+    // 19 of this day, and one of the day before that does not count.
+    const before = [
+      ...ids.slice(0, 10).map((askId) => ({ askId, kind: "first" as const })),
+      ...ids.slice(0, 9).map((askId) => ({ askId, kind: "reminder" as const })),
+    ].map((m) => ({ ...m, createdAt: at("2026-12-25T00:00:00Z") }));
+    await withWorkspace(ws, (tx) =>
+      tx.insert(askMails).values(
+        [
+          ...before,
+          {
+            askId: ids[9],
+            kind: "reminder" as const,
+            createdAt: at("2026-12-24T23:59:59.999Z"),
+          },
+        ].map((m) => ({ ...m, workspaceId: ws, userId })),
+      ),
+    );
+    const late = at("2026-12-25T23:59:59.999Z");
+    await mailAsk(ws, ids[10], "first", late);
+    expect(mailTo(admin)).toHaveLength(1);
+    await mailAsk(ws, ids[11], "first", late);
+    expect(mailTo(admin)).toHaveLength(1);
+    // Each person has a count of their own.
+    expect(mailTo(approver)).toHaveLength(2);
+    await mailAsk(ws, ids[11], "first", at("2026-12-26T00:00:00Z"));
+    expect(mailTo(admin)).toHaveLength(2);
+    expect(mailTo(approver)).toHaveLength(2);
+  });
+
+  test("25 more asks at once give a person 20 mails in all", async () => {
+    const ws = await bareWorkspace();
+    const admin = await person(ws, "admin");
+    const [one, two, ...ids] = await open(ws, Array(27).fill({}));
+    // The pool runs five at a time, so from none they would meet the limit
+    // exactly even if they did not wait for each other.
+    await mailAsk(ws, one, "first", now);
+    await mailAsk(ws, two, "first", now);
+    await Promise.all(ids.map((id) => mailAsk(ws, id, "first", now)));
+    expect(mailTo(admin)).toHaveLength(20);
+    expect(await rowsIn(ws)).toHaveLength(20);
+  });
+});
+
+describe("when sending goes wrong", () => {
+  test("two calls at once send one mail", async () => {
+    const ws = await bareWorkspace();
+    const admin = await person(ws, "admin");
+    const id = await ask(ws);
+    await Promise.all([1, 2, 3].map(() => mailAsk(ws, id, "first", now)));
+    expect(mailTo(admin)).toHaveLength(1);
+  });
+
+  test("a repeat after a crash before the row has the same key and body", async () => {
+    const ws = await bareWorkspace();
+    const admin = await person(ws, "admin");
+    const id = await ask(ws);
+    await mailAsk(ws, id, "first", now);
+    await owner.query("delete from ask_mails where workspace_id = $1", [ws]);
+    await mailAsk(ws, id, "first", new Date(+now + 60_000));
+    const [one, two, ...more] = mailTo(admin);
+    expect(more).toEqual([]);
+    expect(one.key).toBe(`ask-mail/${id}/${admin.userId}/first`);
+    expect(two).toEqual(one);
+  });
+
+  test("one person's mail fails: the other's goes out, and only the first is tried again", async () => {
+    const ws = await bareWorkspace();
+    const people = [await person(ws, "admin"), await person(ws, "admin")];
+    const id = await ask(ws);
+    vi.mocked(sendMail).mockRejectedValueOnce(new Error("no answer"));
+    await expect(mailAsk(ws, id, "first", now)).rejects.toThrow("no answer");
+    expect(mailTo(...people)).toHaveLength(1);
+    expect(await rowsIn(ws)).toHaveLength(1);
+    await mailAsk(ws, id, "first", now);
+    expect(
+      mailTo(...people)
+        .map((m) => m.to)
+        .sort(),
+    ).toEqual(people.map((p) => p.email).sort());
+  });
+
+  test("a refused mail is logged without its address, and is no reason to try again", async () => {
+    const ws = await bareWorkspace();
+    const people = [await person(ws, "admin"), await person(ws, "admin")];
+    const id = await ask(ws);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(sendMail).mockRejectedValueOnce(
+      new MailRefused("validation_error"),
+    );
+    await mailAsk(ws, id, "first", now);
+    expect(mailTo(...people)).toHaveLength(1);
+    // A row says that a mail went out.
+    expect(await rowsIn(ws)).toHaveLength(1);
+    expect(log.mock.calls).toEqual([
+      ["ask mail: mail was not accepted: validation_error"],
+    ]);
+  });
+
+  test("another mail to the same person is waited for, but not for ever", async () => {
+    const ws = await bareWorkspace();
+    const admin = await person(ws, "admin");
+    const id = await ask(ws);
+    const other = await owner.connect();
+    try {
+      await other.query("begin");
+      await other.query("select pg_advisory_xact_lock(hashtext($1))", [
+        `ask-mail:${admin.userId}`,
+      ]);
+      vi.mocked(wait).mockResolvedValue(undefined);
+      await expect(mailAsk(ws, id, "first", now)).rejects.toThrow(/still/);
+      expect(mailTo(admin)).toEqual([]);
+    } finally {
+      await other.query("rollback");
+      other.release();
+    }
+    await mailAsk(ws, id, "first", now);
+    expect(mailTo(admin)).toHaveLength(1);
+  });
+});

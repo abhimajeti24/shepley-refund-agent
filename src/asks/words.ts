@@ -3,7 +3,7 @@ import { day, daysLate } from "@/lib/format";
 import { type Book, clauseText } from "@/shop/policy";
 import { byPerson } from "./by-hand";
 
-const gateRules = new Set([
+export const gateRules = new Set([
   "refused",
   "citation",
   "own_clause",
@@ -22,7 +22,7 @@ const gateRules = new Set([
   "answer_misused",
   "declined",
 ]);
-const reasonWords: Record<string, string> = {
+export const reasonWords: Record<string, string> = {
   undone: "You stopped this before it went out.",
   unable: "The shop couldn't carry this out.",
   broken: "I couldn't finish this one.",

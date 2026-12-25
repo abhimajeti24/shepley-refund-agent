@@ -343,6 +343,28 @@ export const asks = pgTable(
   ],
 );
 
+/** Each mail that went out about an ask. The app can add to it, never change it. */
+export const askMails = pgTable(
+  "ask_mails",
+  {
+    workspaceId: workspaceId(),
+    askId: text("ask_id").notNull(),
+    userId: text("user_id").notNull(),
+    kind: text("kind", { enum: ["first", "reminder"] }).notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.askId, t.userId, t.kind] }),
+    foreignKey({
+      name: "ask_mails_ask_fk",
+      columns: [t.workspaceId, t.askId],
+      foreignColumns: [asks.workspaceId, asks.id],
+    }),
+    check("ask_mails_workspace", sql`${t.workspaceId} <> ''`),
+    check("ask_mails_kind", sql`${t.kind} in ('first', 'reminder')`),
+  ],
+);
+
 /** The answer to an ask. The first answer wins; the key refuses a second. */
 export const decisions = pgTable(
   "decisions",

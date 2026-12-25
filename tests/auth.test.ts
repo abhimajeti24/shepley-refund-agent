@@ -253,6 +253,23 @@ describe.concurrent("workspaces and roles", () => {
     ]);
   });
 
+  test("the wish for mail is on for whoever joins, and stays out of the member list", async () => {
+    const { headers, workspaceId } = await createWorkspace(
+      await signIn(newEmail()),
+      "Mail",
+    );
+    const { rows } = await owner.query(
+      "select ask_mail from auth.member where organization_id = $1",
+      [workspaceId],
+    );
+    expect(rows).toEqual([{ ask_mail: true }]);
+    const { members } = await auth.api.listMembers({ headers });
+    expect(members).toHaveLength(1);
+    expect(members[0]).not.toHaveProperty("askMail");
+    const made = await auth.api.getFullOrganization({ headers });
+    expect(made?.members).toHaveLength(1);
+  });
+
   describe("changing settings needs a sign-in from the last 24 hours", () => {
     /** An admin who signed in this long ago. */
     async function signedIn(hoursAgo: number) {

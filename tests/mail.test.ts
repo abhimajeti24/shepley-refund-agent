@@ -31,22 +31,106 @@ test("a refused mail is an error, not a silent success", async () => {
   ).rejects.toThrow(/validation_error/);
 });
 
-test("nothing but the sign-in sends mail, so a customer gets none", () => {
+/** What `sendMail` does when Resend answers like this. */
+async function answering(answer: () => Promise<Response>, key?: string) {
+  vi.stubEnv("MAIL_TRANSPORT", "resend");
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("MAIL_FROM", "hello@example.com");
+  const asked = vi.fn((_url: string, _init: RequestInit) => answer());
+  vi.stubGlobal("fetch", asked);
+  vi.resetModules();
+  const { sendMail, MailRefused } = await import("@/lib/mail");
+  const outcome = await sendMail({
+    to: "a@example.com",
+    subject: "s",
+    text: "t",
+    key,
+  }).then(
+    () => "sent",
+    (e) => (e instanceof MailRefused ? "refused" : "try again"),
+  );
+  return { outcome, init: asked.mock.calls[0][1] };
+}
+const no = (status: number, body: unknown) => async () =>
+  Response.json(body, { status });
+
+test.each([
+  ["rate_limit_exceeded", 429, "try again"],
+  ["concurrent_idempotent_requests", 409, "try again"],
+  ["application_error", 500, "try again"],
+  ["internal_server_error", 500, "try again"],
+  // The same mail went out before, with another body.
+  ["invalid_idempotent_request", 409, "sent"],
+  ["validation_error", 403, "refused"],
+  ["daily_quota_exceeded", 429, "refused"],
+  ["invalid_idempotency_key", 400, "refused"],
+])("%s means: %s, %s", async (name, status, outcome) => {
+  const answer = no(status, {
+    name,
+    message: "a@example.com",
+    statusCode: status,
+  });
+  expect((await answering(answer, "k")).outcome).toBe(outcome);
+});
+
+test.each<[string, () => Promise<Response>]>([
+  ["no answer", () => Promise.reject(new Error("lost"))],
+  ["a broken answer", async () => new Response("<html>", { status: 502 })],
+  ["an answer that is not Resend's", no(502, { message: "bad gateway" })],
+])("%s may be tried again", async (_name, answer) =>
+  expect((await answering(answer, "k")).outcome).toBe("try again"));
+
+test("the key goes to Resend beside the mail, and only a mail with one is cut short", async () => {
+  const yes = async () => Response.json({ id: "1" });
+  const keyed = await answering(yes, "ask-mail/a/b/first");
+  expect(keyed.outcome).toBe("sent");
+  expect(new Headers(keyed.init.headers).get("idempotency-key")).toBe(
+    "ask-mail/a/b/first",
+  );
+  expect(keyed.init.signal).toBeInstanceOf(AbortSignal);
+  expect(JSON.parse(keyed.init.body as string)).toEqual({
+    from: "hello@example.com",
+    to: "a@example.com",
+    subject: "s",
+    text: "t",
+  });
+  const plain = await answering(yes);
+  expect(new Headers(plain.init.headers).has("idempotency-key")).toBe(false);
+  expect(plain.init.signal).toBeUndefined();
+});
+
+test("Resend's own code logs nothing, also when it is told to", async () => {
+  vi.stubEnv("RESEND_DEBUG", "true");
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  await answering(
+    no(403, { name: "validation_error", message: "a@example.com" }),
+  );
+  expect(log).not.toHaveBeenCalled();
+  log.mockRestore();
+});
+
+test("only the sign-in and the asks send mail, so a customer gets none", () => {
   const naming = (what: RegExp) =>
     globSync("src/**/*.{ts,tsx}")
       .map((file) => file.replaceAll("\\", "/"))
       .filter((file) => what.test(readFileSync(file, "utf8")))
       .sort();
   expect(naming(/\bsendMail\b/)).toEqual([
+    "src/asks/mail.ts",
     "src/auth/server.ts",
     "src/lib/mail.ts",
   ]);
   expect(naming(/(from|import\()\s*["']resend["']/)).toEqual([
     "src/lib/mail.ts",
   ]);
-  // And that one sends nothing but the link.
+  // The sign-in sends nothing but the link.
   const signIn = readFileSync("src/auth/server.ts", "utf8");
   expect(signIn.match(/\bsendMail\(/g)).toHaveLength(1);
+  // The other writes in one place, and never reads a customer or their address.
+  // That it reaches only members is in tests/ask-mail.test.ts.
+  const asks = readFileSync("src/asks/mail.ts", "utf8");
+  expect(asks.match(/\bsendMail\(/g)).toHaveLength(1);
+  expect(asks).not.toMatch(/shopCustomers|fromEmail|customerId/);
 });
 
 test("only mail from Resend's shared address reaches nobody but the owner", async () => {
