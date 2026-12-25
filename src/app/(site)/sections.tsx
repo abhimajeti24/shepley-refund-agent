@@ -4,7 +4,7 @@ import type { Role } from "@/crew/models";
 import { product } from "@/lib/product";
 import { REVIEW_DAYS } from "@/memory/answers";
 import { demo } from "@/site/demo";
-import { gateRules, grid, promises } from "@/site/facts";
+import { gateRules, grid, heldTo, promises } from "@/site/facts";
 import {
   cost,
   crew,
@@ -56,11 +56,6 @@ export const Section = ({
   </section>
 );
 
-const heldTo: Record<(typeof gateRules)[number]["on"], string> = {
-  "every draft": "For every draft",
-  "all but replies": "For all but plain replies",
-  "money and goods": "Only when money or goods would go out",
-};
 export const Gate = () => (
   <Section
     id="stops"

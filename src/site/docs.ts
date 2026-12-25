@@ -1,0 +1,158 @@
+import type { ApiCase } from "@/api/cases";
+import type { ApiErrorCode, caseStates } from "@/api/facts";
+import type { TicketForm } from "@/api/tickets";
+
+// What the docs pages say of the code, beside the code's own lists. Types only
+// from what reaches the database. tests/docs.test.ts holds each part to the code.
+
+/** The pages in the order they are read. `name` is for the list of them. */
+export const docsPages = [
+  {
+    href: "/docs",
+    name: "Start here",
+    title: "Start here",
+    description: "What Shepley does, and how to try it in five minutes.",
+  },
+  {
+    href: "/docs/decides",
+    name: "How it decides",
+    title: "How it decides",
+    description:
+      "Who does what, the rules in their order, and what happens before anything goes out.",
+  },
+  {
+    href: "/docs/limits",
+    name: "Limits and policy",
+    title: "Limits and policy",
+    description: "What a shop can change, what it cannot, and why.",
+  },
+  {
+    href: "/docs/api",
+    name: "API",
+    title: "API",
+    description:
+      "Send tickets from your own system, and read what came of them.",
+  },
+  {
+    href: "/docs/recorded",
+    name: "What is real",
+    title: "What is real and what is recorded",
+    description:
+      "Which parts of this site are recorded or made up, and what is only in the repository.",
+  },
+] as const;
+export type DocsPath = (typeof docsPages)[number]["href"];
+
+/** How long an approved action waits before it goes out. */
+export const undoSeconds = 5;
+/** How long ago a sign-in may be for a change of the settings. */
+export const signInHours = 24;
+/** The days in which one customer's actions are counted. */
+export const volumeDays = 90;
+
+/**
+ * From a customer of every sample shop, about an order of theirs. It stands
+ * between single quotes in a shell, so it has none itself.
+ */
+export const ticketExample: ReturnType<(typeof TicketForm)["parse"]> = {
+  from: "priya.n@example.com",
+  subject: "Tent arrived torn",
+  message: "Order 10482 came with a tear. Can I have a refund? Priya",
+};
+
+const id = "case_3f6c1f0e-8a52-4d0b-9c7e-5b1d2a94e6f3";
+const both = {
+  id,
+  subject: ticketExample.subject,
+  openedAt: "2026-12-28T09:14:03.120Z",
+  url: `https://shepley.example.com/cases/${id}`,
+};
+/** What became of that ticket. */
+export const caseExamples: { waiting: ApiCase; closed: ApiCase } = {
+  waiting: {
+    id,
+    state: "waiting",
+    subject: both.subject,
+    openedAt: both.openedAt,
+    action: null,
+    reply: null,
+    question: {
+      text: "No model is connected here, so this one is yours.",
+      askedAt: "2026-12-28T09:14:05.480Z",
+    },
+    url: both.url,
+  },
+  closed: {
+    id,
+    state: "closed",
+    subject: both.subject,
+    openedAt: both.openedAt,
+    action: { type: "refund", orderNumber: 10482, amountCents: 8400 },
+    reply: "Hi Priya, sorry about the tear. Your $84.00 is on its way back.",
+    question: null,
+    url: both.url,
+  },
+};
+/** As the API on this site would answer it. */
+export const answerAt = (example: ApiCase, origin: string) =>
+  JSON.stringify({ ...example, url: `${origin}/cases/${example.id}` }, null, 2);
+
+export const curlTicket = (origin: string) => `curl ${origin}/api/v1/tickets \\
+  -H "Authorization: Bearer $SHEPLEY_KEY" \\
+  -H "Idempotency-Key: helpdesk-7731" \\
+  -H "Content-Type: application/json" \\
+  -d '${JSON.stringify(ticketExample, null, 2)}'`;
+export const curlCase = (
+  origin: string,
+) => `curl "${origin}/api/v1/cases/$CASE_ID" \\
+  -H "Authorization: Bearer $SHEPLEY_KEY"`;
+
+/** `final`: nothing changes the case any more. Names out of the code stand in `these`. */
+export const states: Record<
+  (typeof caseStates)[number],
+  { final: boolean; means: string }
+> = {
+  working: {
+    final: false,
+    means:
+      "Shepley has the case. It is new, or its action is about to go out, or an admin has stopped all runs.",
+  },
+  waiting: {
+    final: false,
+    means: "A person has to decide. `question` says what is asked.",
+  },
+  executing: {
+    final: false,
+    means: "Not used at present. Treat it like `working`.",
+  },
+  in_doubt: {
+    final: true,
+    means:
+      "The action may or may not have gone through. A person has to look at the order.",
+  },
+  closed: {
+    final: true,
+    means:
+      "Done. `reply` has the text for your customer. `action` says what was carried out, and is null if there was only a reply.",
+  },
+  taken_over: {
+    final: true,
+    means:
+      "A person deals with it from here, without Shepley. No reply will come.",
+  },
+};
+
+/** What to do about each error, after the sentence it comes with. */
+export const errorAdvice: Record<ApiErrorCode, string> = {
+  bad_request: "The message you get says what is wrong.",
+  idempotency_key_missing: "Choose one for each ticket.",
+  bad_key:
+    "Check the Authorization header. A missing, a wrong and a revoked key get this same answer.",
+  shop_full: "Cases that are open already can still be read.",
+  not_found:
+    "Check the id, and that the key is of the shop the ticket was sent to.",
+  key_reused: "Give each new ticket an Idempotency-Key of its own.",
+  too_large: "Shorten the message.",
+  too_many_requests: "That header is a number of seconds.",
+  internal: "Keep the same Idempotency-Key.",
+};

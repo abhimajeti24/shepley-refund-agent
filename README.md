@@ -15,6 +15,7 @@
 </p>
 
 <p align="center">
+  <a href="https://shepley-refund-agent.vercel.app/docs">Docs</a> ·
   <a href="docs/PLAN.md">Product plan</a> ·
   <a href="#decisions-worth-a-look">Decisions</a> ·
   <a href="#run-it">Run it</a> ·
@@ -189,7 +190,7 @@ The browser tests run in Chromium only. The last of them fail when the front pag
 | Folder | Holds |
 |---|---|
 | `src/app` | Pages and API routes |
-| `src/site` | The data behind the front page and the Results page |
+| `src/site` | The data behind the front page, the Results page and the docs |
 | `src/guest` | Guest shops: how one is opened, limited and deleted |
 | `src/auth` | Sign-in, roles and the check that runs before every request |
 | `src/db` | Tables, connections and the workspace transaction |

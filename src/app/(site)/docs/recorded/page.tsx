@@ -1,0 +1,110 @@
+import Link from "next/link";
+import { product } from "@/lib/product";
+import { DocsPage, link, metadataOf } from "../parts";
+
+export const metadata = metadataOf("/docs/recorded");
+
+const file = (path: string) => `${product.repo}/blob/main/${path}`;
+
+export default function Recorded() {
+  return (
+    <DocsPage
+      href="/docs/recorded"
+      lead={
+        <p>
+          On this site the models&rsquo; answers are recorded and the shop is
+          made up. The code that decides, asks and carries out is real.
+        </p>
+      }
+      parts={[
+        {
+          id: "site",
+          title: "On this site",
+          body: (
+            <dl className="space-y-4">
+              <div>
+                <dt className="font-semibold">Recorded</dt>
+                <dd>
+                  What the models say in the sample cases and on the front page.
+                  They said it in real runs, and the screen gives the date. No
+                  model is connected, so none reads a ticket that you send.
+                </dd>
+              </div>
+              <div>
+                <dt className="font-semibold">Made up</dt>
+                <dd>
+                  The shop, its customers and its orders. A refund is an entry
+                  in the sample shop, and no real money moves.
+                </dd>
+              </div>
+              <div>
+                <dt className="font-semibold">Real</dt>
+                <dd>
+                  In a shop you open, the rules, the database, the API, the
+                  saved answers and what happens after you answer. Each case is
+                  a durable run: it can wait days for you, and after a crash it
+                  goes on from where it was. The cases on the front page were
+                  worked beforehand.
+                </dd>
+              </div>
+            </dl>
+          ),
+        },
+        {
+          id: "repository",
+          title: "In the repository",
+          body: (
+            <>
+              <p>
+                The executor is also tested with refunds in Razorpay&rsquo;s
+                test mode.{" "}
+                <a
+                  href={file("tests/razorpay/executor.razorpay.test.ts")}
+                  className={link}
+                >
+                  Those tests
+                </a>{" "}
+                are in the repository only. This site has no payment provider.
+              </p>
+              <p>
+                The{" "}
+                <a href={file("evals/README.md")} className={link}>
+                  scores
+                </a>{" "}
+                come from runs with real models. They list every mistake. The{" "}
+                <Link href="/results" prefetch={false} className={link}>
+                  Results
+                </Link>{" "}
+                page has the short version.
+              </p>
+              <p>
+                You can run {product.name} yourself, and connect a model with an
+                Anthropic key of your own.{" "}
+                <a href={file(".env.example")} className={link}>
+                  The example settings
+                </a>{" "}
+                say how, and that it costs money.
+              </p>
+            </>
+          ),
+        },
+        {
+          id: "missing",
+          title: "Not here yet",
+          body: (
+            <ul className="list-disc space-y-3 pl-6 marker:text-slate">
+              <li>
+                You cannot connect your own shop. Every shop here has the sample
+                customers and orders.
+              </li>
+              <li>
+                Email reaches only the owner of this site for now, and the only
+                email is the sign-in link. So a guest shop is the way in.
+              </li>
+            </ul>
+          ),
+        },
+      ]}
+    />
+  );
+}

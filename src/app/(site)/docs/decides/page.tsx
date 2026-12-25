@@ -1,0 +1,162 @@
+import { product } from "@/lib/product";
+import { undoSeconds } from "@/site/docs";
+import { gateRules, heldTo } from "@/site/facts";
+import { DocsPage, link, metadataOf } from "../parts";
+
+export const metadata = metadataOf("/docs/decides");
+
+export default function Decides() {
+  return (
+    <DocsPage
+      href="/docs/decides"
+      lead={
+        <p>
+          Models read and draft. Code decides what may go out. A person has the
+          last word.
+        </p>
+      }
+      parts={[
+        {
+          id: "who",
+          title: "Who does what",
+          body: (
+            <>
+              <dl className="space-y-4">
+                <div>
+                  <dt className="font-semibold">Models</dt>
+                  <dd>
+                    They read the ticket, the customer&rsquo;s orders and the
+                    policy, and draft one action with a reply. They cannot carry
+                    it out.
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-semibold">Code</dt>
+                  <dd>
+                    One part, called the gate, checks the draft against the
+                    rules below. Another part, called the executor, carries out
+                    what was let through.
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-semibold">A person</dt>
+                  <dd>
+                    Whoever is asked can approve the draft, change it, decline
+                    it or take the case over. If there is no draft, they can
+                    write the action and the reply themselves.
+                  </dd>
+                </div>
+              </dl>
+              <p>
+                The front page shows{" "}
+                <a href="/#access" className={link}>
+                  what each of them can see and touch
+                </a>
+                , and{" "}
+                <a href="/#remembers" className={link}>
+                  what a saved answer does
+                </a>
+                .
+              </p>
+            </>
+          ),
+        },
+        {
+          id: "rules",
+          title: "The rules, in order",
+          body: (
+            <>
+              <p>
+                The first rule that applies stops the draft, and a person is
+                asked. If none applies, the draft goes out alone. The amounts
+                here are the ones a shop starts with.
+              </p>
+              <ol className="space-y-4">
+                {gateRules.map(({ rule, stops, on }, i) => (
+                  <li key={rule} className="grid grid-cols-[2rem_1fr]">
+                    <span className="font-semibold">{i + 1}</span>{" "}
+                    <div>
+                      <p>{stops}</p>
+                      <p className="mt-0.5 text-sm text-slate">{heldTo[on]}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+              <p>
+                When a person approves, only the first rule still holds: what
+                the shop&rsquo;s system refuses cannot go out.
+              </p>
+              <p>
+                A case can also reach a person without a draft, such as when no
+                model is connected.
+              </p>
+            </>
+          ),
+        },
+        {
+          id: "undo",
+          title: "Undo, and a last look",
+          body: (
+            <>
+              <p>
+                An approved action waits {undoSeconds} seconds before it goes
+                out. Press <strong>Undo</strong> in that time and it does not.
+                The case then asks what should happen instead.
+              </p>
+              <p>
+                Right before an action goes out, {product.name} looks at the
+                order once more. If the order has changed since the action was
+                allowed, nothing goes out and a person is asked again. This is
+                not one of the rules above. It also holds for what a person
+                approved.
+              </p>
+              <p>
+                What the gate let through alone waits as long, without an Undo
+                button. It must pass the rules a second time.
+              </p>
+            </>
+          ),
+        },
+        {
+          id: "stop",
+          title: "Stop all runs",
+          body: (
+            <>
+              <p>
+                An admin can press <strong>Stop all runs</strong> on any screen
+                of the app. From then on, no action that has not begun goes out.
+                Tickets still come in, drafts are still written and questions
+                can still be answered.
+              </p>
+              <p>
+                When an admin resumes them, what a person approved goes out,
+                unless its order has changed. What the gate had let through must
+                pass the rules again.
+              </p>
+            </>
+          ),
+        },
+        {
+          id: "twice",
+          title: "Never paying twice",
+          body: (
+            <>
+              <p>
+                A case carries out one action at most. The executor writes down
+                that it starts, acts, and writes down that it is done. If it is
+                cut off in between, it asks the shop whether the action went
+                through before it tries again. If the shop cannot say, the case
+                is marked <strong>In doubt</strong> and a person has to look.
+              </p>
+              <p>
+                Two cases about one order cannot refund the same item twice
+                either. The sample shop refuses the second refund, whoever
+                approved it.
+              </p>
+            </>
+          ),
+        },
+      ]}
+    />
+  );
+}

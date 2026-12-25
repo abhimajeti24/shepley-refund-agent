@@ -5,8 +5,8 @@ import { dollars } from "@/lib/format";
 import type { Kind } from "@/memory/questions";
 import { limits } from "@/shop/policy";
 
-// What the front page says of the code. Tests hold each part to the code
-// itself: tests/gate.test.ts the rules, tests/site.test.ts the rest.
+// What the front page and the docs say of the code. Tests hold each part to the
+// code itself: tests/gate.test.ts the rules, tests/site.test.ts the rest.
 
 const { customerActions90d, workspaceDailyCents } = defaultLimits.volume;
 
@@ -79,6 +79,13 @@ export const gateRules: {
     on: "every draft",
   },
 ];
+
+/** `on` in words. */
+export const heldTo: Record<(typeof gateRules)[number]["on"], string> = {
+  "every draft": "For every draft",
+  "all but replies": "For all but plain replies",
+  "money and goods": "Only when money or goods would go out",
+};
 
 type Reach = Record<
   "message" | "orders" | "policy" | "answers" | "money",

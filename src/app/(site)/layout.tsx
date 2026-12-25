@@ -11,6 +11,11 @@ const Results = () => (
     Results
   </Link>
 );
+const Docs = () => (
+  <Link href="/docs" prefetch={false} className={link}>
+    Docs
+  </Link>
+);
 const GitHub = () => (
   <a href={product.repo} className={link}>
     GitHub
@@ -31,6 +36,7 @@ export default function SiteLayout({ children }: LayoutProps<"/">) {
             className="order-last flex w-full gap-x-6 sm:order-none sm:mt-2 sm:ml-auto sm:w-auto"
           >
             <Results />
+            <Docs />
             <a href="/#security" className={link}>
               Security
             </a>
@@ -48,11 +54,12 @@ export default function SiteLayout({ children }: LayoutProps<"/">) {
       <footer className="border-t border-line">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-6 text-sm sm:px-6">
           <p className="text-slate">
-            {product.name} is an independent project. The shop is made up, and
-            no real money moves.
+            {product.name} is an independent project. The sample shop is made
+            up, and no real money moves.
           </p>
           <nav aria-label="Footer" className="flex gap-x-6">
             <Results />
+            <Docs />
             <Link href="/privacy" prefetch={false} className={link}>
               Privacy
             </Link>

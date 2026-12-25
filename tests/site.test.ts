@@ -241,7 +241,14 @@ describe("robots.txt", () => {
   };
 
   test("the public pages may be read, and the rest may not", () => {
-    for (const path of ["/", "/results", "/privacy", "/sign-in"])
+    for (const path of [
+      "/",
+      "/results",
+      "/docs",
+      "/docs/api",
+      "/privacy",
+      "/sign-in",
+    ])
       expect(allowed(path), path).toBe(true);
     for (const path of [
       "/asks",
@@ -285,6 +292,11 @@ describe("the front page", () => {
       import("../src/app/(site)/page"),
       import("../src/app/(site)/results/page"),
       import("../src/app/(site)/privacy/page"),
+      import("../src/app/(site)/docs/page"),
+      import("../src/app/(site)/docs/decides/page"),
+      import("../src/app/(site)/docs/limits/page"),
+      import("../src/app/(site)/docs/api/page"),
+      import("../src/app/(site)/docs/recorded/page"),
     ]);
     for (const page of pages) expect(page.default).toBeTypeOf("function");
     vi.doUnmock("@/db/client");

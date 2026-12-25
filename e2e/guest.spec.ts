@@ -407,17 +407,19 @@ test("a public page says where one is, and links to a shop already open", async 
   expect(await links("banner")).toEqual([
     ["Shepley", "/"],
     ["Results", "/results"],
+    ["Docs", "/docs"],
     ["Security", "/#security"],
     ["GitHub", github],
   ]);
   expect(await links("contentinfo")).toEqual([
     ["Results", "/results"],
+    ["Docs", "/docs"],
     ["Privacy", "/privacy"],
     ["GitHub", github],
     ["Sign in", "/sign-in"],
   ]);
   await expect(page.getByRole("contentinfo")).toContainText(
-    "Shepley is an independent project. The shop is made up, and no real money moves.",
+    "Shepley is an independent project. The sample shop is made up, and no real money moves.",
   );
 
   await openShop(page);

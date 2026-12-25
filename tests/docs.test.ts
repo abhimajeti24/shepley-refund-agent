@@ -1,0 +1,379 @@
+import { existsSync, readFileSync } from "node:fs";
+import { eq } from "drizzle-orm";
+import { createElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, test, vi } from "vitest";
+import { type ApiCase, apiCase } from "@/api/cases";
+import { apiErrors, caseStates, keyLimits, ticketLimits } from "@/api/facts";
+import { TicketForm } from "@/api/tickets";
+import { openAsk } from "@/asks/asks";
+import { isFresh } from "@/auth/guard";
+import { withWorkspace } from "@/db/client";
+import { cases } from "@/db/schema";
+import { most as mostOfLimits } from "@/gate/bounds";
+import { defaultLimits, LimitsForm } from "@/gate/limits";
+import { guestLimits } from "@/guest/limits";
+import { dayCounts, dayNames, limited, limitNames } from "@/lib/changes";
+import { shortDollars } from "@/lib/format";
+import { product } from "@/lib/product";
+import { saveProposal } from "@/shop/actions";
+import { most } from "@/shop/clause";
+import { execute } from "@/shop/executor";
+import { builtInDays } from "@/shop/policy";
+import { buildSampleShop } from "@/shop/sample";
+import {
+  caseExamples,
+  curlCase,
+  curlTicket,
+  docsPages,
+  states,
+  ticketExample,
+  undoSeconds,
+  volumeDays,
+} from "@/site/docs";
+import { gateRules } from "@/site/facts";
+import Api from "../src/app/(site)/docs/api/page";
+import Decides from "../src/app/(site)/docs/decides/page";
+import Limits from "../src/app/(site)/docs/limits/page";
+import Start from "../src/app/(site)/docs/page";
+import Recorded from "../src/app/(site)/docs/recorded/page";
+import Front from "../src/app/(site)/page";
+import Privacy from "../src/app/(site)/privacy/page";
+import Results from "../src/app/(site)/results/page";
+import { shop } from "./helpers/shop";
+
+// There is no request here. The front page asks for its nonce.
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+
+const render = (page: () => ReactNode) =>
+  renderToStaticMarkup(createElement(page));
+/** By address, as docsPages has them. */
+const html: Record<string, string> = {
+  "/docs": render(Start),
+  "/docs/decides": render(Decides),
+  "/docs/limits": render(Limits),
+  "/docs/api": render(Api),
+  "/docs/recorded": render(Recorded),
+};
+/** What a reader sees. Only tags that stand between words leave a space. */
+const words = (markup: string) =>
+  markup
+    .replace(/<\/?(code|a|em|strong|wbr|span)\b[^>]*>/g, "")
+    .replace(/<[^>]*>/g, " ")
+    .replaceAll("&#x27;", "'")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&")
+    .replace(/\s+/g, " ");
+const shown = Object.fromEntries(
+  Object.entries(html).map(([path, markup]) => [path, words(markup)]),
+);
+const api = shown["/docs/api"];
+
+/** A value's fields and what kind of thing each is, whatever it says. */
+const shape = (value: unknown): unknown =>
+  value && typeof value === "object"
+    ? Object.fromEntries(
+        Object.entries(value).map(([key, inner]) => [key, shape(inner)]),
+      )
+    : value === null
+      ? null
+      : typeof value;
+
+describe("the examples", () => {
+  test("the ticket is one the API takes, as it stands", () => {
+    expect(TicketForm.parse(ticketExample)).toEqual(ticketExample);
+    // It stands between single quotes in a shell.
+    expect(JSON.stringify(ticketExample)).not.toMatch(/['\\!]/);
+    expect(ticketExample.from).toMatch(/@example\.com$/);
+  });
+
+  test("its sender has the order in every sample shop, and the refund fits it", () => {
+    const { customers, orders } = buildSampleShop(new Date());
+    const { action } = caseExamples.closed;
+    const order = orders.find((o) => o.number === action?.orderNumber);
+    const sender = customers.filter((c) => c.email === ticketExample.from);
+    expect(sender.map((c) => c.id)).toEqual([order?.customerId]);
+    expect(order).toMatchObject({
+      status: "delivered",
+      totalCents: action?.amountCents,
+    });
+    expect(ticketExample.message).toContain(String(action?.orderNumber));
+  });
+
+  test("the cases have exactly the fields that the API gives", async () => {
+    const ws = await shop();
+    const read = () => withWorkspace(ws, (tx) => apiCase(tx, "case1"));
+    await withWorkspace(ws, async (tx) => {
+      await tx
+        .update(cases)
+        .set({ idempotencyKey: "k1" })
+        .where(eq(cases.id, "case1"));
+      await openAsk(tx, {
+        caseId: "case1",
+        proposalId: null,
+        rule: "model_unavailable",
+        question: "Shall I?",
+        found: [],
+        wouldDo: "",
+      });
+    });
+    const waiting = await read();
+    expect(waiting?.state).toBe("waiting");
+    expect(shape(caseExamples.waiting)).toEqual(shape(waiting));
+
+    const { id } = await withWorkspace(ws, async (tx) => {
+      await tx
+        .update(cases)
+        .set({ state: "working" })
+        .where(eq(cases.id, "case1"));
+      return saveProposal(
+        tx,
+        "case1",
+        {
+          action: "refund",
+          orderNumber: 10001,
+          lines: [{ lineId: "o1-hat", quantity: 1 }],
+          amountCents: 2400,
+          clauses: ["4.1"],
+          reply: "Refunded.",
+        },
+        "agent",
+      );
+    });
+    expect(await execute(ws, id)).toBe("done");
+    const closed = await read();
+    expect(closed?.state).toBe("closed");
+    expect(shape(caseExamples.closed)).toEqual(shape(closed));
+  });
+
+  test("both are the same case of that ticket", () => {
+    const { waiting, closed } = caseExamples;
+    for (const field of ["id", "subject", "openedAt", "url"] as const)
+      expect(closed[field]).toBe(waiting[field]);
+    expect(waiting.subject).toBe(ticketExample.subject);
+    expect(waiting.url).toContain(waiting.id);
+  });
+
+  test("the key is the name of a variable, and nothing looks like a key", () => {
+    for (const curl of [curlTicket("https://a.example"), curlCase("")])
+      expect(curl).toContain('-H "Authorization: Bearer $SHEPLEY_KEY"');
+    for (const [path, text] of Object.entries(shown))
+      expect(text, path).not.toMatch(/shp_\w/);
+  });
+
+  test("the page shows them with the address of the site it is on", () => {
+    const origin = new URL(process.env.BETTER_AUTH_URL as string).origin;
+    const flat = (text: string) => text.replace(/\s+/g, " ");
+    expect(api).toContain(flat(curlTicket(origin)));
+    expect(api).toContain(flat(curlCase(origin)));
+    for (const example of Object.values<ApiCase>(caseExamples))
+      expect(api).toContain(
+        flat(
+          JSON.stringify(
+            { ...example, url: `${origin}/cases/${example.id}` },
+            null,
+            2,
+          ),
+        ),
+      );
+  });
+});
+
+describe("the API page", () => {
+  test("says that no model is connected before the first example", () => {
+    const said = html["/docs/api"].indexOf(
+      "On this site no model is connected. A ticket you send goes straight to a person, and says so.",
+    );
+    expect(said).toBeGreaterThan(0);
+    expect(said).toBeLessThan(html["/docs/api"].indexOf("<pre"));
+    // The code still does so without one, and in these words.
+    expect(readFileSync("src/flows/case.ts", "utf8")).toContain(
+      `question: "${caseExamples.waiting.question?.text}"`,
+    );
+  });
+
+  test("has every error with its status and its sentence, and every state", () => {
+    for (const [code, { status, message }] of Object.entries(apiErrors))
+      expect(api).toMatch(
+        new RegExp(`${code} ${status} ${message.replaceAll(".", "\\.")}`),
+      );
+    for (const state of caseStates)
+      expect(api).toContain(
+        `${state} ${states[state].final ? "Final" : "Can change"} ${states[state].means.replaceAll("`", "")}`,
+      );
+  });
+
+  test("its numbers are the code's", () => {
+    for (const said of [
+      `${keyLimits.perMinute} requests a minute`,
+      `${keyLimits.active} active keys`,
+      `${ticketLimits.from} characters`,
+      `1 to ${ticketLimits.subject} characters`,
+      `1 to ${ticketLimits.message.toLocaleString("en-US")} characters`,
+      `1 to ${ticketLimits.idempotencyKey} printable ASCII characters`,
+      `${ticketLimits.bodyBytes / 1024} KB`,
+      `${guestLimits.samples} cases`,
+      `${guestLimits.hours} hours`,
+    ])
+      expect(api).toContain(said);
+  });
+
+  test("says what a sender must know", () => {
+    for (const said of [
+      "Call it from your server, never from a web page: a key in a page is a key for everyone.",
+      `${product.name} never writes to your customer.`,
+      "It works until someone revokes it, also when that person has left.",
+    ])
+      expect(api).toContain(said);
+  });
+});
+
+describe("the other pages", () => {
+  test("the rules stand in the gate's order, each with its number", () => {
+    let last = 0;
+    for (const [i, { stops }] of gateRules.entries()) {
+      const at = shown["/docs/decides"].indexOf(`${i + 1} ${stops}`);
+      expect(at, stops).toBeGreaterThan(last);
+      last = at;
+    }
+  });
+
+  test("the time to undo is the one the run waits, and the screen shows", () => {
+    expect(readFileSync("src/flows/case.ts", "utf8")).toContain(
+      `const UNDO = "${undoSeconds}s";`,
+    );
+    expect(readFileSync("src/app/(app)/asks/keys.tsx", "utf8")).toContain(
+      `Date.now() + ${undoSeconds}_000`,
+    );
+    expect(shown["/docs/decides"]).toContain(`waits ${undoSeconds} seconds`);
+  });
+
+  test("a sign-in is good for changing settings as long as the page says", () => {
+    const hours = Number(
+      shown["/docs/limits"].match(/sign-in from the last (\d+) hours/)?.[1],
+    );
+    const ago = (h: number) => ({
+      createdAt: new Date(Date.now() - h * 3_600_000),
+    });
+    expect(isFresh(ago(hours - 0.1))).toBe(true);
+    expect(isFresh(ago(hours + 0.1))).toBe(false);
+  });
+
+  test("every limit has where it starts and how far it goes", () => {
+    expect(readFileSync("src/gate/gate.ts", "utf8")).toContain(
+      `now.getTime() - ${volumeDays} * day`,
+    );
+    const { volume, ...actions } = defaultLimits;
+    const rows = [
+      ...limited.flatMap((a) => {
+        const { maxCents } = actions[a];
+        return maxCents === null
+          ? []
+          : [[limitNames[a], maxCents, mostOfLimits.actionCents]];
+      }),
+      [
+        "The whole shop in a day",
+        volume.workspaceDailyCents,
+        mostOfLimits.dayCents,
+      ],
+    ] as [string, number, number][];
+    expect(rows).toHaveLength(5);
+    for (const [name, start, highest] of rows)
+      expect(shown["/docs/limits"]).toMatch(
+        new RegExp(
+          `${name}[^$]* \\${shortDollars(start)} \\${shortDollars(highest)} `,
+        ),
+      );
+    expect(shown["/docs/limits"]).toContain(
+      `One customer in ${volumeDays} days ${volume.customerActions90d} actions ${mostOfLimits.customerActions} actions`,
+    );
+    // No higher: the form takes the most, and not one more.
+    const over = structuredClone(defaultLimits);
+    over.refund.maxCents = mostOfLimits.actionCents;
+    expect(LimitsForm.safeParse(over).success).toBe(true);
+    over.refund.maxCents += 1;
+    expect(LimitsForm.safeParse(over).success).toBe(false);
+  });
+
+  test("the policy's numbers are the code's", () => {
+    const page = shown["/docs/limits"];
+    for (const key of dayCounts)
+      expect(page).toContain(
+        `${dayNames[key]} ${builtInDays[key]} days ${most.days} days`,
+      );
+    for (const said of [
+      `up to ${most.clauses} clauses`,
+      `up to ${most.characters} characters`,
+      `${guestLimits.versions} versions`,
+    ])
+      expect(page).toContain(said);
+  });
+});
+
+describe("all five", () => {
+  test("no number is typed into a page, but for what never changes", () => {
+    // Styles, headings, code that counts, the least a text may hold, a
+    // status, a field's name.
+    const allowed =
+      /className="[^"]*"|<\/?h\d|i \+ 1|null,\s*2,?|\b1 to\b|status (201|500)|404 or 405|customerActions90d|\/ 1024|min-h-11/g;
+    for (const { href } of docsPages) {
+      const typed = readFileSync(`src/app/(site)${href}/page.tsx`, "utf8");
+      expect(typed.replace(allowed, "").match(/.*\d.*/g), href).toBeNull();
+    }
+  });
+
+  test("no exclamation mark, no semicolon and no dash in what they say", () => {
+    for (const [path, markup] of Object.entries(html)) {
+      const prose = words(markup.replace(/<pre[\s\S]*?<\/pre>/g, " "));
+      expect(prose.length, path).toBeGreaterThan(500);
+      expect(prose, path).not.toMatch(/[!;\u2013\u2014]/);
+    }
+  });
+
+  test("each lists its own headings, and marks itself in the list of pages", () => {
+    expect(docsPages.map((p) => p.href)).toEqual(Object.keys(html));
+    for (const { href, title } of docsPages) {
+      const page = html[href];
+      const list = page.match(/<nav aria-label="Docs"[\s\S]*?<\/nav>/)?.[0];
+      const listed = [
+        ...(list ?? "").matchAll(/href="#([\w-]+)"[^>]*>([^<]+)</g),
+      ];
+      const headings = [
+        ...page.matchAll(/<section id="([\w-]+)"[^>]*><h2[^>]*>([^<]+)</g),
+      ];
+      expect(headings.length, href).toBeGreaterThan(1);
+      expect(listed.map((m) => [m[1], m[2]])).toEqual(
+        headings.map((m) => [m[1], m[2]]),
+      );
+      expect(page.match(/<h1/g)).toHaveLength(1);
+      expect(page).toContain(`>${title}</h1>`);
+      expect(page.match(/<a [^>]*aria-current="page"[^>]*>/g)).toEqual([
+        expect.stringContaining(`href="${href}"`),
+      ]);
+    }
+  });
+
+  test("every link leads somewhere", async () => {
+    const all: Record<string, string> = {
+      ...html,
+      "/": renderToStaticMarkup(await Front()),
+      "/results": render(Results),
+      "/privacy": render(Privacy),
+    };
+    for (const [from, markup] of Object.entries(html))
+      for (const [, to] of markup.matchAll(/href="([^"]+)"/g)) {
+        if (to === product.repo) continue;
+        const file = to.split(`${product.repo}/blob/main/`)[1];
+        if (file) {
+          expect(existsSync(file), to).toBe(true);
+          continue;
+        }
+        const [path, id] = to.split("#");
+        const target = all[path || from];
+        expect(target, `${from} to ${to}`).toBeDefined();
+        if (id) expect(target, `${from} to ${to}`).toContain(`id="${id}"`);
+      }
+  });
+});
