@@ -1486,7 +1486,7 @@ const unseen = (before: string) => ({
 const about = (days: number, now: number) => ({
   ok: false,
   why: "refused",
-  problem: `This answer is about ${days} days, and your policy now says ${now}. For new cases, Shepley will ask again.`,
+  problem: `This answer is about ${days} days, and your policy now says ${now}. For cases under the new policy, Shepley will ask again.`,
 });
 
 describe.concurrent("answers and the versions of the policy", () => {

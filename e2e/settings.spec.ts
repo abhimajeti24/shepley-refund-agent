@@ -552,7 +552,9 @@ test("a viewer sees the limits and no form", async ({ page, browser }) => {
   await expect(value("Refund")).toHaveText("Up to $50");
   await expect(value("Return labels")).toHaveText("Always ask");
   await expect(value("One customer in 90 days")).toHaveText("3 actions");
-  await expect(value("The whole shop in a day")).toHaveText("$500");
+  await expect(value(`The whole shop in a day${COUNTS_MONEY}`)).toHaveText(
+    "$500",
+  );
   await expect(versions(viewer)).toContainText("Refund: $100 to $50");
   for (const role of ["button", "textbox", "checkbox"] as const)
     await expect(main(viewer).getByRole(role)).toHaveCount(0);

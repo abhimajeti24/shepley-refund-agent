@@ -5,7 +5,7 @@ import { Button } from "@/components/button";
 import { useBeforeScripts } from "@/components/use-before-scripts";
 import { most } from "@/gate/bounds";
 import type { Limits } from "@/gate/limits";
-import { limitChanges, limited, limitNames } from "@/lib/changes";
+import { limitChanges, limited, limitNames, shopDayNote } from "@/lib/changes";
 import { centsIn, plural, shortDollars } from "@/lib/format";
 import { Row } from "../row";
 import { each, taken } from "../setting";
@@ -181,7 +181,7 @@ export function EditLimits({
         <Row
           id={`${ids}-day`}
           name={names.day}
-          note="Counts money. Replacements and return labels add nothing to it."
+          note={shopDayNote}
           field={field("day")}
           unit="in a day"
         />

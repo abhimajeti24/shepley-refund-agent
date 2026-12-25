@@ -67,7 +67,7 @@ Not covered: the 5 tries are counted by IP address, so an office shares them, an
 | A case keeps the policy it opened under. The gate reads the newest limits, also for a case already open, and again right before an action goes out that no person approved | `tests/flows/case.flow.test.ts` |
 | The app cannot change or delete a saved answer's words, actions or conditions: the database refuses | `tests/answers.test.ts`, `tests/tenancy.test.ts` |
 | One workspace cannot see, use or change another's saved answers | `tests/tenancy.test.ts`, `tests/save-answer.test.ts` |
-| A saved answer does not get past a limit, a clause the shop wrote itself, a missing fact, a flagged message, unusual volume, the Checker's objection or an earlier "no" | `tests/gate.test.ts` |
+| A saved answer does not get past a flagged message, the Checker's objection or an earlier "no". Nor, unless the draft only sends a reply, past a limit, a clause the shop wrote itself, a missing fact or unusual volume | `tests/gate.test.ts` |
 | After a person's "no" on a case, a saved answer cannot let another action through on a question that is still open. Only a reply can go out alone | `tests/gate.test.ts` |
 | On a question the policy never mentions, a saved answer can only send a reply. It cannot move money or goods | `tests/answers.test.ts`, `tests/gate.test.ts` |
 | An answer that was stopped, marked wrong or not looked at for 180 days is not used. Nor is one on a case whose policy version it was neither given under nor confirmed for. This is checked again right before an action goes out that no person approved | `tests/answers.test.ts`, `tests/gate.test.ts`, `tests/save-answer.test.ts`, `tests/flows/case.flow.test.ts` |

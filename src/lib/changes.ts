@@ -19,6 +19,9 @@ export const limitNames: Record<(typeof limited)[number], string> = {
   cancel_order: "Cancelling an order",
   return_label: "Return labels",
 };
+/** Beside the shop's total for a day, for who sets it and who only reads it. */
+export const shopDayNote =
+  "Counts money. Replacements and return labels add nothing to it.";
 
 const amount = (cents: number | null) =>
   cents === null ? "no limit" : shortDollars(cents);

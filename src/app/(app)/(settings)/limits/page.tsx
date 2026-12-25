@@ -3,7 +3,7 @@ import { pageMember, signedInLately } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
 import { defaultLimits, type Limits, limitVersions } from "@/gate/limits";
-import { limitChanges, limited, limitNames } from "@/lib/changes";
+import { limitChanges, limited, limitNames, shopDayNote } from "@/lib/changes";
 import { plural, shortDollars } from "@/lib/format";
 import { builtIn } from "@/shop/policy";
 import { sheet } from "../../asks/screen";
@@ -79,16 +79,19 @@ function Values({ limits }: { limits: Limits }) {
       return [limitNames[action], alwaysAsk ? "Always ask" : alone];
     }),
     ["One customer in 90 days", plural(customerActions90d, "action")],
-    ["The whole shop in a day", shortDollars(workspaceDailyCents)],
+    ["The whole shop in a day", shortDollars(workspaceDailyCents), shopDayNote],
   ];
   return (
     <dl className={`mt-6 divide-y divide-line ${sheet}`}>
-      {rows.map(([name, value]) => (
+      {rows.map(([name, value, about]) => (
         <div
           key={name}
           className="flex justify-between gap-x-6 px-4 py-3 sm:px-6"
         >
-          <dt>{name}</dt>
+          <dt>
+            {name}
+            {about && <span className="block text-sm text-slate">{about}</span>}
+          </dt>
           <dd className="shrink-0 tabular-nums">{value}</dd>
         </div>
       ))}

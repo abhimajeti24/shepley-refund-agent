@@ -367,7 +367,7 @@ const onNewPolicy =
   "For cases under the new policy, Shepley asks until someone looks at it.";
 const CHANGED = "The policy changed. See what changed.";
 const OTHER_DAYS =
-  "This answer is about 30 days, and your policy now says 45. For new cases, Shepley will ask again.";
+  "This answer is about 30 days, and your policy now says 45. For cases under the new policy, Shepley will ask again.";
 
 test("an answer says every reason it stopped, and where it still counts", async ({
   page,

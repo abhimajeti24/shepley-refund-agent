@@ -151,7 +151,7 @@ export async function otherDays(
   const { reportDays: says } = await daysOf(tx, newest);
   return about === says
     ? null
-    : `This answer is about ${plural(about, "day")}, and your policy now says ${says}. For new cases, Shepley will ask again.`;
+    : `This answer is about ${plural(about, "day")}, and your policy now says ${says}. For cases under the new policy, Shepley will ask again.`;
 }
 
 /** What the crew is shown of an answer. */
