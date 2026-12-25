@@ -1,4 +1,5 @@
 import { asc, eq } from "drizzle-orm";
+import { orderChanged } from "@/asks/question";
 import type { Member } from "@/auth/guard";
 import { nameOf } from "@/auth/names";
 import type { Tx } from "@/db/client";
@@ -202,11 +203,16 @@ export async function story(tx: Tx, caseId: string, member: Member) {
           ? `Proposed ${proposed(p)}`
           : `Changed it to ${proposed(p)}`,
     });
-  for (const a of asked)
+  for (const a of asked) {
+    const why =
+      a.rule !== "facts_changed" && a.found.includes(orderChanged)
+        ? "Asked because the order changed"
+        : "Asked";
     entries.push({
       at: a.createdAt,
-      text: `Asked: ${askedAbout[a.rule] ?? a.question}`,
+      text: `${why}: ${askedAbout[a.rule] ?? a.question}`,
     });
+  }
   for (const { decision: d } of decided) {
     const who = await nameOf(d.userId, member);
     const p = chosen.get(d.askId);

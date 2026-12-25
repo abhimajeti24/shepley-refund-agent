@@ -2,6 +2,9 @@ import type { GateResult } from "@/gate/gate";
 import { kinds, type OpenQuestion } from "@/memory/questions";
 import type { Proposal } from "@/shop/actions";
 
+/** Stands before what changed on the order, in what an ask found. */
+export const orderChanged = "The order changed while this waited:";
+
 /** A question for a person, before it is stored. */
 export type Question = {
   proposalId: string | null;

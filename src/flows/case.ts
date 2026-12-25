@@ -15,7 +15,13 @@ import {
   factsOf,
   openAsk,
 } from "@/asks/asks";
-import { inWords, type Question, questionFor } from "@/asks/question";
+import { byHand } from "@/asks/by-hand";
+import {
+  inWords,
+  orderChanged,
+  type Question,
+  questionFor,
+} from "@/asks/question";
 import { type CrewTurn, parse } from "@/crew/call";
 import { IntakeForm } from "@/crew/forms";
 import { type Note, noted } from "@/crew/noted";
@@ -506,8 +512,11 @@ async function changedQuestion(
     .where(eq(proposals.id, proposalId));
   const changes = await changedSince(tx, facts, p.orderNumber);
   const verdict = await gate(tx, caseId, proposalId, new Date(), state);
-  return questionFor(p, verdict, [
-    "The order changed while this waited:",
+  // What a person chose alone cites no clause, so the gate always asks about it.
+  // Its reasons are meant for a draft. Here the change is the reason.
+  const own = verdict.result === "ask" && (await byHand(tx, p));
+  return questionFor(p, own ? { result: "act" } : verdict, [
+    orderChanged,
     ...changes,
   ]);
 }

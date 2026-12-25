@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, max, min, sql, sum } from "drizzle-orm";
+import { and, count, desc, eq, inArray, max, min, sql, sum } from "drizzle-orm";
 import { z } from "zod";
 import { addEvent, wasUndone } from "@/agent/cases";
 import type { Member } from "@/auth/guard";
@@ -40,6 +40,8 @@ export const Facts = z.object({
     .refine((s) => Object.keys(s).length <= 200),
   deliveredOn: z.string().max(10).nullable(),
   storeCreditCents: z.int(),
+  /** Not in what was stored, or what a page was opened with, before it was counted. */
+  returnLabels: z.int().optional(),
 });
 export type Facts = z.infer<typeof Facts>;
 
@@ -60,19 +62,23 @@ export async function factsByOrder(
     .from(shopShipments)
     .where(inArray(shopShipments.orderId, ids))
     .groupBy(shopShipments.orderId);
-  const credit = await tx
+  const kept = await tx
     .select({
       orderId: shopActions.orderId,
+      kind: shopActions.kind,
       cents: sum(shopActions.amountCents).mapWith(Number),
+      times: count(),
     })
     .from(shopActions)
     .where(
       and(
         inArray(shopActions.orderId, ids),
-        eq(shopActions.kind, "store_credit"),
+        inArray(shopActions.kind, ["store_credit", "return_label"]),
       ),
     )
-    .groupBy(shopActions.orderId);
+    .groupBy(shopActions.orderId, shopActions.kind);
+  const of = (id: string, kind: "store_credit" | "return_label") =>
+    kept.find((k) => k.orderId === id && k.kind === kind);
   const settled = await settledByOrder(tx, ids);
   return new Map(
     orders.map(({ id, status, refundedCents }) => [
@@ -86,7 +92,8 @@ export async function factsByOrder(
             .find((s) => s.orderId === id)
             ?.at?.toISOString()
             .slice(0, 10) ?? null,
-        storeCreditCents: credit.find((c) => c.orderId === id)?.cents ?? 0,
+        storeCreditCents: of(id, "store_credit")?.cents ?? 0,
+        returnLabels: of(id, "return_label")?.times ?? 0,
       },
     ]),
   );
@@ -270,11 +277,28 @@ async function differences(
     changes.push(
       `The store credit went from ${dollars(before.storeCreditCents)} to ${dollars(now.storeCreditCents)}.`,
     );
+  // Nor do those from before return labels were one.
+  const labels = before.returnLabels ?? now.returnLabels;
+  if (now.returnLabels !== labels)
+    changes.push(
+      `The number of return labels sent went from ${labels} to ${now.returnLabels}.`,
+    );
   if (now.deliveredOn !== before.deliveredOn)
     changes.push(
       `The delivery date went from ${before.deliveredOn ?? "none"} to ${now.deliveredOn ?? "none"}.`,
     );
   return changes;
+}
+
+/** The latest question about a case. An older one was put again. */
+async function newestAsk(tx: Tx, caseId: string): Promise<string | undefined> {
+  const [newest] = await tx
+    .select({ id: asks.id })
+    .from(asks)
+    .where(eq(asks.caseId, caseId))
+    .orderBy(desc(asks.createdAt))
+    .limit(1);
+  return newest?.id;
 }
 
 /**
@@ -311,13 +335,7 @@ export async function decide(
     };
   if (found.state !== "waiting")
     return refused(`This case is already ${found.state}.`);
-  const [newest] = await tx
-    .select({ id: asks.id })
-    .from(asks)
-    .where(eq(asks.caseId, ask.caseId))
-    .orderBy(desc(asks.createdAt))
-    .limit(1);
-  if (newest.id !== askId)
+  if ((await newestAsk(tx, ask.caseId)) !== askId)
     return refused(
       "This question was put again, with newer facts. Answer that one.",
     );
@@ -475,17 +493,18 @@ export async function undoDecision(
     .for("update");
   if (await wasUndone(tx, approved.caseId, askId)) return "undone";
   const [claimed] = await tx
-    .select({ id: executions.id })
+    .select({ state: executions.state })
     .from(executions)
-    .where(
-      and(
-        eq(executions.proposalId, approved.proposalId),
-        // One that did not go out may be approved again, and stopped again.
-        inArray(executions.state, ["pending", "done", "in_doubt"]),
-      ),
-    )
+    .where(eq(executions.proposalId, approved.proposalId))
     .limit(1);
-  if (claimed) return "too_late";
+  // One that did not go out may be approved again, and stopped again. But once
+  // it was asked about anew, it is the newer answer that sends it or not.
+  if (
+    claimed &&
+    (!["refused", "undone"].includes(claimed.state) ||
+      (await newestAsk(tx, approved.caseId)) !== askId)
+  )
+    return "too_late";
   // Each undo asks again, so a guest could go round for ever. The screen says
   // it cannot be undone from here.
   // ponytail: only the case is locked, so cases undoing at once can pass the

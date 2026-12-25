@@ -190,6 +190,12 @@ export async function execute(
         // Perhaps because an overlapping attempt has acted since the claim.
         const found = fresh ? await provider.lookup(tx, id) : null;
         if (found) return found;
+        // ponytail: this trusts a lookup that finds nothing. With a provider
+        // outside this database, what an earlier attempt sent may still be on
+        // its way, and then what a person chooses instead goes out beside it,
+        // under a key of its own. The sample shop is in here, so it cannot
+        // happen there. The way out for such a provider: when it cannot be
+        // sure about a row an earlier attempt left pending, answer in_doubt.
         const state = changed ? "undone" : "refused";
         await tx
           .update(executions)

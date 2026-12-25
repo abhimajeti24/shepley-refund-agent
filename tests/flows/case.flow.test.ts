@@ -1435,26 +1435,44 @@ describe.concurrent("a case as a durable run", () => {
     expect(
       await answer(ws, askId, {
         choice: "change",
-        proposal: refundHat as Proposal,
+        // The form cites none.
+        proposal: { ...refundHat, clauses: [] } as Proposal,
         seenHash: "",
         facts: await withWorkspace(ws, (tx) => factsOf(tx, 10001)),
       }),
     ).toEqual({ ok: true });
     await heldBack(run, ws);
-    await withWorkspace(ws, (tx) =>
-      tx
-        .update(shopOrders)
-        .set({ refundedCents: 500 })
-        .where(eq(shopOrders.id, "o1")),
-    );
+    const refunded = (refundedCents: number) =>
+      withWorkspace(ws, (tx) =>
+        tx
+          .update(shopOrders)
+          .set({ refundedCents })
+          .where(eq(shopOrders.id, "o1")),
+      );
+    await refunded(500);
     await stopAll(admin(ws), false);
     const again = await asked(run, ws);
-    const ask = (await look(ws)).asks.find((a) => a.id === again);
-    expect(ask?.found.slice(0, 2)).toEqual([
-      "The order changed while this waited:",
-      "$5.00 more was refunded.",
-    ]);
+    expect((await look(ws)).asks.find((a) => a.id === again)).toMatchObject({
+      rule: "facts_changed",
+      question: "Refund $24.00 on order 10001?",
+      found: [
+        "The order changed while this waited:",
+        "$5.00 more was refunded.",
+      ],
+    });
     expect((await look(ws)).actions).toEqual([]);
+
+    // The same where it changes under that question.
+    await refunded(600);
+    expect(await approve(ws, again)).toMatchObject({ why: "facts_changed" });
+    const third = await asked(run, ws);
+    expect((await look(ws)).asks.find((a) => a.id === third)).toMatchObject({
+      rule: "facts_changed",
+      found: [
+        "The order changed while this waited:",
+        "$1.00 more was refunded.",
+      ],
+    });
   });
 
   test("a reply that names an order nobody has goes out by itself, as before", async () => {

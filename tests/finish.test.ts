@@ -138,6 +138,7 @@ describe("what the form makes of what is typed", () => {
       settled: {},
       deliveredOn: null,
       storeCreditCents: 0,
+      returnLabels: 0,
     },
     lines: [
       { id: "stove", name: "Stove", quantity: 2, left: 2, paidCents: 3900 },

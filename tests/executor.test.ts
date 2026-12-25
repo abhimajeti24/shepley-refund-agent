@@ -289,6 +289,26 @@ describe.concurrent("the order changed since the action was allowed", () => {
     expect(own((await look(ws)).actions)).toEqual([]);
   });
 
+  test("two return labels for one order: the second is not sent", async () => {
+    const { ws, id, askId } = await waitsToGoOut({
+      ...refundHat,
+      action: "return_label",
+      amountCents: null,
+    });
+    await withWorkspace(ws, (tx) =>
+      tx.insert(shopActions).values({
+        workspaceId: ws,
+        id: "act_other",
+        caseId: null,
+        orderId: "o1",
+        kind: "return_label",
+        lines: refundHat.lines,
+      }),
+    );
+    expect(await execute(ws, id, undefined, askId)).toBe("changed");
+    expect(own((await look(ws)).actions)).toEqual([]);
+  });
+
   test("and it goes out when nothing changed", async () => {
     const { ws, id } = await proposed();
     const facts = await withWorkspace(ws, (tx) => factsOf(tx, 10001));
@@ -468,6 +488,26 @@ describe.concurrent("the order changed since the action was allowed", () => {
     expect(await undo()).toBe("undone");
     expect(await execute(ws, id, undefined, again)).toBe("undone");
     expect(own((await look(ws)).actions)).toEqual([]);
+  });
+
+  test("approved again, an undo of the first yes is too late: the second one's goes out", async () => {
+    const { ws, id, askId } = await waitsToGoOut();
+    await meanwhile(ws);
+    await execute(ws, id, undefined, askId);
+    const again = await approved(ws, id);
+    expect(
+      await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), askId)),
+    ).toBe("too_late");
+    expect(await execute(ws, id, undefined, again)).toBe("done");
+  });
+
+  test("not sent, and not asked again yet: an undo says it is stopped", async () => {
+    const { ws, id, askId } = await waitsToGoOut();
+    await meanwhile(ws);
+    await execute(ws, id, undefined, askId);
+    expect(
+      await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), askId)),
+    ).toBe("undone");
   });
 
   test("approved again while runs are stopped: it can still be undone, and goes out on resume", async () => {

@@ -10,6 +10,7 @@ import {
   undoDecision,
 } from "@/asks/asks";
 import { askDetail, everAsked, openAsks } from "@/asks/queries";
+import { orderChanged } from "@/asks/question";
 import { askWords, headingOf } from "@/asks/words";
 import { AuthError, type Member } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
@@ -195,6 +196,7 @@ const untouched: Facts = {
   settled: {},
   deliveredOn: null,
   storeCreditCents: 0,
+  returnLabels: 0,
 };
 /** What the form sends. */
 const finish = (
@@ -431,6 +433,67 @@ describe.concurrent("the order as it was goes with the decision", () => {
     });
   });
 
+  test("a question from before labels were counted can be approved, and goes out", async () => {
+    const { ws, p, ask } = await waiting();
+    await owner.query(
+      "update asks set facts = facts - 'returnLabels' where workspace_id = $1",
+      [ws],
+    );
+    await withWorkspace(ws, (tx) =>
+      tx.insert(shopActions).values({
+        workspaceId: ws,
+        id: "act_label",
+        caseId: null,
+        orderId: "o1",
+        kind: "return_label",
+        lines: [{ lineId: "o1-hat", quantity: 1 }],
+      }),
+    );
+    expect(
+      await answer(ws, approver(ws), ask.id, {
+        choice: "approve",
+        proposalHash: p.hash,
+      }),
+    ).toEqual({ ok: true });
+    expect(await execute(ws, p.id, undefined, ask.id)).toBe("done");
+  });
+
+  test("the timeline gives the reason of each question, also after a second yes", async () => {
+    const { ws, p, ask } = await waiting();
+    const yes = { choice: "approve", proposalHash: p.hash } as const;
+    await answer(ws, approver(ws), ask.id, yes);
+    await withWorkspace(ws, (tx) =>
+      tx.update(shopOrders).set({ refundedCents: 100 }),
+    );
+    await execute(ws, p.id, undefined, ask.id);
+    const again = await withWorkspace(ws, (tx) =>
+      openAsk(tx, {
+        caseId: "case1",
+        proposalId: p.id,
+        rule: "over_limit",
+        question: "Refund the hat?",
+        // A flagged message is told of first.
+        found: [
+          "The message says: “x”",
+          orderChanged,
+          "$1.00 more was refunded.",
+        ],
+        wouldDo: "",
+      }),
+    );
+    await answer(ws, approver(ws), again.id, yes);
+    expect(await execute(ws, p.id, undefined, again.id)).toBe("done");
+    const told = await withWorkspace(ws, (tx) =>
+      story(tx, "case1", approver(ws)),
+    );
+    expect(
+      told?.entries.map((e) => e.text).filter((t) => t.startsWith("Asked")),
+    ).toEqual([
+      "Asked: over the shop's limit",
+      "Asked because the order changed: over the shop's limit",
+    ]);
+  });
+
   test("the timeline says why it did not go out", async () => {
     const { ws, p, ask } = await waiting();
     await answer(ws, approver(ws), ask.id, {
@@ -463,6 +526,7 @@ describe.concurrent("answering an ask", () => {
       settled: {},
       deliveredOn: null,
       storeCreditCents: 0,
+      returnLabels: 0,
     });
     expect((await stored(ws)).state).toBe("waiting");
   });
@@ -858,7 +922,7 @@ describe.concurrent("answering an ask", () => {
     /** Something that another ticket did to the order of c1. */
     const meanwhile = (
       ws: string,
-      kind: "store_credit" | "replacement" | "refund",
+      kind: "store_credit" | "replacement" | "refund" | "return_label",
       amountCents: number | null,
     ) =>
       withWorkspace(ws, async (tx) => {
@@ -921,6 +985,13 @@ describe.concurrent("answering an ask", () => {
         stove,
         ["1 more of hat was refunded or replaced."],
       ],
+      [
+        "a return label was sent, and another is chosen",
+        "return_label",
+        null,
+        { ...stove, action: "return_label", amountCents: null },
+        ["The number of return labels sent went from 0 to 1."],
+      ],
     ])("%s: nothing is stored, and the next answer passes", async (_, kind, cents, proposal, changes) => {
       const { ws, ask } = await undrafted();
       await meanwhile(ws, kind, cents);
@@ -972,6 +1043,7 @@ describe.concurrent("answering an ask", () => {
       ["an item that does not exist", { settled: { nothing: 1 } }],
       ["another status", { status: "processing" }],
       ["a day it did not arrive", { deliveredOn: "2026-12-24" }],
+      ["a label nobody sent", { returnLabels: 1 }],
     ])("made up, with %s, it does not pass", async (_, part) => {
       const { ws, ask } = await undrafted();
       expect(
@@ -991,6 +1063,7 @@ describe.concurrent("answering an ask", () => {
       expect(reads(untouched)).toBe(true);
       expect(reads({ ...untouched, storeCreditCents: undefined })).toBe(false);
       expect(reads({ ...untouched, refundedCents: "0" })).toBe(false);
+      expect(reads({ ...untouched, returnLabels: "0" })).toBe(false);
       expect(reads({ ...untouched, settled: { hat: 0.5 } })).toBe(false);
       expect(
         reads({
@@ -1000,6 +1073,16 @@ describe.concurrent("answering an ask", () => {
           ),
         }),
       ).toBe(false);
+    });
+
+    test("from a form opened before labels were counted, it is read and passes", async () => {
+      const { returnLabels: _, ...older } = untouched;
+      const { ws, ask } = await undrafted();
+      await meanwhile(ws, "return_label", null);
+      const sent = Choice.parse(finish(refundHat, older));
+      expect(await answer(ws, approver(ws), ask.id, sent)).toEqual({
+        ok: true,
+      });
     });
 
     test("a draft of the crew's is changed without it, as before", async () => {
@@ -1282,6 +1365,7 @@ describe.concurrent("the asks screen", () => {
             settled: { "o1-hat": 1, "o1-stove": 1 },
             deliveredOn: null,
             storeCreditCents: 0,
+            returnLabels: 1,
           },
           lines: [
             {
@@ -1431,6 +1515,7 @@ describe.concurrent("the asks screen", () => {
         settled: { "o1-hat": 1 },
         deliveredOn: "2026-12-20",
         storeCreditCents: 500,
+        returnLabels: 0,
       });
     });
 
