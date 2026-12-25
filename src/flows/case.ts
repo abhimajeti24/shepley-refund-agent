@@ -11,7 +11,7 @@ import type { Ask } from "@/agent/tools";
 import {
   changedSince,
   type Facts,
-  factsApproved,
+  factsAllowed,
   factsOf,
   openAsk,
 } from "@/asks/asks";
@@ -197,7 +197,9 @@ async function carryOut(
     resumed.dispose();
   }
   if (outcome === "undone")
-    return { ask: await aboutStep(workspaceId, proposalId, "undone") };
+    return {
+      ask: await aboutStep(workspaceId, proposalId, "undone", askId, facts),
+    };
   if (outcome === "changed")
     return {
       ask: await changedStep(workspaceId, caseId, proposalId, askId, facts),
@@ -374,16 +376,28 @@ async function gated(
   return questionFor(p, verdict, []);
 }
 
-/** A question about a proposal that was stopped or could not be carried out. */
+/**
+ * A question about a proposal that was stopped or could not be carried out.
+ * The new ask keeps the order as it is now, so what changed before an undo is
+ * said here or never. What the shop refused has not changed: `execute` says
+ * that first.
+ */
 async function aboutStep(
   workspaceId: string,
   proposalId: string,
   rule: "undone" | "unable",
+  askId: string | null = null,
+  facts: Facts | null = null,
 ): Promise<Question> {
   "use step";
-  const [p] = await withWorkspace(workspaceId, (tx) =>
-    tx.select().from(proposals).where(eq(proposals.id, proposalId)),
-  );
+  const { p, changes } = await withWorkspace(workspaceId, async (tx) => {
+    const [p] = await tx
+      .select()
+      .from(proposals)
+      .where(eq(proposals.id, proposalId));
+    const seen = await factsAllowed(tx, p.caseId, askId, facts);
+    return { p, changes: await changedSince(tx, seen, p.orderNumber) };
+  });
   return {
     proposalId,
     rule,
@@ -391,7 +405,7 @@ async function aboutStep(
       rule === "undone"
         ? "You stopped this before it went out. What should happen instead?"
         : "This could not be carried out. What should happen?",
-    found: [],
+    found: changes.length ? [orderChanged, ...changes] : [],
     wouldDo: inWords(p),
   };
 }
@@ -494,7 +508,7 @@ async function changedStep(
 ): Promise<Question> {
   "use step";
   return withWorkspace(workspaceId, async (tx) => {
-    const seen = askId ? await factsApproved(tx, caseId, askId) : facts;
+    const seen = await factsAllowed(tx, caseId, askId, facts);
     return changedQuestion(tx, caseId, proposalId, seen, "working");
   });
 }

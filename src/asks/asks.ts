@@ -425,12 +425,17 @@ export async function decide(
   return { ok: true };
 }
 
-/** How the order was when a person approved on this ask, or null if that was not kept. */
-export async function factsApproved(
+/**
+ * How the order was when its action was allowed: as kept with a person's
+ * approval on this ask, null if it was not, or without an ask as the gate saw it.
+ */
+export async function factsAllowed(
   tx: Tx,
   caseId: string,
-  askId: string,
+  askId: string | null,
+  byGate: Facts | null,
 ): Promise<Facts | null> {
+  if (!askId) return byGate;
   const [found] = await tx
     .select({ facts: sql<Facts | null>`${caseEvents.data}->'facts'` })
     .from(caseEvents)

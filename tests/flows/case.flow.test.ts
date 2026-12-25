@@ -1105,7 +1105,7 @@ describe.concurrent("a case as a durable run", () => {
     const again = await asked(run, ws);
     expect(await look(ws)).toMatchObject({
       state: "waiting",
-      asks: [{ id: askId }, { id: again, rule: "undone" }],
+      asks: [{ id: askId }, { id: again, rule: "undone", found: [] }],
       actions: [],
       executions: [],
     });
@@ -1336,6 +1336,7 @@ describe.concurrent("a case as a durable run", () => {
     async function oneAfterTheOther(
       ws: string,
       [first, second]: { run: Run<unknown>; caseId: string }[],
+      inBetween = async () => {},
     ) {
       const ids = [];
       for (const { run, caseId } of [first, second]) {
@@ -1347,6 +1348,7 @@ describe.concurrent("a case as a durable run", () => {
       await withWorkspace(ws, (tx) => setStopped(tx, admin(ws), false));
       await wake(`resume:${ids[0]}`);
       expect(await first.run.returnValue).toBe("closed");
+      await inBetween();
       await wake(`resume:${ids[1]}`);
       const askId = await asked(second.run, ws);
       return (await all(ws)).asks.find((x) => x.id === askId);
@@ -1425,6 +1427,42 @@ describe.concurrent("a case as a durable run", () => {
       expect(await second.run.returnValue).toBe("closed");
       expect((await all(ws)).actions).toHaveLength(2);
     });
+
+    test("undone after the other went out: the new question says what changed", async () => {
+      const ws = await twoTickets(credit, 1000);
+      const mine = { run: await begin(ws), caseId: "case1" };
+      const other = { run: await begin(ws, "case2"), caseId: "case2" };
+      await stopAll(admin(ws), true);
+      const askId = await asked(mine.run, ws);
+      await approve(ws, askId);
+      await approve(ws, await asked(other.run, ws));
+      const ask = await oneAfterTheOther(ws, [other, mine], async () =>
+        expect(await stopIt(ws, askId)).toBe("undone"),
+      );
+      expect(ask).toMatchObject({
+        caseId: "case1",
+        rule: "undone",
+        found: [
+          "The order changed while this waited:",
+          "$39.00 in store credit was given.",
+        ],
+      });
+      const [words, timeline] = await withWorkspace(ws, async (tx) => {
+        const told = await askDetail(tx, ask?.id ?? "", true);
+        const c = await story(tx, "case1", approver(ws));
+        return [told && askWords(told), c?.entries.map((e) => e.text)];
+      });
+      expect(words?.why).toEqual(["You stopped this before it went out."]);
+      expect(words?.found.slice(-2)).toEqual(ask?.found);
+      // It was asked because of the undo, whatever changed.
+      expect(timeline?.join()).not.toContain("Asked because");
+
+      // Told so, a person can still say yes.
+      expect(await approve(ws, ask?.id ?? "")).toEqual({ ok: true });
+      await letItGo(mine.run);
+      expect(await mine.run.returnValue).toBe("closed");
+      expect((await all(ws)).actions).toHaveLength(2);
+    });
   });
 
   test("a choice made by hand, and the order changes before it goes out: it says what changed", async () => {
@@ -1471,6 +1509,34 @@ describe.concurrent("a case as a durable run", () => {
       found: [
         "The order changed while this waited:",
         "$1.00 more was refunded.",
+      ],
+    });
+  });
+
+  test("a choice made by hand, undone after the order changed: it says what changed", async () => {
+    const ws = await shop();
+    const run = await begin(ws);
+    const askId = await asked(run, ws);
+    await answer(ws, askId, {
+      choice: "change",
+      proposal: { ...refundHat, clauses: [] } as Proposal,
+      seenHash: "",
+      facts: await withWorkspace(ws, (tx) => factsOf(tx, 10001)),
+    });
+    await waitForSleep(run);
+    await withWorkspace(ws, (tx) =>
+      tx
+        .update(shopOrders)
+        .set({ refundedCents: 500 })
+        .where(eq(shopOrders.id, "o1")),
+    );
+    expect(await stopIt(ws, askId)).toBe("undone");
+    const again = await asked(run, ws);
+    expect((await look(ws)).asks.find((a) => a.id === again)).toMatchObject({
+      rule: "undone",
+      found: [
+        "The order changed while this waited:",
+        "$5.00 more was refunded.",
       ],
     });
   });

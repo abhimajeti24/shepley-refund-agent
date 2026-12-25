@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { wasUndone } from "@/agent/cases";
-import { changedSince, type Facts, factsApproved } from "@/asks/asks";
+import { changedSince, type Facts, factsAllowed } from "@/asks/asks";
 import { type Tx, withWorkspace } from "@/db/client";
 import {
   cases,
@@ -182,7 +182,7 @@ export async function execute(
       }
       // This locks the order, so what is compared next stays as it is.
       const checked = await examine(tx, p.caseId, stored);
-      const seen = askId ? await factsApproved(tx, p.caseId, askId) : facts;
+      const seen = await factsAllowed(tx, p.caseId, askId, facts);
       const changed =
         p.action !== "reply_only" &&
         (await changedSince(tx, seen, p.orderNumber)).length > 0;
