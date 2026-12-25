@@ -550,6 +550,27 @@ for (const [width, height] of [
       expect(await off()).toBe("there");
     }
 
+    /**
+     * A turn of the wheel returns before the page has moved. This waits until it
+     * has, and has stopped, so that whoever measures next sees where it is.
+     */
+    async function turnWheel(page: Page, by: number) {
+      const from = await page.evaluate(() => scrollY);
+      let last = from;
+      await page.mouse.wheel(0, by);
+      await expect
+        .poll(
+          async () => {
+            const now = await page.evaluate(() => scrollY);
+            const stopped = now !== from && now === last;
+            last = now;
+            return stopped;
+          },
+          { intervals: [100] },
+        )
+        .toBe(true);
+    }
+
     for (const [way, leave] of [
       [
         "Back after a link",
@@ -574,7 +595,7 @@ for (const [width, height] of [
         const link = page.locator('a[href="/results#wrong"]');
         // Down as a person goes, until the link is well on the screen.
         await expect(async () => {
-          await page.mouse.wheel(0, 300);
+          await turnWheel(page, 300);
           const box = await link.boundingBox();
           expect(box?.y).toBeLessThan(height * 0.6);
         }).toPass({ intervals: [50] });
