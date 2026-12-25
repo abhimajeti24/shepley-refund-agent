@@ -1,4 +1,4 @@
-import { and, desc, eq, notExists } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { Tx } from "@/db/client";
 import { asks, cases, decisions, shopActions, shopOrders } from "@/db/schema";
 import type { Action } from "@/gate/limits";
@@ -29,8 +29,9 @@ export type ApiCase = {
 };
 
 export async function apiCase(tx: Tx, id: string): Promise<ApiCase | null> {
-  // One query, with the newest ask that nobody has answered: read after the
-  // state, an answer given in between would leave "waiting" with no question.
+  // One query: read after the state, an answer given in between would leave
+  // "waiting" with no question. An ask that was put again never gets an answer,
+  // so only the newest one can be open.
   const [found] = await tx
     .select({
       state: cases.state,
@@ -39,24 +40,18 @@ export async function apiCase(tx: Tx, id: string): Promise<ApiCase | null> {
       reply: cases.reply,
       question: asks.question,
       askedAt: asks.createdAt,
+      answered: decisions.askId,
     })
     .from(cases)
     .leftJoin(
       asks,
+      and(eq(asks.workspaceId, cases.workspaceId), eq(asks.caseId, cases.id)),
+    )
+    .leftJoin(
+      decisions,
       and(
-        eq(asks.workspaceId, cases.workspaceId),
-        eq(asks.caseId, cases.id),
-        notExists(
-          tx
-            .select({ askId: decisions.askId })
-            .from(decisions)
-            .where(
-              and(
-                eq(decisions.workspaceId, asks.workspaceId),
-                eq(decisions.askId, asks.id),
-              ),
-            ),
-        ),
+        eq(decisions.workspaceId, asks.workspaceId),
+        eq(decisions.askId, asks.id),
       ),
     )
     .where(eq(cases.id, id))
@@ -73,7 +68,7 @@ export async function apiCase(tx: Tx, id: string): Promise<ApiCase | null> {
     .from(shopActions)
     .innerJoin(shopOrders, eq(shopOrders.id, shopActions.orderId))
     .where(eq(shopActions.caseId, id));
-  const { state, question, askedAt } = found;
+  const { state, question, askedAt, answered } = found;
   return {
     id,
     state,
@@ -82,7 +77,7 @@ export async function apiCase(tx: Tx, id: string): Promise<ApiCase | null> {
     action: action ?? null,
     reply: found.reply,
     question:
-      state === "waiting" && question !== null && askedAt
+      state === "waiting" && question !== null && askedAt && !answered
         ? { text: question, askedAt: askedAt.toISOString() }
         : null,
     url: new URL(`/cases/${id}`, env.BETTER_AUTH_URL).href,

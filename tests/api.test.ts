@@ -8,7 +8,7 @@ import { GET } from "@/app/api/v1/cases/[id]/route";
 import { POST } from "@/app/api/v1/tickets/route";
 import { openAsk } from "@/asks/asks";
 import { withWorkspace } from "@/db/client";
-import { asks, cases, decisions } from "@/db/schema";
+import { cases, decisions } from "@/db/schema";
 import { saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { owner } from "./helpers/db";
@@ -312,6 +312,24 @@ describe("a body of more than 64 KB", () => {
   });
 });
 
+test("a body that breaks off is the sender's fault, and no log line", async () => {
+  const { ws, key } = await keyed();
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  let sent = false;
+  const broken = new ReadableStream({
+    pull(to) {
+      if (sent) return to.error(new Error("aborted"));
+      sent = true;
+      to.enqueue(new TextEncoder().encode('{"from":'));
+    },
+  });
+  expect(await failed(await post(key, { body: broken }))).toEqual(
+    bad("The body broke off before its end."),
+  );
+  expect(log).not.toHaveBeenCalled();
+  expect(await casesOf(ws)).toEqual([]);
+});
+
 test("another ticket under the same Idempotency-Key is key_reused", async () => {
   const { ws, key } = await keyed();
   await post(key);
@@ -424,36 +442,20 @@ describe("what came of a ticket", () => {
       }),
     );
 
+  /** Answers an ask, and nothing else: its case stays as it is. */
+  const decide = (ws: string, askId: string, choice: "approve" | "decline") =>
+    withWorkspace(ws, (tx) =>
+      tx
+        .insert(decisions)
+        .values({ workspaceId: ws, askId, choice, userId: "u1" }),
+    );
+
   test("while it waits: the open question, and no action or reply of a draft", async () => {
     const { ws, id, now } = await sent();
     const { id: proposalId } = await draft(ws, id);
     const earlier = await ask(ws, id, "Was it answered?", proposalId);
+    await decide(ws, earlier.id, "approve");
     await ask(ws, id, "Shall I refund the hat?", proposalId);
-    await withWorkspace(ws, async (tx) => {
-      await tx.insert(decisions).values({
-        workspaceId: ws,
-        askId: earlier.id,
-        choice: "approve",
-        userId: "u1",
-      });
-      // Newer than the open one, so time alone would pick it.
-      await tx.insert(asks).values({
-        workspaceId: ws,
-        id: "ask_later",
-        caseId: id,
-        rule: "over_limit",
-        question: "Answered too",
-        found: [],
-        wouldDo: "",
-        createdAt: new Date(Date.now() + 60_000),
-      });
-      await tx.insert(decisions).values({
-        workspaceId: ws,
-        askId: "ask_later",
-        choice: "approve",
-        userId: "u1",
-      });
-    });
     expect(await now()).toMatchObject({
       state: "waiting",
       action: null,
@@ -463,6 +465,17 @@ describe("what came of a ticket", () => {
         askedAt: expect.stringMatching(/Z$/),
       },
     });
+  });
+
+  test("a question that was put again is not shown once the newer one is answered", async () => {
+    const { ws, id, now } = await sent();
+    // The order changed, so this one never gets an answer.
+    await ask(ws, id, "Shall I refund the hat?");
+    const newer = await ask(ws, id, "Shall I refund the stove?");
+    expect((await now()).question.text).toBe("Shall I refund the stove?");
+    // Declined, and the case is parked again before its next question is there.
+    await decide(ws, newer.id, "decline");
+    expect(await now()).toMatchObject({ state: "waiting", question: null });
   });
 
   test("a question is there only while the case waits", async () => {

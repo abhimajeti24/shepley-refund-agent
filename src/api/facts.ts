@@ -16,6 +16,8 @@ export const keyLimits = {
   guestEver: 20,
   perMinute: 60,
   name: 60,
+  /** How much of a key's start is kept, to tell one from another. */
+  prefix: 12,
 } as const;
 
 export const caseStates = [

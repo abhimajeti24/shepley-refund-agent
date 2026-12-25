@@ -149,16 +149,18 @@ export async function inDoubt(caseId: string) {
   expect(rowCount).toBe(1);
 }
 
-/** One statement as the database's owner. It must change one row. */
-async function changeOne(statement: string, values: unknown[]) {
+/** One statement as the database's owner. It must change this many rows. */
+async function changeRows(rows: number, statement: string, values: unknown[]) {
   const db = new pg.Client({
     connectionString: process.env.DATABASE_URL_OWNER,
   });
   await db.connect();
   const { rowCount } = await db.query(statement, values);
   await db.end();
-  expect(rowCount).toBe(1);
+  expect(rowCount).toBe(rows);
 }
+const changeOne = (statement: string, values: unknown[]) =>
+  changeRows(1, statement, values);
 const shopOf = `select m.organization_id from auth.member m
   join auth."user" u on u.id = m.user_id where u.email = $1`;
 /** Saves a version of the policy in this person's shop. */
@@ -196,6 +198,28 @@ export const changeAnswer = (owner: string, set: string) =>
   changeOne(`update answers set ${set} where workspace_id = (${shopOf})`, [
     owner,
   ]);
+
+export const setRole = (email: string, role: string) =>
+  changeOne(
+    `update auth.member set role = $2
+     where user_id = (select id from auth."user" where email = $1)`,
+    [email, role],
+  );
+/** Stores keys in this person's shop that open nothing: nobody has their text. */
+export const addKeys = (
+  owner: string,
+  count: number,
+  state: "active" | "revoked",
+) =>
+  changeRows(
+    count,
+    `insert into auth.api_key
+       (id, organization_id, name, prefix, hash, revoked_at)
+     select gen_random_uuid(), (${shopOf}), 'Shop ' || n, 'shp_example' || n % 10,
+       gen_random_uuid(), case when $3 then now() end
+     from generate_series(1, $2) n`,
+    [owner, count, state === "revoked"],
+  );
 
 /** Makes the case of an ask one that was opened under this version of the policy. */
 export const askedUnder = (askId: string, version: number) =>

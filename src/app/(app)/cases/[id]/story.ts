@@ -126,7 +126,11 @@ export async function story(tx: Tx, caseId: string, member: Member) {
     .select()
     .from(proposals)
     .where(eq(proposals.caseId, caseId));
-  const asked = await tx.select().from(asks).where(eq(asks.caseId, caseId));
+  const asked = await tx
+    .select()
+    .from(asks)
+    .where(eq(asks.caseId, caseId))
+    .orderBy(asc(asks.createdAt));
   const decided = await tx
     .select({ decision: decisions })
     .from(decisions)
@@ -231,9 +235,11 @@ export async function story(tx: Tx, caseId: string, member: Member) {
   }
   entries.sort((a, b) => a.at.getTime() - b.at.getTime());
 
-  const open = asked
-    .filter((a) => !decided.some(({ decision }) => decision.askId === a.id))
-    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+  // One that was put again never gets an answer, so only the newest can be open.
+  const newest = asked.at(-1);
+  const answered = decided.some(
+    ({ decision }) => decision.askId === newest?.id,
+  );
   // A case carries out one action at most.
   const stays = carried.flatMap(({ p, state }) =>
     state === "done" || state === "in_doubt" ? [leftAsIs(p.action, state)] : [],
@@ -244,7 +250,7 @@ export async function story(tx: Tx, caseId: string, member: Member) {
     limitsVersion: book.limitsVersion,
     entries,
     total,
-    openAskId: open?.id ?? null,
+    openAskId: (!answered && newest?.id) || null,
     declined: decided.some(({ decision }) => decision.choice === "decline"),
     stays: stays.join(" "),
   };

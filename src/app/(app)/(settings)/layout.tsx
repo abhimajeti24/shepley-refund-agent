@@ -11,6 +11,7 @@ export default function SettingsLayout({ children }: LayoutProps<"/">) {
           <NavLink href="/account">Account</NavLink>
           <NavLink href="/limits">Limits</NavLink>
           <NavLink href="/policy">Policy</NavLink>
+          <NavLink href="/keys">API keys</NavLink>
         </div>
       </nav>
       <div className="mt-8">{children}</div>

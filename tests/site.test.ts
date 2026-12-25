@@ -230,6 +230,7 @@ describe("robots.txt", () => {
       "/account",
       "/limits",
       "/policy",
+      "/keys",
       "/welcome",
       "/api/health",
       // Its address holds a one-time token.

@@ -5,18 +5,20 @@ import { type ReactNode, useState } from "react";
 import { signInAgain } from "@/lib/return-path";
 import { named, type Setting } from "./setting";
 
-/** Why an admin cannot change a setting now, and the way to. */
+/** Why an admin cannot change a setting or make a key now, and the way to. */
 export const SignInAgain = ({
   what,
   newTab = false,
 }: {
-  what: Setting;
+  /** The page to come back to. */
+  what: Setting | "keys";
   /** Beside a form, whose values would be lost by leaving the page. */
   newTab?: boolean;
 }) => (
   <div className="flex flex-wrap items-center gap-x-4">
     <p className="py-2">
-      To change {named[what]}, sign in again. It has been more than a day.
+      To {what === "keys" ? "make a key" : `change ${named[what]}`}, sign in
+      again. It has been more than a day.
     </p>
     <Link
       href={signInAgain(`/${what}`)}

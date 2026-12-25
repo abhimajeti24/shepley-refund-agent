@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
+import { story } from "@/app/(app)/cases/[id]/story";
 import { Choice, decide, openAsk, undoDecision } from "@/asks/asks";
 import { askDetail, everAsked, openAsks } from "@/asks/queries";
 import { AuthError, type Member } from "@/auth/guard";
@@ -588,6 +589,31 @@ describe.concurrent("the asks screen", () => {
       }),
     );
     expect(await newer()).toBe(again.id);
+  });
+
+  test("a case's page never leads to a question that was put again", async () => {
+    const { ws, p, ask } = await waiting();
+    const open = async () =>
+      (await withWorkspace(ws, (tx) => story(tx, "case1", approver(ws))))
+        ?.openAskId;
+    expect(await open()).toBe(ask.id);
+    const again = await withWorkspace(ws, (tx) =>
+      openAsk(tx, {
+        caseId: "case1",
+        proposalId: p.id,
+        rule: "over_limit",
+        question: "Refund the hat, now?",
+        found: [],
+        wouldDo: "Refund $24.00",
+      }),
+    );
+    expect(await open()).toBe(again.id);
+    // The older one never gets an answer of its own.
+    await answer(ws, approver(ws), again.id, {
+      choice: "decline",
+      reason: "Not this time.",
+    });
+    expect(await open()).toBeNull();
   });
 
   test("a shop that was never asked anything says so", async () => {

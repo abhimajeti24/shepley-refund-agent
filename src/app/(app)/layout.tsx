@@ -39,7 +39,10 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
             <NavLink href="/cases">Cases</NavLink>
             <NavLink href="/answers">Answers</NavLink>
             <NavLink href="/shop">Orders</NavLink>
-            <NavLink href="/account" pages={["/account", "/limits", "/policy"]}>
+            <NavLink
+              href="/account"
+              pages={["/account", "/limits", "/policy", "/keys"]}
+            >
               Settings
             </NavLink>
           </nav>

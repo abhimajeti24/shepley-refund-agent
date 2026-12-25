@@ -29,13 +29,12 @@ const refused = (what: Setting) => ({
  * The admin asking, or why it is none. The form says which workspace it was made
  * for, which is only compared: the sign-in alone decides where anything is saved.
  */
-async function admin(
+export async function admin(
   workspace: unknown,
+  { fresh = true } = {},
 ): Promise<Member | "forbidden" | Barred> {
   try {
-    const member = await requireMember(await headers(), "admin", {
-      fresh: true,
-    });
+    const member = await requireMember(await headers(), "admin", { fresh });
     return member.workspaceId === workspace ? member : "elsewhere";
   } catch (e) {
     turnAway(e);

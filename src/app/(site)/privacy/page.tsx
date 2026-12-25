@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { keyLimits } from "@/api/facts";
 import { guestLimits } from "@/guest/limits";
 import { product } from "@/lib/product";
 
@@ -61,6 +62,24 @@ export default function Privacy() {
             Security tab on GitHub
           </a>{" "}
           and choose Report a vulnerability.
+        </p>
+      </Part>
+
+      <Part title="An API key">
+        <p>
+          For each key a shop makes, the site keeps its name, its first{" "}
+          {keyLimits.prefix} characters, who made it, and when it was made, last
+          used and revoked. Of the key itself it keeps only a hash, which cannot
+          be turned back into the key. To hold a key to {keyLimits.perMinute}{" "}
+          requests a minute, it counts them.
+        </p>
+        <p>
+          Every ticket sent with a key is kept in the shop as a case, with the
+          customer&rsquo;s email address and message.
+        </p>
+        <p>
+          A revoked key stays in the shop&rsquo;s list. All of this is deleted
+          with the shop.
         </p>
       </Part>
 

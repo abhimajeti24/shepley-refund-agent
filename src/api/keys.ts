@@ -61,7 +61,7 @@ export async function makeKey(
       id,
       organizationId: member.workspaceId,
       name: trimmed,
-      prefix: key.slice(0, 12),
+      prefix: key.slice(0, keyLimits.prefix),
       hash: hashOf(key),
       createdBy: member.userId,
     });

@@ -1,5 +1,5 @@
 import type { Member } from "@/auth/guard";
-import { nameOf } from "@/auth/names";
+import { namesOf } from "@/auth/names";
 import { day } from "@/lib/format";
 import { sheet } from "../asks/screen";
 
@@ -22,12 +22,9 @@ export async function Versions({
   none: string;
   member: Member;
 }) {
-  const names = new Map(
-    await Promise.all(
-      [...new Set(all.map((v) => v.author))].map(
-        async (id) => [id, await nameOf(id, member)] as const,
-      ),
-    ),
+  const names = await namesOf(
+    all.map((v) => v.author),
+    member,
   );
   return (
     <section aria-labelledby="versions" className="mt-10">

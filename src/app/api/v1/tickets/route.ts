@@ -17,7 +17,10 @@ async function json(req: Request): Promise<unknown> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   while (reader) {
-    const { done, value } = await reader.read();
+    // Fails when the sender hangs up: no fault of ours, so none is logged.
+    const { done, value } = await reader.read().catch(() => {
+      throw new ApiError("bad_request", "The body broke off before its end.");
+    });
     if (done) break;
     size += value.byteLength;
     if (size > ticketLimits.bodyBytes) {

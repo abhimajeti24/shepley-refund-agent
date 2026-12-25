@@ -13,6 +13,7 @@ export default function robots(): MetadataRoute.Robots {
         "/account",
         "/limits",
         "/policy",
+        "/keys",
         "/welcome",
         "/api/",
         // Its address holds a one-time token.

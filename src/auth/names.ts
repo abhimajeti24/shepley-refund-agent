@@ -14,3 +14,13 @@ export async function nameOf(userId: string, member: Member) {
     .catch(dropData);
   return row?.name || row?.email || "Someone";
 }
+
+/** The same of several people, each asked for once. */
+export const namesOf = async (userIds: string[], member: Member) =>
+  new Map(
+    await Promise.all(
+      [...new Set(userIds)].map(
+        async (id) => [id, await nameOf(id, member)] as const,
+      ),
+    ),
+  );
