@@ -531,6 +531,101 @@ describe.concurrent("answering an ask", () => {
     expect((await stored(ws)).state).toBe("waiting");
   });
 
+  describe("about an order the shop does not have", () => {
+    /** case1 with such a draft waiting on a person. */
+    async function unknown(draft: Partial<Proposal>) {
+      const ws = await shop();
+      const { p, ask } = await withWorkspace(ws, async (tx) => {
+        const proposal = { ...refundHat, orderNumber: 99999, ...draft };
+        const p = await saveProposal(tx, "case1", proposal, "crew");
+        const ask = await openAsk(tx, {
+          caseId: "case1",
+          proposalId: p.id,
+          rule: "refused",
+          question: "What should happen?",
+          found: [],
+          wouldDo: "",
+        });
+        return { p, ask };
+      });
+      return { ws, p, ask };
+    }
+    const noSuchOrder = {
+      ok: false,
+      why: "refused",
+      problem: "No such order: 99999.",
+    };
+
+    test("it is asked without facts, and its page shows none", async () => {
+      const { ws, ask } = await unknown({});
+      const found = await withWorkspace(ws, (tx) =>
+        askDetail(tx, ask.id, true),
+      );
+      expect(found).toMatchObject({
+        ask: { facts: null },
+        proposal: { orderNumber: 99999 },
+        order: null,
+        open: true,
+      });
+      expect((await stored(ws)).state).toBe("waiting");
+    });
+
+    test.each<[string, Partial<Proposal>]>([
+      ["a refund", {}],
+      ["store credit", { action: "store_credit", lines: [] }],
+      ["a replacement", { action: "replacement", amountCents: null }],
+      ["a return label", { action: "return_label", amountCents: null }],
+      ["a cancellation", { action: "cancel_order", lines: [] }],
+    ])("%s is refused in words, approved or changed, and never goes out", async (_, draft) => {
+      const { ws, p, ask } = await unknown(draft);
+      expect(
+        await answer(ws, approver(ws), ask.id, {
+          choice: "approve",
+          proposalHash: p.hash,
+        }),
+      ).toEqual(noSuchOrder);
+      expect(
+        await answer(ws, approver(ws), ask.id, {
+          choice: "change",
+          proposal: {
+            ...refundHat,
+            orderNumber: 99999,
+            ...draft,
+            reply: "Another.",
+          },
+          seenHash: p.hash,
+        }),
+      ).toEqual(noSuchOrder);
+      expect((await stored(ws)).decisions).toEqual([]);
+      // Nor does the executor do it, should it ever be told to.
+      await withWorkspace(ws, (tx) =>
+        tx.update(cases).set({ state: "working" }),
+      );
+      expect(await execute(ws, p.id)).toBe("refused");
+      expect(
+        await withWorkspace(ws, (tx) => tx.select().from(shopActions)),
+      ).toEqual([]);
+    });
+
+    test.each<[string, (hash: string) => Choice]>([
+      [
+        "changed to an order there is",
+        (seenHash) => ({ choice: "change", proposal: refundHat, seenHash }),
+      ],
+      [
+        "changed to a reply",
+        (seenHash) => ({ choice: "change", proposal: onlyReply, seenHash }),
+      ],
+      ["declined", () => ({ choice: "decline", reason: "No such order." })],
+      ["taken over", () => ({ choice: "take_over" })],
+    ])("it can be %s", async (_, choice) => {
+      const { ws, p, ask } = await unknown({});
+      expect(await answer(ws, approver(ws), ask.id, choice(p.hash))).toEqual({
+        ok: true,
+      });
+    });
+  });
+
   test("approving stores one decision", async () => {
     const { ws, p, ask } = await waiting();
     expect(

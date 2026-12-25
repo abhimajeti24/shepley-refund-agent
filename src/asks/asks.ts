@@ -131,16 +131,22 @@ export async function openAsk(
     open?: OpenQuestion[];
   },
 ): Promise<{ id: string }> {
-  const [proposal] = a.proposalId
+  // A draft can name an order the shop does not have. A person must be asked
+  // about it all the same, and there are no facts to keep.
+  const [order] = a.proposalId
     ? await tx
-        .select({ orderNumber: proposals.orderNumber })
+        .select({ number: shopOrders.number })
         .from(proposals)
+        .innerJoin(
+          shopOrders,
+          and(
+            eq(shopOrders.workspaceId, proposals.workspaceId),
+            eq(shopOrders.number, proposals.orderNumber),
+          ),
+        )
         .where(eq(proposals.id, a.proposalId))
     : [];
-  const facts =
-    proposal?.orderNumber != null
-      ? await factsOf(tx, proposal.orderNumber)
-      : null;
+  const facts = order ? await factsOf(tx, order.number) : null;
   const made = await tx
     .insert(asks)
     .values({

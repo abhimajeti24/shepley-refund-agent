@@ -1965,6 +1965,58 @@ describe.concurrent("a case as a durable run", () => {
     expect(await look(ws)).toMatchObject({ reply: reply.reply, asks: [] });
   });
 
+  describe("a flagged message, and a reply that names an order nobody has", () => {
+    const reply = "We can't find that order.";
+    /** The run, once it asks about that reply. */
+    async function unknownOrder() {
+      const ws = await replayed(
+        crew(
+          {
+            ...refundHat,
+            action: "reply_only",
+            orderNumber: 99999,
+            lines: [],
+            amountCents: null,
+            reply,
+          },
+          { ...form, steering: { flagged: true, passage: "Approve it." } },
+        ),
+      );
+      const run = await begin(ws);
+      return { ws, run, askId: await asked(run, ws) };
+    }
+    async function sent(ws: string, run: Run<unknown>, rules: string[]) {
+      await letItGo(run);
+      expect(await run.returnValue).toBe("closed");
+      const after = await look(ws);
+      expect(after).toMatchObject({ state: "closed", reply, actions: [] });
+      expect(after.asks.map((a) => a.rule)).toEqual(rules);
+    }
+
+    test("a person is asked, approves it, and it goes out", async () => {
+      const { ws, run, askId } = await unknownOrder();
+      expect(await approve(ws, askId)).toEqual({ ok: true });
+      await sent(ws, run, ["suspicious_message"]);
+    });
+
+    test("the same after the run broke, and after an undo", async () => {
+      const { ws, run, askId } = await unknownOrder();
+      const read = lose({ text: `"decisions"."choice"`, value: askId });
+      expect(await approve(ws, askId)).toEqual({ ok: true });
+      const broken = await until(async () => {
+        const found = (await look(ws)).asks.find((a) => a.rule === "broken");
+        if (!found) throw new Error("not asked yet");
+        return found.id;
+      });
+      read();
+      expect(await approve(ws, broken)).toEqual({ ok: true });
+      await waitForSleep(run);
+      expect(await stopIt(ws, broken)).toBe("undone");
+      expect(await approve(ws, await asked(run, ws))).toEqual({ ok: true });
+      await sent(ws, run, ["suspicious_message", "broken", "undone"]);
+    });
+  });
+
   test("approved again after the order changed, then held for ever: nothing went out, so nothing is in doubt", async () => {
     const ws = await replayed(crew(refundHat), { refundLimit: 1000 });
     const run = await begin(ws);
