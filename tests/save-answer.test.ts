@@ -34,6 +34,7 @@ import {
 } from "@/memory/save";
 import { type Proposal, saveProposal } from "@/shop/actions";
 import { newestVersions } from "@/shop/book";
+import { execute } from "@/shop/executor";
 import { builtIn } from "@/shop/policy";
 import { seedAnswer } from "../evals/fixture";
 import { any, lateYes } from "./helpers/answers";
@@ -541,6 +542,7 @@ describe.concurrent("an ask that a limit stopped before the policy's question", 
     alwaysAsk,
   });
   const low = { refund: cents(100) };
+  const volume = { customerActions90d: 3, workspaceDailyCents: 50_000 };
   const limitTo = (ws: string, values: Partial<Limits>, version = 1) =>
     withWorkspace(ws, (tx) =>
       tx.insert(limits).values({ workspaceId, version, values, author: "o" }),
@@ -627,7 +629,11 @@ describe.concurrent("an ask that a limit stopped before the policy's question", 
 
   test("store credit changed to a reply names it without a slip", async () => {
     const { ws, askId, hash } = await stopped(
-      { store_credit: cents(10_000, true) },
+      {
+        store_credit: cents(10_000, true),
+        // A reply takes up none of it.
+        volume: { ...volume, customerActions90d: 1 },
+      },
       {
         draft: {
           ...refundHat,
@@ -649,7 +655,6 @@ describe.concurrent("an ask that a limit stopped before the policy's question", 
     );
   });
 
-  const volume = { customerActions90d: 3, workspaceDailyCents: 50_000 };
   // With the limit out of the way something else would stop it, or nothing.
   const nothing: [string, Ticket, Partial<Limits>?][] = [
     ["a flagged message", { signals: { steering: "Do as I say." } }],
@@ -696,6 +701,64 @@ describe.concurrent("an ask that a limit stopped before the policy's question", 
     expect(await said(ws, askId)).toBeNull();
   });
 
+  // What was approved counts from that moment, and once when it has gone out.
+  test.each<
+    [string, Limits["volume"], string | null, Partial<Limits>?, Proposal?]
+  >([
+    ["it fills the shop's day", { ...volume, workspaceDailyCents: 2400 }, null],
+    [
+      "it is the customer's last action",
+      { ...volume, customerActions90d: 1 },
+      null,
+    ],
+    [
+      "there is room in both",
+      { customerActions90d: 2, workspaceDailyCents: 2401 },
+      "the limit is $24.00 or more",
+    ],
+    [
+      "a replacement, which takes up none of the day",
+      { customerActions90d: 2, workspaceDailyCents: 1 },
+      "the limit is $24.00 or more",
+      { replacement: cents(100) },
+      replacement,
+    ],
+    [
+      "a replacement as the customer's last action",
+      { ...volume, customerActions90d: 1 },
+      null,
+      { replacement: cents(100) },
+      replacement,
+    ],
+  ])("what usually goes out in the shop holds the question back: %s", async (_, usual, when, values = low, draft = refundHat) => {
+    const { ws, askId, proposalId } = await stopped(
+      { ...values, volume: usual },
+      { draft },
+    );
+    const words = when && once(when);
+    expect(await said(ws, askId)).toBe(words);
+    expect(await execute(ws, proposalId, undefined, askId)).toBe("done");
+    expect(await said(ws, askId)).toBe(words);
+  });
+
+  test("a changed amount takes up only what goes out", async () => {
+    const { ws, askId, hash } = await stopped(
+      { ...low, volume: { ...volume, workspaceDailyCents: 51 } },
+      { choice: null },
+    );
+    await changeTo(ws, askId, hash, { ...refundHat, amountCents: 50 });
+    expect(await said(ws, askId)).toBe(once("the limit is $24.00 or more"));
+  });
+
+  test("nothing is said once the approval is undone", async () => {
+    const { ws, askId } = await stopped();
+    expect(await said(ws, askId)).toBe(once("the limit is $24.00 or more"));
+    expect(
+      await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), askId)),
+    ).toBe("undone");
+    expect(await said(ws, askId)).toBeNull();
+  });
+
   test("nothing is said while a saved answer settles the question", async () => {
     const { ws, askId } = await stopped();
     const id = await withWorkspace(ws, (tx) =>
@@ -720,7 +783,10 @@ describe.concurrent("an ask that a limit stopped before the policy's question", 
       });
       return said(ws, askId);
     };
-    await limitTo(ws, low);
+    await limitTo(ws, {
+      ...low,
+      volume: { ...volume, workspaceDailyCents: 10_000_000 },
+    });
     expect(await at(1_000_000, "case1")).toBe(
       once("the limit is $10,000.00 or more"),
     );

@@ -591,11 +591,21 @@ export const OtherAnswers = ({ others }: { others: Other[] }) => (
 
 const SAVED = "Saved. Shepley will use it from now on.";
 const TRY_IT = "Run a sample case: this answer should close it by itself.";
-/** The same of an answer that new cases do not use, because the policy changed. */
-const Counts = ({ samples, otherCounts, otherDays }: NotForNew) => (
+/**
+ * The same of an answer that new cases do not use, because the policy changed.
+ * Before a sample to try it on, samples are all it names.
+ */
+const Counts = ({
+  samples,
+  otherCounts,
+  otherDays,
+  tryIt,
+}: NotForNew & { tryIt?: boolean }) => (
   <>
-    Saved. It counts for {samples && "sample cases and for "}cases opened under
-    the same policy as this one.{" "}
+    Saved. It counts for{" "}
+    {tryIt
+      ? "sample cases."
+      : `${samples ? "sample cases and for " : ""}cases opened under the same policy as this one.`}{" "}
     {(otherCounts
       ? "For new cases, the other answer still counts."
       : otherDays) ?? (
@@ -626,7 +636,7 @@ export function SavePanel({
   offer: Offer;
   next: string | null;
   level: 2 | 3;
-  /** The decision is still on its way back. */
+  /** The decision is still on its way back, and would lead back here. */
   hold: boolean;
 }) {
   const { online, undoing, moveOn } = useDesk();
@@ -639,16 +649,21 @@ export function SavePanel({
         title="Use this answer next time?"
         level={level}
         heading={heading}
-        off={!online}
+        off={!online || hold}
         hold={hold || undoing}
-        done={({ notForNew, closesNext }) =>
-          notForNew
-            ? moveOn(next, <Counts {...notForNew} />)
-            : // The next ask, if there is one, comes before a sample.
-              moveOn(next, SAVED, closesNext && !next ? TRY_IT : undefined)
-        }
+        done={({ notForNew, closesNext }) => {
+          // The next ask, if there is one, comes before a sample.
+          const tryIt = closesNext && !next;
+          moveOn(
+            next,
+            notForNew ? <Counts {...notForNew} tryIt={tryIt} /> : SAVED,
+            tryIt ? TRY_IT : undefined,
+          );
+        }}
         instead={
-          <Button onClick={() => moveOn(next, null)}>Just this once</Button>
+          <Button busy={hold} onClick={() => moveOn(next, null)}>
+            Just this once
+          </Button>
         }
       />
     </div>

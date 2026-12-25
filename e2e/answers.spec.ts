@@ -6,9 +6,9 @@ import {
   colleague,
   expect,
   inDoubt,
-  limitRefunds,
   nameWorkspace,
   playActs,
+  saveLimits,
   savePolicy,
   saying,
   signInAsNewPerson,
@@ -37,6 +37,9 @@ const answerBox = (page: Page) =>
 const rows = (page: Page) =>
   page.getByRole("list", { name: "What happened" }).getByRole("listitem");
 
+const TRY_IT = "Run a sample case: this answer should close it by itself.";
+const COVERED =
+  "Started. A saved answer covers this one, so it should close by itself.";
 /** Past cases are checked only once Undo has closed. */
 const afterUndo = { timeout: 20_000 };
 
@@ -154,7 +157,7 @@ test("once an answer has worked, a limit in the way holds nobody up", async ({
   await openAnswers(page);
   await button(page, "Stop using").click();
   await button(page, "Stop using it").click();
-  await limitRefunds(owner, 5_000);
+  await saveLimits(owner, { refund: { maxCents: 5_000, alwaysAsk: false } });
   // The samples take turns: the flagged message first, then the same question.
   for (const count of [1, 2]) {
     await page.goto("/asks");
@@ -174,6 +177,53 @@ test("once an answer has worked, a limit in the way holds nobody up", async ({
       "The policy's own question comes up once the limit is $54.00 or more.",
     ),
   ).toBeVisible();
+});
+
+for (const [way, maxCents] of [
+  ["Go on", 5_000],
+  ["Just this once", 10_000],
+] as const)
+  test(`"${way}" waits until the approval has come back`, async ({ page }) => {
+    const owner = await signInAsNewPerson(page);
+    await nameWorkspace(page);
+    await saveLimits(owner, { refund: { maxCents, alwaysAsk: false } });
+    await button(page, "Run a sample case").click();
+    await asks(page).click({ timeout: 30_000 });
+    await expect(page).toHaveURL(/\/asks\/[^/]+$/);
+    // The decision is made, and its reply is still on the way.
+    let reply = () => {};
+    const held = new Promise<void>((resolve) => {
+      reply = resolve;
+    });
+    await page.route("**/asks/**", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const response = await route.fetch();
+      await held;
+      await route.fulfill({ response });
+    });
+    await button(page, "Approve refund of $95.00").click();
+    // Opening the ask again shows what comes after, before the reply is there.
+    await asks(page).click();
+    await expect(button(page, way)).toHaveAttribute("aria-disabled", "true");
+    reply();
+    await expect(button(page, "Undo")).toBeVisible();
+    await button(page, way).click({ timeout: 3_000 });
+    await expect(main(page).getByText("Nothing needs you.")).toBeVisible();
+  });
+
+test("an answer is saved even when nobody can say what comes next", async ({
+  page,
+}) => {
+  const owner = await withAsks(page);
+  // No form saves this. The look at the next sample fails on it.
+  await saveLimits(owner, { refund: null });
+  await approve(page);
+  await button(page, "Save answer").click();
+  await expect(main(page).getByText(/^Saved\./)).toHaveText(
+    "Saved. Shepley will use it from now on.",
+  );
+  await openAnswers(page);
+  await expect(page.getByRole("heading", { name: YES })).toBeVisible();
 });
 
 test("just this once saves nothing", async ({ page }) => {
@@ -433,11 +483,14 @@ test("an answer saved on a case from before the policy changed says where it cou
     `Saved. It counts for cases opened under the same policy as this one. ${OTHER_DAYS}`,
   );
 
-  // A sample keeps to the built-in policy, and so to these 30 days.
+  // A sample keeps to the built-in policy, and so to these 30 days. No other
+  // ask waits, so the next step is a sample.
   await approve(page);
   await expect(button(page, "Replace it")).toBeVisible(afterUndo);
   await button(page, "Replace it").click();
-  await expect(said).toHaveText(`${SAMPLES} ${OTHER_DAYS}`);
+  await expect(said).toHaveText(
+    `Saved. It counts for sample cases. ${OTHER_DAYS} ${TRY_IT}`,
+  );
 });
 
 test("replacing the one answer that new cases use says so before the press", async ({
@@ -493,8 +546,33 @@ test("an answer beside one that new cases use does not ask to be confirmed", asy
   await approve(page);
   await button(page, "Save answer").click();
   await expect(main(page).getByText(/^Saved\./)).toHaveText(
-    "Saved. It counts for sample cases and for cases opened under the same policy as this one. For new cases, the other answer still counts.",
+    `Saved. It counts for sample cases. For new cases, the other answer still counts. ${TRY_IT}`,
   );
+});
+
+test("in a shop with its own policy an answer closes the next sample, and says so", async ({
+  page,
+}) => {
+  const owner = await signInAsNewPerson(page);
+  await nameWorkspace(page);
+  await savePolicy(owner, 2);
+  await button(page, "Run a sample case").click();
+  await expect(asks(page)).toHaveCount(1, { timeout: 30_000 });
+  await approve(page);
+  await button(page, "Save answer").click();
+  const said = main(page).getByText(/^Saved\./);
+  const SAMPLES =
+    "Saved. It counts for sample cases. For new cases, someone has to confirm it on Answers.";
+  await expect(said).toHaveText(`${SAMPLES} ${TRY_IT}`);
+  await expect(main(page).getByText("Nothing needs you.")).toBeVisible();
+  await inspect(page, "what comes next in a shop with its own policy");
+  await button(page, "Run a sample case").click();
+  await expect(main(page).getByText(COVERED)).toBeVisible();
+  await expect(said).toHaveText(SAMPLES);
+  await main(page).getByRole("link", { name: "Open the case" }).click();
+  await expect(rows(page).last()).toContainText("Refunded $54.00", {
+    timeout: 40_000,
+  });
 });
 
 const wasEdited =
@@ -677,6 +755,29 @@ async function withSilence(page: Page, what: string) {
     turns[7],
   ]);
 }
+
+test("the next step is named for the answer just saved, not for an older one", async ({
+  page,
+}) => {
+  await withSilence(page, "Sam K. asks to have order 11201 wrapped as a gift.");
+  await page.goto("/asks");
+  await button(page, "Run a sample case").click();
+  await expect(asks(page)).toHaveCount(2, { timeout: 30_000 });
+  await asks(page).filter({ hasText: "$95.00" }).click();
+  await approve(page);
+  await save(page);
+  await button(page, "Approve reply").click();
+  await expect(panel(page)).toBeVisible();
+  await answerBox(page).fill("We don't wrap gifts.");
+  await button(page, "Save answer").click();
+  await expect(main(page).getByText("Nothing needs you.")).toBeVisible();
+  await expect(main(page).getByText(/^Saved\./)).toHaveText(
+    "Saved. Shepley will use it from now on.",
+  );
+  // The older one does close it.
+  await button(page, "Run a sample case").click();
+  await expect(main(page).getByText(COVERED)).toBeVisible();
+});
 
 test("a person words the question of an answer about what the policy never mentions", async ({
   page,

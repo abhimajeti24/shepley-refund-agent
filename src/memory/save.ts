@@ -1,7 +1,6 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
-import { wasUndone } from "@/agent/cases";
 import type { Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
 import { type CrewSignals, signalsIn } from "@/crew/run";
@@ -16,8 +15,10 @@ import {
   limits,
   policyVersions,
   proposals,
+  shopActions,
 } from "@/db/schema";
 import { most } from "@/gate/bounds";
+import { atVolume } from "@/gate/gate";
 import { type Action, overDefaults, valuesOf } from "@/gate/limits";
 import { guestLimits } from "@/guest/limits";
 import { actionNouns, dollars, plural } from "@/lib/format";
@@ -266,11 +267,16 @@ export async function afterApproval(
         lines: drafted.lines,
         amountCents: drafted.amountCents,
       },
+      goesOut: proposals.amountCents,
+      customerId: cases.customerId,
       policyVersion: cases.policyVersion,
       // None for the built-in version.
       days: policyVersions.days,
       outcome: sql<unknown>`(select ${caseEvents.data} from ${caseEvents} where ${caseEvents.caseId} = ${asks.caseId} and ${caseEvents.kind} = 'outcome' order by ${caseEvents.seq} desc limit 1)`,
       limits: sql<unknown>`(select ${limits.values} from ${limits} order by ${limits.version} desc limit 1)`,
+      undone: sql<boolean>`exists (select from ${caseEvents} where ${caseEvents.caseId} = ${asks.caseId} and ${caseEvents.kind} = 'undo' and ${caseEvents.data}->>'askId' = ${asks.id})`,
+      // One action per case, so it is the one approved here.
+      carriedOut: sql<boolean>`exists (select from ${shopActions} where ${shopActions.caseId} = ${asks.caseId})`,
     })
     .from(asks)
     .innerJoin(
@@ -312,6 +318,7 @@ export async function afterApproval(
   if (
     !question ||
     others.length ||
+    ask.undone ||
     !question.known ||
     (question.kind !== ask.rule && !limited) ||
     !mayAllow[question.kind].includes(ask.action)
@@ -340,7 +347,6 @@ export async function afterApproval(
       atLimit: `This one stopped at your limit, so there is no answer to save. The policy's own question comes up once ${once}.`,
     };
   }
-  if (await wasUndone(tx, ask.caseId, askId)) return null;
   const [saved] = await tx
     .select({ id: answers.id })
     .from(answers)
@@ -366,6 +372,11 @@ async function behindLimit(
   tx: Tx,
   ask: {
     rule: string;
+    /** What a person approved: the draft, or what they changed it to. */
+    action: Action;
+    goesOut: number | null;
+    carriedOut: boolean;
+    customerId: string | null;
     drafted: Pick<Proposal, "action" | "lines" | "amountCents">;
     question: OpenQuestion;
     crew: CrewSignals | null;
@@ -382,10 +393,25 @@ async function behindLimit(
       crew.checker !== null)
   )
     return null;
-  const { volume, ...limited } = overDefaults(ask.limits);
-  if (!volume.customerActions90d || !volume.workspaceDailyCents) return null;
-  const saved = await inForce(tx, new Date(), ask.policyVersion);
+  const now = new Date();
+  const saved = await inForce(tx, now, ask.policyVersion);
   if (saved.some((a) => matches(a, question))) return null;
+
+  const limited = overDefaults(ask.limits);
+  // What was approved here takes up room from that moment, not only once it has
+  // gone out, or the sentence would go away with Undo. mayAllow leaves a reply,
+  // which takes none, or an action that counts for the customer.
+  const { customerActions90d, workspaceDailyCents } = limited.volume;
+  const volume =
+    ask.carriedOut || ask.action === "reply_only"
+      ? limited.volume
+      : {
+          customerActions90d: customerActions90d - 1,
+          // None for a replacement: it is written down without an amount.
+          workspaceDailyCents: workspaceDailyCents - (ask.goesOut ?? 0),
+        };
+  if (await atVolume(tx, { ...limited, volume }, ask.customerId, now))
+    return null;
 
   const { maxCents, alwaysAsk } = limited[drafted.action];
   const [value] = await valuesOf(tx, [drafted]);

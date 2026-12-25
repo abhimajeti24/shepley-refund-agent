@@ -28,8 +28,9 @@ import {
 
 /** Another saved answer, as the screens show it. */
 export type Other = { id: string; ruling: string; covers: string; by: string };
+type Saved = Extract<SaveResult, { ok: true }>;
 export type Changed =
-  | Extract<SaveResult, { ok: true }>
+  | Saved
   | {
       ok: false;
       problem: string;
@@ -86,6 +87,8 @@ async function change(
     tx: Tx,
     member: Member,
   ) => Promise<SaveResult | "forbidden" | "not_found">,
+  /** What else to say of it, once it is kept. */
+  more?: (made: Saved, member: Member) => Promise<Saved>,
 ): Promise<Changed> {
   const member = await approver();
   if (!member) return failed("Only approvers can change answers.");
@@ -98,7 +101,7 @@ async function change(
     if (result === "not_found") return failed("This is not here any more.");
     if (result.ok) {
       refresh();
-      return result;
+      return more ? await more(result, member) : result;
     }
     if (result.why === "refused") {
       if (result.changed) refresh();
@@ -151,20 +154,25 @@ export async function saveAnswerAction(
   const read = AnswerDraft.safeParse(draft);
   const said = Settled.optional().safeParse(settled);
   if (!source.success || !read.success || !said.success) return unread;
-  return change("save answer", async (tx, member) => {
-    const saved = await saveAnswer(
-      tx,
-      member,
-      source.data,
-      read.data,
-      new Date(),
-      said.data,
+  return change(
+    "save answer",
+    (tx, member) =>
+      saveAnswer(tx, member, source.data, read.data, new Date(), said.data),
+    "askId" in source.data ? withNext : undefined,
+  );
+}
+
+/** Looked up once the answer has committed, which stands whatever this finds. */
+async function withNext(made: Saved, member: Member): Promise<Saved> {
+  try {
+    const { closedBy } = await withWorkspace(member.workspaceId, (tx) =>
+      comesNext(tx, member),
     );
-    if (typeof saved === "string" || !saved.ok || "answerId" in source.data)
-      return saved;
-    const { closedBy } = await comesNext(tx, member);
-    return { ...saved, closesNext: closedBy.includes(saved.id) };
-  });
+    return { ...made, closesNext: closedBy.includes(made.id) };
+  } catch (e) {
+    logError("next sample", e);
+    return made;
+  }
 }
 
 /** Keeps an answer that needed review, if it still is as the person saw it. */

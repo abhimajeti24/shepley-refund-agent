@@ -166,10 +166,38 @@ async function closedBy(
     matches(a, question),
   );
   if (!about.length || !about.every((a) => allows(a, "refund"))) return [];
+  // What people approved fills the day too, before it has gone out: until then
+  // its case is worked on.
+  // ponytail: so does an undone approval once its case is worked on again, and
+  // then this names an answer too few.
+  const [{ approved }] = await tx
+    .select({
+      approved: sql<number>`coalesce(sum(${proposals.amountCents}), 0)::int`,
+    })
+    .from(decisions)
+    .innerJoin(
+      proposals,
+      and(
+        eq(proposals.workspaceId, decisions.workspaceId),
+        eq(proposals.id, decisions.proposalId),
+      ),
+    )
+    .innerJoin(
+      cases,
+      and(
+        eq(cases.workspaceId, proposals.workspaceId),
+        eq(cases.id, proposals.caseId),
+        eq(cases.state, "working"),
+      ),
+    );
   const limits = await currentLimits(tx);
+  const volume = {
+    ...limits.volume,
+    workspaceDailyCents: limits.volume.workspaceDailyCents - approved,
+  };
   const held =
     atLimit(limits, "refund", product.priceCents) ??
-    (await atVolume(tx, limits, null, now));
+    (await atVolume(tx, { ...limits, volume }, null, now));
   return held || (await stopped(tx)) ? [] : about.map((a) => a.id);
 }
 

@@ -434,14 +434,23 @@ export function Decide({
         />
       )}
       {after && "atLimit" in after && (
-        <NothingToSave why={after.atLimit} next={next} />
+        <NothingToSave why={after.atLimit} next={next} hold={busy} />
       )}
     </>
   );
 }
 
 /** Where the answer to save would be, on an ask that a limit stopped first. */
-function NothingToSave({ why, next }: { why: string; next: string | null }) {
+function NothingToSave({
+  why,
+  next,
+  hold,
+}: {
+  why: string;
+  next: string | null;
+  /** The decision is still on its way back, and would lead back here. */
+  hold: boolean;
+}) {
   const { moveOn } = useDesk();
   const words = usePanelFocus<HTMLParagraphElement>();
   return (
@@ -455,7 +464,9 @@ function NothingToSave({ why, next }: { why: string; next: string | null }) {
         {why}
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
-        <Button onClick={() => moveOn(next, null)}>Go on</Button>
+        <Button busy={hold} onClick={() => moveOn(next, null)}>
+          Go on
+        </Button>
         <Link
           href="/limits"
           prefetch={false}

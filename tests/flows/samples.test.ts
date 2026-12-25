@@ -96,10 +96,10 @@ const asked = async (ws: string, which: SampleName) => {
   const [ask] = (await look(ws, caseId)).asks;
   return { caseId, ask };
 };
-/** Approves the ask, or changes it to this, and waits for the case to close. */
-const answer = async (
+/** Approves the ask, or changes it to this. */
+const approve = async (
   ws: string,
-  { caseId, ask }: Awaited<ReturnType<typeof asked>>,
+  ask: Awaited<ReturnType<typeof asked>>["ask"],
   change?: Proposal,
 ) => {
   const [{ hash }] = await withWorkspace(ws, (tx) =>
@@ -117,9 +117,19 @@ const answer = async (
         : { choice: "approve", proposalHash: hash },
     ),
   ).toEqual({ ok: true });
-  await until(async () => {
+};
+const closed = (ws: string, caseId: string) =>
+  until(async () => {
     expect((await look(ws, caseId)).state).toBe("closed");
   });
+/** The same, and waits for the case to close. */
+const answer = async (
+  ws: string,
+  { caseId, ask }: Awaited<ReturnType<typeof asked>>,
+  change?: Proposal,
+) => {
+  await approve(ws, ask, change);
+  await closed(ws, caseId);
 };
 const offered = (ws: string, askId: string) =>
   withWorkspace(ws, (tx) => offerFor(tx, askId));
@@ -402,6 +412,28 @@ describe.concurrent("sample cases", () => {
     expect((await look(ws, caseId)).asks.map((a) => a.rule)).toEqual(
       rule ? [rule] : [],
     );
+  });
+
+  test.each([
+    ["fills the day", 9500],
+    ["leaves room in it", 9501],
+  ])("what was just approved counts before it has gone out: it %s", async (_, workspaceDailyCents) => {
+    const ws = await shop();
+    const { caseId, ask } = await asked(ws, "asks");
+    await withWorkspace(ws, (tx) =>
+      tx.insert(limits).values({
+        workspaceId: ws,
+        version: 1,
+        values: { volume: { ...volume, workspaceDailyCents } },
+        author: "u1",
+      }),
+    );
+    await approve(ws, ask);
+    const answerId = await save(ws, ask.id);
+    const closes = workspaceDailyCents > 9500 ? [answerId] : [];
+    expect((await coming(ws)).closedBy).toEqual(closes);
+    await closed(ws, caseId);
+    expect((await coming(ws)).closedBy).toEqual(closes);
   });
 
   test("nobody is told that an answer should close what it will not", async () => {
