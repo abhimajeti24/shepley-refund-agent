@@ -1,6 +1,7 @@
 import type { AskDetail } from "@/asks/queries";
 import { day, daysLate } from "@/lib/format";
 import { type Book, clauseText } from "@/shop/policy";
+import { byPerson } from "./by-hand";
 
 const gateRules = new Set([
   "refused",
@@ -25,7 +26,7 @@ const reasonWords: Record<string, string> = {
   undone: "You stopped this before it went out.",
   unable: "The shop couldn't carry this out.",
   broken: "I couldn't finish this one.",
-  model_unavailable: "I haven't read the message or looked anything up.",
+  model_unavailable: "I can't go on without one.",
   over_limit: "It's above what I may do alone.",
   policy_silent: "The policy doesn't cover this.",
   policy_conflict: "The policy says two different things here.",
@@ -40,6 +41,18 @@ const reasonWords: Record<string, string> = {
   stuck: "I got stuck on this one.",
   recording_over: "This case plays a recording, and there is no more of it.",
 };
+
+/** What stands over the proposal of an ask, true whoever made it. */
+export function headingOf({
+  ask,
+  proposal,
+}: Pick<AskDetail, "ask" | "proposal">): string {
+  if (ask.rule === "undone") return "What was stopped";
+  if (ask.rule === "unable") return "What was tried";
+  return proposal && byPerson(proposal)
+    ? "What was chosen"
+    : "What I\u2019d do";
+}
 
 /** Gate asks carry their reason in `found`; the agent's own carry facts there. */
 function reasons(ask: AskDetail["ask"]) {

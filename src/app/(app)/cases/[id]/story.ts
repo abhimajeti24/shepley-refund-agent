@@ -132,10 +132,11 @@ export async function story(tx: Tx, caseId: string, member: Member) {
     .where(eq(asks.caseId, caseId))
     .orderBy(asc(asks.createdAt));
   const decided = await tx
-    .select({ decision: decisions })
+    .select({ decision: decisions, about: asks.proposalId })
     .from(decisions)
     .innerJoin(asks, eq(asks.id, decisions.askId))
-    .where(eq(asks.caseId, caseId));
+    .where(eq(asks.caseId, caseId))
+    .orderBy(asc(asks.createdAt));
   const carried = await tx
     .select({
       state: executions.state,
@@ -223,6 +224,10 @@ export async function story(tx: Tx, caseId: string, member: Member) {
     }[d.choice];
     entries.push({ at: d.createdAt, text: `${who} ${what}` });
   }
+  // With what a person made of their own choice after stopping it.
+  const alone = new Set(own.map((p) => p.id));
+  for (const { decision: d, about } of decided)
+    if (about && alone.has(about) && d.proposalId) alone.add(d.proposalId);
   const viaApi = found.idempotencyKey !== null;
   for (const x of carried) {
     if (x.state !== "done") {
@@ -230,7 +235,7 @@ export async function story(tx: Tx, caseId: string, member: Member) {
       continue;
     }
     // A reply that a person wrote alone, or that somebody has to pass on.
-    const tells = viaApi || own.some((p) => p.id === x.p.id);
+    const tells = viaApi || alone.has(x.p.id);
     entries.push({
       at: x.at,
       text: done(x.p),

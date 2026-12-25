@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { story } from "@/app/(app)/cases/[id]/story";
 import { Choice, decide, openAsk, undoDecision } from "@/asks/asks";
 import { askDetail, everAsked, openAsks } from "@/asks/queries";
+import { askWords, headingOf } from "@/asks/words";
 import { AuthError, type Member } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
 import {
@@ -186,6 +187,47 @@ const finish = (proposal: Proposal): Choice => ({
   proposal,
   seenHash: "",
 });
+/** Undoes what was approved on an ask, and asks about that proposal again. */
+const stoppedAgain = (
+  ws: string,
+  askId: string,
+  proposalId: string,
+  rule = "undone",
+) =>
+  withWorkspace(ws, async (tx) => {
+    await undoDecision(tx, approver(ws), askId);
+    return openAsk(tx, {
+      caseId: "case1",
+      proposalId,
+      rule,
+      question: "What should happen instead?",
+      found: [],
+      wouldDo: "",
+    });
+  });
+/** case1 finished by hand, then stopped, so that it is asked about again. */
+const byHand = async (
+  rule?: string,
+  proposal: Proposal = refundHat,
+  setup?: Setup,
+) => {
+  const { ws, ask } = await undrafted(setup);
+  await answer(ws, approver(ws), ask.id, finish(proposal));
+  const [mine] = (await stored(ws)).proposals;
+  return { ws, mine, ask: await stoppedAgain(ws, ask.id, mine.id, rule) };
+};
+/** The crew's draft, changed by a person, then stopped. */
+const changedDraft = async () => {
+  const { ws, p, ask } = await waiting();
+  await answer(ws, approver(ws), ask.id, {
+    choice: "change",
+    proposal: { ...refundHat, amountCents: 1000 },
+    seenHash: p.hash,
+  });
+  const mine = (await stored(ws)).proposals.find((x) => x.id !== p.id);
+  if (!mine) throw new Error("Nothing was changed.");
+  return { ws, mine, ask: await stoppedAgain(ws, ask.id, mine.id) };
+};
 const onlyReply: Proposal = {
   action: "reply_only",
   orderNumber: null,
@@ -635,21 +677,82 @@ describe.concurrent("answering an ask", () => {
     });
   });
 
+  describe("what a person finished by hand, asked about again", () => {
+    test("can be changed in its items too, against its own hash", async () => {
+      const { ws, mine, ask } = await byHand();
+      const stove: Proposal = {
+        ...refundHat,
+        lines: [{ lineId: "o1-stove", quantity: 1 }],
+      };
+      expect(
+        await answer(ws, approver(ws), ask.id, finish(stove)),
+      ).toMatchObject({ why: "stale", proposalHash: mine.hash });
+      expect(
+        await answer(ws, approver(ws), ask.id, {
+          choice: "change",
+          proposal: stove,
+          seenHash: mine.hash,
+        }),
+      ).toEqual({ ok: true });
+      const { decisions, proposals } = await stored(ws);
+      const chosen = decisions.find((d) => d.askId === ask.id)?.proposalId;
+      expect(proposals.find((p) => p.id === chosen)).toMatchObject(stove);
+      expect(await execute(ws, chosen as string, undefined, ask.id)).toBe(
+        "done",
+      );
+      expect(
+        await withWorkspace(ws, (tx) =>
+          tx.select({ lines: shopActions.lines }).from(shopActions),
+        ),
+      ).toEqual([{ lines: stove.lines }]);
+    });
+
+    test.each([
+      "undone",
+      "unable",
+      "over_limit",
+    ])("%s: a reply still names no order", async (rule) => {
+      const { ws, mine, ask } = await byHand(rule);
+      expect(
+        await answer(ws, approver(ws), ask.id, {
+          choice: "change",
+          proposal: { ...onlyReply, orderNumber: 10002 },
+          seenHash: mine.hash,
+        }),
+      ).toEqual({
+        ok: false,
+        why: "refused",
+        problem: "A reply changes no order, so it names none.",
+      });
+    });
+
+    test("a change on the order it was about stops any answer, also one without it", async () => {
+      const { ws, mine, ask } = await byHand();
+      await withWorkspace(ws, (tx) =>
+        tx
+          .update(shopOrders)
+          .set({ refundedCents: 100 })
+          .where(eq(shopOrders.id, "o1")),
+      );
+      expect(
+        await answer(ws, approver(ws), ask.id, {
+          choice: "change",
+          proposal: onlyReply,
+          seenHash: mine.hash,
+        }),
+      ).toEqual({
+        ok: false,
+        why: "facts_changed",
+        changes: ["$1.00 more was refunded."],
+      });
+    });
+  });
+
   test("once nobody reads an answer on a case, a no is refused on its later asks too", async () => {
     const { ws, ask } = await undrafted();
     await answer(ws, approver(ws), ask.id, finish(refundHat));
     const [mine] = (await stored(ws)).proposals;
-    const again = await withWorkspace(ws, async (tx) => {
-      await undoDecision(tx, approver(ws), ask.id);
-      return openAsk(tx, {
-        caseId: "case1",
-        proposalId: mine.id,
-        rule: "undone",
-        question: "What should happen instead?",
-        found: [],
-        wouldDo: "",
-      });
-    });
+    const again = await stoppedAgain(ws, ask.id, mine.id);
     expect(
       (await withWorkspace(ws, (tx) => askDetail(tx, again.id, true)))
         ?.onlyAPerson,
@@ -918,6 +1021,39 @@ describe.concurrent("the asks screen", () => {
       const drafted = await waiting();
       expect((await detail(drafted.ws, drafted.ask.id))?.orders).toEqual([]);
     });
+
+    test.each([
+      "undone",
+      "unable",
+      "over_limit",
+    ])("%s: are read again for what a person finished by hand", async (rule) => {
+      const { ws, ask } = await byHand(rule);
+      expect(await detail(ws, ask.id)).toMatchObject({
+        byHand: true,
+        orders: [{ number: 10001 }],
+      });
+      expect(await detail(ws, ask.id, false)).toMatchObject({ orders: [] });
+    });
+
+    test("are not read for a draft of the crew's that a person changed", async () => {
+      const { ws, ask } = await changedDraft();
+      expect(await detail(ws, ask.id)).toMatchObject({
+        byHand: false,
+        orders: [],
+        noOrder: null,
+      });
+    });
+
+    test("hold the one chosen before, however old it is", async () => {
+      const numbers = Array.from({ length: 25 }, (_, i) => 20001 + i);
+      const { ws, ask } = await byHand("undone", refundHat, {
+        message: `About ${numbers.join(", ")}.`,
+      });
+      await more(ws, numbers);
+      const orders = (await detail(ws, ask.id))?.orders ?? [];
+      expect(orders).toHaveLength(20);
+      expect(orders[0].number).toBe(10001);
+    });
   });
 
   test("a case that a person finished says who chose what, and the reply once it is closed", async () => {
@@ -944,6 +1080,62 @@ describe.concurrent("the asks screen", () => {
       ...out,
       details: ["Your own system passes this on to the customer."],
     });
+  });
+
+  test("what a person changed after stopping it is told with its reply too", async () => {
+    const { ws, mine, ask } = await byHand();
+    const less = { ...refundHat, amountCents: 1000, reply: "Ten back." };
+    await answer(ws, approver(ws), ask.id, {
+      choice: "change",
+      proposal: less,
+      seenHash: mine.hash,
+    });
+    const chosen = (await stored(ws)).proposals.find((p) => p.id !== mine.id);
+    await execute(ws, chosen?.id as string, undefined, ask.id);
+    const told = await withWorkspace(ws, (tx) =>
+      story(tx, "case1", approver(ws)),
+    );
+    expect(told?.entries.at(-1)).toMatchObject({
+      text: "Refunded $10.00",
+      quote: "Ten back.",
+    });
+  });
+
+  test("a draft of the crew's that a person changed is told without its reply", async () => {
+    const { ws, mine, ask } = await changedDraft();
+    await answer(ws, approver(ws), ask.id, {
+      choice: "approve",
+      proposalHash: mine.hash,
+    });
+    await execute(ws, mine.id, undefined, ask.id);
+    const told = await withWorkspace(ws, (tx) =>
+      story(tx, "case1", approver(ws)),
+    );
+    expect(told?.entries.at(-1)).toMatchObject({
+      text: "Refunded $10.00",
+      quote: undefined,
+    });
+  });
+
+  test("the heading over a proposal is true whoever made it", async () => {
+    const heading = async ({ ws, ask }: { ws: string; ask: { id: string } }) =>
+      withWorkspace(ws, async (tx) => {
+        const detail = await askDetail(tx, ask.id, true);
+        return detail && headingOf(detail);
+      });
+    expect(await heading(await waiting())).toBe("What I\u2019d do");
+    expect(await heading(await byHand("undone"))).toBe("What was stopped");
+    expect(await heading(await changedDraft())).toBe("What was stopped");
+    expect(await heading(await byHand("unable"))).toBe("What was tried");
+    expect(await heading(await byHand("over_limit"))).toBe("What was chosen");
+  });
+
+  test("without a model it says no more than that", async () => {
+    const { ws, ask } = await undrafted();
+    const detail = await withWorkspace(ws, (tx) => askDetail(tx, ask.id));
+    expect(detail && askWords(detail).why).toEqual([
+      "I can't go on without one.",
+    ]);
   });
 
   test("a shop that was never asked anything says so", async () => {

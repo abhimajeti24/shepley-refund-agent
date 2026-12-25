@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { AskDetail, OpenAsk } from "@/asks/queries";
-import { askWords } from "@/asks/words";
+import { askWords, headingOf } from "@/asks/words";
 import type { Member } from "@/auth/guard";
 import { nameOf } from "@/auth/names";
 import { hasRole } from "@/auth/roles";
@@ -203,8 +203,11 @@ export async function AskView({
       <Decide
         key={ask.id}
         askId={ask.id}
+        caseId={ask.caseId}
         next={next}
         proposal={shown}
+        heading={headingOf(detail)}
+        byHand={detail.byHand}
         wouldDo={ask.wouldDo}
         cited={cited}
         cardLast4={order?.cardLast4 ?? null}

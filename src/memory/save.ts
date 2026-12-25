@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
+import { byHand } from "@/asks/by-hand";
 import type { Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
 import { type CrewSignals, signalsIn } from "@/crew/run";
@@ -266,6 +267,8 @@ export async function afterApproval(
         orderNumber: drafted.orderNumber,
         lines: drafted.lines,
         amountCents: drafted.amountCents,
+        author: drafted.author,
+        caseId: drafted.caseId,
       },
       goesOut: proposals.amountCents,
       customerId: cases.customerId,
@@ -324,6 +327,8 @@ export async function afterApproval(
     !mayAllow[question.kind].includes(ask.action)
   )
     return null;
+  // Nobody drafted this one, so there is no question of ours they settled.
+  if (await byHand(tx, ask.drafted)) return null;
   // The facts are those of the order the draft was about, and of no other.
   const crew = signalsIn(ask.outcome);
   if (ask.order !== null && ask.order !== draftOrder(ask.drafted, crew))

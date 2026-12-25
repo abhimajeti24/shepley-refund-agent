@@ -15,7 +15,14 @@ import { SavePanel } from "../answers/answer-form";
 import { ifLost, noReply } from "../answers/buttons";
 import { decideAction, runSampleAction } from "./actions";
 import { AmountField, Full, field, ReplyField } from "./fields";
-import { FinishForm, notFilled, read } from "./finish";
+import {
+  FinishForm,
+  filledFrom,
+  lookAgain,
+  notFilled,
+  read,
+  sameProposal,
+} from "./finish";
 import { type Going, useDesk, usePanelFocus } from "./keys";
 
 type Action = Proposal["action"];
@@ -81,8 +88,11 @@ const canBe = (draft: Proposal, a: Action) =>
 
 export function Decide({
   askId,
+  caseId,
   next,
   proposal,
+  heading,
+  byHand,
   wouldDo,
   cited,
   cardLast4,
@@ -95,8 +105,13 @@ export function Decide({
   after,
 }: {
   askId: string;
+  caseId: string;
   next: string | null;
   proposal: Shown | null;
+  /** What stands over the proposal. */
+  heading: string;
+  /** A person chose the proposal, so all of it can be chosen anew. */
+  byHand: boolean;
   wouldDo: string;
   /** The clauses the proposal rests on, each with its words. */
   cited: string[];
@@ -106,7 +121,7 @@ export function Decide({
   closed: string | null;
   /** Nobody would read an answer or a no, so neither is offered. */
   onlyAPerson: boolean;
-  /** The sender's own, to finish what nobody drafted. */
+  /** The sender's own, where a person chooses among them. */
   orders: OwnOrder[];
   /** Why there are none, where there could be. */
   noOrder: string | null;
@@ -129,7 +144,15 @@ export function Decide({
   const [reply, setReply] = useState(proposal?.reply ?? "");
   const [reason, setReason] = useState("");
   const [amountProblem, setAmountProblem] = useState("");
-  const [filled, setFilled] = useState(notFilled);
+  // The question put again is about the same proposal.
+  const kept =
+    desk.kept?.caseId === caseId && desk.kept.hash === proposal?.hash
+      ? desk.kept.filled
+      : null;
+  const [filled, setFilled] = useState(
+    () =>
+      kept ?? (byHand && proposal ? filledFrom(proposal, orders) : notFilled),
+  );
   const [tried, setTried] = useState(false);
   const why = useRef<HTMLTextAreaElement>(null);
   const H = level === 2 ? "h2" : "h3";
@@ -147,21 +170,22 @@ export function Decide({
     amountCents: takesAmount(action) ? centsIn(amount) || null : null,
     reply,
   };
-  const changed =
-    mode === "change" &&
-    edited !== null &&
-    proposal !== null &&
-    (edited.action !== proposal.action ||
-      edited.amountCents !== proposal.amountCents ||
-      edited.reply !== proposal.reply);
-  /** Nobody drafted anything, and a person fills it in. */
-  const finishing = mode === "change" && !proposal && !closed;
+  /** Nobody drafted anything, and a person fills it in, or does so again. */
+  const finishing = mode === "change" && (!proposal || byHand) && !closed;
   const finish = read(filled, orders);
   const shown: Proposal | null = finishing
     ? finish.proposal
     : mode === "change" && edited
       ? edited
       : proposal;
+  const changed =
+    proposal !== null &&
+    (finishing
+      ? !sameProposal(finish.proposal, proposal)
+      : mode === "change" &&
+        (action !== proposal.action ||
+          edited?.amountCents !== proposal.amountCents ||
+          reply !== proposal.reply));
 
   /** The decision when it was taken. Otherwise says why not. */
   function result(r: Awaited<ReturnType<typeof decideAction>>) {
@@ -173,7 +197,15 @@ export function Decide({
       setProblem(`${r.by} ${didWhat(r.choice, proposal !== null)} this first.`);
     if (r.why === "stale")
       setProblem("This changed since you opened it. Look again, then decide.");
-    if (r.why === "facts_changed") setChanges(r.changes);
+    if (r.why === "facts_changed") {
+      setChanges(r.changes);
+      if (finishing && proposal)
+        desk.keep({
+          caseId,
+          hash: proposal.hash,
+          filled: { ...filled, told: false },
+        });
+    }
     if (r.why === "refused") setProblem(r.problem);
   }
 
@@ -189,13 +221,23 @@ export function Decide({
 
   async function approve() {
     if (!shown) return;
+    if (finishing && finish.changed) {
+      flushSync(() => setFilled(lookAgain(filled, orders)));
+      return document.getElementById(`${ids}-order`)?.focus();
+    }
+    if (filled.told) setFilled({ ...filled, told: false });
     const [wrong] = finishing ? Object.keys(finish.problems) : [];
     if (wrong) {
       // Said beside the field before the focus gets there.
       flushSync(() => setTried(true));
       return document.getElementById(`${ids}-${wrong}`)?.focus();
     }
-    if (changed && takesAmount(action) && edited?.amountCents === null)
+    if (
+      !finishing &&
+      changed &&
+      takesAmount(action) &&
+      edited?.amountCents === null
+    )
       return setAmountProblem("Use an amount like 42.00.");
     setAmountProblem("");
     const done = await send(
@@ -205,13 +247,14 @@ export function Decide({
           ? { choice: "change", proposal: shown, seenHash: proposal.hash }
           : { choice: "approve", proposalHash: proposal.hash },
     );
-    if (done)
-      desk.decided(
-        "Approved.",
-        done.stay ? askId : next,
-        going(askId, shown, viaApi),
-        done.stay,
-      );
+    if (!done) return;
+    desk.keep(null);
+    desk.decided(
+      "Approved.",
+      done.stay ? askId : next,
+      going(askId, shown, viaApi),
+      done.stay,
+    );
   }
 
   async function decline() {
@@ -246,7 +289,7 @@ export function Decide({
       {(shown || wouldDo) && (
         <section className="border-t border-line px-4 py-5 sm:px-6">
           <H className="font-semibold">
-            {finishing ? "Finish it yourself" : <>What I&rsquo;d do</>}
+            {finishing ? "Finish it yourself" : heading}
           </H>
           {finishing ? (
             <FinishForm
@@ -327,6 +370,25 @@ export function Decide({
       )}
 
       <div className="border-t border-line px-4 py-5 sm:px-6">
+        {/* It stays once the question was put again, which takes a moment. */}
+        {changes.length > 0 && (
+          <div role="alert" className="mb-4">
+            <p className="font-semibold">
+              {byHand && proposal
+                ? `Order ${proposal.orderNumber} changed while this waited, so nothing was sent.`
+                : "The order changed while this waited."}
+            </p>
+            <ul className="mt-1 list-disc pl-5">
+              {changes.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+            <p className="mt-1">
+              It&rsquo;s being asked again with the new facts.
+              {kept && " Press Change there: what you filled in is kept."}
+            </p>
+          </div>
+        )}
         {closed ? (
           <p>{closed}</p>
         ) : (
@@ -335,21 +397,6 @@ export function Decide({
               <p role="alert" className="mb-4 text-red">
                 {problem}
               </p>
-            )}
-            {changes.length > 0 && (
-              <div role="alert" className="mb-4">
-                <p className="font-semibold">
-                  The order changed while this waited.
-                </p>
-                <ul className="mt-1 list-disc pl-5">
-                  {changes.map((c) => (
-                    <li key={c}>{c}</li>
-                  ))}
-                </ul>
-                <p className="mt-1">
-                  It&rsquo;s being asked again with the new facts.
-                </p>
-              </div>
             )}
             {mode === "decline" ? (
               <div className="grid gap-3 sm:max-w-md">
@@ -401,7 +448,7 @@ export function Decide({
                     }}
                     onKeyUp={(e) => e.key === " " && e.preventDefault()}
                   >
-                    {approveLabel(shown, finishing)}
+                    {approveLabel(shown, finishing || byHand)}
                   </Button>
                 )}
                 {!proposal && !finishing && answer}

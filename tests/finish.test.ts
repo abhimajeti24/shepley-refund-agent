@@ -1,8 +1,16 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
-import { type Filled, notFilled, read } from "@/app/(app)/asks/finish";
+import {
+  type Filled,
+  filledFrom,
+  lookAgain,
+  notFilled,
+  read,
+  sameProposal,
+  stateOf,
+} from "@/app/(app)/asks/finish";
 import { openAsk } from "@/asks/asks";
-import { askDetail } from "@/asks/queries";
+import { askDetail, type OwnOrder } from "@/asks/queries";
 import { type Tx, withWorkspace } from "@/db/client";
 import { shopActions, shopOrders } from "@/db/schema";
 import { checkProposal, type Proposal } from "@/shop/actions";
@@ -50,13 +58,15 @@ const settled =
 const hat = { lineId: "o1-hat", quantity: 1 };
 const stoves = (quantity: number) => ({ lineId: "o1-stove", quantity });
 
-/** Everything a person could put into the form for one action on order 10001. */
-const everything = (action: Proposal["action"]): Filled[] =>
+/** Everything a person could put into the form for one action on the order. */
+const everything = (action: Proposal["action"], order: OwnOrder): Filled[] =>
   [0, 1, 2].flatMap((stove) =>
     [0, 1].flatMap((hats) =>
       [null, "0", "24", "102", "102.01"].map((amount) => ({
         action,
-        order: 10001,
+        order: order.number,
+        seen: stateOf(order),
+        told: false,
         quantities: { "o1-stove": stove, "o1-hat": hats },
         amount,
         reply: "Here you are.",
@@ -94,7 +104,7 @@ describe.concurrent("the form offers what the server takes, and nothing else", (
         };
         for (const action of actions) {
           let sent = 0;
-          for (const filled of everything(action)) {
+          for (const filled of everything(action, orders[0])) {
             const { proposal, problems } = read(filled, orders);
             const ok = await takes(proposal);
             // What the form lets through goes through, and what it holds back would not.
@@ -133,13 +143,16 @@ describe("what the form makes of what is typed", () => {
     ...notFilled,
     action: "refund",
     order: 10001,
+    seen: stateOf(order),
     quantities: { stove: 1, hat: 1 },
     reply: "Here you are.",
   };
+  const pick = (o: OwnOrder): Filled => ({ ...filled, seen: stateOf(o) });
 
   test("starts at a reply, and asks for its words", () => {
     expect(read(notFilled, [order])).toEqual({
       order: null,
+      changed: false,
       amount: "",
       proposal: {
         action: "reply_only",
@@ -176,6 +189,7 @@ describe("what the form makes of what is typed", () => {
 
   test("never starts at more than is left", () => {
     const partly = { ...order, refundedCents: 6100 };
+    const filled = pick(partly);
     expect(read(filled, [partly])).toMatchObject({
       amount: "41.00",
       problems: {},
@@ -198,7 +212,7 @@ describe("what the form makes of what is typed", () => {
       refundedCents: 200,
     };
     expect(
-      read({ ...filled, action: "cancel_order", amount: "5" }, [packed]),
+      read({ ...pick(packed), action: "cancel_order", amount: "5" }, [packed]),
     ).toMatchObject({
       proposal: { amountCents: 10000, lines: [] },
       problems: {},
@@ -230,20 +244,157 @@ describe("what the form makes of what is typed", () => {
     });
   });
 
-  test("an item that was settled since is not sent", () => {
+  describe("once the chosen order changed", () => {
     const [stove, hat] = order.lines;
-    const since = {
-      ...order,
-      lines: [
-        { ...stove, left: 1 },
-        { ...hat, left: 0 },
-      ],
+    const noHat = { ...order, lines: [stove, { ...hat, left: 0 }] };
+    const oneStove = { ...order, lines: [{ ...stove, left: 1 }, hat] };
+    /** The next press, after the first one only said so. */
+    const next = (filled: Filled, now: OwnOrder) => {
+      expect(read(filled, [now]).changed).toBe(true);
+      return read(lookAgain(filled, [now]), [now]);
     };
-    expect(
-      read({ ...filled, quantities: { stove: 2, hat: 1 } }, [since]).proposal,
-    ).toMatchObject({
-      lines: [{ lineId: "stove", quantity: 1 }],
-      amountCents: 3900,
+
+    test("an amount that was typed is not sent for fewer items until a person looked", () => {
+      // Another ticket replaced the hat: that refunds nothing, so all is left.
+      expect(next({ ...filled, amount: "63" }, noHat)).toMatchObject({
+        changed: false,
+        amount: "63",
+        proposal: {
+          lines: [{ lineId: "stove", quantity: 1 }],
+          amountCents: 6300,
+        },
+        problems: {},
+      });
+    });
+
+    test("nor is a replacement of two that became one", () => {
+      const two: Filled = {
+        ...filled,
+        action: "replacement",
+        quantities: { stove: 2 },
+      };
+      expect(next(two, oneStove)).toMatchObject({
+        changed: false,
+        proposal: { lines: [{ lineId: "stove", quantity: 1 }] },
+      });
+    });
+
+    test("nor is an amount that follows the items, which the reply may name", () => {
+      expect(next(filled, noHat)).toMatchObject({
+        changed: false,
+        amount: "39.00",
+      });
+    });
+
+    test.each<[string, Partial<OwnOrder>]>([
+      ["some of it was refunded", { refundedCents: 100 }],
+      ["it was sent", { status: "in_transit" }],
+      ["its total is another", { totalCents: 10300 }],
+      ["an item that was not chosen was settled", { lines: oneStove.lines }],
+    ])("the same holds when %s", (_, part) => {
+      expect(read(filled, [{ ...order, ...part }]).changed).toBe(true);
+    });
+
+    test("it is said once, and again when it changes again", () => {
+      const told = lookAgain(filled, [noHat]);
+      expect(told.told).toBe(true);
+      expect(read(told, [noHat]).changed).toBe(false);
+      expect(read(told, [{ ...noHat, refundedCents: 100 }]).changed).toBe(true);
+    });
+
+    test("one that cannot take the action any more has to be chosen anew", () => {
+      const gone = { ...order, status: "cancelled" as const };
+      const label: Filled = { ...filled, action: "return_label" };
+      expect(next(label, gone)).toMatchObject({
+        order: null,
+        problems: { order: "Choose an order." },
+      });
+    });
+
+    test("a reply without an order does not wait for it", () => {
+      expect(read({ ...filled, action: "reply_only" }, [noHat]).changed).toBe(
+        false,
+      );
+    });
+  });
+
+  describe("filled with what was chosen before", () => {
+    const before: Proposal = {
+      action: "refund",
+      orderNumber: 10001,
+      lines: [
+        { lineId: "hat", quantity: 1 },
+        { lineId: "stove", quantity: 1 },
+      ],
+      amountCents: 6300,
+      clauses: [],
+      reply: "Here you are.",
+    };
+
+    test("an amount that is the sum of the items goes on following them", () => {
+      const filled = filledFrom(before, [order]);
+      expect(filled.amount).toBeNull();
+      expect(read(filled, [order]).changed).toBe(false);
+      expect(
+        read({ ...filled, quantities: { hat: 1 } }, [order]).proposal,
+      ).toMatchObject({ amountCents: 2400 });
+    });
+
+    test("any other amount stays as it was", () => {
+      const filled = filledFrom({ ...before, amountCents: 5000 }, [order]);
+      expect(filled.amount).toBe("50.00");
+      expect(read(filled, [order]).proposal.amountCents).toBe(5000);
+    });
+
+    test.each<[string, Proposal]>([
+      ["a refund", before],
+      [
+        "a reply",
+        {
+          ...before,
+          action: "reply_only",
+          orderNumber: null,
+          lines: [],
+          amountCents: null,
+        },
+      ],
+      ["store credit", { ...before, action: "store_credit", lines: [] }],
+    ])("untouched it is the same as before: %s", (_, p) => {
+      const { proposal } = read(filledFrom(p, [order]), [order]);
+      expect(sameProposal(proposal, p)).toBe(true);
+    });
+
+    test.each<[string, Partial<Proposal>]>([
+      ["action", { action: "store_credit", lines: [] }],
+      ["order", { orderNumber: 10003 }],
+      ["items", { lines: [{ lineId: "stove", quantity: 1 }] }],
+      [
+        "quantity",
+        {
+          lines: [
+            { lineId: "stove", quantity: 2 },
+            { lineId: "hat", quantity: 1 },
+          ],
+        },
+      ],
+      ["amount", { amountCents: 6200 }],
+      ["reply", { reply: "Here." }],
+    ])("another %s is a change, and another order of the items is none", (_, part) => {
+      expect(
+        sameProposal(before, {
+          ...before,
+          lines: [...before.lines].reverse(),
+        }),
+      ).toBe(true);
+      expect(sameProposal(before, { ...before, ...part })).toBe(false);
+    });
+
+    test("what the order can no longer take is not dropped without a word", () => {
+      const now = {
+        ...order,
+        lines: [order.lines[0], { ...order.lines[1], left: 0 }],
+      };
+      expect(read(filledFrom(before, [now]), [now]).changed).toBe(true);
     });
   });
 });
@@ -252,10 +403,11 @@ test("what was refunded since the form was opened is refused by the server", asy
   const { ws, orders } = await asked({});
   const { proposal } = read(
     {
+      ...notFilled,
       action: "refund",
       order: 10001,
+      seen: stateOf(orders[0]),
       quantities: { "o1-hat": 1 },
-      amount: null,
       reply: "Here you are.",
     },
     orders,

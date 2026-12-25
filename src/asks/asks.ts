@@ -26,6 +26,7 @@ import {
   saveProposal,
   settledLines,
 } from "@/shop/actions";
+import { byHand } from "./by-hand";
 import { typed } from "./limits";
 
 /** The parts of an order a person's answer rests on. */
@@ -283,12 +284,12 @@ export async function decide(
     } else {
       const check = await checkProposal(tx, ask.caseId, c.proposal, "waiting");
       if (!check.ok) return refused(check.problem);
-      // The check looks no further at a reply. Where nobody drafted anything the
+      // The check looks no further at a reply. Where only people chose, the
       // order would be shown as this case's own, and it may be someone else's.
       if (
-        !original &&
         c.proposal.action === "reply_only" &&
-        c.proposal.orderNumber !== null
+        c.proposal.orderNumber !== null &&
+        (!original || (await byHand(tx, original)))
       )
         return refused("A reply changes no order, so it names none.");
       if (original && hashProposal(c.proposal) === original.hash)

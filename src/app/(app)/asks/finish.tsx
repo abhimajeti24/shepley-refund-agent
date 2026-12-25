@@ -27,6 +27,10 @@ export type Filled = {
   action: Action;
   /** The number of the order. */
   order: number | null;
+  /** What that order looked like when it was chosen, by `stateOf`. */
+  seen: string;
+  /** Whether it was just said that the order changed. */
+  told: boolean;
   /** How many of each line, by its id. */
   quantities: Record<string, number>;
   /** As typed. Null until then: it follows the items. */
@@ -36,10 +40,21 @@ export type Filled = {
 export const notFilled: Filled = {
   action: "reply_only",
   order: null,
+  seen: "",
+  told: false,
   quantities: {},
   amount: null,
   reply: "",
 };
+/** What a person rested on when they chose an order, to compare. */
+export const stateOf = (o: OwnOrder) =>
+  JSON.stringify([
+    o.status,
+    o.totalCents,
+    o.refundedCents,
+    o.lines.map((l) => [l.id, l.left]),
+  ]);
+
 /** By field, in the order of the form. */
 type Problems = {
   order?: string;
@@ -48,18 +63,22 @@ type Problems = {
   reply?: string;
 };
 
+const chosenOf = (filled: Filled, orders: OwnOrder[]) =>
+  orders.find((o) => o.number === filled.order);
+
 /**
  * What the form says as it stands: the proposal it would send, and what is
  * wrong with it. Read against the orders as they are now, which the page reads
- * again every few seconds: what has gone since is not sent.
+ * again every few seconds. `changed` when the chosen one is not as it was: then
+ * items may be gone here that the amount and the reply still count, so nothing
+ * is sent until a person was told.
  */
 export function read(filled: Filled, orders: OwnOrder[]) {
   const { action, reply } = filled;
   // A reply names no order, whatever was chosen before.
-  const order =
-    (action !== "reply_only" &&
-      orders.find((o) => o.number === filled.order && possible(o, action))) ||
-    null;
+  const chosen = action !== "reply_only" && chosenOf(filled, orders);
+  const changed = !!chosen && stateOf(chosen) !== filled.seen;
+  const order = chosen && possible(chosen, action) ? chosen : null;
   const items = (order && takesLines(action) ? order.lines : [])
     .map((l) => ({ ...l, many: manyOf(filled, l) }))
     .filter((l) => l.many > 0);
@@ -100,10 +119,70 @@ export function read(filled: Filled, orders: OwnOrder[]) {
     clauses: [],
     reply,
   };
-  return { order, amount, proposal, problems };
+  return { order, changed, amount, proposal, problems };
+}
+/** Takes the order as it is now, and says that it changed. */
+export function lookAgain(filled: Filled, orders: OwnOrder[]): Filled {
+  const now = chosenOf(filled, orders);
+  return { ...filled, seen: now ? stateOf(now) : "", told: true };
+}
+
+const byLine = ({ lines }: Proposal) => {
+  const many: Record<string, number> = {};
+  for (const l of lines) many[l.lineId] = (many[l.lineId] ?? 0) + l.quantity;
+  return many;
+};
+/** Whether two would do and say the same. The items can come in any order. */
+export const sameProposal = (a: Proposal, b: Proposal) => {
+  const [x, y] = [a, b].map((p) =>
+    JSON.stringify([
+      p.action,
+      p.orderNumber,
+      p.amountCents,
+      p.reply,
+      Object.entries(byLine(p)).sort(),
+    ]),
+  );
+  return x === y;
+};
+
+/** The form filled with what a person chose before. */
+export function filledFrom(p: Proposal, orders: OwnOrder[]): Filled {
+  const follows: Filled = {
+    action: p.action,
+    order: p.orderNumber,
+    seen: "",
+    told: false,
+    quantities: byLine(p),
+    amount: null,
+    reply: p.reply,
+  };
+  const filled =
+    p.amountCents === read(follows, orders).proposal.amountCents
+      ? follows
+      : { ...follows, amount: ((p.amountCents ?? 0) / 100).toFixed(2) };
+  const now = chosenOf(filled, orders);
+  // What no longer fits its order is not dropped without a word.
+  return now && sameProposal(read(filled, orders).proposal, p)
+    ? { ...filled, seen: stateOf(now) }
+    : filled;
 }
 const manyOf = ({ quantities }: Filled, l: OwnOrder["lines"][number]) =>
   Math.min(quantities[l.id] ?? 0, l.left);
+
+const list = new Intl.ListFormat("en-GB");
+/** Said once, beside an order that is not as it was when it was chosen. */
+function toldOf({ action, order }: Filled, still: boolean) {
+  const changed = `Order ${order} changed since you filled this in`;
+  const again = [
+    ...(takesLines(action) ? ["the items"] : []),
+    ...(takesAmount(action) ? ["the amount"] : []),
+    "the reply",
+  ];
+  return still
+    ? `${changed}. Look again at ${list.format(again)}.`
+    : `${changed}, and it can't take this now. Choose another one.`;
+}
 
 /** Said of an action that none of the orders can take. */
 const none: Record<Action, string> = {
@@ -115,7 +194,10 @@ const none: Record<Action, string> = {
   reply_only: "",
 };
 
-/** The fields for a ticket nobody drafted. What cannot be done cannot be chosen. */
+/**
+ * The fields for a ticket nobody drafted, also once a person filled them and
+ * stopped it. What cannot be done cannot be chosen.
+ */
 export function FinishForm({
   ids,
   filled,
@@ -140,6 +222,7 @@ export function FinishForm({
   const now = read(filled, orders);
   const { order, amount } = now;
   const problems = tried ? now.problems : {};
+  const said = filled.told ? toldOf(filled, order !== null) : problems.order;
   const first = useRef<HTMLSelectElement>(null);
   // The button that opened it is below, and is Cancel now.
   useEffect(() => first.current?.focus(), []);
@@ -183,17 +266,23 @@ export function FinishForm({
             id={`${ids}-order`}
             className={`mt-1 ${field} tabular-nums`}
             value={order?.number ?? ""}
-            // An amount typed for one order says nothing about the next.
-            onChange={(e) =>
-              fill({ order: Number(e.target.value) || null, amount: null })
-            }
-            aria-invalid={problems.order ? true : undefined}
+            onChange={(e) => {
+              const to = orders.find(
+                (o) => o.number === Number(e.target.value),
+              );
+              fill({
+                order: to?.number ?? null,
+                seen: to ? stateOf(to) : "",
+                told: false,
+                // One typed for another order says nothing about this one.
+                amount: null,
+              });
+            }}
+            aria-invalid={said && !order ? true : undefined}
             aria-describedby={
-              problems.order
-                ? `${ids}-order-problem`
-                : order
-                  ? `${ids}-order-note`
-                  : undefined
+              [said && `${ids}-order-problem`, order && `${ids}-order-note`]
+                .filter(Boolean)
+                .join(" ") || undefined
             }
           >
             {option("", "Choose an order")}
@@ -211,7 +300,7 @@ export function FinishForm({
                 `, ${dollars(order.refundedCents)} refunded before`}
             </p>
           )}
-          <Problem of={`${ids}-order`} text={problems.order} />
+          <Problem of={`${ids}-order`} text={said} />
         </div>
       )}
 

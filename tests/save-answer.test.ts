@@ -11,6 +11,7 @@ import {
   caseEvents,
   cases,
   limits,
+  proposals,
   shopOrderLines,
   shopOrders,
   shopProducts,
@@ -403,6 +404,62 @@ describe.concurrent("what is offered", () => {
   test("no offer: an undone approval", async () => {
     const { ws, askId } = await late();
     await withWorkspace(ws, (tx) => undoDecision(tx, approver(ws), askId));
+    expect(await offer(ws, askId)).toBeNull();
+  });
+
+  test("no offer: what a person finished by hand, also when the gate asks about it later", async () => {
+    const ws = await shop(parcel(34, 9));
+    const about = { caseId: "case1", found: [], wouldDo: "" };
+    await withWorkspace(ws, async (tx) => {
+      await tx.insert(caseEvents).values({
+        workspaceId,
+        caseId: "case1",
+        seq: 1,
+        kind: "outcome",
+        data: {
+          signals: {
+            steering: null,
+            blocking: [],
+            form: damaged,
+            open: [],
+            answers: [],
+            checker: null,
+          },
+        },
+      });
+      const { id } = await openAsk(tx, {
+        ...about,
+        proposalId: null,
+        rule: "stuck",
+        question: "What should happen?",
+      });
+      await decide(tx, approver(ws), id, {
+        choice: "change",
+        proposal: refundHat,
+        seenHash: "",
+      });
+      await undoDecision(tx, approver(ws), id);
+    });
+    // The order changed since, so the gate had a look of its own.
+    const { askId, open, decided } = await withWorkspace(ws, async (tx) => {
+      const [mine] = await tx.select().from(proposals);
+      const verdict = await gate(tx, "case1", mine.id, new Date());
+      if (verdict.result !== "ask") throw new Error("The gate did not ask.");
+      const { id } = await openAsk(tx, {
+        ...about,
+        proposalId: mine.id,
+        rule: verdict.rule,
+        question: verdict.why,
+        open: verdict.open,
+      });
+      const decided = await decide(tx, approver(ws), id, {
+        choice: "approve",
+        proposalHash: mine.hash,
+      });
+      return { askId: id, open: verdict.open, decided };
+    });
+    expect(decided).toEqual({ ok: true });
+    expect(open).toMatchObject([{ kind: "late_parcel", known: true }]);
     expect(await offer(ws, askId)).toBeNull();
   });
 

@@ -17,6 +17,7 @@ import { Button } from "@/components/button";
 import { useNews } from "@/components/use-news";
 import { ifLost, noReply } from "../answers/buttons";
 import { undoAction } from "./actions";
+import type { Filled } from "./finish";
 
 /** What waits five seconds after an approval, in words. */
 export type Going = { askId: string; doing: string; stopped: string };
@@ -51,7 +52,11 @@ type Desk = {
    * focus, or its panel does when it stayed.
    */
   claimFocus: (who?: "ask" | "panel") => boolean;
+  /** What was filled in on a case, about the proposal that is asked again. */
+  kept: Kept | null;
+  keep: (kept: Kept | null) => void;
 };
+type Kept = { caseId: string; hash: string; filled: Filled };
 const DeskContext = createContext<Desk | null>(null);
 
 export function useDesk(): Desk {
@@ -94,6 +99,7 @@ export function Desk({ children }: { children: ReactNode }) {
   const [going, setGoing] = useState<(Going & { until: number }) | null>(null);
   const [checked, setChecked] = useState(() => Date.now());
   const [stayed, setStayed] = useState(0);
+  const [kept, keep] = useState<Kept | null>(null);
   const [moving, startMoving] = useTransition();
   const wantsFocus = useRef<"ask" | "panel" | null>(null);
   const status = useRef<HTMLOutputElement>(null);
@@ -207,6 +213,8 @@ export function Desk({ children }: { children: ReactNode }) {
       started,
       stayed,
       claimFocus,
+      kept,
+      keep,
     }),
     [
       online,
@@ -218,6 +226,7 @@ export function Desk({ children }: { children: ReactNode }) {
       started,
       stayed,
       claimFocus,
+      kept,
     ],
   );
 

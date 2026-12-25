@@ -72,7 +72,7 @@ const lookedAgain = (page: Page) =>
     (r) => r.headers()["content-type"] === "text/x-component",
   );
 
-test("a ticket is refunded by hand with two of three items, stopped, and sent again", async ({
+test("a ticket is refunded by hand with two of three items, stopped, and sent for another order", async ({
   page,
   request,
 }) => {
@@ -177,18 +177,40 @@ test("a ticket is refunded by hand with two of three items, stopped, and sent ag
     .click({ timeout: 30_000 });
   await expect(heading(page)).toHaveText(/^You stopped this/);
   expect(await offered(page)).toEqual([
-    "Approve refund of $50.00",
+    "Approve refund of $50.00 for order 11032",
     "Change",
     "Take over",
   ]);
-  await button(page, "Approve refund of $50.00").click();
-  await expect(page.getByText(/^Refunding \$50\.00 in \d s$/)).toBeVisible();
+  const over = ask(page).getByRole("heading", { level: 2 }).last();
+  await expect(over).toHaveText("What was stopped");
+  await inspect(page, "what was stopped");
+
+  // Change opens the same form, filled, so the order can be put right too.
+  await button(page, "Change").click();
+  await expect(field(page, "Action")).toBeFocused();
+  await expect(over).toHaveText("Finish it yourself");
+  await expect(field(page, "Action")).toHaveValue("refund");
+  await expect(field(page, "Order")).toHaveValue("11032");
+  await expect(field(page, "Pack rain cover")).toHaveValue("1");
+  await expect(field(page, "Trail shirt")).toHaveValue("1");
+  await expect(field(page, "Amount")).toHaveValue("50.00");
+  await expect(field(page, "Reply")).toHaveValue(
+    "$50.00 is on its way back to you.",
+  );
+  await inspect(page, "the form filled again");
+  await field(page, "Order").selectOption("10937");
+  await field(page, "Gill 26 day pack").selectOption("1");
+  await expect(field(page, "Amount")).toHaveValue("69.00");
+  await field(page, "Reply").fill("$69.00 is on its way back to you.");
+  await button(page, "Approve refund of $69.00 for order 10937").click();
+  await expect(page.getByText(/^Refunding \$69\.00 in \d s$/)).toBeVisible();
 
   await page.goto(`/cases/${id}`);
   const steps = main(page).getByRole("list", { name: "What happened" });
-  await expect(steps).toContainText("Refunded $50.00", { timeout: 30_000 });
+  await expect(steps).toContainText("Refunded $69.00", { timeout: 30_000 });
   await expect(steps).toContainText("You chose a refund of $50.00");
-  await expect(steps).toContainText("$50.00 is on its way back to you.");
+  await expect(steps).toContainText("$69.00 is on its way back to you.");
+  await expect(steps).not.toContainText("Refunded $50.00");
   await expect(steps.getByText(PASSES_ON)).toHaveCount(1);
   await inspect(page, "a case finished by hand");
 
@@ -197,9 +219,127 @@ test("a ticket is refunded by hand with two of three items, stopped, and sent ag
   });
   expect(await read.json()).toMatchObject({
     state: "closed",
-    action: { amountCents: 5000, orderNumber: 11032 },
-    reply: "$50.00 is on its way back to you.",
+    action: { amountCents: 6900, orderNumber: 10937 },
+    reply: "$69.00 is on its way back to you.",
   });
+  // The order it was about first is as it was.
+  await page.goto("/shop/11032");
+  await expect(main(page)).not.toContainText("$50.00");
+});
+
+test("an order that changes under the form is looked at again before anything goes out", async ({
+  page,
+  request,
+}) => {
+  const { key } = await shopWithKey(page);
+  const ticket = (subject: string) =>
+    send(request, key, {
+      from: "rory.r@example.com",
+      subject,
+      message: "Something is wrong with order 11032.",
+    });
+  const id = await ticket("The first");
+  await openAsk(page, "Rory R.");
+  await button(page, "Finish it yourself").click();
+  await field(page, "Action").selectOption("Refund");
+  await field(page, "Order").selectOption("11032");
+  await field(page, "Pack rain cover").selectOption("1");
+  await field(page, "Trail shirt").selectOption("1");
+  await field(page, "Amount").fill("57");
+  await field(page, "Reply").fill("$57.00 is on its way back to you.");
+
+  // Another ticket replaces an item of the same order, which refunds nothing.
+  const other = await page.context().newPage();
+  const replace = async (subject: string, item: string) => {
+    const id = await ticket(subject);
+    await expect(async () => {
+      await other.goto("/asks");
+      await other
+        .getByRole("navigation", { name: "Asks" })
+        .getByRole("link", { name: "No model is connected" })
+        .last()
+        .click();
+      await expect(ask(other)).toContainText(subject, { timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
+    await button(other, "Finish it yourself").click();
+    await field(other, "Action").selectOption("Replacement");
+    await field(other, "Order").selectOption("11032");
+    await field(other, item).selectOption("1");
+    await field(other, "Reply").fill("A new one is on its way.");
+    await button(other, "Approve replacement for order 11032").click();
+    await expect(button(other, "Undo")).toBeVisible();
+    await other.goto(`/cases/${id}`);
+    await expect(
+      main(other).getByRole("list", { name: "What happened" }),
+    ).toContainText("Sent a replacement", { timeout: 30_000 });
+  };
+  await replace("The second", "Trail shirt");
+  await page.bringToFront();
+  await expect(ask(page)).toContainText("0 of 1 left", { timeout: 30_000 });
+
+  const send57 = button(page, "Approve refund of $57.00 for order 11032");
+  await send57.click();
+  await expect(field(page, "Order")).toBeFocused();
+  await expect(field(page, "Order")).toHaveAccessibleDescription(
+    "Order 11032 changed since you filled this in. Look again at the items, the amount and the reply. $75.00 paid",
+  );
+  await expect(button(page, "Undo")).toHaveCount(0);
+  await expect(field(page, "Amount")).toHaveValue("57");
+  await expect(field(page, "Reply")).toHaveValue(
+    "$57.00 is on its way back to you.",
+  );
+  await inspect(page, "an order that changed under the form");
+  await field(page, "Amount").fill("18");
+  await field(page, "Reply").fill("$18.00 is on its way back to you.");
+  await button(page, "Approve refund of $18.00 for order 11032").click();
+  await expect(page.getByText(/^Refunding \$18\.00 in \d s$/)).toBeVisible();
+  await button(page, "Undo").click();
+  await expect(page.getByText("Stopped. Nothing was refunded.")).toBeVisible();
+
+  // The first choice was about 11032, so a change there stops a switch too.
+  await page
+    .getByRole("navigation", { name: "Asks" })
+    .getByRole("link", { name: /^You stopped this before it went out\./ })
+    .click({ timeout: 30_000 });
+  await button(page, "Change").click();
+  await field(page, "Order").selectOption("10937");
+  await field(page, "Gill 26 day pack").selectOption("1");
+  await field(page, "Reply").fill("$69.00 is on its way back to you.");
+  await replace("The third", "Pack rain cover");
+  await page.bringToFront();
+  const send69 = button(page, "Approve refund of $69.00 for order 10937");
+  await send69.click();
+  const said = ask(page).getByRole("alert");
+  await expect(said).toContainText(
+    "Order 11032 changed while this waited, so nothing was sent.",
+  );
+  await expect(said).toContainText("what you filled in is kept.");
+  await page
+    .getByRole("link", { name: "Open the newer question" })
+    .click({ timeout: 30_000 });
+  await expect(heading(page)).toHaveText(/order 11032/);
+  await button(page, "Change").click();
+  await expect(field(page, "Order")).toHaveValue("10937");
+  await expect(field(page, "Gill 26 day pack")).toHaveValue("1");
+  await expect(field(page, "Reply")).toHaveValue(
+    "$69.00 is on its way back to you.",
+  );
+  await send69.click();
+  await expect(page.getByText(/^Refunding \$69\.00 in \d s$/)).toBeVisible();
+  await expect
+    .poll(
+      async () =>
+        (
+          await request.get(`/api/v1/cases/${id}`, {
+            headers: { authorization: `Bearer ${key}` },
+          })
+        ).json(),
+      { timeout: 30_000 },
+    )
+    .toMatchObject({
+      state: "closed",
+      action: { amountCents: 6900, orderNumber: 10937 },
+    });
 });
 
 test("a stranger's ticket gets a reply, by keyboard", async ({

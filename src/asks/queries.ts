@@ -15,6 +15,7 @@ import { bookOf } from "@/shop/book";
 import { leftOfLine } from "@/shop/left";
 import { getOrder } from "@/shop/queries";
 import { onlyAPerson } from "./asks";
+import { byHand } from "./by-hand";
 import { citedWords } from "./words";
 
 /** No newer question about the same case: an older one was put again. */
@@ -62,11 +63,15 @@ export type OwnOrder = {
   }[];
 };
 
-/** At most 20 orders of one customer: those `text` names, then the newest. */
+/**
+ * At most 20 orders of one customer: the one `chosen` before, those `text`
+ * names, then the newest.
+ */
 async function ownOrders(
   tx: Tx,
   customerId: string,
   text: string,
+  chosen: number | null,
 ): Promise<OwnOrder[]> {
   const named = (text.match(/(?<!\d)\d{4,6}(?!\d)/g) ?? []).map(Number);
   const orders = await tx
@@ -74,6 +79,7 @@ async function ownOrders(
     .from(shopOrders)
     .where(eq(shopOrders.customerId, customerId))
     .orderBy(
+      ...(chosen === null ? [] : [desc(eq(shopOrders.number, chosen))]),
       // Without a number this is the constant false, which Postgres cannot sort by.
       ...(named.length ? [desc(inArray(shopOrders.number, named))] : []),
       desc(shopOrders.number),
@@ -132,7 +138,7 @@ async function whyNoOrder(
 
 /**
  * One ask with what a person needs to answer it. For an `approver` it holds the
- * sender's orders too, where nobody drafted anything and it still waits.
+ * sender's orders too, where no draft was the crew's and it still waits.
  */
 export async function askDetail(tx: Tx, askId: string, approver = false) {
   if (!/^[\w-]{1,80}$/.test(askId)) return null;
@@ -184,14 +190,22 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
     ? citedWords(proposal.clauses, await bookOf(tx, ask.caseId))
     : [];
   const open = !decision && !newer && row.state === "waiting";
-  const canFinish = approver && open && !proposal;
+  const own = await byHand(tx, proposal);
+  const canFinish = approver && open && (!proposal || own);
   const orders =
     canFinish && row.customerId
-      ? await ownOrders(tx, row.customerId, `${row.subject} ${row.message}`)
+      ? await ownOrders(
+          tx,
+          row.customerId,
+          `${row.subject} ${row.message}`,
+          proposal?.orderNumber ?? null,
+        )
       : [];
   return {
     ...row,
     proposal: proposal ?? null,
+    /** Whether a person chose the proposal on a ticket nobody had drafted. */
+    byHand: own,
     decision: decision ?? null,
     newer: newer?.id ?? null,
     /** Whether it still waits for its answer. */
