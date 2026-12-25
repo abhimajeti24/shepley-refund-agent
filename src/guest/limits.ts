@@ -1,8 +1,9 @@
 /**
  * The limits on guest shops. Each lasts `hours`. One address opens `perDay` in
- * a day, and the site holds `open` at once. A shop runs `samples` sample cases,
- * keeps `answers` saved answers and `versions` versions of its limits and as
- * many of its policy, and takes `undos` undos.
+ * a day, and the site holds `open` at once. A shop opens `samples` cases,
+ * sample cases and tickets together, keeps `answers` saved answers and
+ * `versions` versions of its limits and as many of its policy, and takes
+ * `undos` undos.
  */
 export const guestLimits = {
   hours: 24,

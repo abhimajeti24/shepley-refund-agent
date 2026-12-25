@@ -24,6 +24,7 @@ import {
   proposals,
 } from "@/db/schema";
 import { gate, UNREAD, warning } from "@/gate/gate";
+import { env } from "@/lib/env";
 import { recordUses } from "@/memory/answers";
 import { execute } from "@/shop/executor";
 import { stopped } from "@/shop/stop";
@@ -211,7 +212,9 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
     client = replayClient(
       found.replay.turns.slice(found.turns) as Anthropic.Message[],
     );
-  else if (process.env.ANTHROPIC_API_KEY) client = new Anthropic();
+  // Anyone can send a ticket, so having a key is not enough to spend with it.
+  else if (env.LIVE_MODEL === "on" && process.env.ANTHROPIC_API_KEY)
+    client = new Anthropic();
   else
     return {
       ask: {

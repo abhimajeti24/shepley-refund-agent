@@ -1,5 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { start } from "workflow/api";
+import { HookConflictError } from "workflow/errors";
 import { openCase } from "@/agent/cases";
 import { type Choice, decide, undoDecision } from "@/asks/asks";
 import { AuthError, type Member } from "@/auth/guard";
@@ -9,6 +10,7 @@ import { asks, cases, decisions, proposals } from "@/db/schema";
 import { atVolume } from "@/gate/gate";
 import { atLimit, currentLimits } from "@/gate/limits";
 import { guestLimits } from "@/guest/limits";
+import { logError } from "@/lib/log";
 import { allows, inForce, matches } from "@/memory/answers";
 import { everUsed } from "@/memory/queries";
 import { type QuestionFacts, raises } from "@/memory/questions";
@@ -20,7 +22,9 @@ import { fromTemplate, type SampleName, samples } from "./samples";
 import { wake } from "./wake";
 
 /**
- * Starts a case's durable run. With `forget`, what the run was told and what it
+ * Starts a case's durable run and writes down which it is. A case has one run,
+ * however often and however simultaneously this is called: any later call is
+ * told of the first one's. With `forget`, what the run was told and what it
  * found is deleted when it ends.
  */
 export async function startCase(
@@ -28,15 +32,48 @@ export async function startCase(
   caseId: string,
   forget = false,
 ): Promise<{ runId: string }> {
-  const run = await start(caseFlow, [workspaceId, caseId], {
-    experimental_retention: forget ? 0 : "default",
-  });
-  return { runId: run.runId };
+  let runId: string;
+  try {
+    ({ runId } = await start(caseFlow, [workspaceId, caseId], {
+      experimental_retention: forget ? 0 : "default",
+      hook: {
+        token: `case:${caseId}`,
+        // Without this the token is free as soon as the run ends, and a caller
+        // that looked at the case just before would start a second run on it.
+        // The library allows 30 days, counted from the start.
+        // ponytail: a run that lasts longer, and was never written down, has
+        // that moment again when it ends.
+        minRetention: "29 days",
+      },
+    }));
+  } catch (e) {
+    if (!HookConflictError.is(e) || !e.conflictingRunId) throw e;
+    runId = e.conflictingRunId;
+  }
+  // The run is at work either way, so failing here must not look as if it were
+  // not. The next call for this case learns its run from the conflict.
+  await withWorkspace(workspaceId, (tx) =>
+    tx.update(cases).set({ runId }).where(eq(cases.id, caseId)),
+  ).catch((e) => logError(`run of ${caseId}`, e));
+  return { runId };
 }
 
-/** Whether a guest's shop has had all its samples. It has no other cases. */
-const isFull = async (tx: Tx, member: Member): Promise<boolean> =>
-  !!member.guest && (await tx.$count(cases)) >= guestLimits.samples;
+/**
+ * Makes whatever opens a case in this shop wait its turn until the transaction
+ * ends. Two at once would both count the last free place, both miss the other's
+ * idempotency key, or pick one order number.
+ */
+export const oneAtATime = (tx: Tx, workspaceId: string) =>
+  tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext('samples:' || ${workspaceId}))`,
+  );
+
+/** Whether a guest's shop has had all its cases, samples and tickets alike. */
+export const isFull = async (
+  tx: Tx,
+  { guest }: { guest?: boolean },
+): Promise<boolean> =>
+  !!guest && (await tx.$count(cases)) >= guestLimits.samples;
 
 /**
  * Opens a sample case in this shop and starts its run. Its turns are played
@@ -50,11 +87,7 @@ export async function startSampleCase(
 ): Promise<{ caseId: string } | "full"> {
   if (!hasRole(member.role, "approver")) throw new AuthError("forbidden");
   const caseId = await withWorkspace(member.workspaceId, async (tx) => {
-    // One at a time in a shop, or two at once would both count the last free
-    // place, or pick one order number.
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtext('samples:' || ${member.workspaceId}))`,
-    );
+    await oneAtATime(tx, member.workspaceId);
     if (await isFull(tx, member)) return null;
     const { recording, scene, ticket } = samples[which];
     // One moment for both, so the order and the turns agree on the day.

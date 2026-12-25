@@ -1,0 +1,543 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { eq, sql } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { getRun, type Run, start } from "workflow/api";
+import { getWorld } from "workflow/runtime";
+import { openTicket } from "@/api/tickets";
+import { story } from "@/app/(app)/cases/[id]/story";
+import type { Member } from "@/auth/guard";
+import { withWorkspace } from "@/db/client";
+import { asks, cases } from "@/db/schema";
+import { answerAsk, startSampleCase } from "@/flows/start";
+import { guestLimits } from "@/guest/limits";
+import { owner } from "../helpers/db";
+import { shop } from "../helpers/shop";
+
+// Each works as it is, until a test makes one call of it wait or fail.
+vi.mock("workflow/api", async (real) => {
+  const it = await real<typeof import("workflow/api")>();
+  return { ...it, start: vi.fn(it.start) };
+});
+vi.mock("@/db/client", async (real) => {
+  const it = await real<typeof import("@/db/client")>();
+  return { ...it, withWorkspace: vi.fn(it.withWorkspace) };
+});
+const { start: really } =
+  await vi.importActual<typeof import("workflow/api")>("workflow/api");
+const lost = () => new Error("connection lost");
+/** The next start goes this way. `go` really starts the run. */
+const nextStart = (way: (go: () => Promise<Run<unknown>>) => unknown) =>
+  vi
+    .mocked(start)
+    .mockImplementationOnce(((...args: Parameters<typeof really>) =>
+      way(() => really(...args))) as typeof start);
+
+// A step runs in this process, with the same SDK. Every client it makes asks
+// for this name as it is made, and could send its requests nowhere.
+const clients = vi.spyOn(
+  Anthropic.prototype as unknown as { _instrumentationScope(): unknown },
+  "_instrumentationScope",
+);
+const sent = vi.fn(async () => {
+  throw new Error("A test tried to reach the network");
+});
+beforeEach(() => {
+  vi.stubGlobal("fetch", sent);
+  // A key nobody has, at an address nobody answers.
+  vi.stubEnv("ANTHROPIC_API_KEY", "made-up");
+  vi.stubEnv("ANTHROPIC_BASE_URL", "http://127.0.0.1:9");
+});
+afterEach(() => {
+  expect(clients).not.toHaveBeenCalled();
+  expect(sent).not.toHaveBeenCalled();
+  vi.mocked(start).mockReset();
+  vi.mocked(withWorkspace).mockReset();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+const ticket = {
+  from: "c1@example.com",
+  subject: "Torn hat",
+  message: "It came torn.",
+};
+const real = (workspaceId: string) => ({ workspaceId, guest: false });
+const guest = (workspaceId: string) => ({ workspaceId, guest: true });
+const member = (workspaceId: string): Member => ({
+  userId: "u1",
+  workspaceId,
+  role: "approver",
+});
+/** A shop without a case, whose customer c1 wrote the ticket. */
+async function emptyShop() {
+  const ws = await shop();
+  await owner.query("delete from cases where workspace_id = $1", [ws]);
+  return ws;
+}
+async function opened(...args: Parameters<typeof openTicket>) {
+  const made = await openTicket(...args);
+  if (typeof made === "string") throw new Error(made);
+  return made;
+}
+const look = (ws: string) =>
+  withWorkspace(ws, async (tx) => ({
+    cases: await tx
+      .select({ id: cases.id, state: cases.state, runId: cases.runId })
+      .from(cases),
+    asks: await tx
+      .select({ id: asks.id, caseId: asks.caseId, rule: asks.rule })
+      .from(asks),
+  }));
+const until = <T>(check: () => Promise<T>) =>
+  vi.waitFor(check, { timeout: 30_000, interval: 100 });
+/** Waits for the shop's one case to ask its one question. */
+const asked = (ws: string) =>
+  until(async () => {
+    const found = await look(ws);
+    expect(found).toMatchObject({
+      cases: [{ state: "waiting" }],
+      asks: [{ rule: "model_unavailable" }],
+    });
+    return found.asks[0];
+  });
+/** A person takes it over, and the run ends. */
+async function takenOver(ws: string, runId: string) {
+  const { id } = await asked(ws);
+  expect(await answerAsk(member(ws), id, { choice: "take_over" })).toEqual({
+    ok: true,
+  });
+  await until(async () => expect(await getRun(runId).status).toBe("completed"));
+}
+/** How often this shop asked for a run, and the runs that came of it. */
+const runsOf = async (ws: string) => {
+  const tried = vi
+    .mocked(start)
+    .mock.calls.map((args, i) => ({
+      of: (args as unknown as [unknown, unknown[]])[1][0],
+      run: vi.mocked(start).mock.results[i].value as ReturnType<typeof start>,
+    }))
+    .filter(({ of }) => of === ws);
+  const runs = await Promise.allSettled(tried.map(({ run }) => run));
+  return {
+    tried: tried.length,
+    ids: runs.flatMap((r) => (r.status === "fulfilled" ? [r.value.runId] : [])),
+  };
+};
+/** The run starts, and then the database cannot be reached once. */
+const thenNoDatabase = async (go: () => Promise<Run<unknown>>) => {
+  const run = await go();
+  vi.mocked(withWorkspace).mockRejectedValueOnce(lost());
+  return run;
+};
+/** Everyone who calls waits here until this many have. */
+function meeting(size: number) {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  let here = 0;
+  return () => {
+    if (++here === size) resolve();
+    return promise;
+  };
+}
+/** Keeps a case as it is: whatever would change it waits until it is let go. */
+async function hold(ws: string) {
+  const client = await owner.connect();
+  await client.query("begin");
+  await client.query("select 1 from cases where workspace_id = $1 for update", [
+    ws,
+  ]);
+  let held = true;
+  return async () => {
+    if (!held) return;
+    held = false;
+    await client.query("commit");
+    client.release();
+  };
+}
+
+test("the net under these tests holds: a client that is made is seen", () => {
+  new Anthropic({ apiKey: "made-up" });
+  expect(clients).toHaveBeenCalledTimes(1);
+  clients.mockClear();
+});
+
+describe("the same request twice", () => {
+  test("two at once: one case, one run, one question, the same answer", async () => {
+    const ws = await emptyShop();
+    // Both get as far as starting a run before either has one.
+    const both = meeting(2);
+    for (let i = 0; i < 2; i++) nextStart((go) => both().then(go));
+    const [a, b] = await Promise.all([
+      opened(real(ws), ticket, "k1"),
+      opened(real(ws), ticket, "k1"),
+    ]);
+    expect(a.caseId).toBe(b.caseId);
+    expect([a.repeated, b.repeated].sort()).toEqual([false, true]);
+    const { tried, ids } = await runsOf(ws);
+    expect(tried).toBe(2);
+    expect(ids).toHaveLength(1);
+    await asked(ws);
+    expect(await look(ws)).toEqual({
+      cases: [{ id: a.caseId, state: "waiting", runId: ids[0] }],
+      asks: [
+        { id: expect.any(String), caseId: a.caseId, rule: "model_unavailable" },
+      ],
+    });
+  });
+
+  test("ten at once, in a guest's shop too", async () => {
+    const ws = await emptyShop();
+    const all = await Promise.all(
+      Array.from({ length: 10 }, () => opened(guest(ws), ticket, "k1")),
+    );
+    expect(new Set(all.map((t) => t.caseId)).size).toBe(1);
+    expect(all.filter((t) => !t.repeated)).toHaveLength(1);
+    const { ids } = await runsOf(ws);
+    expect(ids).toHaveLength(1);
+    await asked(ws);
+    expect((await look(ws)).cases).toMatchObject([{ runId: ids[0] }]);
+  });
+
+  test("the start fails: an error, the case stays, and the repeat gives it its run", async () => {
+    const ws = await emptyShop();
+    vi.mocked(start).mockRejectedValueOnce(lost());
+    await expect(openTicket(real(ws), ticket, "k1")).rejects.toThrow(
+      "connection lost",
+    );
+    const left = await look(ws);
+    expect(left).toEqual({
+      cases: [{ id: expect.any(String), state: "working", runId: null }],
+      asks: [],
+    });
+    expect(await openTicket(real(ws), ticket, "k1")).toEqual({
+      caseId: left.cases[0].id,
+      repeated: true,
+    });
+    await asked(ws);
+    const { ids } = await runsOf(ws);
+    expect(ids).toHaveLength(1);
+    expect((await look(ws)).cases).toMatchObject([{ runId: ids[0] }]);
+  });
+
+  /** The first request dies right after its run started, so nobody wrote down which. */
+  async function diedAfterStart(who: ReturnType<typeof real>) {
+    const ws = who.workspaceId;
+    let letGo = async () => {};
+    let runId = "";
+    nextStart(async (go) => {
+      letGo = await hold(ws);
+      ({ runId } = await go());
+      throw lost();
+    });
+    await expect(openTicket(who, ticket, "k1")).rejects.toThrow(
+      "connection lost",
+    );
+    return { runId, letGo };
+  }
+
+  test("the server dies after the start: the repeat finds the run that is there", async () => {
+    const ws = await emptyShop();
+    const { runId, letGo } = await diedAfterStart(real(ws));
+    try {
+      expect((await look(ws)).cases).toMatchObject([
+        { state: "working", runId: null },
+      ]);
+      // The case can change again only once the second start has its answer.
+      nextStart((go) => go().finally(letGo));
+      expect(await opened(real(ws), ticket, "k1")).toMatchObject({
+        repeated: true,
+      });
+    } finally {
+      await letGo();
+    }
+    expect((await runsOf(ws)).ids).toEqual([]);
+    await asked(ws);
+    expect((await look(ws)).cases).toMatchObject([{ runId }]);
+  });
+
+  test.each([
+    ["a shop", real],
+    ["a guest's shop, which forgets its runs", guest],
+  ])("%s: the run ends between the repeat's look and its start: no second run", async (_, as) => {
+    const ws = await emptyShop();
+    const { runId, letGo } = await diedAfterStart(as(ws));
+    try {
+      nextStart(async (go) => {
+        await letGo();
+        await takenOver(ws, runId);
+        return go();
+      });
+      expect(await opened(as(ws), ticket, "k1")).toMatchObject({
+        repeated: true,
+      });
+    } finally {
+      await letGo();
+    }
+    // Both tries to start gave nobody a run: the first died, the second was refused.
+    expect(await runsOf(ws)).toEqual({ tried: 2, ids: [] });
+    const after = await look(ws);
+    expect(after.cases).toMatchObject([{ state: "taken_over", runId }]);
+    expect(after.asks).toHaveLength(1);
+  });
+
+  test("a repeat while a person has it, and after it ended, starts nothing", async () => {
+    const ws = await emptyShop();
+    const first = await opened(real(ws), ticket, "k1");
+    const { runId } = (await look(ws)).cases[0];
+    const again = { caseId: first.caseId, repeated: true };
+    await asked(ws);
+    expect(await openTicket(real(ws), ticket, "k1")).toEqual(again);
+    await takenOver(ws, runId as string);
+    expect(await openTicket(real(ws), ticket, "k1")).toEqual(again);
+    // Also when nobody wrote down its run: the state alone says it is over.
+    for (const state of ["taken_over", "closed", "in_doubt", "waiting"]) {
+      await owner.query(
+        "update cases set run_id = null, state = $2 where workspace_id = $1",
+        [ws, state],
+      );
+      expect(await openTicket(real(ws), ticket, "k1")).toEqual(again);
+    }
+    // And at work with a run that is written down, it needs no other.
+    await owner.query(
+      "update cases set run_id = $2, state = 'working' where workspace_id = $1",
+      [ws, runId],
+    );
+    expect(await openTicket(real(ws), ticket, "k1")).toEqual(again);
+    expect((await runsOf(ws)).tried).toBe(1);
+    expect((await look(ws)).asks).toHaveLength(1);
+  });
+});
+
+test("the run started but could not be written down: the ticket is open all the same", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const ws = await emptyShop();
+  nextStart(thenNoDatabase);
+  expect(await opened(real(ws), ticket, "k1")).toMatchObject({
+    repeated: false,
+  });
+  expect(log.mock.calls).toEqual([
+    [expect.stringContaining("connection lost")],
+  ]);
+  log.mockRestore();
+  await asked(ws);
+  expect((await look(ws)).cases).toMatchObject([{ runId: null }]);
+});
+
+test("a sample whose run started is not given to a person because that was not written down", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const ws = await emptyShop();
+  nextStart(thenNoDatabase);
+  await startSampleCase(member(ws), "asks");
+  log.mockRestore();
+  await until(async () =>
+    expect(await look(ws)).toMatchObject({
+      cases: [{ state: "waiting" }],
+      asks: [{ rule: "late_parcel" }],
+    }),
+  );
+});
+
+describe("a ticket", () => {
+  test("from a customer of the shop, with a key but the model off: a person is asked", async () => {
+    const ws = await emptyShop();
+    const { caseId } = await opened(real(ws), ticket, "k1");
+    await asked(ws);
+    expect(clients).not.toHaveBeenCalled();
+    const [stored] = await withWorkspace(ws, (tx) =>
+      tx.select().from(cases).where(eq(cases.id, caseId)),
+    );
+    expect(stored).toMatchObject({
+      customerId: "c1",
+      fromEmail: ticket.from,
+      subject: ticket.subject,
+      message: ticket.message,
+      replay: null,
+      idempotencyKey: "k1",
+    });
+    const told = await withWorkspace(ws, (tx) => story(tx, caseId, member(ws)));
+    expect(told?.entries.map((e) => e.text)).toEqual([
+      "Arrived through the API",
+      "Asked: no model is connected",
+    ]);
+    expect(told?.entries[0].at).toEqual(stored.createdAt);
+  });
+
+  test("a sample does not say it arrived through the API", async () => {
+    const ws = await emptyShop();
+    const made = await startSampleCase(member(ws), "asks");
+    if (made === "full") throw new Error("full");
+    await until(async () => expect((await look(ws)).asks).toHaveLength(1));
+    const told = await withWorkspace(ws, (tx) =>
+      story(tx, made.caseId, member(ws)),
+    );
+    expect(told?.entries.length).toBeGreaterThan(1);
+    expect(told?.entries.map((e) => e.text)).not.toContain(
+      "Arrived through the API",
+    );
+    // Its run is written down like a ticket's.
+    expect((await look(ws)).cases).toMatchObject([
+      { runId: (await runsOf(ws)).ids[0] },
+    ]);
+  });
+
+  test.each([
+    ["address", { from: "c2@example.com" }],
+    ["subject", { subject: "Torn stove" }],
+    ["message", { message: "It came torn!" }],
+  ])("with another %s under the same key is refused, and changes nothing", async (_, change) => {
+    const ws = await emptyShop();
+    await opened(real(ws), ticket, "k1");
+    await asked(ws);
+    const before = await look(ws);
+    expect(await openTicket(real(ws), { ...ticket, ...change }, "k1")).toBe(
+      "key_reused",
+    );
+    expect(await look(ws)).toEqual(before);
+    expect((await runsOf(ws)).tried).toBe(1);
+  });
+
+  test("two different ones under one key at once: one is opened, one is refused", async () => {
+    const ws = await emptyShop();
+    const both = await Promise.all([
+      openTicket(real(ws), ticket, "k1"),
+      openTicket(real(ws), { ...ticket, subject: "Torn stove" }, "k1"),
+    ]);
+    expect(both.filter((t) => t === "key_reused")).toHaveLength(1);
+    expect((await look(ws)).cases).toHaveLength(1);
+  });
+
+  test("the same key in two shops makes two cases, another key a second one", async () => {
+    const [one, two] = [await emptyShop(), await emptyShop()];
+    const first = await opened(real(one), ticket, "k1");
+    const other = await opened(real(two), ticket, "k1");
+    const second = await opened(real(one), ticket, "k2");
+    expect([first, other, second].map((t) => t.repeated)).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    expect((await look(one)).cases.map((c) => c.id).sort()).toEqual(
+      [first.caseId, second.caseId].sort(),
+    );
+    expect((await look(two)).cases.map((c) => c.id)).toEqual([other.caseId]);
+  });
+
+  test("keeps an emoji and its line breaks, so its repeat is the same ticket", async () => {
+    const ws = await emptyShop();
+    const odd = {
+      ...ticket,
+      subject: "Torn \u{1f622}",
+      message: "  Line one\r\nline two\t\u{1f469}\u200d\u{1f4bb} e\u0301 \n",
+    };
+    const { caseId } = await opened(real(ws), odd, "k1");
+    expect(await openTicket(real(ws), odd, "k1")).toEqual({
+      caseId,
+      repeated: true,
+    });
+  });
+});
+
+/** Cases a shop already has, as rows alone. */
+const fill = (ws: string, n: number, sample = false) =>
+  withWorkspace(ws, (tx) =>
+    tx.insert(cases).values(
+      Array.from({ length: n }, (_, i) => ({
+        workspaceId: ws,
+        id: `${sample ? "sample" : "ticket"}${i}`,
+        fromEmail: "c1@example.com",
+        subject: "Help",
+        message: "Please help.",
+        state: "closed" as const,
+        replay: sample ? { sample: "asks" as const, turns: [] } : null,
+      })),
+    ),
+  );
+
+describe("a guest's shop", () => {
+  test("holds ten cases, samples counted: the 11th is refused, a repeat is not", async () => {
+    const ws = await emptyShop();
+    const { caseId } = await opened(guest(ws), ticket, "k1");
+    await fill(ws, 5, true);
+    await fill(ws, 3);
+    const tenth = await opened(guest(ws), ticket, "k10");
+    expect(guestLimits.samples).toBe(10);
+    expect(await openTicket(guest(ws), ticket, "k11")).toBe("shop_full");
+    expect(await openTicket(guest(ws), ticket, "k1")).toEqual({
+      caseId,
+      repeated: true,
+    });
+    expect(await openTicket(guest(ws), ticket, "k10")).toEqual({
+      ...tenth,
+      repeated: true,
+    });
+    // A key that is taken says so, also when there is no room.
+    expect(
+      await openTicket(guest(ws), { ...ticket, subject: "Other" }, "k1"),
+    ).toBe("key_reused");
+    expect((await look(ws)).cases).toHaveLength(10);
+    // The bound is a guest's alone.
+    expect(await openTicket(real(ws), ticket, "k11")).toMatchObject({
+      repeated: false,
+    });
+  });
+
+  test("a repeat in a full shop still gives the case its run", async () => {
+    const ws = await emptyShop();
+    vi.mocked(start).mockRejectedValueOnce(lost());
+    await expect(openTicket(guest(ws), ticket, "k1")).rejects.toThrow();
+    await fill(ws, 9);
+    expect(await opened(guest(ws), ticket, "k1")).toMatchObject({
+      repeated: true,
+    });
+    expect((await runsOf(ws)).ids).toHaveLength(1);
+  });
+
+  test("a ticket and a sample at once want the last place: one gets it", async () => {
+    const ws = await emptyShop();
+    await fill(ws, 9);
+    // With two connections ready the two really run side by side.
+    await Promise.all([look(ws), look(ws)]);
+    const both = await Promise.all([
+      openTicket(guest(ws), ticket, "k1"),
+      startSampleCase({ ...member(ws), guest: true }, "asks"),
+    ]);
+    expect(both.filter((t) => typeof t === "string")).toHaveLength(1);
+    expect((await look(ws)).cases).toHaveLength(10);
+  });
+
+  test("what its run was told is deleted when it ends, a real shop's is kept", async () => {
+    for (const [as, kept] of [
+      [guest, false],
+      [real, true],
+    ] as const) {
+      const ws = await emptyShop();
+      await opened(as(ws), ticket, "k1");
+      const [{ runId }] = (await look(ws)).cases;
+      await takenOver(ws, runId as string);
+      const { input } = await (await getWorld()).runs.get(runId as string);
+      expect(input !== undefined).toBe(kept);
+    }
+  });
+});
+
+test("the lock is the one the samples take", async () => {
+  const ws = await emptyShop();
+  const taken = Promise.withResolvers<void>();
+  const done = Promise.withResolvers<void>();
+  const sample = withWorkspace(ws, async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext('samples:' || ${ws}))`,
+    );
+    taken.resolve();
+    await done.promise;
+  });
+  await taken.promise;
+  const ticketed = opened(real(ws), ticket, "k1");
+  const early = await Promise.race([
+    ticketed,
+    new Promise<"waits">((late) => setTimeout(() => late("waits"), 1000)),
+  ]);
+  done.resolve();
+  await sample;
+  expect(early).toBe("waits");
+  expect((await ticketed).repeated).toBe(false);
+});

@@ -50,3 +50,10 @@ test("the owner URL never reaches the app", () =>
   expect(
     loadEnv({ ...ok, DATABASE_URL_OWNER: "postgres://owner" }),
   ).not.toHaveProperty("DATABASE_URL_OWNER"));
+
+test("the model is off until someone turns it on", () => {
+  expect(loadEnv(ok).LIVE_MODEL).toBe("off");
+  expect(loadEnv({ ...ok, LIVE_MODEL: "on" }).LIVE_MODEL).toBe("on");
+  // A word it does not know stops the app. It must not count as either.
+  expect(() => loadEnv({ ...ok, LIVE_MODEL: "true" })).toThrow(/LIVE_MODEL/);
+});

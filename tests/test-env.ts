@@ -16,4 +16,7 @@ export function pointAtTestDatabase(database: string) {
   }
   process.env.MAIL_TRANSPORT = "file";
   process.env.MAIL_FILE = `.local/outbox-${database}.jsonl`;
+  // No test may spend money. Set, not deleted: the server of the browser tests
+  // reads .env.local by itself, for what is not set.
+  process.env.LIVE_MODEL = "off";
 }

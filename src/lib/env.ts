@@ -10,6 +10,8 @@ const schema = z
     MAIL_FILE: z.string().min(1).optional(),
     RESEND_API_KEY: z.string().min(1).optional(),
     MAIL_FROM: z.string().min(1).optional(),
+    /** Whether a case without a recording may ask the model, which costs money. */
+    LIVE_MODEL: z.enum(["off", "on"]).default("off"),
     VERCEL_ENV: z.string().optional(),
   })
   .superRefine((e, ctx) => {

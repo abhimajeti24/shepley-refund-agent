@@ -108,6 +108,7 @@ export async function story(tx: Tx, caseId: string, member: Member) {
       createdAt: cases.createdAt,
       customer: shopCustomers.name,
       fromEmail: cases.fromEmail,
+      idempotencyKey: cases.idempotencyKey,
     })
     .from(cases)
     .leftJoin(shopCustomers, eq(shopCustomers.id, cases.customerId))
@@ -144,6 +145,9 @@ export async function story(tx: Tx, caseId: string, member: Member) {
   // Rows written in one transaction share a time, so the order they are
   // gathered in breaks ties: the model's steps first, then what came of them.
   const entries: Entry[] = [];
+  // Only the shop's own system sends a ticket under a key.
+  if (found.idempotencyKey !== null)
+    entries.push({ at: found.createdAt, text: "Arrived through the API" });
   const calls = new Map<string, { name: string; input: unknown }>();
   let total = 0;
   const crew = crewRows(book);
