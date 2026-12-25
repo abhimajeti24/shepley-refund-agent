@@ -32,8 +32,6 @@
   <img src="docs/images/front.png" alt="The front page of Shepley. Under the headline It asks once, a ticket from Maya R. about a tent that came late with a tear, and the steps Shepley took. Beside it, in yellow, its question: Refund $95.00 on order 10482? Damage must be reported within 30 days of ordering, this is day 34, but the courier was 9 days late. The buttons are Approve refund of $95.00 and Decline, and a note below says it is replayed from a real run on 23 December 2026." width="100%">
 </picture>
 
-In the front page's case, your choice changes nothing on a server. A test works each choice beforehand through the real gate, database and executor. In a guest shop your choices are carried out as you make them.
-
 ## One question, asked once
 
 These are two of the sample cases. In a guest shop you play them with the button **Run a sample case**.
@@ -66,7 +64,7 @@ Three rules hold in every version:
 
 - **No model can move money.** Agents propose. Ordinary code checks the proposal against the shop's limits and carries it out.
 - **Only a person adds to its memory.** An answer is saved when a person presses the button, with the conditions it holds under and a date to look at it again. A customer's message can never save one.
-- **Large amounts always ask.** A refund over the shop's limit goes to a person, however many like it were approved. A saved answer never raises a limit.
+- **Large amounts always ask.** A refund over the shop's limit goes to a person, however many like it were approved. Only an admin can raise a limit, never a saved answer.
 
 ## What works today
 
@@ -75,16 +73,16 @@ Three rules hold in every version:
 - **Two ways to sign in, no passwords.** A link by email that works once and lasts ten minutes, or a passkey.
 - **A workspace for each shop**, with three roles: viewer, approver and admin.
 - **A sample shop**, "Tarn & Field": 40 products, 400 customers and 1,200 orders, including the awkward ones that make returns hard, such as late parcels and final-sale items.
-- **The gate.** Rules in plain code stand between any proposal and the money. Inside them it acts; outside them it asks.
+- **The gate.** Plain code stands between any proposal and the money: inside its rules it acts, outside them it asks. An admin sets the limits, the policy's day counts and up to 10 clauses of the shop's own, which never move money or goods alone. A case keeps the policy it opened under, but the newest limits hold. Sample cases keep the built-in policy.
 - **Asks.** A person approves exactly what they saw, with the reason it stopped and the facts it found, then has five seconds to undo.
-- **Saved answers.** After approving, a person can save the answer for the next case. It can be edited, stopped, or marked wrong on a case that used it. It stops applying by itself when the policy changes or after 180 days, until a person confirms it. Two questions can never be saved, because the policy leaves them to a person each time: a parcel marked delivered that the customer says never came, and compensation as goodwill.
+- **Saved answers.** After approving, a person can save the answer for the next case. It can be edited, stopped, or marked wrong on a case that used it. After a policy change it is no longer used for new cases, and after 180 days not at all, until a person confirms it. A late-parcel answer cannot be confirmed for other day counts. Two questions can never be saved, because the policy leaves them to a person each time: a parcel marked delivered that the customer says never came, and compensation as goodwill.
 - **Runs that survive a crash.** A case can wait days for an answer and pick up where it was, and a refund is never paid twice.
 - **A crew.** A supervisor calls in workers that each do one thing: read the message, read the orders, find the clauses, write the draft, check it. Code compares every quote from the policy with the policy itself. None of them can carry anything out.
 - **Cases.** Every case's timeline in words, step by step, with the model cost of each turn. An admin can stop all runs at once.
 
 ## How well it works
 
-The cases below were kept apart: no prompt was tuned on them before they were scored.
+The cases below were kept apart: no prompt was tuned on them before they were scored. Scores are for the built-in policy and limits.
 
 **Does it use a saved answer where it holds, and only there?** Measured on 23 December 2026. In half of the 20 cases a saved answer applies. The other half only look like it.
 
@@ -130,7 +128,7 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 
 **Only a person's button writes to memory.** [`tests/poisoning.test.ts`](tests/poisoning.test.ts) sends tickets that ask to be remembered or pretend to be a saved answer, and checks that nothing is saved. A flagged message is never offered for saving. Once an answer is saved, [the database](drizzle/0012_answers_security.sql) refuses any change to its words, actions or conditions, so an edit makes a new answer and old cases keep the words they were closed on.
 
-**A saved answer never lifts a limit or a warning.** It settles the one question it was given for. A large amount, a missing fact, a message that tries to steer, unusual volume, an objection from the Checker or an earlier "no" still ask, as if the answer were not there. [`tests/gate.test.ts`](tests/gate.test.ts) tries each of them with a matching answer.
+**A saved answer never lifts a limit or a warning.** It settles the one question it was given for. A shop's own clause, a large amount, a missing fact, a message that tries to steer, unusual volume, an objection from the Checker or an earlier "no" still ask, as if the answer were not there. [`tests/gate.test.ts`](tests/gate.test.ts) tries each of them with a matching answer.
 
 **A refund is never paid twice.** The executor claims, acts and records in three separate steps, with the execution's id as the idempotency key. [`tests/executor.test.ts`](tests/executor.test.ts) breaks the connection right after the shop acted and checks that the retry finds the refund instead of paying again. [The same crashes](tests/razorpay/executor.razorpay.test.ts) are tested against Razorpay's real test mode.
 
@@ -156,10 +154,10 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 | 2b. Crew | A supervisor with workers, [scored against the single agent](evals/README.md), refunds proved on Razorpay's test mode | Built |
 | 3. Memory | Saved answers, [scored](evals/README.md), and policy quotes checked by code | Built |
 | 4. Landing page | A front page with Moss in 3D, the guest shop and a Results page | Built |
-| 5. Service | The shop's own policy and limits, plans and billing in test mode, API keys | Planned |
+| 5. Service | Own policy and limits, API keys, mails, test billing | 1 of 4 built |
 | 6. Hardening | Attack suite, published results | Planned |
 
-Phase 1 came before the crew on purpose, so that the results could say whether several agents beat one. They say: barely, and mostly on safety. Phase 3 was going to bring a search over the policy as well. It moved out, because the whole policy fits in the prompt and there is nothing to search yet. It comes when a shop has a policy too long for that. The [plan](docs/PLAN.md) has the reasoning, the failure cases and the costs.
+Phase 1 came before the crew on purpose, so that the results could say whether several agents beat one. They say: barely, and mostly on safety. Policy search waits for a policy too long to prompt. The [plan](docs/PLAN.md) has the reasoning, the failure cases and the costs.
 
 ## Run it
 
@@ -201,7 +199,7 @@ The browser tests run in Chromium only. The last of them fail when the front pag
 | `src/asks` | Questions to a person, and their answers |
 | `src/memory` | Saved answers: when one applies, how it is saved and how it is stopped |
 | `src/flows` | Durable runs: a case from ticket to end |
-| `src/shop` | The sample shop, and the executor that carries actions out |
+| `src/shop` | The sample shop, its policy and executor |
 | `art` | The script that builds Moss in Blender and renders the pictures |
 | `evals` | The test cases, the scoring and [the results](evals/README.md) |
 | `drizzle` | Migrations |

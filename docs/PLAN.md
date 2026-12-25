@@ -1,6 +1,6 @@
 # Shepley: product plan
 
-Status: approved 20 December 2026, last changed 24 December 2026. The [README](../README.md) says what works today.
+Status: approved 20 December 2026, last changed 25 December 2026. The [README](../README.md) says what works today.
 
 **Shepley works refund and return tickets for online shops. When the shop's policy runs out, it asks a person, then remembers the answer.**
 
@@ -205,7 +205,7 @@ Then, for judgement questions only: **Use this answer next time?** (section 6). 
 |---|---|---|---|
 | **Case record** | Every step, tool result and decision | System | Workspace retention setting |
 | **Customer history** | "Two damaged-item refunds since June" | Query over past cases, not a model summary | Same as the cases |
-| **Policy** | Returns policy, version 1, clause 4.2 | The code, until shops can edit their own (Phase 5) | Versioned. Old versions are kept |
+| **Policy** | Returns policy, version 1, clause 4.2 | The code. An admin sets its day counts and adds clauses | Versioned. Old versions are kept |
 | **Answers** | "If the courier was late, count the 30 days from delivery" | **Only a person's decision** | Has a review date |
 
 ### Answers are the product
@@ -237,7 +237,7 @@ What an answer may do depends on who can recognize its question:
 - **Scope is explicit.** After an approval, Shepley proposes the conditions and the person edits them. The preview shows which past cases would have matched.
 - **Matching happens in two steps, both in code.** Code finds the answers whose conditions fit an order the crew has read, and shows them to the crew. The gate then checks them again on the draft. A similar-sounding answer that fails a condition is not used.
 - **Conflicts surface on save.** If a new answer could meet the same case as an old one, the person replaces the old one or gives the two different product types.
-- **Policy changes trigger review.** An answer saved under another policy version stops applying until a person confirms it. So does one that nobody has looked at for 180 days, and one marked wrong. This is worked out each time an answer is read, so no job has to run for it.
+- **Policy changes trigger review.** An answer stops applying to cases opened under a policy version it was neither saved under nor confirmed for. So does one that nobody has looked at for 180 days, and one marked wrong. This is worked out each time an answer is read, so no job has to run for it.
 - **Everything is traceable.** Each answer lists the cases that used it. Retiring one shows what it affected.
 - **Customers cannot write to memory.** No text from a ticket can become an answer without a person saving it. This blocks the obvious poisoning route.
 
@@ -304,7 +304,7 @@ Exact versions are pinned at Phase 0 from the current docs.
 |---|---|---|
 | `workspaces`, `members` | Tenants, roles: admin, approver, viewer | |
 | `connections` | Provider credentials | Encrypted per workspace |
-| `policies`, `policy_versions`, `clauses` | Policy text | From Phase 5. Until then the policy is in code, in versions that never change |
+| `policy_versions` | A shop's day counts and own clauses | **Insert only.** Version 1 is in code, the same for every shop |
 | `cases` | One row per ticket, current state | |
 | `case_events` | Every step, with the tokens and cost of each model turn | **Insert only.** Drives the timeline, replay and audit |
 | `shop_actions` | What was done in the sample shop | **Insert only.** Unique on case: one action each |
@@ -789,6 +789,29 @@ The design for this phase was approved on 23 December 2026. Where it, or the bui
 | Not in this plan: serving pages from a cache | They are not served from one | Each carries a fresh nonce for its script policy |
 
 **State, 24 December 2026.** Phase 4 is built, tested and live, with 899 unit and database tests (2 of them skipped on purpose, for a route with no single record to ask for), 116 durable-run tests and 132 browser tests, in Chromium only. On the built site on one machine, with the phone slowed as the tests slow it: largest paint 940 ms (limit 2,000), layout shift 0 (limit 0.05), longest press 72 ms (limit 200), script 158,311 bytes (limit 165,000), and the 60 frames 1,297,930 bytes (limit 1,500,000), loaded on wide screens only. These leave out the way to the server and a server that was asleep. On the live site, with the same slowed phone and from one place in India, the largest paint came after 1.3 to 1.5 seconds. For the first visitor after a quiet spell it took 4.8 seconds, 2.5 of them for the server to wake up, measured once. Still open from the design: showing the page to two people who have never seen it.
+
+### Changes made in Phase 5a
+
+Phase 5 is built in four parts, each released by itself, because each changes the production database: 5a limits and policy, 5b API keys and docs, 5c email asks and leaving, 5d plans and billing. The Shopify development store is left out for now. It needs a store to try it on.
+
+The design was approved on 24 December 2026. Where 5a differs from the sections above:
+
+| The spec says | 5a does | Why |
+|---|---|---|
+| An editor for a shop's own policy | Four day counts, and up to 10 clauses of the shop's own as part 8. The other wording is fixed | The gate's checks are written against it. Other words would say one thing while code checked another |
+| Tables `policies`, `policy_versions`, `clauses` | One table, `policy_versions` | A version is four numbers and a list of clauses |
+| The gate has the rules of section 5 | One more, before the limits: a draft that does more than reply and names a shop's own clause asks. No saved answer clears it | Code cannot check what such a clause means. A model that follows it and names a built-in clause is not caught |
+| Limits: one row per action | An amount and "Always ask" for each action with money or goods, only the switch for a return label, nothing for replies, and two volume limits. An amount stops at $10,000, a day at $100,000, a customer at 100 actions | A reply moves nothing. The upper bounds catch a slip of the finger |
+| Each change previews "would have asked 11 more times last month" | How many drafts of the last 90 days would have stopped at a limit, and how many fewer. The volume limits are not counted | The gate cannot be run again on old cases. A later rule might still ask, so nothing says "would have gone out" |
+| Not settled: which version an open case goes by | It keeps the policy it opened under. The gate reads the newest limits. Its page says what it "opened under" | A new policy must not change a question that waits. A lowered limit must hold at once |
+| An answer saved under another policy version stops until confirmed | It counts for the version of its own case, and each version a person confirmed it for. A confirm covers only the newest policy that was on the screen | An answer saved from a sample case works for the next one, whatever policy the shop has saved |
+| Confirming puts an answer back | A late-parcel answer cannot be confirmed when the days to report damage have changed | Its words and conditions hold the old number, and the database refuses to change them |
+| Not in this plan: sample cases under a shop's own settings | They run under the built-in policy, and the shop's limits still hold them | They are recordings made under that policy. A visitor should see their own limit work |
+| Not in this plan: two admins at once | A save made from an older version is refused, and the page shows what the other changed. Own clauses are kept or replaced as a whole list | Nobody should undo a change they have not seen. Merging clauses one by one would move the numbers that others cite |
+| Navigation: Limits, Connections and Settings | One entry, Settings, holds Account, Limits and Policy | Five entries fit a phone |
+| After an approval, the answer is offered for judgement questions | When a limit stopped the draft first, the page says why there is nothing to save, and what would bring the policy's question up | A person who followed the first run would otherwise find nothing to save and no reason |
+
+**State, 25 December 2026.** 5a is built. It made no model call. With the built-in policy and limits every prompt is the same as before, byte for byte, so the crew is still `crew-c544bbcd` and its scores stand. 5b, 5c and 5d are not built.
 
 ### README at launch
 

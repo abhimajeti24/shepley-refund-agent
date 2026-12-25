@@ -27,6 +27,7 @@ Anyone may open the front page, the Results and Privacy pages and the sign-in sc
 | Where nothing can carry a case on, its question offers only taking over, so no answer makes it ask again | `tests/asks.test.ts`, `tests/flows/samples.test.ts` |
 | A run that **Stop all runs** has held 10 times hands its case to a person at the next stop | `tests/flows/case.flow.test.ts` |
 | A shop keeps 100 saved answers | `tests/save-answer.test.ts` |
+| A shop keeps 50 versions of its limits and 50 of its policy | `tests/limits.test.ts`, `tests/policy-save.test.ts` |
 | A shop takes 20 undos. Cases undone at the same moment can pass this by a few | `tests/asks.test.ts` |
 | A reason holds 1,000 characters, a changed reply 5,000, and it cites 20 clauses of 20 characters at most | `tests/asks.test.ts` |
 | A saved answer's question and ruling hold 300 characters each | `tests/save-answer.test.ts` |
@@ -58,12 +59,20 @@ Not covered: the 5 tries are counted by IP address, so an office shares them, an
 | Scripts without the page's nonce do not run | `tests/proxy.test.ts`, `e2e/first-run.spec.ts` |
 | A customer's message cannot save an answer, change one or pass for one, and no answer is offered for saving on a message flagged as trying to steer | `tests/poisoning.test.ts` |
 | Only an approver or an admin can save, edit, confirm or stop an answer | `tests/save-answer.test.ts`, `e2e/answers.spec.ts` |
+| Only an admin can save limits or the policy. The function that writes checks it, not only the screen | `tests/limits.test.ts`, `tests/policy-save.test.ts` |
+| Saving limits or the policy needs a sign-in from the last 24 hours | `tests/auth.test.ts`, `e2e/settings.spec.ts` |
+| The app cannot change or delete a saved version of the policy: the database refuses | `tests/tenancy.test.ts` |
+| A draft that names a clause the shop wrote itself goes to a person, unless it only sends a reply | `tests/gate.test.ts` |
+| A customer's message cannot write a clause into the policy | `tests/poisoning.test.ts` |
+| A case keeps the policy it opened under. The gate reads the newest limits, also for a case already open, and again right before an action goes out that no person approved | `tests/flows/case.flow.test.ts` |
 | The app cannot change or delete a saved answer's words, actions or conditions: the database refuses | `tests/answers.test.ts`, `tests/tenancy.test.ts` |
 | One workspace cannot see, use or change another's saved answers | `tests/tenancy.test.ts`, `tests/save-answer.test.ts` |
-| A saved answer does not get past a limit, a missing fact, a flagged message, unusual volume, the Checker's objection or an earlier "no" | `tests/gate.test.ts` |
+| A saved answer does not get past a limit, a clause the shop wrote itself, a missing fact, a flagged message, unusual volume, the Checker's objection or an earlier "no" | `tests/gate.test.ts` |
 | After a person's "no" on a case, a saved answer cannot let another action through on a question that is still open. Only a reply can go out alone | `tests/gate.test.ts` |
 | On a question the policy never mentions, a saved answer can only send a reply. It cannot move money or goods | `tests/answers.test.ts`, `tests/gate.test.ts` |
-| An answer that was stopped, marked wrong, not looked at for 180 days or saved under another policy is not used. This is checked again right before an action goes out that no person approved | `tests/answers.test.ts`, `tests/flows/case.flow.test.ts` |
+| An answer that was stopped, marked wrong or not looked at for 180 days is not used. Nor is one on a case whose policy version it was neither given under nor confirmed for. This is checked again right before an action goes out that no person approved | `tests/answers.test.ts`, `tests/gate.test.ts`, `tests/save-answer.test.ts`, `tests/flows/case.flow.test.ts` |
 | No secret is committed | Gitleaks scans the full history on every change |
+
+What the gate cannot see: it reads only the clauses a draft names. A draft that follows a shop's own clause but names a built-in one is judged as a built-in draft, and can go out alone within the limits. A reply may rest on an own clause and go out alone, so a clause can change what customers are told. That is why only an admin can write one.
 
 If you find a way around any of these, that is exactly the report we want.

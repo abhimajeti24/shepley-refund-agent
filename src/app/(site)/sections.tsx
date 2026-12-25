@@ -235,7 +235,7 @@ const life: { step: string; kept: boolean; what: string }[] = [
   {
     step: "Looked at again",
     kept: false,
-    what: `After ${REVIEW_DAYS} days, or when the policy changes, it is no longer used. ${product.name} asks again until a person has looked at it.`,
+    what: `After ${REVIEW_DAYS} days it is no longer used, and after a policy change it is no longer used for new cases. ${product.name} asks again until a person has looked at it.`,
   },
   {
     step: "Stopped",
