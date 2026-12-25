@@ -138,7 +138,7 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 
 **The front page's case cannot drift from the product.** [`tests/flows/demo.flow.test.ts`](tests/flows/demo.flow.test.ts) plays its case through the real gate, database and executor on each choice a visitor has. The page shows a file made from that run, and the test fails when the product would now say something else.
 
-**A guest is an ordinary account with one more column.** The same screens and row-level security serve a guest, and what a guest may not do is refused on the server. A durable run sleeps for a day and then [deletes the guest and the shop](src/guest/close.ts), with a sweep behind it in case the run is lost.
+**A guest is an ordinary account with one more column.** The same screens and row-level security serve a guest, and what a guest may not do is refused on the server. A durable run sleeps for a day and then [deletes the guest and the shop](src/leaving/close.ts), with a sweep behind it in case the run is lost.
 
 **Injected scripts do not run.** Every page has a Content Security Policy with a fresh nonce per request. A browser test plants a script and checks that nothing happens.
 
@@ -192,7 +192,8 @@ The browser tests run in Chromium only. The last of them fail when the front pag
 |---|---|
 | `src/app`, `src/api` | Pages and API routes, and what a key can do |
 | `src/site` | The data behind the front page, the Results page and the docs |
-| `src/guest` | Guest shops: how one is opened, limited and deleted |
+| `src/guest` | Guest shops: how one is opened and limited |
+| `src/leaving` | Deleting a guest shop or an account, and what is left to do after it |
 | `src/auth` | Sign-in, roles and the check that runs before every request |
 | `src/db` | Tables, connections and the workspace transaction |
 | `src/crew` | The crew: its prompts, its workers, the supervisor's loop and the journal a crashed run resumes from |

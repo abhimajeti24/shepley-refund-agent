@@ -1,0 +1,361 @@
+import { randomUUID } from "node:crypto";
+import { and, asc, eq, lt, ne, sql } from "drizzle-orm";
+import { createHook, sleep } from "workflow";
+import { deleteRuns, getHookByToken, getRun, start } from "workflow/api";
+import { HookNotFoundError } from "workflow/errors";
+import {
+  closing,
+  invitation,
+  member,
+  organization,
+  session,
+  user,
+  verification,
+} from "@/db/auth-schema";
+import {
+  type AuthTx,
+  authDb,
+  authTransaction,
+  type Tx,
+  withWorkspace,
+} from "@/db/client";
+import { asks, cases, proposals } from "@/db/schema";
+import { wake } from "@/flows/wake";
+import { guestLimits } from "@/guest/limits";
+import { dropData, logError } from "@/lib/log";
+
+// What this file exports besides the workflows is marked as a step, so that the
+// database stays out of the workflows' bundle. Called from anywhere else, a step
+// is a plain function.
+//
+// A shop is deleted in one transaction, and what the host still has of it is
+// not: its runs wait on hooks, and keep what they stored. So that transaction
+// writes both down in `closing`. A row there is work that is left, and whoever
+// finds it may do all of it again.
+
+/** Closes a guest shop when its time is up, or ends when it was closed before. */
+export async function closeFlow(userId: string, at: Date): Promise<void> {
+  "use workflow";
+  const closed = createHook<Record<string, never>>({
+    token: `close:${userId}`,
+  });
+  await Promise.race([sleep(at), closed]);
+  // Before the step, so that its own wake finds nobody here.
+  closed.dispose();
+  await closeShop(userId);
+}
+
+/**
+ * Deletes a guest and their shop with everything in it, and ends the runs that
+ * wait there. Does nothing unless the user is a guest, so it is safe to repeat:
+ * after a crash the next call wakes whom this one did not. Their runs store
+ * nothing past their end, so there is nothing else to do.
+ */
+export async function closeShop(userId: string): Promise<void> {
+  "use step";
+  await oncePastDeadlock(() => deleteGuest(userId));
+  const left = await leftOf(userId);
+  if (!left) return;
+  await wakeAll(left.hooks);
+  await forget(userId);
+}
+
+/**
+ * Deletes a person and, for an admin, their workspace with everyone's work in
+ * it. The other people in it keep their accounts. "left" also when they were
+ * gone before. The rest is finished by `finishFlow`. Whether they may ask for
+ * this is for the caller to know.
+ */
+export async function leave(userId: string): Promise<"left" | "forbidden"> {
+  "use step";
+  const done = await oncePastDeadlock(() => deletePerson(userId));
+  if (done === "forbidden") return done;
+  if (done)
+    // They are gone, whatever becomes of this: then the sweep does the rest.
+    await start(finishFlow, [done.left], { experimental_retention: 0 }).catch(
+      (e) => logError("finishing a deletion", e),
+    );
+  return "left";
+}
+
+/** Ends the runs of a deleted workspace, and then deletes what they stored. */
+export async function finishFlow(id: string): Promise<void> {
+  "use workflow";
+  // Only a head start for the runs: the last step wakes them all again.
+  await wakeStep(id).catch(() => {});
+  // A woken run needs a moment to see that its shop is gone, and to end.
+  await sleep("1m");
+  await finishClosing(id);
+}
+
+async function wakeStep(id: string) {
+  "use step";
+  await wakeAll((await leftOf(id))?.hooks ?? []);
+}
+
+/**
+ * Does all that is left of a deletion, and then forgets it. A run that still
+ * goes is cancelled: its shop is gone, so it has nothing to finish.
+ */
+export async function finishClosing(id: string): Promise<void> {
+  "use step";
+  const left = await leftOf(id);
+  if (!left) return;
+  // One that cannot be woken must not keep the others' data: it is cancelled.
+  // It fails at the end all the same, since a run nobody wrote down has only
+  // its hook.
+  let unwoken: unknown;
+  await wakeAll(left.hooks).catch((e) => {
+    unwoken = e;
+  });
+  await erase([...left.runIds, ...(await unwritten(left.hooks))]);
+  if (unwoken) throw unwoken;
+  await forget(id);
+}
+
+/**
+ * Closes guest shops that outlived their own run by an hour, and finishes the
+ * deletions of an hour ago whose own run did not. The next press does the rest.
+ */
+export async function sweep(now: Date): Promise<void> {
+  "use step";
+  const hoursAgo = (hours: number) => new Date(+now - hours * 3_600_000);
+  const late = await authDb
+    .select({ id: user.id })
+    .from(user)
+    .where(
+      and(
+        eq(user.guest, true),
+        lt(user.createdAt, hoursAgo(guestLimits.hours + 1)),
+      ),
+    )
+    .orderBy(asc(user.createdAt))
+    .limit(5);
+  for (const { id } of late)
+    await closeShop(id).catch((e) => logError("closing a guest shop", e));
+  const unfinished = await authDb
+    .select({ id: closing.id })
+    .from(closing)
+    .where(lt(closing.createdAt, hoursAgo(1)))
+    .orderBy(asc(closing.createdAt))
+    .limit(5);
+  for (const { id } of unfinished)
+    await finishClosing(id).catch((e) => logError("finishing a deletion", e));
+}
+
+/**
+ * Someone was answering: they held the case and needed the shop's row, this
+ * held that row and needed the case, so Postgres stopped this one. Then it is
+ * tried once more.
+ */
+const oncePastDeadlock = <T>(fn: () => Promise<T>) =>
+  fn()
+    .catch((e) => {
+      if (e.cause?.code !== "40P01") throw e;
+      return fn();
+    })
+    .catch(dropData);
+
+/** Two at once wait for each other here, and the second finds nobody. */
+const lockPerson = async (tx: AuthTx, userId: string) => {
+  const [found] = await tx
+    .select({ id: user.id, email: user.email, guest: user.guest })
+    .from(user)
+    .where(eq(user.id, userId))
+    .for("update");
+  return found;
+};
+
+/** No new case or ask can be stored from here on: its foreign key needs this row. */
+const lockShop = async (tx: AuthTx, shop: string) => {
+  const found = await tx
+    .select({ id: organization.id })
+    .from(organization)
+    .where(eq(organization.id, shop))
+    .for("update");
+  return found.length > 0;
+};
+
+const deleteGuest = (userId: string) =>
+  authTransaction(async (tx) => {
+    const guest = await lockPerson(tx, userId);
+    if (!guest?.guest) return;
+    // The shop made for them has their id. Whatever else they are a member of
+    // by now is not touched.
+    const shop = (await lockShop(tx, userId)) ? userId : null;
+    // Under their id, so that the next `closeShop` for them finds it.
+    await deleteAll(tx, userId, guest, shop, [`close:${userId}`]);
+  });
+
+/** Gives the id under which it is written down what is left, if anything is. */
+const deletePerson = (userId: string) =>
+  authTransaction(async (tx) => {
+    const person = await lockPerson(tx, userId);
+    if (!person) return null;
+    const theirs = tx
+      .select({ shop: member.organizationId, role: member.role })
+      .from(member)
+      .where(eq(member.userId, userId));
+    // Shop before member, the order in which deleting a shop takes them. So the
+    // role is read again after the wait: it may have changed, or gone with a
+    // shop that another admin deleted. No new one can come: that needs the
+    // person's row.
+    const [before] = await theirs;
+    if (before) await lockShop(tx, before.shop);
+    const [now] = await theirs.for("update");
+    if (now && now.role !== "admin") return "forbidden" as const;
+    // An id of its own: it says nothing about them, and no call for a guest
+    // can take it.
+    const left = randomUUID();
+    return (await deleteAll(tx, left, person, now?.shop ?? null))
+      ? { left }
+      : null;
+  });
+
+/**
+ * Deletes this person and this shop, whose rows are locked, and writes down
+ * under `id` what is left to do. False when nothing is.
+ */
+async function deleteAll(
+  tx: AuthTx,
+  id: string,
+  person: { id: string; email: string },
+  shop: string | null,
+  hooks: string[] = [],
+): Promise<boolean> {
+  const runIds: string[] = [];
+  if (shop) {
+    const runs = await withWorkspace(shop, runsIn);
+    hooks.push(...runs.hooks);
+    runIds.push(...runs.runIds);
+    // The sessions of the others stay, and no foreign key clears this.
+    await tx
+      .update(session)
+      .set({ activeOrganizationId: null })
+      .where(eq(session.activeOrganizationId, shop));
+    await tx.delete(organization).where(eq(organization.id, shop));
+  }
+  // No foreign key leads to these. A sign-in link holds the address as it was
+  // typed, and a passkey that was begun holds the id. Compared with the quotes
+  // around it, so that a@x.com does not take aa@x.com with it.
+  const holds = (key: string, value: string) =>
+    sql`position(${`"${key}":${JSON.stringify(value.toLowerCase())}`} in lower(${verification.value})) > 0`;
+  await tx
+    .delete(verification)
+    .where(sql`${holds("email", person.email)} or ${holds("id", person.id)}`);
+  await tx
+    .delete(invitation)
+    .where(eq(sql`lower(${invitation.email})`, person.email.toLowerCase()));
+  await tx.delete(user).where(eq(user.id, person.id));
+  if (!hooks.length && !runIds.length) return false;
+  await tx.insert(closing).values({ id, hooks, runIds });
+  return true;
+}
+
+/**
+ * Every hook a run of this shop can be waiting on, and every run that was
+ * written down. Answered asks too: the wake after an answer can be lost, and
+ * once the shop is gone nobody can answer again. The rest find no run, which is
+ * quiet. Only a closed case is surely past them all. A case whose run was not
+ * written down leaves the token it was started with, which names that run.
+ */
+async function runsIn(tx: Tx) {
+  const asked = await tx
+    .select({ id: asks.id })
+    .from(asks)
+    .innerJoin(cases, eq(cases.id, asks.caseId))
+    .where(ne(cases.state, "closed"));
+  const proposed = await tx
+    .select({ id: proposals.id })
+    .from(proposals)
+    .innerJoin(cases, eq(cases.id, proposals.caseId))
+    .where(ne(cases.state, "closed"));
+  const opened = await tx
+    .select({ id: cases.id, runId: cases.runId })
+    .from(cases);
+  return {
+    hooks: [
+      ...asked.map(({ id }) => `ask:${id}`),
+      ...proposed.map(({ id }) => `resume:${id}`),
+      ...opened.flatMap(({ id, runId }) => (runId ? [] : [`case:${id}`])),
+    ],
+    runIds: opened.flatMap(({ runId }) => runId ?? []),
+  };
+}
+
+const leftOf = async (id: string) => {
+  const [found] = await authDb
+    .select({ hooks: closing.hooks, runIds: closing.runIds })
+    .from(closing)
+    .where(eq(closing.id, id))
+    .catch(dropData);
+  return found;
+};
+const forget = (id: string) =>
+  authDb.delete(closing).where(eq(closing.id, id)).catch(dropData);
+
+/** `deleteRuns` takes no more at once, and the host is not asked for more either. */
+const AT_ONCE = 100;
+const inLots = <T>(all: T[]) =>
+  Array.from({ length: Math.ceil(all.length / AT_ONCE) }, (_, i) =>
+    all.slice(i * AT_ONCE, (i + 1) * AT_ONCE),
+  );
+/** The token a run was started with. Nothing in the run waits on it. */
+const isStart = (token: string) => token.startsWith("case:");
+
+/**
+ * Each run finds its shop gone and ends. A wake that fails must not keep the
+ * others from theirs, so it is thrown only after all were tried.
+ */
+async function wakeAll(hooks: string[]): Promise<void> {
+  const failed: unknown[] = [];
+  for (const lot of inLots(hooks.filter((token) => !isStart(token))))
+    await Promise.all(
+      lot.map((token) => wake(token).catch((e) => failed.push(e))),
+    );
+  if (failed.length) throw failed[0];
+}
+
+/** The runs that only the token of their start names. */
+async function unwritten(hooks: string[]): Promise<string[]> {
+  const runIds: string[] = [];
+  for (const lot of inLots(hooks.filter(isStart)))
+    await Promise.all(
+      lot.map(async (token) => {
+        try {
+          runIds.push((await getHookByToken(token)).runId);
+        } catch (e) {
+          // Its run never started, or it is from before runs had such a token.
+          if (!HookNotFoundError.is(e)) throw e;
+        }
+      }),
+    );
+  return runIds;
+}
+
+/** Deletes what the host stored of these runs. One that still goes is cancelled first. */
+async function erase(runIds: string[]): Promise<void> {
+  let left = 0;
+  for (const lot of inLots([...new Set(runIds)])) {
+    const still = await kept(lot);
+    if (!still.length) continue;
+    // One that ended meanwhile cannot be cancelled: the second look tells.
+    await Promise.all(
+      still.map((id) =>
+        getRun(id)
+          .cancel()
+          .catch(() => {}),
+      ),
+    );
+    left += (await kept(still)).length;
+  }
+  if (left) throw new Error(`${left} run(s) could not be deleted`);
+}
+
+/** Tries to delete these, and gives those that still have their data. */
+async function kept(runIds: string[]): Promise<string[]> {
+  const { results } = await deleteRuns(runIds);
+  return results
+    .filter(({ outcome }) => outcome === "skipped" || outcome === "failed")
+    .map(({ runId }) => runId);
+}

@@ -5,6 +5,7 @@ import {
   check,
   index,
   integer,
+  jsonb,
   pgSchema,
   text,
   timestamp,
@@ -181,6 +182,18 @@ export const apiKey = auth.table(
   },
   (t) => [index("api_key_organization_id_idx").on(t.organizationId)],
 );
+
+/**
+ * What is left to do once a shop is gone, written down in the transaction that
+ * deletes it: the hooks its runs wait on, and the runs whose stored data goes.
+ * It names no person and points at nothing, so nothing takes it along.
+ */
+export const closing = auth.table("closing", {
+  id: text("id").primaryKey(),
+  hooks: jsonb("hooks").$type<string[]>().notNull(),
+  runIds: jsonb("run_ids").$type<string[]>().notNull(),
+  createdAt: at("created_at").notNull().defaultNow(),
+});
 
 export const rateLimit = auth.table("rate_limit", {
   id: text("id").primaryKey(),

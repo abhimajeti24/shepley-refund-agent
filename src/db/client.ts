@@ -52,7 +52,7 @@ async function connected<T>(
 }
 
 type AuthDb = NodePgDatabase<typeof authSchema>;
-type AuthTx = Parameters<Parameters<AuthDb["transaction"]>[0]>[0];
+export type AuthTx = Parameters<Parameters<AuthDb["transaction"]>[0]>[0];
 
 /** A transaction on the sign-in tables. Use this, not authDb.transaction. */
 export const authTransaction = <T>(fn: (tx: AuthTx) => Promise<T>) =>

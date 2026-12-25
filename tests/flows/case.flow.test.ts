@@ -32,6 +32,7 @@ import { answerAsk, stopAll, undo } from "@/flows/start";
 import { wake } from "@/flows/wake";
 import { gate } from "@/gate/gate";
 import { defaultLimits, saveLimits } from "@/gate/limits";
+import { leave } from "@/leaving/close";
 import { recordUses } from "@/memory/answers";
 import { answerDetail, usedOn } from "@/memory/queries";
 import { markWrong, retireAnswer } from "@/memory/save";
@@ -2352,6 +2353,31 @@ describe.concurrent("a case as a durable run", () => {
       await wake(`ask:${askId}`);
       expect(await run.returnValue).toBe("gone");
       expect(mailed(email)).toEqual([]);
+    });
+
+    test.for([
+      { name: "during the five minutes", mails: 0, sending: false },
+      { name: "during the day", mails: 1, sending: false },
+      { name: "while the first mail is being sent", mails: 1, sending: true },
+      { name: "while the reminder is being sent", mails: 2, sending: true },
+    ])("its workspace is deleted $name: it ends as gone, and no mail follows", async ({
+      mails,
+      sending,
+    }) => {
+      const { userId, email, run } = await waiting();
+      const { promise, resolve } = Promise.withResolvers<undefined>();
+      const lengths = [5 * minutes, 24 * hours];
+      for (let i = 0; i < mails; i++) {
+        await sleeping(run, lengths[i]);
+        if (sending && i === mails - 1) instead.set(email, () => promise);
+        await pass(run, lengths[i]);
+      }
+      if (!sending) await sleeping(run, lengths[mails]);
+      await until(() => expect(mailed(email)).toHaveLength(mails));
+      expect(await leave(userId)).toBe("left");
+      resolve(undefined);
+      expect(await run.returnValue).toBe("gone");
+      expect(mailed(email)).toHaveLength(mails);
     });
 
     test.for([

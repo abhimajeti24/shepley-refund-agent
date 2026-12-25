@@ -13,8 +13,9 @@ import { auth } from "@/auth/server";
 import { authTransaction, withWorkspace } from "@/db/client";
 import { asks, cases, proposals, shopOrders } from "@/db/schema";
 import { startCase, startSampleCase, stopAll } from "@/flows/start";
-import { closeFlow, closeShop, sweep } from "@/guest/close";
+import { wake } from "@/flows/wake";
 import { closesAt } from "@/guest/limits";
+import { closeFlow, closeShop, leave, sweep } from "@/leaving/close";
 import { env } from "@/lib/env";
 import { seedSampleShop } from "@/shop/seed";
 import {
@@ -43,13 +44,17 @@ vi.mock("@/shop/seed", async (real) => {
   const it = await real<typeof import("@/shop/seed")>();
   return { ...it, seedSampleShop: vi.fn(it.seedSampleShop) };
 });
-vi.mock("@/guest/close", async (real) => {
-  const it = await real<typeof import("@/guest/close")>();
+vi.mock("@/leaving/close", async (real) => {
+  const it = await real<typeof import("@/leaving/close")>();
   return { ...it, sweep: vi.fn(it.sweep) };
 });
 vi.mock("@/db/client", async (real) => {
   const it = await real<typeof import("@/db/client")>();
   return { ...it, authTransaction: vi.fn(it.authTransaction) };
+});
+vi.mock("@/flows/wake", async (real) => {
+  const it = await real<typeof import("@/flows/wake")>();
+  return { ...it, wake: vi.fn(it.wake) };
 });
 const lost = () => new Error("connection lost");
 
@@ -572,7 +577,178 @@ describe("closing a guest shop", () => {
   });
 });
 
+/** What is written down as left to do for this id. */
+const noteOf = async (id: string) => {
+  const { rows } = await owner.query<{ hooks: string[]; run_ids: string[] }>(
+    "select hooks, run_ids from auth.closing where id = $1",
+    [id],
+  );
+  return rows[0];
+};
+/** The shop is deleted, and then the process dies: no run is woken. */
+async function diedAfterDeleting(userId: string) {
+  vi.mocked(wake).mockRejectedValue(lost());
+  await expect(closeShop(userId)).rejects.toThrow("connection lost");
+  vi.mocked(wake).mockReset();
+}
+
+describe("what is left is written down first", () => {
+  test("a crash right after the deletion: the next try wakes every run, also one whose ask opened a moment before", async () => {
+    const { member } = await open();
+    const closing = await waitingOn(`close:${member.userId}`);
+    const [first, second] = [await asked(member), await asked(member)];
+    // An ask that is stored while the closing already waits for the shop's row.
+    const late = `ask_${crypto.randomUUID()}`;
+    const client = await owner.connect();
+    try {
+      await client.query("begin");
+      await client.query(
+        `insert into asks (workspace_id, id, case_id, rule, question, found, would_do)
+         values ($1, $2, $3, 'broken', 'What now?', '[]', '')`,
+        [member.workspaceId, late, first.caseId],
+      );
+      const died = diedAfterDeleting(member.userId);
+      const {
+        rows: [{ pid }],
+      } = await client.query("select pg_backend_pid() as pid");
+      await until(async () => {
+        const { rowCount } = await owner.query(
+          "select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))",
+          [pid],
+        );
+        expect(rowCount).toBe(1);
+      });
+      await client.query("commit");
+      await died;
+    } finally {
+      client.release();
+    }
+    expect(await rowsOf(member)).toEqual([]);
+    const hooks = [
+      `close:${member.userId}`,
+      `ask:${first.askId}`,
+      `ask:${second.askId}`,
+      `ask:${late}`,
+    ];
+    expect((await noteOf(member.userId)).hooks).toEqual(
+      expect.arrayContaining(hooks),
+    );
+    expect(await first.run.status).toBe("running");
+
+    await closeShop(member.userId);
+    const woken = vi.mocked(wake).mock.calls.map(([token]) => token);
+    expect(woken).toEqual(expect.arrayContaining(hooks));
+    for (const run of [closing, first.run, second.run]) await ended(run);
+    expect(await noteOf(member.userId)).toBeUndefined();
+  });
+
+  test.for([
+    {
+      name: "the connection is lost at the very end",
+      fail: async () => {
+        const { authTransaction: really } =
+          await vi.importActual<typeof import("@/db/client")>("@/db/client");
+        vi.mocked(authTransaction).mockImplementationOnce((fn) =>
+          really(async (tx) => {
+            await fn(tx);
+            throw lost();
+          }),
+        );
+        return "connection lost";
+      },
+    },
+    {
+      name: "it cannot be written down",
+      fail: async (userId: string) => {
+        await owner.query("insert into auth.closing values ($1, '[]', '[]')", [
+          userId,
+        ]);
+        return "duplicate key";
+      },
+    },
+  ])("a deletion that fails deletes nothing, and leaves nothing to do: $name", async ({
+    fail,
+  }) => {
+    const { member } = await open();
+    const { run } = await asked(member);
+    const before = await rowsOf(member);
+    const why = await fail(member.userId);
+    await expect(closeShop(member.userId)).rejects.toThrow(why);
+    expect(await rowsOf(member)).toEqual(before);
+    expect((await noteOf(member.userId))?.hooks ?? []).toEqual([]);
+    expect(wake).not.toHaveBeenCalled();
+    expect(await run.status).toBe("running");
+    await owner.query("delete from auth.closing where id = $1", [
+      member.userId,
+    ]);
+  });
+
+  test("a crash in its own run: the next try of that step finishes it", async () => {
+    const { member } = await open();
+    const closing = await waitingOn(`close:${member.userId}`);
+    const { run } = await asked(member);
+    await diedAfterDeleting(member.userId);
+    await letItGo(closing);
+    for (const r of [closing, run]) await ended(r);
+    expect(await noteOf(member.userId)).toBeUndefined();
+  });
+});
+
 describe("sweeping", () => {
+  const aged = (id: string, minutes: number) =>
+    owner.query("update auth.closing set created_at = $2 where id = $1", [
+      id,
+      new Date(Date.now() - minutes * 60_000),
+    ]);
+
+  test("what is left of two hours ago is finished, what is left of five minutes ago is not touched", async () => {
+    const [old, young] = [await open(), await open()];
+    const runs = [
+      (await asked(old.member)).run,
+      (await asked(young.member)).run,
+    ];
+    for (const [{ member }, minutes] of [
+      [old, 120],
+      [young, 5],
+    ] as const) {
+      await diedAfterDeleting(member.userId);
+      await aged(member.userId, minutes);
+    }
+    await sweep(new Date());
+    expect(await noteOf(old.member.userId)).toBeUndefined();
+    await until(async () => expect(await runs[0].status).not.toBe("running"));
+    expect(await noteOf(young.member.userId)).toBeDefined();
+    expect(await runs[1].status).toBe("running");
+    await closeShop(young.member.userId);
+    await ended(runs[1]);
+  });
+
+  test("a real workspace whose last run did not start: it is deleted all the same, and the sweep does the rest", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { headers } = await createWorkspace(await signIn(newEmail()), "Tarn");
+    const member = await requireMember(headers);
+    const { run } = await asked(member);
+    vi.mocked(start).mockRejectedValueOnce(lost());
+    expect(await leave(member.userId)).toBe("left");
+    expect(log.mock.calls).toEqual([
+      [expect.stringContaining("connection lost")],
+    ]);
+    expect(await rowsOf(member)).toEqual([]);
+    const { rows } = await owner.query<{ id: string }>(
+      "select id from auth.closing where run_ids ? $1",
+      [run.runId],
+    );
+    expect(rows).toHaveLength(1);
+    // Too early for the sweep, then not.
+    await sweep(new Date());
+    expect(await noteOf(rows[0].id)).toBeDefined();
+    await aged(rows[0].id, 61);
+    await sweep(new Date());
+    expect(await noteOf(rows[0].id)).toBeUndefined();
+    const { input } = await (await getWorld()).runs.get(run.runId);
+    expect(input).toBeUndefined();
+  });
+
   test("a shop 25 hours old is swept by the next guest, one 24 hours old is not", async () => {
     const [old, young] = [await open(), await open()];
     await age(old.member.userId, 25);
@@ -875,6 +1051,18 @@ describe("closing now", () => {
       problem: "Only a guest shop can be closed.",
     });
     expect(await rowsOf(member)).toEqual(before);
+  });
+
+  test("its runs cannot be told yet: it is closed, and nobody hears otherwise", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { member, headers } = await open();
+    asking = headers;
+    vi.mocked(wake).mockRejectedValue(lost());
+    expect(await sentTo(closeShopAction())).toBe("/");
+    expect(await rowsOf(member)).toEqual([]);
+    vi.mocked(wake).mockReset();
+    await closeShop(member.userId);
+    expect(await noteOf(member.userId)).toBeUndefined();
   });
 
   test("closing that fails says so, and the shop stays", async () => {
