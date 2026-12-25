@@ -515,10 +515,12 @@ async function changedQuestion(
   // What a person chose alone cites no clause, so the gate always asks about it.
   // Its reasons are meant for a draft. Here the change is the reason.
   const own = verdict.result === "ask" && (await byHand(tx, p));
-  return questionFor(p, own ? { result: "act" } : verdict, [
+  const question = questionFor(p, own ? { result: "act" } : verdict, [
     orderChanged,
     ...changes,
   ]);
+  // What the policy leaves open is kept all the same: a no here must hold for it.
+  return own ? { ...question, open: verdict.open } : question;
 }
 
 async function executeStep(

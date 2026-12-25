@@ -413,7 +413,10 @@ describe.concurrent("what is offered", () => {
     expect(await offer(ws, askId)).toBeNull();
   });
 
-  test("no offer: what a person finished by hand, also when the gate asks about it later", async () => {
+  test.each([
+    "late_parcel",
+    "facts_changed",
+  ])("no offer: what a person finished by hand, also when it is asked about later as %s", async (rule) => {
     const ws = await shop(parcel(34, 9));
     const about = { caseId: "case1", found: [], wouldDo: "" };
     await withWorkspace(ws, async (tx) => {
@@ -455,7 +458,7 @@ describe.concurrent("what is offered", () => {
       const { id } = await openAsk(tx, {
         ...about,
         proposalId: mine.id,
-        rule: verdict.rule,
+        rule,
         question: verdict.why,
         open: verdict.open,
       });

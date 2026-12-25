@@ -1475,6 +1475,79 @@ describe.concurrent("a case as a durable run", () => {
     });
   });
 
+  test("a no to that question holds for what it left open, whatever is saved", async () => {
+    const replacement = {
+      ...refundHat,
+      action: "replacement",
+      amountCents: null,
+      reply: "A new hat is on its way.",
+    };
+    const ws = await replayed(
+      [
+        json("intake", form),
+        delegates("ask_person", {
+          reason: "missing_fact",
+          question: "Which hat was it?",
+          found: [],
+          wouldDo: "",
+        }),
+        ...drafted(replacement),
+      ],
+      { setup: late },
+    );
+    // Lets the replacement out alone, were it not for the no.
+    await withWorkspace(ws, (tx) =>
+      seedAnswer(
+        tx,
+        { ...lateYes, actions: ["refund", "replacement"] },
+        new Date(),
+      ),
+    );
+    const run = await begin(ws);
+    const first = await asked(run, ws);
+    await stopAll(admin(ws), true);
+    await answer(ws, first, {
+      choice: "change",
+      proposal: { ...refundHat, clauses: [] } as Proposal,
+      seenHash: "",
+      facts: await withWorkspace(ws, (tx) => factsOf(tx, 10001)),
+    });
+    await heldBack(run, ws);
+    await withWorkspace(ws, (tx) =>
+      tx
+        .update(shopOrders)
+        .set({ refundedCents: 500 })
+        .where(eq(shopOrders.id, "o1")),
+    );
+    await stopAll(admin(ws), false);
+    const again = await asked(run, ws);
+    expect
+      .soft((await outOf(ws)).asks.find((a) => a.id === again))
+      .toMatchObject({
+        rule: "facts_changed",
+        found: [
+          "The order changed while this waited:",
+          "$5.00 more was refunded.",
+        ],
+        open: [{ kind: "late_parcel", known: true }],
+      });
+    expect(
+      await answer(ws, again, { choice: "decline", reason: "Too late." }),
+    ).toEqual({ ok: true });
+
+    const last = await asked(run, ws);
+    const { asks: all, actions } = await outOf(ws);
+    expect(all.find((a) => a.id === last)).toMatchObject({
+      rule: "late_parcel",
+      question: "Send a replacement for order 10001?",
+      found: [
+        "A person said no on this case while this question was open.",
+        lateLine,
+      ],
+    });
+    expect(actions).toEqual([]);
+  });
+
   test("a reply that names an order nobody has goes out by itself, as before", async () => {
     const reply = {
       ...refundHat,
