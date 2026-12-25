@@ -424,6 +424,8 @@ test("what is said of a no, of credit and of who may answer", () => {
   expect(shown["/docs/decides"]).toContain(
     "Store credit is not tied to an item, so two cases can each give some.",
   );
+  // The form and the order's page show it.
+  expect(shown["/docs/decides"]).not.toContain("does not show credit");
   expect(shown["/docs/recorded"]).toContain(
     "If you decline in a sample case, the agents do not read your reason.",
   );

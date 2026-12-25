@@ -290,6 +290,8 @@ export function FinishForm({
               {dollars(order.totalCents)} paid
               {order.refundedCents > 0 &&
                 `, ${dollars(order.refundedCents)} refunded before`}
+              {order.facts.storeCreditCents > 0 &&
+                `, ${dollars(order.facts.storeCreditCents)} in store credit before`}
             </p>
           )}
           <Problem of={`${ids}-order`} text={said} />

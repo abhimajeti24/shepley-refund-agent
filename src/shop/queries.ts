@@ -1,6 +1,7 @@
-import { and, desc, eq, lt } from "drizzle-orm";
+import { and, desc, eq, lt, sum } from "drizzle-orm";
 import type { Tx } from "@/db/client";
 import {
+  shopActions,
   shopCustomers,
   shopOrderLines,
   shopOrders,
@@ -103,6 +104,24 @@ export async function getOrder(tx: Tx, number: number) {
   return { ...order, lines, shipment: shipment ?? null };
 }
 export type OrderDetail = NonNullable<Awaited<ReturnType<typeof getOrder>>>;
+
+/** What an order had in store credit, in cents. */
+export async function storeCreditOf(tx: Tx, number: number): Promise<number> {
+  const [given] = await tx
+    .select({ cents: sum(shopActions.amountCents).mapWith(Number) })
+    .from(shopActions)
+    .innerJoin(
+      shopOrders,
+      and(
+        eq(shopOrders.workspaceId, shopActions.workspaceId),
+        eq(shopOrders.id, shopActions.orderId),
+      ),
+    )
+    .where(
+      and(eq(shopOrders.number, number), eq(shopActions.kind, "store_credit")),
+    );
+  return given?.cents ?? 0;
+}
 
 /** A customer and their 20 newest orders. */
 export async function getCustomer(tx: Tx, id: string) {

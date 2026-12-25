@@ -160,8 +160,7 @@ export default function Decides() {
                 Two cases about one order cannot refund the same item twice
                 either. The sample shop refuses the second refund, whoever
                 approved it. Store credit is not tied to an item, so two cases
-                can each give some. The order on the screen does not show credit
-                given before.
+                can each give some.
               </p>
             </>
           ),

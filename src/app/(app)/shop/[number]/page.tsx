@@ -5,7 +5,12 @@ import type { ReactNode } from "react";
 import { pageMember } from "@/auth/page";
 import { withWorkspace } from "@/db/client";
 import { day, daysLate, dollars, statusWords } from "@/lib/format";
-import { getOrder, type OrderDetail, parseOrderNumber } from "@/shop/queries";
+import {
+  getOrder,
+  type OrderDetail,
+  parseOrderNumber,
+  storeCreditOf,
+} from "@/shop/queries";
 
 const band = "border-t border-line px-4 py-5 sm:px-6";
 const firstCell = "py-3 pl-4 sm:pl-6";
@@ -27,7 +32,12 @@ export default async function Order({ params }: PageProps<"/shop/[number]">) {
   const order =
     number === null
       ? null
-      : await withWorkspace(member.workspaceId, (tx) => getOrder(tx, number));
+      : await withWorkspace(member.workspaceId, async (tx) => {
+          const found = await getOrder(tx, number);
+          return (
+            found && { ...found, creditCents: await storeCreditOf(tx, number) }
+          );
+        });
   if (!order) notFound();
 
   return (
@@ -88,7 +98,7 @@ const Fact = ({ name, children }: { name: string; children: ReactNode }) => (
   </div>
 );
 
-function Lines({ order }: { order: OrderDetail }) {
+function Lines({ order }: { order: OrderDetail & { creditCents: number } }) {
   return (
     <table className="w-full border-t border-line text-left tabular-nums">
       <thead className="text-sm text-slate">
@@ -133,6 +143,9 @@ function Lines({ order }: { order: OrderDetail }) {
         <Sum name="Total" cents={order.totalCents} className="font-semibold" />
         {order.refundedCents > 0 && (
           <Sum name="Refunded" cents={order.refundedCents} />
+        )}
+        {order.creditCents > 0 && (
+          <Sum name="Store credit" cents={order.creditCents} />
         )}
       </tfoot>
     </table>

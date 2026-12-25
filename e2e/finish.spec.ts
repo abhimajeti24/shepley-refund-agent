@@ -407,7 +407,7 @@ test("store credit from another ticket is seen by a page that did not look again
   await approve.dblclick();
   await expect(field(page, "Order")).toBeFocused();
   await expect(field(page, "Order")).toHaveAccessibleDescription(
-    "Order 10937 changed since you filled this in. $69.00 in store credit was given. Look again at the items, the amount and the reply. $138.00 paid",
+    "Order 10937 changed since you filled this in. $69.00 in store credit was given. Look again at the items, the amount and the reply. $138.00 paid, $69.00 in store credit before",
   );
   await page.waitForTimeout(READ);
   await expect(button(page, "Undo")).toHaveCount(0);
@@ -432,6 +432,33 @@ test("store credit from another ticket is seen by a page that did not look again
       { timeout: 30_000 },
     )
     .toMatchObject({ state: "closed", action: { amountCents: 500 } });
+  await other.close();
+
+  // Whoever decides next sees both, in the form and on the order's page.
+  const third = await page.context().newPage();
+  await ticket("The third");
+  await openAsk(third, "Rory R.");
+  await button(third, "Finish it yourself").click();
+  await field(third, "Action").selectOption("Store credit");
+  await field(third, "Order").selectOption("10937");
+  await expect(field(third, "Order")).toHaveAccessibleDescription(
+    "$138.00 paid, $5.00 refunded before, $69.00 in store credit before",
+  );
+  await inspect(third, "an order that had store credit");
+  // One that had none does not speak of it.
+  await field(third, "Order").selectOption("11032");
+  await expect(field(third, "Order")).toHaveAccessibleDescription(
+    "$75.00 paid",
+  );
+  await third.goto("/shop/10937");
+  const sums = main(third).getByRole("rowheader");
+  await expect(sums).toHaveText(["Total", "Refunded", "Store credit"]);
+  await expect(
+    main(third).getByRole("row", { name: "Store credit" }),
+  ).toContainText("$69.00");
+  await inspect(third, "the page of an order that had store credit");
+  await third.goto("/shop/11032");
+  await expect(sums).toHaveText(["Total"]);
 });
 
 test("a stranger's ticket gets a reply, by keyboard", async ({
