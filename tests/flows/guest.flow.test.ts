@@ -1141,6 +1141,31 @@ describe("closing now", () => {
     expect(await noteOf(member.userId)).toBeUndefined();
   });
 
+  test.for([
+    ["after it was closed", true],
+    ["before it was", false],
+  ] as const)("the sign-in cannot be looked at again %s: it says neither", async ([
+    ,
+    closed,
+  ]) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { member, headers } = await open();
+    asking = headers;
+    const really = auth.api.getSession;
+    vi.spyOn(auth.api, "getSession")
+      .mockImplementationOnce(really)
+      .mockRejectedValueOnce(lost());
+    if (closed) vi.mocked(wake).mockRejectedValue(lost());
+    else vi.mocked(authTransaction).mockRejectedValueOnce(lost());
+    expect(await closeShopAction()).toEqual({
+      problem:
+        "No reply came back, so this may or may not have gone through. Reload the page to see.",
+    });
+    expect((await rowsOf(member)).length === 0).toBe(closed);
+    vi.mocked(wake).mockReset();
+    await closeShop(member.userId);
+  });
+
   test("closing that fails says so, and the shop stays", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     const { member, headers } = await open();

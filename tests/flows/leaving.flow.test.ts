@@ -295,7 +295,7 @@ describe("leaving", () => {
     const before = await holding(...all);
     expect(await leave(userId, member.workspaceId)).toBe("forbidden");
     expect(await holding(...all)).toEqual(before);
-    expect(start).not.toHaveBeenCalledWith(finishFlow, expect.anything());
+    expect(start).not.toHaveBeenCalled();
     const { rows } = await owner.query(
       "select role from auth.member where user_id = $1",
       [userId],

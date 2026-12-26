@@ -36,9 +36,11 @@ export async function closeShopAction(): Promise<{ problem: string } | "left"> {
   } catch (e) {
     logError("closing a guest shop", e);
     // The session goes with the shop. Without one it is closed, and only its
-    // runs have not heard: that is written down, and done later.
-    if (await session().catch(() => true))
-      return { problem: "The shop didn't close. Try again." };
+    // runs have not heard: that is written down, and done later. When this look
+    // fails too, nobody knows.
+    const still = await session().catch(() => "unknown" as const);
+    if (still === "unknown") return { problem: noReply };
+    if (still) return { problem: "The shop didn't close. Try again." };
   }
   return "left";
 }

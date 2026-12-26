@@ -132,6 +132,38 @@ describe("through the app's own door", () => {
     expect(await reason(run)).toMatch(/foreign key/);
   });
 
+  test("asked for one moment, it sees nothing that is stored after, only its own rows, and writes nothing", async () => {
+    const [mine, other] = await Promise.all([bareWorkspace(), bareWorkspace()]);
+    const add = (ws: string, id: string) =>
+      withWorkspace(ws, (tx) =>
+        tx.insert(shopCustomers).values(customer(ws, id)),
+      );
+    await add(mine, "c1");
+    await add(other, "c1");
+    const once = {
+      isolationLevel: "repeatable read",
+      accessMode: "read only",
+    } as const;
+    const seen = await withWorkspace(
+      mine,
+      async (tx) => {
+        await add(mine, "c2");
+        return tx.$count(shopCustomers);
+      },
+      once,
+    );
+    expect(seen).toBe(1);
+    const writing = withWorkspace(
+      mine,
+      (tx) => tx.insert(shopCustomers).values(customer(mine, "c3")),
+      once,
+    );
+    expect(await reason(writing)).toMatch(/read-only transaction/);
+    // Nothing of it stays with the connection.
+    await add(mine, "c3");
+    expect(await countCustomers(mine)).toBe(3);
+  });
+
   test("empty workspace id is refused", async () => {
     const fn = vi.fn();
     await expect(withWorkspace("", fn)).rejects.toThrow(/workspace/i);

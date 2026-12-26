@@ -1,6 +1,7 @@
 import { attachDatabasePool } from "@vercel/functions";
 import { sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
+import type { PgTransactionConfig } from "drizzle-orm/pg-core";
 import pg from "pg";
 import { env } from "@/lib/env";
 import { dropData } from "@/lib/log";
@@ -66,11 +67,13 @@ export type Tx = Parameters<Parameters<ShopDb["transaction"]>[0]>[0];
 /**
  * Runs `fn` in a transaction that can see and change one workspace's rows.
  * The setting ends with the transaction, so a pooled connection never carries
- * it into the next request.
+ * it into the next request. `config` goes into the "begin" itself, before any
+ * query, and ends with the transaction too.
  */
 export async function withWorkspace<T>(
   workspaceId: string,
   fn: (tx: Tx) => Promise<T>,
+  config?: PgTransactionConfig,
 ): Promise<T> {
   if (!workspaceId) throw new Error("withWorkspace needs a workspace id");
   return connected(shopPool, (client) =>
@@ -79,6 +82,6 @@ export async function withWorkspace<T>(
         sql`select set_config('app.workspace_id', ${workspaceId}, true)`,
       );
       return fn(tx);
-    }),
+    }, config),
   ).catch(dropData);
 }

@@ -7,6 +7,7 @@ import type { Role } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
 import {
   answers,
+  answerUses,
   asks,
   caseEvents,
   cases,
@@ -17,11 +18,13 @@ import {
   shopActions,
 } from "@/db/schema";
 import { defaultLimits } from "@/gate/limits";
+import { exportOf } from "@/leaving/export";
 import { builtInDays } from "@/shop/policy";
-import { any } from "./helpers/answers";
+import { seedAnswer } from "../evals/fixture";
+import { any, lateYes } from "./helpers/answers";
 import { getSession, newEmail, person, signIn } from "./helpers/auth";
 import { bareWorkspace, owner } from "./helpers/db";
-import { savePolicy, shop } from "./helpers/shop";
+import { openedUnder, savePolicy, shop } from "./helpers/shop";
 
 // It works as it is, until a test makes one page fail.
 vi.mock("@/db/client", async (real) => {
@@ -56,6 +59,21 @@ const reading = async (headers: Headers) => {
   if (!reader) throw new Error("no body");
   return reader;
 };
+/** Calls this right before the first query whose text fits is sent. */
+function beforeQuery(fits: RegExp, meanwhile: () => Promise<unknown>) {
+  const query = pg.Client.prototype.query as (...sent: unknown[]) => unknown;
+  const calls = { met: 0 };
+  vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (
+    this: pg.Client,
+    ...sent: unknown[]
+  ) {
+    const text = (sent[0] as { text?: string }).text ?? String(sent[0]);
+    if (fits.test(text) && ++calls.met === 1)
+      return meanwhile().then(() => query.apply(this, sent));
+    return query.apply(this, sent);
+  } as never);
+  return calls;
+}
 const when = (minute: number) =>
   new Date(Date.UTC(2026, 11, 1, 9, minute, 0, 250));
 
@@ -229,6 +247,16 @@ test("everything the workspace holds, in one object, and nothing that opens it",
         wrongCase: "case1",
       },
     ]);
+    // Two that one draft used. The facts they held on are on no page.
+    await tx.insert(answerUses).values(
+      ["ans_2", "ans_1"].map((answerId) => ({
+        workspaceId: ws,
+        caseId: "case1",
+        proposalId: "p2",
+        answerId,
+        facts: { note: "canary-facts" } as never,
+      })),
+    );
   });
 
   const { text, file } = await download(me.headers);
@@ -373,6 +401,10 @@ test("everything the workspace holds, in one object, and nothing that opens it",
           },
         },
       ],
+      answersUsed: [
+        { answerId: "ans_1", proposalId: "p2" },
+        { answerId: "ans_2", proposalId: "p2" },
+      ],
       done: {
         action: "refund",
         orderNumber: 10001,
@@ -452,7 +484,7 @@ test("odd texts come out as they are kept", async () => {
   expect(file.cases.map((c: { subject: string }) => c.subject)).toEqual(kept);
 });
 
-test("answered while it is read: what the file names is in the file", async () => {
+test("answered while it is read: the file shows none of it", async () => {
   const ws = await shop();
   const { headers, userId } = await signedIn(ws);
   const draft = {
@@ -507,27 +539,80 @@ test("answered while it is read: what the file names is in the file", async () =
         executionId: "x1",
       });
     });
-  // Whichever of the two is read second waits until that is stored.
-  const query = pg.Client.prototype.query as (...sent: unknown[]) => unknown;
-  let reads = 0;
-  vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (
-    this: pg.Client,
-    ...sent: unknown[]
-  ) {
-    const text = (sent[0] as { text?: string }).text ?? String(sent[0]);
-    if (/ from "(asks|proposals)"/.test(text) && ++reads === 2)
-      return answer().then(() => query.apply(this, sent));
-    return query.apply(this, sent);
-  } as never);
+  // The case is read, and what belongs to it is not yet.
+  const calls = beforeQuery(/ from "proposals"/, answer);
   const [found] = (await download(headers)).file.cases;
-  expect(reads).toBe(2);
-  // Answered too late for this file, which is so of all that came of it.
+  expect(calls.met).toBe(1);
   expect(found.asks).toMatchObject([{ id: "ask1", decision: null }]);
   expect(found.done).toBeNull();
-  expect(found.proposals.map((p: { id: string }) => p.id)).toEqual([
-    "p1",
-    "p2",
-  ]);
+  expect(found.proposals).toMatchObject([{ id: "p1", outcome: null }]);
+});
+
+test("a policy saved, and an answer under it, while the settings are read: neither is in the file, or both", async () => {
+  const ws = await bareWorkspace();
+  const { headers } = await signedIn(ws);
+  const calls = beforeQuery(/ from "answers"/, () =>
+    withWorkspace(ws, async (tx) => {
+      await savePolicy(tx, 2, { returnDays: 45 });
+      await seedAnswer(tx, { ...lateYes, policyVersion: 2 }, when(0));
+    }),
+  );
+  const { file } = await download(headers);
+  expect(calls.met).toBe(1);
+  expect(file.policies.map((p: { version: number }) => p.version)).toEqual([1]);
+  expect(file.answers).toEqual([]);
+});
+
+test("a case that comes in while it is read names nothing that the file has not", async () => {
+  const ws = await shop();
+  const parts = exportOf(
+    { userId: "u1", workspaceId: ws, role: "admin" },
+    when(0),
+  );
+  let text = (await parts.next()).value as string;
+  // New limits, a new policy and an answer, and a case that runs under them.
+  const answerId = await withWorkspace(ws, async (tx) => {
+    await tx.insert(limits).values({
+      workspaceId: ws,
+      version: 1,
+      values: defaultLimits,
+      author: "u1",
+    });
+    await savePolicy(tx, 2, { returnDays: 45 });
+    const id = await seedAnswer(tx, { ...lateYes, policyVersion: 2 }, when(0));
+    await openedUnder(tx, 2, 1);
+    await tx.insert(proposals).values({
+      workspaceId: ws,
+      id: "p1",
+      caseId: "case1",
+      action: "reply_only",
+      lines: [],
+      clauses: [],
+      reply: "Yes.",
+      hash: "h",
+      author: "crew",
+    });
+    await tx.insert(answerUses).values({
+      workspaceId: ws,
+      caseId: "case1",
+      proposalId: "p1",
+      answerId: id,
+      facts: {} as never,
+    });
+    return id;
+  });
+  for await (const part of parts) text += part;
+  const file = JSON.parse(text);
+  const found = file.cases.find((c: { id: string }) => c.id === "case1");
+  expect(found).toMatchObject({
+    policyVersion: 2,
+    limitsVersion: 1,
+    answersUsed: [{ answerId, proposalId: "p1" }],
+  });
+  const versions = (of: { version: number }[]) => of.map((v) => v.version);
+  expect(versions(file.policies)).toEqual([1, 2]);
+  expect(versions(file.limits)).toEqual([0, 1]);
+  expect(file.answers).toMatchObject([{ id: answerId }]);
 });
 
 describe("many cases", () => {
@@ -546,7 +631,7 @@ describe("many cases", () => {
       rows.map((r) => r.id),
     );
     expect(text).not.toContain("Another shop's");
-    // The settings, and three pages of cases.
+    // Three pages of cases, and the settings.
     expect(withWorkspace).toHaveBeenCalledTimes(4);
   });
 
@@ -565,12 +650,14 @@ describe("many cases", () => {
     const res = await ask(headers);
     const calm = () => new Promise((later) => setTimeout(later, 300));
     await calm();
-    // One part waits to be taken.
-    expect(withWorkspace).toHaveBeenCalledTimes(1);
+    // One part waits to be taken: how the file begins, without a case.
+    expect(withWorkspace).toHaveBeenCalledTimes(0);
     const reader = res.body?.getReader();
-    await reader?.read();
-    await calm();
-    expect(withWorkspace).toHaveBeenCalledTimes(2);
+    for (const pages of [1, 2]) {
+      await reader?.read();
+      await calm();
+      expect(withWorkspace).toHaveBeenCalledTimes(pages);
+    }
     await reader?.cancel();
     await calm();
     expect(withWorkspace).toHaveBeenCalledTimes(2);

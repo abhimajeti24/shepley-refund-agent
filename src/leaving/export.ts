@@ -5,6 +5,7 @@ import { organization } from "@/db/auth-schema";
 import { authDb, type Tx, withWorkspace } from "@/db/client";
 import {
   answers,
+  answerUses,
   asks,
   cases,
   decisions,
@@ -26,15 +27,20 @@ const itself = "Shepley";
 /**
  * Everything a workspace holds, as the text of one JSON object in parts. Each
  * part is read when it is asked for, in a transaction of its own, so nothing is
- * held while a browser is slow. It has no key, no session and no turn of a
- * model, and of the people here no address: only the customers' own.
+ * held while a browser is slow. What a part shows is one moment: something done
+ * while it is read is in it whole or not at all. It has no key, no session and
+ * no turn of a model, and of the people here no address: only the customers'
+ * own.
  */
 export async function* exportOf(
   member: Member,
   at: Date,
 ): AsyncGenerator<string> {
   const read = <T>(fn: (tx: Tx) => Promise<T>) =>
-    withWorkspace(member.workspaceId, fn);
+    withWorkspace(member.workspaceId, fn, {
+      isolationLevel: "repeatable read",
+      accessMode: "read only",
+    });
   /** Each as the case page names them, but nobody by their address. */
   const naming = async (ids: (string | null | undefined)[]) => {
     const names = await namesOf(
@@ -51,6 +57,45 @@ export async function* exportOf(
     .where(eq(organization.id, member.workspaceId))
     .catch(dropData);
   if (!shop) throw new Error("no such workspace");
+  yield `${JSON.stringify({ exportedAt: at, workspace: shop.name }).slice(0, -1)},"cases":[`;
+
+  let after: Place | null = null;
+  do {
+    const page: Page = await read((tx) => pageOf(tx, after));
+    const by = await naming([
+      ...page.proposals.map((p) => p.author),
+      ...page.asks.map((a) => a.decidedBy),
+    ]);
+    const drafts = Map.groupBy(page.proposals, (p) => p.caseId);
+    const asked = Map.groupBy(page.asks, (a) => a.caseId);
+    const used = Map.groupBy(page.answersUsed, (u) => u.caseId);
+    const done = new Map(page.done.map(({ caseId, ...d }) => [caseId, d]));
+    const lines = page.cases.map(({ place: _, ...c }) =>
+      JSON.stringify({
+        ...c,
+        proposals: (drafts.get(c.id) ?? []).map(
+          ({ caseId: _, author, ...p }) => ({
+            ...p,
+            by: author === "crew" || author === "agent" ? itself : by(author),
+          }),
+        ),
+        asks: (asked.get(c.id) ?? []).map(
+          ({ caseId: _, decision, decidedBy, ...a }) => ({
+            ...a,
+            decision: decision && { ...decision, by: by(decidedBy) },
+          }),
+        ),
+        answersUsed: (used.get(c.id) ?? []).map(({ caseId: _, ...u }) => u),
+        done: done.get(c.id) ?? null,
+      }),
+    );
+    // A line for each case, so that a person can find their way in it too.
+    yield `${after && lines.length ? "," : ""}\n${lines.join(",\n")}`;
+    after = page.cases.length < PAGE ? null : (page.cases.at(-1) as Row).place;
+  } while (after);
+
+  // After the cases, since no version and no answer is ever deleted: whatever a
+  // case names is here, also when the case came in during the download.
   const saved = await read(async (tx) => ({
     limits: (await limitVersions(tx)).reverse(),
     policies: (await savedPolicies(tx)).reverse(),
@@ -68,9 +113,7 @@ export async function* exportOf(
       a.wrongBy,
     ]),
   ]);
-  const head = {
-    exportedAt: at,
-    workspace: shop.name,
+  const settings = {
     // With the built-in ones: a case names the versions it ran under.
     limits: [
       {
@@ -103,41 +146,7 @@ export async function* exportOf(
       wrongBy: by(a.wrongBy),
     })),
   };
-  yield `${JSON.stringify(head).slice(0, -1)},"cases":[`;
-
-  let after: Place | null = null;
-  do {
-    const page: Page = await read((tx) => pageOf(tx, after));
-    const by = await naming([
-      ...page.proposals.map((p) => p.author),
-      ...page.asks.map((a) => a.decidedBy),
-    ]);
-    const drafts = Map.groupBy(page.proposals, (p) => p.caseId);
-    const asked = Map.groupBy(page.asks, (a) => a.caseId);
-    const done = new Map(page.done.map(({ caseId, ...d }) => [caseId, d]));
-    const lines = page.cases.map(({ place: _, ...c }) =>
-      JSON.stringify({
-        ...c,
-        proposals: (drafts.get(c.id) ?? []).map(
-          ({ caseId: _, author, ...p }) => ({
-            ...p,
-            by: author === "crew" || author === "agent" ? itself : by(author),
-          }),
-        ),
-        asks: (asked.get(c.id) ?? []).map(
-          ({ caseId: _, decision, decidedBy, ...a }) => ({
-            ...a,
-            decision: decision && { ...decision, by: by(decidedBy) },
-          }),
-        ),
-        done: done.get(c.id) ?? null,
-      }),
-    );
-    // A line for each case, so that a person can find their way in it too.
-    yield `${after && lines.length ? "," : ""}\n${lines.join(",\n")}`;
-    after = page.cases.length < PAGE ? null : (page.cases.at(-1) as Row).place;
-  } while (after);
-  yield "\n]}\n";
+  yield `\n],${JSON.stringify(settings).slice(1)}\n`;
 }
 
 /**
@@ -181,9 +190,6 @@ async function pageOf(tx: Tx, after: Place | null) {
     .orderBy(asc(cases.createdAt), asc(cases.id))
     .limit(PAGE);
   const ids = found.map((c) => c.id);
-  // Each of these sees what is stored when it begins. So whatever names a
-  // proposal is read before the proposals, or a decision made in between could
-  // name one that is not in the file.
   return {
     cases: found,
     // The shop's own record, never what was only proposed or approved.
@@ -205,6 +211,20 @@ async function pageOf(tx: Tx, after: Place | null) {
         ),
       )
       .where(inArray(shopActions.caseId, ids)),
+    /** The saved answers that let a proposal through. */
+    answersUsed: await tx
+      .select({
+        caseId: answerUses.caseId,
+        answerId: answerUses.answerId,
+        proposalId: answerUses.proposalId,
+      })
+      .from(answerUses)
+      .where(inArray(answerUses.caseId, ids))
+      .orderBy(
+        asc(answerUses.createdAt),
+        asc(answerUses.proposalId),
+        asc(answerUses.answerId),
+      ),
     asks: await tx
       .select({
         caseId: asks.caseId,

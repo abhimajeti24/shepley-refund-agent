@@ -1801,6 +1801,44 @@ describe.concurrent("a case as a durable run", () => {
     );
   });
 
+  test("once a person has it, the waits begin again at a minute", async () => {
+    const reply = "On its way, and only the test of the waits says it so.";
+    const ws = await replayed(
+      [
+        ...crew({ ...refundHat, reply }),
+        ...drafted({ ...refundHat, amountCents: 2000, reply }),
+      ],
+      { refundLimit: 1000 },
+    );
+    const put = lose({ text: `insert into "asks"`, value: reply });
+    const run = await begin(ws);
+    /** Its question is lost until it waits. How long that is, in minutes. */
+    const waited = async (put: () => void) => {
+      const { id, length } = await until(async () => {
+        const [found] = await sleeps(run);
+        if (!found) throw new Error("it does not wait");
+        return found;
+      });
+      put();
+      await run.wakeUp({ correlationIds: [id] });
+      return Math.round(length / minutes);
+    };
+    /** The question that got through, by its place among them. */
+    const stored = (nth: number) =>
+      until(async () => {
+        const found = (await look(ws)).asks[nth];
+        if (!found) throw new Error("not asked yet");
+        return found.id;
+      });
+    const first = await waited(put);
+    const askId = await stored(0);
+    const putAgain = lose({ text: `insert into "asks"`, value: reply });
+    const no = { choice: "decline", reason: "Less, please." } as const;
+    expect(await answer(ws, askId, no)).toEqual({ ok: true });
+    expect([first, await waited(putAgain)]).toEqual([1, 1]);
+    await stored(1);
+  });
+
   test("a choice made by hand, and the order changes before it goes out: it says what changed", async () => {
     const ws = await shop();
     const run = await begin(ws);

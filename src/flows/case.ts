@@ -102,8 +102,11 @@ export async function caseFlow(
       if (await goneStep(workspaceId, caseId).catch(() => false)) return "gone";
       // A step out of retries: a person gets the case, with the proposal in
       // play. If even that fails, wait before each new try, a minute longer
-      // each time and an hour at most: every try costs events at the host.
-      if (++failures > 1) await sleep(`${Math.min(failures - 1, 60)}m`);
+      // each time, without an end: every try costs events at the host. A case
+      // that can never be put to a person tries about 290 times in its first
+      // month, where an hour at most would be 24 a day for ever. After an
+      // outage of six hours the wait is still under half an hour.
+      if (++failures > 1) await sleep(`${failures - 1}m`);
       next = { broken: inPlay(next) };
     }
   }
