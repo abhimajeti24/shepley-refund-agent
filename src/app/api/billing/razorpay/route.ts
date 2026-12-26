@@ -45,6 +45,7 @@ function named(body: Buffer): string | null {
     : data.payload.subscription.entity.id;
 }
 
+const where = "POST /api/billing/razorpay";
 const no = (status: number, error: string, headers?: HeadersInit) =>
   Response.json({ error }, { status, headers });
 
@@ -66,12 +67,17 @@ export async function POST(req: Request): Promise<Response> {
   )
     return no(400, "bad_request");
   const id = named(body);
-  if (!id) return no(400, "bad_request");
+  if (!id) {
+    // Razorpay itself sent it, so its form has changed or a clock is wrong.
+    const why = "a signed event was refused, for its form or its time";
+    logError(where, new Error(why));
+    return no(400, "bad_request");
+  }
   try {
     await sync(id);
   } catch (e) {
     // Razorpay is down, or our database: it knocks again later.
-    logError("POST /api/billing/razorpay", e);
+    logError(where, e);
     return no(503, "try_again");
   }
   return Response.json({ ok: true });

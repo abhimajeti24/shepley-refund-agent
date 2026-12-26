@@ -557,13 +557,17 @@ const unknown = (n: number) =>
 describe("the subscription of a deleted workspace", () => {
   /** Razorpay, which cancels whatever it is asked to, unless it is down. */
   function razorpay() {
-    const it = { down: false, cancelled: [] as string[] };
+    const it = {
+      down: false,
+      says: "cancelled",
+      cancelled: [] as string[],
+    };
     vi.spyOn(billing, "cancel").mockImplementation(async (id, when) => {
       if (it.down) throw new BillingDown("Razorpay did not answer");
       it.cancelled.push(`${id} ${when}`);
       return {
         id,
-        status: "cancelled",
+        status: it.says,
         currentEnd: null,
         url: "",
         paise: null,
@@ -639,6 +643,20 @@ describe("the subscription of a deleted workspace", () => {
     await until(() => isWaiting(giving.pid)).finally(giving.letGo);
     expect(await leaving).toBe("left");
     expect(await noted((await finishing()).id)).toEqual([subscription]);
+  });
+
+  test("Razorpay answers, and it goes on: the note stays until it has ended", async () => {
+    const it = razorpay();
+    const subscription = subscriptionId();
+    const id = await note([], [], subscription);
+    for (const says of ["halted", "active", "a word we do not know"]) {
+      it.says = says;
+      await expect(finishClosing(id)).rejects.toThrow("did not end");
+      expect(await noted(id)).toEqual([subscription]);
+    }
+    it.says = "completed";
+    await finishClosing(id);
+    expect(await holding(id)).toEqual([]);
   });
 
   test("Razorpay is down: the runs are erased all the same", async () => {

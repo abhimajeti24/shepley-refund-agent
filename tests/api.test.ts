@@ -405,7 +405,7 @@ describe("the cases of a plan", () => {
   /** Puts the shop on Team, or on what is left of it. */
   const subscribed = (
     ws: string,
-    { status = "active", end = inDays(10), checked = now } = {},
+    { status = "active", end = inDays(10) as Date | null, checked = now } = {},
   ) =>
     owner.query(
       `insert into auth.subscription (id, organization_id, status, current_end, url, checked_at)
@@ -573,6 +573,23 @@ describe("the cases of a plan", () => {
     expect((await post(key, { idempotency: "order-2" })).status).toBe(201);
     expect(atRazorpay).toHaveBeenCalledTimes(1);
     expect(free).toBe(true);
+  });
+
+  test("paid, and no knock came through: the 51st ticket is taken", async () => {
+    const { ws, key } = await keyed();
+    // As it was stored before anybody paid, and nobody came back to the page.
+    const unpaid = { status: "created", end: null, checked: inDays(-1) };
+    await subscribed(ws, unpaid);
+    await past(ws, 50, { done: now });
+    razorpay = () => ({});
+    expect((await post(key)).status).toBe(201);
+    expect(atRazorpay).toHaveBeenCalledTimes(1);
+    // One that Razorpay still has as not paid changes nothing.
+    const other = await keyed();
+    await subscribed(other.ws, unpaid);
+    await past(other.ws, 50, { done: now });
+    razorpay = () => ({ status: "created", currentEnd: null });
+    expect(await failed(await post(other.key))).toEqual(planFull(50));
   });
 
   test("Razorpay does not answer: Team holds, and the ticket is taken", async () => {

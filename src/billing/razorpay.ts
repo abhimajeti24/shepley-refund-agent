@@ -34,6 +34,9 @@ export class Refused extends Error {
   }
 }
 
+/** Razorpay never takes one of these back. The index in the schema has them too. */
+export const ENDED = ["cancelled", "completed", "expired"];
+
 /** The form of Razorpay's ids: what is of another reaches no database and no address. */
 export const subscriptionId = /^sub_\w+$/;
 const shape = z.object({
@@ -172,8 +175,7 @@ export function billingWith(settings: Settings) {
       } catch (error) {
         if (!(error instanceof Refused)) throw error;
         const now = remote(await ask(path));
-        if (["cancelled", "completed", "expired"].includes(now.status))
-          return now;
+        if (ENDED.includes(now.status)) return now;
         throw error;
       }
     },

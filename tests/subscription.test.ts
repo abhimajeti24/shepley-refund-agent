@@ -489,7 +489,7 @@ describe("asking what holds now", () => {
       thereEnd: end,
     });
     const other = await has(b, "created", { checked, there: "active" });
-    expect(await sync(id)).toBe("ok");
+    await sync(id);
     const [row] = await rows(a);
     expect(row).toMatchObject({ status: "active", current_end: end });
     expect(+row.checked_at).toBeGreaterThan(+ago(HOUR));
@@ -499,7 +499,7 @@ describe("asking what holds now", () => {
   });
 
   test("one we do not know: nothing is asked", async () => {
-    expect(await sync("sub_Unknown")).toBe("unknown");
+    await sync("sub_Unknown");
     expect(razorpay.calls).toEqual([]);
   });
 
@@ -538,7 +538,7 @@ describe("asking what holds now", () => {
     const asks = [later, earlier];
     for (const i of order) {
       answers[i === 0 ? 1 : 0].open();
-      expect(await asks[i]).toBe("ok");
+      await asks[i];
     }
     expect((await standing(a)).plan).toBe("team");
   });
@@ -557,7 +557,7 @@ describe("asking what holds now", () => {
     // A new one goes on by now, and there is room for one.
     await has(a, "created");
     answer.open();
-    expect(await asking).toBe("ok");
+    await asking;
     expect((await rows(a)).map((r) => r.status).sort()).toEqual([
       "cancelled",
       "created",
@@ -590,9 +590,11 @@ describe("asking what holds now", () => {
     await until(() => expect(razorpay.calls).toEqual(["read"]));
     expect(await soon(leave(who.userId, who.workspaceId))).toBe("left");
     thinking.open();
-    expect(await asking).toBe("ok");
+    await asking;
     expect(await rows(who.workspaceId)).toEqual([]);
-    expect(await sync(id)).toBe("unknown");
+    // Nor is anybody asked about it again.
+    await sync(id);
+    expect(razorpay.calls).toEqual(["read"]);
   });
 });
 
@@ -972,11 +974,37 @@ describe("the plan for a new ticket", () => {
     expect(await plan(3 * DAY + 1)).toBe("sandbox");
   });
 
-  test("one that was never paid has no date, and is not asked about", async () => {
+  test.each([
+    "created",
+    "authenticated",
+  ])("%s, and paid since, with no knock and no look at the page: it is asked, and Team holds", async (status) => {
     const ws = await bareWorkspace();
-    await has(ws, "created", { checked: ago(9 * DAY) });
+    await has(ws, status, {
+      checked: ago(2 * HOUR),
+      there: "active",
+      thereEnd: nextMonth(),
+    });
+    expect((await standing(ws)).holds).toBe("sandbox");
+    expect(await planNow(ws, new Date())).toBe("team");
+    expect((await standing(ws)).holds).toBe("team");
+    expect(razorpay.calls).toEqual(["read"]);
+  });
+
+  test("one that is not paid is asked about once an hour, and is Sandbox also in an outage", async () => {
+    const ws = await bareWorkspace();
+    await has(ws, "created", { checked: ago(HOUR / 2) });
     expect(await planNow(ws, new Date())).toBe("sandbox");
     expect(razorpay.calls).toEqual([]);
+    const old = await bareWorkspace();
+    await has(old, "created", { checked: ago(9 * DAY) });
+    for (let i = 0; i < 2; i++)
+      expect(await planNow(old, new Date())).toBe("sandbox");
+    expect(razorpay.calls).toEqual(["read"]);
+    razorpay.before = down;
+    const silent = await bareWorkspace();
+    await has(silent, "created", { checked: ago(2 * HOUR) });
+    expect(await planNow(silent, new Date())).toBe("sandbox");
+    expect(razorpay.calls).toEqual(["read", "read"]);
   });
 
   test("during an outage a ticket waits for it once a minute, not each time", async () => {

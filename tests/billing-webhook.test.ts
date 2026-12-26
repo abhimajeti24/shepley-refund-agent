@@ -97,12 +97,19 @@ const taken = async (res: Response) => {
   expect(await res.json()).toEqual({ ok: true });
   expect(res.status).toBe(200);
 };
-const refused = async (res: Response) => {
+/** Of a wrong signature nothing is logged: anybody could fill the log. */
+const refused = async (res: Response, logged: string[][] = []) => {
   expect(await res.json()).toEqual({ error: "bad_request" });
   expect(res.status).toBe(400);
   expect(asked).toEqual([]);
-  expect(log).not.toHaveBeenCalled();
+  expect(log.mock.calls).toEqual(logged);
 };
+/** Razorpay itself sent it. The log says so, and nothing out of it. */
+const SIGNED = [
+  [
+    "POST /api/billing/razorpay: a signed event was refused, for its form or its time",
+  ],
+];
 
 describe("what the row says after a knock is what Razorpay says when asked", () => {
   test("the same event twice, and the end told before the beginning", async () => {
@@ -202,7 +209,7 @@ describe("refused, with nothing asked and nothing changed", () => {
   ])("an event %s", async (_, minutesAgo, good) => {
     const { id } = await has("created", "active");
     const res = await knock(event(id, "activated", minutesAgo));
-    await (good ? taken(res) : refused(res));
+    await (good ? taken(res) : refused(res, SIGNED));
   });
 
   const good = event("sub_MadeUp");
@@ -220,7 +227,7 @@ describe("refused, with nothing asked and nothing changed", () => {
     ],
     ["a way to somewhere else", JSON.stringify(event("sub_x/../../payments"))],
   ])("signed, but %s", async (_, body) =>
-    refused(await send(body, signatureOf(body))));
+    refused(await send(body, signatureOf(body)), SIGNED));
 
   test("more than 64 KB, though signed: dropped at the bound, and the connection with it", async () => {
     const { id } = await has("created", "active");

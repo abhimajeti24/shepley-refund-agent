@@ -3,7 +3,7 @@ import { and, asc, eq, lt, ne, sql } from "drizzle-orm";
 import { createHook, RetryableError, sleep } from "workflow";
 import { deleteRuns, getHookByToken, getRun, start } from "workflow/api";
 import { HookNotFoundError } from "workflow/errors";
-import { billing } from "@/billing/razorpay";
+import { billing, ENDED } from "@/billing/razorpay";
 import { goesOn } from "@/billing/subscription";
 import {
   closing,
@@ -120,6 +120,13 @@ export async function finishClosing(id: string): Promise<void> {
   if (left.subscriptionId)
     await billing
       .cancel(left.subscriptionId, "now")
+      .then(({ status }) => {
+        // Nobody else has its id.
+        if (!ENDED.includes(status))
+          throw new Error(
+            "Razorpay answered, and the subscription did not end",
+          );
+      })
       .catch((e) => failed.push(e));
   await wakeAll(left.hooks).catch((e) => failed.push(e));
   const found = await unwritten(left.hooks, failed);

@@ -123,12 +123,12 @@ Razorpay calls one address here when a subscription changes. **What it sends is 
 | One that says Team is paid changes nothing if Razorpay, when asked, says otherwise. The same one twice, or the end before the beginning, does no harm | `tests/billing-webhook.test.ts` |
 | One about a subscription that is not here gets the same answer as any other, and Razorpay is not asked | `tests/billing-webhook.test.ts` |
 | When Razorpay cannot be asked, the plan stays as it was, and the answer tells Razorpay to send the event again | `tests/billing-webhook.test.ts` |
-| Nothing out of an event is written to the logs | `tests/billing-webhook.test.ts` |
+| Nothing out of an event is written to the logs. One with a right signature that is refused leaves a line that says only that | `tests/billing-webhook.test.ts` |
 | Neither a sign-in nor an API key opens this address | `tests/route-isolation.test.ts` |
 
 Subscriptions are stored with the sign-in tables, and those have no row-level security. In its place every query names the workspace or one subscription.
 
-Not covered: an event with a wrong signature is neither counted nor logged, so a wrong secret shows only in Razorpay's dashboard. When events fail for a whole day, Razorpay stops sending them. Shepley still asks by itself when someone opens the Plan page, and when a ticket comes in that Sandbox has no place for and the paid month is over. If Razorpay does not answer then, Team stays on for three days at most. What a person types on Razorpay's page is kept by Razorpay, and Shepley cannot delete it.
+Not covered: an event with a wrong signature is neither counted nor logged, so a wrong secret shows only in Razorpay's dashboard. When events fail for a whole day, Razorpay stops sending them. Shepley still asks by itself when someone opens the Plan page. It also asks when a ticket comes in that Sandbox has no place for, if the paid month is over or none was paid yet, as far as it knows. That is once an hour at most while Razorpay answers. If it does not answer then, Team stays on for three days at most. What a person types on Razorpay's page is kept by Razorpay, and Shepley cannot delete it.
 
 ## Taking the data, and leaving
 
@@ -149,7 +149,7 @@ Not covered: an event with a wrong signature is neither counted nor logged, so a
 | One transaction deletes every row of the workspace, the person, their sessions and passkeys, and every sign-in link and invitation with their address | `tests/flows/leaving.flow.test.ts` |
 | The other people in the workspace keep their accounts, and another workspace is not touched | `tests/flows/leaving.flow.test.ts` |
 | The runs are ended, and a minute later what they stored at the host is deleted. This too is written down in the transaction, and tried again later if it fails | `tests/flows/leaving.flow.test.ts`, `tests/flows/guest.flow.test.ts` |
-| A subscription that has not ended is cancelled at Razorpay, about a minute later. Its id is written down in that same transaction, and kept until Razorpay has answered | `tests/flows/leaving.flow.test.ts`, `e2e/leaving.spec.ts` |
+| A subscription that has not ended is cancelled at Razorpay, about a minute later. Its id is written down in that same transaction, and kept until Razorpay says that it has ended | `tests/flows/leaving.flow.test.ts`, `e2e/leaving.spec.ts` |
 
 Not covered: the download needs no recent sign-in, so an admin's stolen session is enough for it. If Razorpay does not answer the first few tries after a deletion, the next one comes only when someone opens a guest shop an hour or more later. Until then the subscription goes on at Razorpay, in test mode. The other people in a workspace are not asked before an admin deletes it, or told. The host keeps ids, names of steps, states and times of runs for up to a year. Runs that began on 25 December 2026 or before are ended, but what they stored goes only with the host's own time, within 66 days. If a workspace stays, the user id of whoever worked in it stays there too when their account is deleted, beside what they did and the mails they were sent. The site's owner can restore the database for up to 6 hours.
 

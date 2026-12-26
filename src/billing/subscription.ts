@@ -5,7 +5,7 @@ import { subscription } from "@/db/auth-schema";
 import { authDb, authTransaction } from "@/db/client";
 import { dropData, logError } from "@/lib/log";
 import { type PlanName, plans } from "./plans";
-import { BillingDown, billing, Refused, type Remote } from "./razorpay";
+import { BillingDown, billing, ENDED, Refused, type Remote } from "./razorpay";
 
 // The sign-in tables have no row-level security: every query here names the
 // workspace or one subscription.
@@ -42,8 +42,6 @@ const HOUR = 3_600_000;
 /** How long Team holds past the paid month when Razorpay cannot be asked. */
 const GRACE = 3 * 24 * HOUR;
 
-/** Razorpay never takes one of these back. The index in the schema has them too. */
-const ENDED = ["cancelled", "completed", "expired"];
 /** Of one that has not ended, as far as we know. */
 export const goesOn = notInArray(subscription.status, ENDED);
 const planOf = (status: string | undefined): PlanName =>
@@ -51,11 +49,11 @@ const planOf = (status: string | undefined): PlanName =>
 
 type Row = typeof subscription.$inferSelect;
 const old = (row: Row, now: Date) => +now - +row.checkedAt > HOUR;
-const endOf = (row: Row, now: Date) =>
-  row.currentEnd ?? (planOf(row.status) === "team" ? row.checkedAt : now);
+/** Without a date it counts from when Razorpay last said how it stands. */
+const endOf = (row: Row) => row.currentEnd ?? row.checkedAt;
 /** The plan by what stands in the row, with the three days of grace. */
 const held = (row: Row | undefined, now: Date): PlanName =>
-  row && +now - +endOf(row, now) > GRACE && old(row, now)
+  row && +now - +endOf(row) > GRACE && old(row, now)
     ? "sandbox"
     : planOf(row?.status);
 
@@ -141,16 +139,19 @@ async function look(id: string): Promise<(Remote & { asked: string }) | null> {
  * is no answer, and also when Razorpay does not know the subscription: ours came
  * from there, so that is no news about it.
  */
-export async function sync(id: string): Promise<"ok" | "unknown"> {
-  const said = await look(id).catch((e) => {
+export async function sync(id: string): Promise<void> {
+  await look(id).catch((e) => {
     throw e instanceof Refused ? new BillingDown(e.message) : e;
   });
-  return said ? "ok" : "unknown";
 }
 
 /**
  * The same for whoever looks at a workspace's plan, about the one that goes on
  * there, if there is one. False when Razorpay gave no answer.
+ * ponytail: each opening of the Plan page asks once, so a member who reloads in
+ * a loop can use up the account's rate limit, and then presses and knocks fail
+ * too. Before sign-up opens to others: do not ask when `checkedAt` is a few
+ * seconds old.
  */
 export async function syncHere(workspaceId: string): Promise<boolean> {
   const row = await current(workspaceId);
@@ -182,22 +183,17 @@ function syncOnce(id: string, now: number): Promise<unknown> {
 }
 
 /**
- * The plan that holds now. Asks Razorpay only when the paid month is over and
- * nobody asked in the last hour. When it cannot be asked, Team holds for three
- * more days: an outage locks nobody out, and nobody keeps Team by one. Team
- * without a date counts from when Razorpay last said so.
+ * The plan that holds now. Asks Razorpay only when nobody did in the last hour,
+ * and the paid month is over or there is none yet: somebody may have paid, and
+ * no knock came through. When it cannot be asked, Team holds for three more
+ * days: an outage locks nobody out, and nobody keeps Team by one.
  */
 export async function planNow(
   workspaceId: string,
   now: Date,
 ): Promise<PlanName> {
   let row = await latest(workspaceId);
-  if (
-    row &&
-    endOf(row, now) < now &&
-    old(row, now) &&
-    !ENDED.includes(row.status)
-  ) {
+  if (row && endOf(row) < now && old(row, now) && !ENDED.includes(row.status)) {
     await syncOnce(row.id, +now);
     row = await latest(workspaceId);
   }
