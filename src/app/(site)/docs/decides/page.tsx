@@ -114,13 +114,14 @@ export default function Decides() {
                 When a question has waited {mailAfterMinutes} minutes,{" "}
                 {product.name} mails the approvers and admins of the shop. If
                 nobody has answered {remindAfterHours} hours after that, it
-                mails them once more. Nothing goes out because nobody answered.
+                mails them once more. {product.name} never takes silence for a
+                yes.
               </p>
               <p>
                 The mail says why the case waits and has a link to the question.
                 If there is a draft, it says what {product.name} would do, and
-                for what amount. It leaves out the customer, the order number
-                and the message.
+                the amount, if money moves. It leaves out the customer, the
+                order number and the message.
               </p>
               <p>
                 Nobody can decide from the mail. The link leads to the app, and

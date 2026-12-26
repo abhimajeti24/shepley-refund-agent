@@ -289,7 +289,7 @@ describe("the screens", () => {
   const HEADING = /<h2[^>]*>Leave<\/h2>/;
   const EXPORT = 'href="/api/export"';
   const WARNING =
-    "Its orders, cases, answers, keys and settings are deleted, and so is your sign-in. This can’t be undone.";
+    "Its orders, cases, answers, keys and settings are deleted, and so is your sign-in. Anyone else in the workspace loses it too, and keeps their account. This can’t be undone.";
   const ADMIN = "An admin of this workspace can delete it.";
   const LABEL = "Type the workspace’s name to delete it: ";
 

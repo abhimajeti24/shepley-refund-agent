@@ -365,7 +365,7 @@ describe("the other pages", () => {
     expect(mailsADay).toBe(MOST_A_DAY);
     for (const said of [
       `When a question has waited ${mailAfterMinutes} minutes, ${product.name} mails the approvers and admins of the shop. If nobody has answered ${remindAfterHours} hours after that, it mails them once more.`,
-      "Nothing goes out because nobody answered.",
+      `${product.name} never takes silence for a yes.`,
       `One person gets ${mailsADay} of these mails a day at most.`,
       "A guest shop sends none.",
       "On this site, mail reaches only its owner for now.",
@@ -388,7 +388,7 @@ describe("the other pages", () => {
     ]);
     expect(subject).toContain("refund of $95.00");
     for (const said of [
-      `The mail says why the case waits and has a link to the question. If there is a draft, it says what ${product.name} would do, and for what amount.`,
+      `The mail says why the case waits and has a link to the question. If there is a draft, it says what ${product.name} would do, and the amount, if money moves.`,
       "It leaves out the customer, the order number and the message.",
       "Nobody can decide from the mail.",
     ])
@@ -414,6 +414,11 @@ describe("the other pages", () => {
     ))
       parts.push(part);
     const file = JSON.parse(parts.join(""));
+    // Nor anywhere deeper: no part is named after a mail, a key or a sign-in.
+    const names = [...parts.join("").matchAll(/"(\w+)":/g)].map((m) => m[1]);
+    expect(
+      names.filter((name) => /mail|key$|session|user/i.test(name)),
+    ).toEqual(["idempotencyKey"]);
     // A part more or less, and the page has to say so.
     expect(Object.keys(file).sort()).toEqual([
       "answers",
@@ -441,7 +446,7 @@ describe("the other pages", () => {
     ]);
     for (const said of [
       "It has every version of the limits and the policy, the saved answers and every case. A case comes with the customer's email address, the message, the drafts and the saved answers they used, the questions, who decided what, and what was carried out.",
-      "It leaves out the steps the agents took, the API keys, and the customers and orders of the sample shop.",
+      "It leaves out the steps the agents took, the API keys, what is kept about mails, and the customers and orders of the sample shop. Nothing about your own sign-in is in it: no address, no passkeys and no sign-in records.",
       "A colleague without a name is called Someone.",
       "A ticket that comes in during the download, or what is decided during it, may be missing.",
     ])
@@ -460,6 +465,11 @@ describe("the other pages", () => {
       expect(page).toContain(name);
       expect(readFileSync(file, "utf8")).toContain(name);
     }
+    // An admin's button never deletes an approver's own account.
+    expect(page).not.toContain("has to ask an admin");
+    expect(page).toContain(
+      "An admin finds both on the Account page, under Settings. Anyone else can ask an admin for the file, or to delete the workspace. Their own account stays then. To have it deleted, ask as Privacy says.",
+    );
     expect(page).toContain(
       `You type the workspace\u2019s name first, and it takes a sign-in from the last ${signInHours} hours.`,
     );

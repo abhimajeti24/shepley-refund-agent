@@ -26,7 +26,7 @@ const signedIn = async (page: Page) =>
   (await (await page.request.get("/api/auth/get-session")).json()) !== null;
 
 const WARNING =
-  "Its orders, cases, answers, keys and settings are deleted, and so is your sign-in. This can’t be undone.";
+  "Its orders, cases, answers, keys and settings are deleted, and so is your sign-in. Anyone else in the workspace loses it too, and keeps their account. This can’t be undone.";
 const WRONG =
   "That isn't the workspace's name, so nothing was deleted. Capital letters count.";
 const LOST =

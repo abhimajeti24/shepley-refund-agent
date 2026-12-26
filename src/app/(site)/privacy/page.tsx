@@ -62,12 +62,12 @@ export default function Privacy() {
           An account is kept until you delete it on its Account page. This also
           deletes the workspace, with its orders, cases, answers, keys and
           settings. The other people in the workspace keep their accounts.
-          Before you delete it, you can{" "}
+          Before you delete your account, you can{" "}
           <Link href="/docs#leave" prefetch={false} className={link}>
-            download your data
+            download the workspace&rsquo;s limits, policy, answers and cases
           </Link>
-          . If you have not named a workspace yet, the button is on the page
-          that asks for its name.
+          . If you have no workspace, the button is on the page that asks you to
+          name one.
         </p>
         <p>
           Your sign-in goes at once, with your passkeys, your sign-in records
@@ -75,13 +75,13 @@ export default function Privacy() {
           the end of this page.
         </p>
         <p>
-          If you once belonged to another workspace, your user id stays there
-          beside what you did. It is a random id, and leads to nobody once your
-          account is deleted.
+          If a workspace you worked in stays, your user id stays there beside
+          what you did and the mails you were sent. It is a random id, and leads
+          to nobody once your account is deleted.
         </p>
         <p>
           If you cannot sign in, or are not an admin of your workspace, ask for
-          it instead. To ask privately you need a GitHub account: open the{" "}
+          the deletion. To ask privately you need a GitHub account: open the{" "}
           <a href={`${product.repo}/security`} className={link}>
             Security tab on GitHub
           </a>{" "}
@@ -100,14 +100,14 @@ export default function Privacy() {
         </p>
         <p>
           Such a mail says why the case waits. If there is a draft, it says what{" "}
-          {product.name} would do, and for what amount. It does not name the
-          customer or the order, or quote the message.
+          {product.name} would do, and the amount, if money moves. It does not
+          name the customer or the order, or quote the message.
         </p>
         <p>
           The site keeps whether you want these mails. For each one it keeps
           whom it was for, which question it was about, whether it was the first
-          or the reminder, and when it was sent. This is deleted with the
-          workspace.
+          or the reminder, and when the site set out to send it. This is deleted
+          with the workspace.
         </p>
         <p>
           Resend sends these mails and the sign-in links. It gets your address
@@ -175,6 +175,9 @@ export default function Privacy() {
         <p>
           A copy can stay in Vercel&rsquo;s encrypted backups for a short time
           after it is deleted.
+        </p>
+        <p>
+          Resend keeps sent mail for 30 days, also after an account is deleted.
         </p>
         <p>
           Vercel keeps the ids, times and states of runs, and the names of their

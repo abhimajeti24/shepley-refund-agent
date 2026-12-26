@@ -99,8 +99,13 @@ export default function Start() {
           body: (
             <>
               <p>
-                An admin finds both on the Account page, under Settings. An
-                approver or a viewer has to ask an admin.
+                An admin finds both on the Account page, under Settings. Anyone
+                else can ask an admin for the file, or to delete the workspace.
+                Their own account stays then. To have it deleted, ask as{" "}
+                <Link href="/privacy" prefetch={false} className={link}>
+                  Privacy
+                </Link>{" "}
+                says.
               </p>
               <p>
                 <strong>Download your data</strong> gives you one JSON file. It
@@ -111,11 +116,13 @@ export default function Start() {
                 out.
               </p>
               <p>
-                It leaves out the steps the agents took, the API keys, and the
-                customers and orders of the sample shop. A colleague without a
-                name is called Someone. A ticket that comes in during the
-                download, or what is decided during it, may be missing. If the
-                file cannot be read to its end, the download fails.
+                It leaves out the steps the agents took, the API keys, what is
+                kept about mails, and the customers and orders of the sample
+                shop. Nothing about your own sign-in is in it: no address, no
+                passkeys and no sign-in records. A colleague without a name is
+                called Someone. A ticket that comes in during the download, or
+                what is decided during it, may be missing. If the file cannot be
+                read to its end, the download fails.
               </p>
               <p>
                 <strong>Delete everything</strong> deletes the workspace with
@@ -128,9 +135,9 @@ export default function Start() {
                 </Link>
               </p>
               <p>
-                If you have not named a workspace yet, the button is{" "}
-                <strong>Delete this account</strong>, on the page that asks for
-                its name. In a guest shop the button is{" "}
+                If you have no workspace, the button is{" "}
+                <strong>Delete this account</strong>, on the page that asks you
+                to name one. In a guest shop the button is{" "}
                 <strong>Close this shop now</strong>, and there is none for the
                 download.
               </p>

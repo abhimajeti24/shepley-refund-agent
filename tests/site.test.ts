@@ -236,17 +236,30 @@ describe("the Privacy page", () => {
       "This also deletes the workspace, with its orders, cases, answers, keys and settings.",
       "Your sign-in goes at once, with your passkeys, your sign-in records and any sign-in link you never used.",
       "The other people in the workspace keep their accounts.",
+      "Before you delete your account, you can download the workspace\u2019s limits, policy, answers and cases",
+      "If you have no workspace, the button is on the page that asks you to name one.",
       // Ruling 5c-7: the app may not change what was decided in another shop.
-      "If you once belonged to another workspace, your user id stays there beside what you did.",
-      "If you cannot sign in, or are not an admin of your workspace, ask for it instead.",
+      "If a workspace you worked in stays, your user id stays there beside what you did and the mails you were sent.",
+      "If you cannot sign in, or are not an admin of your workspace, ask for the deletion.",
     ])
       expect(privacy).toContain(said);
+    // "What the hosts still keep is at the end of this page", and Resend is one.
+    const [, end] = privacy.split("What the hosts keep");
+    for (const host of ["Neon", "Vercel", "Resend"])
+      expect(end).toContain(host);
+    expect(end).toContain(
+      "Resend keeps sent mail for 30 days, also after an account is deleted.",
+    );
   });
 
   test("what the runs of a deleted account stored goes within minutes, and the exceptions are named", () => {
     // The run that finishes a deletion waits this long, and then erases.
     expect(readFileSync("src/leaving/close.ts", "utf8")).toContain(
       'await sleep("1m");\n  await finishClosing(id);',
+    );
+    // And the sweep, which a new guest shop calls, takes what is this old.
+    expect(readFileSync("src/leaving/close.ts", "utf8")).toContain(
+      ".where(lt(closing.triedAt, hoursAgo(1)))",
     );
     for (const said of [
       "Once you delete the account, its runs are ended and this is deleted within minutes.",
@@ -269,8 +282,9 @@ describe("the Privacy page", () => {
     ]);
     for (const said of [
       "Guests get no mail.",
+      `If there is a draft, it says what ${product.name} would do, and the amount, if money moves.`,
       "It does not name the customer or the order, or quote the message.",
-      "The site keeps whether you want these mails. For each one it keeps whom it was for, which question it was about, whether it was the first or the reminder, and when it was sent. This is deleted with the workspace.",
+      "The site keeps whether you want these mails. For each one it keeps whom it was for, which question it was about, whether it was the first or the reminder, and when the site set out to send it. This is deleted with the workspace.",
       "It gets your address and the text, and keeps sent mail for 30 days, also when you delete your account before that.",
     ])
       expect(privacy).toContain(said);
@@ -296,6 +310,11 @@ describe("README.md and SECURITY.md", () => {
     for (const said of [
       `One person gets ${MOST_A_DAY} mails about cases a day`,
       `after ${mailAfterMinutes} minutes, and once more ${remindAfterHours} hours later`,
+    ])
+      expect(security).toContain(said);
+    for (const said of [
+      "What is still written down an hour later is tried again when the next guest shop is opened",
+      "beside what they did and the mails they were sent",
     ])
       expect(security).toContain(said);
     for (const old of [

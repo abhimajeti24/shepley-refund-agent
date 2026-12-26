@@ -42,7 +42,8 @@ export function Leave({
       </h3>
       <p id={warning} className="mt-2">
         Its orders, cases, answers, keys and settings are deleted, and so is
-        your sign-in. This can&rsquo;t be undone.
+        your sign-in. Anyone else in the workspace loses it too, and keeps their
+        account. This can&rsquo;t be undone.
       </p>
       {fresh ? (
         <DeleteAll userId={userId} workspace={workspace} warning={warning} />

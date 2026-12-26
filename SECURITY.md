@@ -45,7 +45,7 @@ Anyone may open the front page, the docs, the Results and Privacy pages and the 
 | If a run is lost, the next new guest closes up to five shops that are more than 25 hours old, oldest first | `tests/flows/guest.flow.test.ts` |
 | Closing never touches a real account, or any shop but the one made for that guest | `tests/flows/guest.flow.test.ts` |
 | What is left to do is written down in the transaction that deletes the shop: the ids of its runs and of what they wait on, no name and no address. So a crash right after it leaves no run waiting for ever | `tests/flows/guest.flow.test.ts` |
-| What is still written down an hour later is finished when the next guest shop is opened, five at a time | `tests/flows/guest.flow.test.ts` |
+| What is still written down an hour later is tried again when the next guest shop is opened, five at a time | `tests/flows/guest.flow.test.ts` |
 
 Not covered: the 5 tries are counted by IP address, so an office shares them, and someone with many addresses gets round them. Then the 100 open shops are the wall, and someone who fills them shuts other guests out until those shops close. There is no bot check. Lost runs are looked for only when someone opens a guest shop. Until then a shop can outlive its 24 hours, and what is written down waits.
 
@@ -114,9 +114,9 @@ Not covered: whoever can read the mailbox learns that a case waits, the action a
 | Someone without a workspace deletes their account alone. That asks once more, and takes no name and no recent sign-in | `tests/leaving.test.ts`, `e2e/leaving.spec.ts` |
 | One transaction deletes every row of the workspace, the person, their sessions and passkeys, and every sign-in link and invitation with their address | `tests/flows/leaving.flow.test.ts` |
 | The other people in the workspace keep their accounts, and another workspace is not touched | `tests/flows/leaving.flow.test.ts` |
-| The runs are ended, and a minute later what they stored at the host is deleted. This too is written down in the transaction, and finished later if it fails | `tests/flows/leaving.flow.test.ts`, `tests/flows/guest.flow.test.ts` |
+| The runs are ended, and a minute later what they stored at the host is deleted. This too is written down in the transaction, and tried again later if it fails | `tests/flows/leaving.flow.test.ts`, `tests/flows/guest.flow.test.ts` |
 
-Not covered: the download needs no recent sign-in, so an admin's stolen session is enough for it. The other people in a workspace are not asked before an admin deletes it, or told. The host keeps ids, names of steps, states and times of runs for up to a year. Runs that began on 25 December 2026 or before are ended, but what they stored goes only with the host's own time, within 66 days. Whoever belonged to another workspace before leaves their user id there, beside what they did. The site's owner can restore the database for up to 6 hours.
+Not covered: the download needs no recent sign-in, so an admin's stolen session is enough for it. The other people in a workspace are not asked before an admin deletes it, or told. The host keeps ids, names of steps, states and times of runs for up to a year. Runs that began on 25 December 2026 or before are ended, but what they stored goes only with the host's own time, within 66 days. If a workspace stays, the user id of whoever worked in it stays there too when their account is deleted, beside what they did and the mails they were sent. The site's owner can restore the database for up to 6 hours.
 
 ## What to expect from the design
 
