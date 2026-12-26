@@ -27,7 +27,14 @@ export const stillWaits = and(
   newest,
 );
 
-/** What waits on a person, oldest first. */
+/**
+ * What waits on a person, oldest first.
+ * ponytail: all of it, without pages. A ticket is only taken while the open
+ * cases and the closed ones of the month are below the plan's number, so at most
+ * 250 of these came through the API. Samples count nowhere: a person presses for
+ * each, and nothing bounds them in a shop that is not a guest's. If a shop ever
+ * piles them up, a limit belongs on the samples.
+ */
 export async function openAsks(tx: Tx) {
   return tx
     .select({

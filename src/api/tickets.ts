@@ -1,6 +1,9 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { openCase } from "@/agent/cases";
+import { type PlanName, plans } from "@/billing/plans";
+import { planNow } from "@/billing/subscription";
+import { usage, whenFull } from "@/billing/usage";
 import { withWorkspace } from "@/db/client";
 import { cases } from "@/db/schema";
 import { isFull, oneAtATime, startCase } from "@/flows/start";
@@ -30,27 +33,26 @@ export const TicketForm: z.ZodType<{
   message: z.string().min(1).max(ticketLimits.message).refine(storable),
 });
 
+type Shop = { workspaceId: string; guest: boolean };
+type Ticket = z.infer<typeof TicketForm>;
+type No =
+  | "key_reused"
+  | "shop_full"
+  | { refused: "plan_full"; message: string };
+
 /**
- * Opens a case for a ticket and starts its run, once for each idempotency key
- * of a shop: the same ticket again gives the same case, also when both arrive
- * at once. Another ticket under that key is "key_reused". "shop_full" when a
- * guest's shop has had all the cases it may.
- * Throws when the run does not start, or an earlier request left one that does
- * not begin. The case is stored then, and stays "working" with no run written
- * down: whoever sent it hears of the error and sends it again, until a run is
- * at work. A sample goes to a person instead, because nobody sends a sample
- * again.
+ * Finds the case of a ticket or stores one, if a shop on `plan` has a place
+ * left. Under the lock, so that two at once cannot both have the last one.
  */
-export async function openTicket(
-  shop: { workspaceId: string; guest: boolean },
-  ticket: z.infer<typeof TicketForm>,
+const findOrStore = (
+  { workspaceId, guest }: Shop,
+  { from: fromEmail, subject, message }: Ticket,
   idempotencyKey: string,
-): Promise<{ caseId: string; repeated: boolean } | "key_reused" | "shop_full"> {
-  const { from: fromEmail, subject, message } = ticket;
-  const { workspaceId, guest } = shop;
-  const opened = await withWorkspace(workspaceId, async (tx) => {
+  plan: PlanName,
+): Promise<{ caseId: string; repeated: boolean; needsRun: boolean } | No> =>
+  withWorkspace(workspaceId, async (tx) => {
     await oneAtATime(tx, workspaceId);
-    // Before the count: a full shop still answers for the cases it has.
+    // Before the counts: a full shop still answers for the cases it has.
     const [earlier] = await tx
       .select({
         id: cases.id,
@@ -76,12 +78,45 @@ export async function openTicket(
         needsRun: earlier.state === "working" && !earlier.runId,
       };
     }
-    if (await isFull(tx, shop)) return "shop_full";
+    if (await isFull(tx, { guest })) return "shop_full";
+    // The clock that also says when a case closed. Read under the lock, whose
+    // wait can end in the next month.
+    const now = new Date();
+    const { closed, open } = await usage(tx, now);
+    if (closed + open >= plans[plan].cases)
+      return { refused: "plan_full", message: whenFull(plan, now) };
     const caseId = await openCase(tx, { fromEmail, subject, message });
     await tx.update(cases).set({ idempotencyKey }).where(eq(cases.id, caseId));
     return { caseId, repeated: false, needsRun: true };
   });
-  if (typeof opened === "string") return opened;
+
+/**
+ * Opens a case for a ticket and starts its run, once for each idempotency key
+ * of a shop: the same ticket again gives the same case, also when both arrive
+ * at once. Another ticket under that key is "key_reused". "shop_full" when a
+ * guest's shop has had all the cases it may, "plan_full" with the words for it
+ * when the plan's number for this month is used up: then nothing is stored.
+ * Throws when the plan cannot be read, with nothing stored either, and when the
+ * run does not start, or an earlier request left one that does not begin. The
+ * case is stored then, and stays "working" with no run written down: whoever
+ * sent it hears of the error and sends it again, until a run is at work. A
+ * sample goes to a person instead, because nobody sends a sample again.
+ */
+export async function openTicket(
+  shop: Shop,
+  ticket: Ticket,
+  idempotencyKey: string,
+): Promise<{ caseId: string; repeated: boolean } | No> {
+  const { workspaceId, guest } = shop;
+  let opened = await findOrStore(shop, ticket, idempotencyKey, "sandbox");
+  // Every plan covers what Sandbox does, so only now does the plan matter. To
+  // read it can mean to wait for Razorpay: not for a repeat, nor under the lock.
+  if (typeof opened === "object" && "refused" in opened) {
+    const plan = await planNow(workspaceId, new Date());
+    if (plan !== "sandbox")
+      opened = await findOrStore(shop, ticket, idempotencyKey, plan);
+  }
+  if (typeof opened === "string" || "refused" in opened) return opened;
   const { caseId, repeated, needsRun } = opened;
   if (needsRun) await startCase(workspaceId, caseId, guest);
   return { caseId, repeated };

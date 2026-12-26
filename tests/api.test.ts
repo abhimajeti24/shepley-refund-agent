@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto";
 import pg from "pg";
-import { afterAll, afterEach, describe, expect, test, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  test,
+  vi,
+} from "vitest";
 import { start } from "workflow/api";
 import { openCase } from "@/agent/cases";
 import { apiErrors } from "@/api/facts";
@@ -8,10 +16,12 @@ import { makeKey, revokeKey } from "@/api/keys";
 import { GET } from "@/app/api/v1/cases/[id]/route";
 import { POST } from "@/app/api/v1/tickets/route";
 import { openAsk } from "@/asks/asks";
+import { BillingDown, billing, type Remote } from "@/billing/razorpay";
 import { withWorkspace } from "@/db/client";
 import { cases, decisions } from "@/db/schema";
 import { saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
+import { past } from "./helpers/cases";
 import { owner } from "./helpers/db";
 import { shop } from "./helpers/shop";
 
@@ -106,9 +116,11 @@ const failOn = (words: string) =>
     this: pg.Client,
     ...args: unknown[]
   ) {
-    return textOf(args[0])?.includes(words)
-      ? Promise.reject(new Error("connection lost"))
-      : query.apply(this, args);
+    if (!textOf(args[0])?.includes(words)) return query.apply(this, args);
+    const lost = new Error("connection lost");
+    // What asks the pool itself waits for a call instead of a promise.
+    const told = args.at(-1);
+    return typeof told === "function" ? told(lost) : Promise.reject(lost);
   } as never);
 /** `then` runs once, after the first query with these words has its rows. */
 function onceAfter(words: string, then: () => Promise<void>) {
@@ -154,6 +166,7 @@ test("the codes and statuses are the ones promised", () =>
     idempotency_key_missing: 400,
     bad_key: 401,
     shop_full: 403,
+    plan_full: 403,
     not_found: 404,
     key_reused: 409,
     too_large: 413,
@@ -356,6 +369,218 @@ test("a guest's full shop takes no more", async () => {
     ),
   );
   expect(await failed(await post(key))).toEqual(usual("shop_full"));
+});
+
+describe("the cases of a plan", () => {
+  const DAY = 86_400_000;
+  const now = new Date("2026-12-15T12:00:00Z");
+  const inDays = (n: number) => new Date(+now + n * DAY);
+  /** What a read of Razorpay gives. */
+  let razorpay: () => Partial<Remote> | Promise<Partial<Remote>>;
+  let atRazorpay: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    // The date alone: what waits for the database goes on waiting.
+    vi.setSystemTime(now);
+    vi.mocked(start).mockClear();
+    razorpay = () => {
+      throw new Error("nobody should ask");
+    };
+    atRazorpay = vi.spyOn(billing, "read").mockImplementation(
+      async (id) =>
+        ({
+          id,
+          status: "active",
+          currentEnd: inDays(30),
+          url: "https://rzp.io/rzp/x",
+          paise: null,
+          ...(await razorpay()),
+        }) as Remote,
+    );
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Puts the shop on Team, or on what is left of it. */
+  const subscribed = (
+    ws: string,
+    { status = "active", end = inDays(10), checked = now } = {},
+  ) =>
+    owner.query(
+      `insert into auth.subscription (id, organization_id, status, current_end, url, checked_at)
+       values ($1, $2, $3, $4, 'https://rzp.io/rzp/x', $5)`,
+      [`sub_${randomUUID().replaceAll("-", "")}`, ws, status, end, checked],
+    );
+  /** Paid until yesterday, by what we have: Razorpay has to be asked. */
+  const over = { end: inDays(-1), checked: inDays(-2) };
+  const planFull = (n: number, more = ", or on a larger plan") => [
+    403,
+    "plan_full",
+    `This workspace has used the ${n} cases of its plan for December. New tickets are taken again from 1 January (UTC)${more}.`,
+  ];
+
+  test("49 closed and 1 open is full: nothing is stored and nothing starts", async () => {
+    const { ws, key } = await keyed();
+    await past(ws, 49, { done: now });
+    expect((await post(key)).status).toBe(201);
+    const [before, starts] = [await casesOf(ws), vi.mocked(start).mock.calls];
+    expect([before.length, starts.length]).toEqual([50, 1]);
+    const log = vi.spyOn(console, "error");
+    for (const idempotency of ["order-2", "order-3"])
+      expect(await failed(await post(key, { idempotency }))).toEqual(
+        planFull(50),
+      );
+    expect(await casesOf(ws)).toEqual(before);
+    expect(starts).toHaveLength(1);
+    expect(log).not.toHaveBeenCalled();
+    // One that a person takes over does not count, so its place is free.
+    await owner.query(
+      "update cases set state = 'taken_over' where workspace_id = $1 and state = 'working'",
+      [ws],
+    );
+    expect((await post(key, { idempotency: "order-2" })).status).toBe(201);
+    expect(atRazorpay).not.toHaveBeenCalled();
+  });
+
+  test("five at once for the last place: one case, and the others are told that it is full", async () => {
+    const { ws, key } = await keyed();
+    await past(ws, 49, { done: now });
+    const five = [1, 2, 3, 4, 5];
+    // With five connections ready they really run side by side.
+    await Promise.all(five.map(() => read(key, "no")));
+    const all = await Promise.all(
+      five.map((n) => post(key, { idempotency: `order-${n}` })),
+    );
+    const refused = all.filter((r) => r.status === 403);
+    expect(refused).toHaveLength(4);
+    for (const res of refused) expect(await failed(res)).toEqual(planFull(50));
+    expect(await casesOf(ws)).toHaveLength(50);
+  });
+
+  test("the first moment of the next month takes tickets again, beside the open ones", async () => {
+    const { ws, key } = await keyed();
+    await past(ws, 48, { done: now });
+    await past(ws, 2, { state: "waiting", opened: now });
+    vi.setSystemTime("2026-12-31T23:59:59.999Z");
+    expect(await failed(await post(key))).toEqual(planFull(50));
+    vi.setSystemTime("2027-01-01T00:00:00.000Z");
+    expect((await post(key)).status).toBe(201);
+    await past(ws, 47, { done: new Date() });
+    const [status, , message] = await failed(
+      await post(key, { idempotency: "order-2" }),
+    );
+    expect([status, message]).toEqual([
+      403,
+      "This workspace has used the 50 cases of its plan for January. New tickets are taken again from 1 February (UTC), or on a larger plan.",
+    ]);
+  });
+
+  test("a repeat gives its case however full it is, and asks nobody about the plan", async () => {
+    const { ws, key } = await keyed();
+    await subscribed(ws, over);
+    const { id } = await (await post(key)).json();
+    await past(ws, 250, { done: now });
+    const plan = failOn('"subscription"');
+    const again = await post(key);
+    expect([again.status, (await again.json()).id]).toEqual([201, id]);
+    expect(again.headers.get("idempotent-replayed")).toBe("true");
+    const other = JSON.stringify({ ...ticket, subject: "Torn stove" });
+    expect(await failed(await post(key, { body: other }))).toEqual(
+      usual("key_reused"),
+    );
+    plan.mockRestore();
+    expect(atRazorpay).not.toHaveBeenCalled();
+  });
+
+  test("a guest hears of the guest's own limit first", async () => {
+    const { ws, key } = await keyed({ guest: true });
+    await past(ws, 50, { done: now });
+    expect(await failed(await post(key))).toEqual(usual("shop_full"));
+  });
+
+  test("Team takes 250, two at once for the last place too", async () => {
+    const { ws, key } = await keyed();
+    await subscribed(ws);
+    await past(ws, 249, { done: now });
+    const both = await Promise.all(
+      ["order-1", "order-2"].map((idempotency) => post(key, { idempotency })),
+    );
+    expect(both.map((r) => r.status).sort()).toEqual([201, 403]);
+    expect(
+      await failed(both.find((r) => r.status === 403) as Response),
+    ).toEqual(planFull(250, ""));
+    expect(await casesOf(ws)).toHaveLength(250);
+  });
+
+  test("the same ticket twice at once, past Sandbox's number: one case", async () => {
+    const { ws, key } = await keyed();
+    await subscribed(ws);
+    await past(ws, 60, { done: now });
+    const both = await Promise.all([post(key), post(key)]);
+    expect(both.map((r) => r.status)).toEqual([201, 201]);
+    expect(await casesOf(ws)).toHaveLength(61);
+  });
+
+  test("a workspace that fell to Sandbox with more than 50 used is full", async () => {
+    const { ws, key } = await keyed();
+    await subscribed(ws, { status: "cancelled" });
+    await past(ws, 80, { done: now });
+    await past(ws, 40, { state: "waiting" });
+    expect(await failed(await post(key))).toEqual(planFull(50));
+    expect(await casesOf(ws)).toHaveLength(120);
+  });
+
+  test("Razorpay is asked only where the answer changes something, and no lock waits for it", async () => {
+    const { ws, key } = await keyed();
+    await subscribed(ws, over);
+    await past(ws, 49, { done: now });
+    // The 50th is taken on every plan.
+    expect((await post(key)).status).toBe(201);
+    expect(atRazorpay).not.toHaveBeenCalled();
+    let free: unknown;
+    razorpay = async () => {
+      const { rows } = await owner.query(
+        "select pg_try_advisory_lock(hashtext('samples:' || $1)) as free, pg_advisory_unlock_all()",
+        [ws],
+      );
+      free = rows[0].free;
+      return {};
+    };
+    expect((await post(key, { idempotency: "order-2" })).status).toBe(201);
+    expect(atRazorpay).toHaveBeenCalledTimes(1);
+    expect(free).toBe(true);
+  });
+
+  test("Razorpay does not answer: Team holds, and the ticket is taken", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { ws, key } = await keyed();
+    await subscribed(ws, over);
+    await past(ws, 60, { done: now });
+    razorpay = () => {
+      throw new BillingDown("Razorpay did not answer in 8 seconds");
+    };
+    expect((await post(key)).status).toBe(201);
+    expect(atRazorpay).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  test("the plan cannot be read: an error and never full, and the same request again is taken", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { ws, key } = await keyed();
+    await subscribed(ws);
+    await past(ws, 60, { done: now });
+    const plan = failOn('"subscription"');
+    expect(await failed(await post(key))).toEqual(usual("internal"));
+    plan.mockRestore();
+    expect(log.mock.calls).toEqual([
+      [expect.stringContaining("POST /api/v1/tickets")],
+    ]);
+    expect(await casesOf(ws)).toHaveLength(60);
+    const again = await post(key);
+    expect(again.status).toBe(201);
+    expect(again.headers.get("idempotent-replayed")).toBeNull();
+    expect(await casesOf(ws)).toHaveLength(61);
+  });
 });
 
 test("a shop closed while its ticket comes in is an error, not a case that is not there", async () => {

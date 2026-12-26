@@ -15,11 +15,13 @@ import { story } from "@/app/(app)/cases/[id]/story";
 import { type Facts, factsOf } from "@/asks/asks";
 import { askDetail } from "@/asks/queries";
 import type { Member } from "@/auth/guard";
+import { usage } from "@/billing/usage";
 import { withWorkspace } from "@/db/client";
 import { asks, cases, shopActions } from "@/db/schema";
 import { answerAsk, startSampleCase, undo } from "@/flows/start";
 import { guestLimits } from "@/guest/limits";
 import type { Proposal } from "@/shop/actions";
+import { past } from "../helpers/cases";
 import { owner } from "../helpers/db";
 import { shop } from "../helpers/shop";
 
@@ -87,6 +89,7 @@ async function emptyShop() {
 async function opened(...args: Parameters<typeof openTicket>) {
   const made = await openTicket(...args);
   if (typeof made === "string") throw new Error(made);
+  if ("refused" in made) throw new Error(made.refused);
   return made;
 }
 const look = (ws: string) =>
@@ -760,6 +763,65 @@ describe("finished by hand", () => {
       expect(await seenByShop(ws, caseId)).toMatchObject({ state: "closed" }),
     );
   });
+});
+
+test("while the plan is full its open cases go on: an answer, an undo and a new answer", async () => {
+  const ws = await emptyShop();
+  const { caseId } = await opened(real(ws), ticket, "k1");
+  const ask = await asked(ws);
+  await past(ws, 49, { done: new Date() });
+  const used = () => withWorkspace(ws, (tx) => usage(tx, new Date()));
+  const full = async () =>
+    expect(await openTicket(real(ws), ticket, "k2")).toMatchObject({
+      refused: "plan_full",
+    });
+  expect(await used()).toEqual({ closed: 49, open: 1 });
+  await full();
+  const facts = await withWorkspace(ws, (tx) => factsOf(tx, 10001));
+  const proposal: Proposal = {
+    action: "refund",
+    orderNumber: 10001,
+    lines: [{ lineId: "o1-hat", quantity: 1 }],
+    amountCents: 2400,
+    clauses: [],
+    reply: "We have refunded the hat.",
+  };
+  const answer = { choice: "change", proposal, seenHash: "", facts } as const;
+  expect(await answerAsk(member(ws), ask.id, answer)).toEqual({ ok: true });
+  expect(await undo(member(ws), ask.id)).toBe("undone");
+  const again = await until(async () => {
+    const found = (await look(ws)).asks.find((a) => a.rule === "undone");
+    expect(found).toBeDefined();
+    return found as { id: string };
+  });
+  // What was undone went nowhere, so it is still one open case.
+  expect(await used()).toEqual({ closed: 49, open: 1 });
+  await full();
+  const detail = await withWorkspace(ws, (tx) => askDetail(tx, again.id, true));
+  expect(
+    await answerAsk(member(ws), again.id, {
+      choice: "approve",
+      proposalHash: detail?.proposal?.hash ?? "",
+    }),
+  ).toEqual({ ok: true });
+  await until(async () =>
+    expect(await used()).toEqual({ closed: 50, open: 0 }),
+  );
+  await full();
+  expect(await openTicket(real(ws), ticket, "k1")).toEqual({
+    caseId,
+    repeated: true,
+  });
+  expect((await runsOf(ws)).tried).toBe(1);
+  // Samples are for trying out: they go on, and count nowhere.
+  const made = await startSampleCase(member(ws), "asks");
+  expect(made).not.toBe("full");
+  expect(await used()).toEqual({ closed: 50, open: 0 });
+  await until(async () =>
+    expect((await look(ws)).asks.some((a) => a.rule === "late_parcel")).toBe(
+      true,
+    ),
+  );
 });
 
 /** Cases a shop already has, as rows alone. */

@@ -77,6 +77,7 @@ export const POST = keyRoute(async ({ shop, req }) => {
     );
   const opened = await openTicket(shop, await ticketOf(req), key);
   if (typeof opened === "string") throw new ApiError(opened);
+  if ("refused" in opened) throw new ApiError(opened.refused, opened.message);
   const made = await withWorkspace(shop.workspaceId, (tx) =>
     apiCase(tx, opened.caseId),
   );

@@ -44,6 +44,11 @@ export const apiErrors = {
     status: 403,
     message: "This shop has had all the cases a guest may open.",
   },
+  plan_full: {
+    status: 403,
+    message:
+      "This workspace has used the cases of its plan for this month. New tickets are taken again from the first day of the next, in UTC.",
+  },
   not_found: { status: 404, message: "No ticket sent with a key has this id." },
   key_reused: {
     status: 409,
