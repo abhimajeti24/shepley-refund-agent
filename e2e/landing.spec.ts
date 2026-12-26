@@ -1024,13 +1024,15 @@ test.describe("Moss", () => {
         const open = main
           .getByRole("button", { name: "Open a guest shop" })
           .last();
-        await open.scrollIntoViewIfNeeded();
-        await expect(pose(main, "working")).toBeHidden();
-        if (before) await expect(pose(main, before)).toBeInViewport();
         // real-heights.tsx is through with a section when it takes its style back.
+        // Going to the button waits for that: a jump by script in the instant a
+        // section gets its height can end beside its place.
         await expect(
           page.locator('.offscreen-later:not([style=""])'),
         ).toHaveCount(0);
+        await open.scrollIntoViewIfNeeded();
+        await expect(pose(main, "working")).toBeHidden();
+        if (before) await expect(pose(main, before)).toBeInViewport();
         await page.waitForLoadState("networkidle");
         const places = await boxes(page);
 
