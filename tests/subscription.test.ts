@@ -7,6 +7,7 @@ import type { Role } from "@/auth/roles";
 import { BillingDown, billing, Refused, type Remote } from "@/billing/razorpay";
 import {
   cancelPlan,
+  lockWait,
   planNow,
   standing,
   subscribe,
@@ -78,7 +79,8 @@ function standIn(app: typeof billing) {
       if (ENDED.includes(it.status)) return answer(id, null);
       if (when === "now") it.status = "cancelled";
       else {
-        if (it.status !== "active" || it.ends) throw new Refused(400);
+        if (it.status !== "active") throw new Refused(400);
+        // A second time gets the same yes: tried on the test account.
         it.ends = true;
       }
       return answer(id, 399_900);
@@ -209,10 +211,10 @@ describe("which plan a workspace has", () => {
     });
   });
 
-  test("the one that goes on counts, then the newest", async () => {
+  test("the newest counts", async () => {
     const [a, b] = [await bareWorkspace(), await bareWorkspace()];
-    await has(a, "active", { created: ago(9 * DAY), end: nextMonth() });
-    await has(a, "cancelled", { created: ago(DAY) });
+    await has(a, "cancelled", { created: ago(9 * DAY) });
+    await has(a, "active", { created: ago(DAY), end: nextMonth() });
     await has(b, "expired", { created: ago(9 * DAY) });
     await has(b, "cancelled", { created: ago(DAY) });
     expect((await standing(a)).status).toBe("active");
@@ -612,7 +614,7 @@ describe("cancelling", () => {
     expect(razorpay.calls).toEqual([]);
   });
 
-  test("an active one ends with the paid month, and is asked for once", async () => {
+  test("an active one ends with the paid month, and a second press gets the same yes", async () => {
     const [who, other] = [await someone(), await someone()];
     const end = nextMonth();
     const id = await has(who.workspaceId, "active", { end });
@@ -628,9 +630,15 @@ describe("cancelling", () => {
     };
     expect(await standing(who.workspaceId)).toMatchObject(ending);
     expect(await standing(other.workspaceId)).toMatchObject({ ending: false });
+    // Always asked: what we have written down cannot keep anyone from cancelling.
     expect(await cancelPlan(who)).toBe("ok");
+    expect(razorpay.calls).toEqual([
+      ...["read", "cancel at_end"],
+      ...["read", "cancel at_end"],
+    ]);
+    expect(await standing(who.workspaceId)).toMatchObject(ending);
     expect(await subscribe(who)).toBe("already");
-    expect(razorpay.calls).toHaveLength(2);
+    expect(razorpay.calls).toHaveLength(4);
     // Razorpay never says that it will end, and that does not undo it.
     await sync(id);
     expect(await standing(who.workspaceId)).toMatchObject(ending);
@@ -699,7 +707,7 @@ describe("cancelling", () => {
     expect(await standing(who.workspaceId)).toMatchObject({ ending: false });
   });
 
-  test("the answer is lost: it says that it was asked, and the next press takes the no for done", async () => {
+  test("the answer is lost: it says that it was asked, and the next press asks again", async () => {
     const who = await someone();
     const id = await has(who.workspaceId, "active", { end: nextMonth() });
     razorpay.after = (call) => call === "cancel at_end" && down();
@@ -712,6 +720,7 @@ describe("cancelling", () => {
 
     razorpay.after = () => {};
     expect(await cancelPlan(who)).toBe("ok");
+    expect(razorpay.calls.filter((c) => c === "cancel at_end")).toHaveLength(2);
     expect(razorpay.calls).not.toContain("cancel now");
     expect(razorpay.has.get(id)?.status).toBe("active");
     expect(await standing(who.workspaceId)).toMatchObject({
@@ -720,6 +729,31 @@ describe("cancelling", () => {
       endingKnown: true,
     });
     expect((await rows(who.workspaceId))[0]).toMatchObject({ cancel_asked_at });
+  });
+
+  test.each([
+    ["asked", null],
+    ["asked, with a yes", ago(DAY)],
+  ])("%s before, and now a clear no: nothing is promised any more", async (_, known) => {
+    const [who, other] = [await someone(), await someone()];
+    for (const { workspaceId } of [who, other]) {
+      await has(workspaceId, "active", { end: nextMonth() });
+      await owner.query(
+        "update auth.subscription set cancel_asked_at = $2, cancel_known_at = $3 where organization_id = $1",
+        [workspaceId, ago(DAY), known],
+      );
+    }
+    razorpay.before = (call) => {
+      if (call === "cancel at_end") throw new Refused(400);
+    };
+    expect(await cancelPlan(who)).toBe("down");
+    expect(razorpay.calls).toEqual(["read", "cancel at_end"]);
+    expect(await standing(who.workspaceId)).toMatchObject({
+      plan: "team",
+      ending: false,
+      endingKnown: false,
+    });
+    expect((await standing(other.workspaceId)).ending).toBe(true);
   });
 
   test("a clear no the first time: nothing is promised, and nothing is taken away", async () => {
@@ -759,7 +793,7 @@ describe("cancelling", () => {
     });
   });
 
-  test("two presses that reach two servers: asked once, and both are told yes", async () => {
+  test("two presses that reach two servers: one after the other, and both are told yes", async () => {
     const who = await someone();
     await has(who.workspaceId, "active");
     const there = await anotherServer();
@@ -767,7 +801,10 @@ describe("cancelling", () => {
     expect(await Promise.all([cancelPlan(who), there.cancelPlan(who)])).toEqual(
       ["ok", "ok"],
     );
-    expect(razorpay.calls).toEqual(["read", "cancel at_end"]);
+    expect(razorpay.calls).toEqual([
+      ...["read", "cancel at_end"],
+      ...["read", "cancel at_end"],
+    ]);
   });
 
   test("while Team is being started: one after the other", async () => {
@@ -862,6 +899,39 @@ describe("the plan for a new ticket", () => {
     expect(await planNow(ws, new Date())).toBe("team");
   });
 
+  test.each([
+    "active",
+    "pending",
+  ])("%s without a date is asked about like the others", async (status) => {
+    const ws = await bareWorkspace();
+    await has(ws, status, { checked: ago(HOUR / 2) });
+    expect(await planNow(ws, new Date())).toBe("team");
+    expect(razorpay.calls).toEqual([]);
+    const old = await bareWorkspace();
+    await has(old, status, { checked: ago(2 * HOUR), there: "halted" });
+    expect(await planNow(old, new Date())).toBe("sandbox");
+    expect(razorpay.calls).toEqual(["read"]);
+  });
+
+  test("without a date and without an answer: Team for three days after the last one", async () => {
+    razorpay.before = down;
+    const now = new Date();
+    const plan = async (since: number) => {
+      const ws = await bareWorkspace();
+      await has(ws, "active", { checked: new Date(+now - since) });
+      return planNow(ws, now);
+    };
+    expect(await plan(3 * DAY)).toBe("team");
+    expect(await plan(3 * DAY + 1)).toBe("sandbox");
+  });
+
+  test("one that was never paid has no date, and is not asked about", async () => {
+    const ws = await bareWorkspace();
+    await has(ws, "created", { checked: ago(9 * DAY) });
+    expect(await planNow(ws, new Date())).toBe("sandbox");
+    expect(razorpay.calls).toEqual([]);
+  });
+
   test("during an outage a ticket waits for it once a minute, not each time", async () => {
     const { ws } = await late(2 * HOUR, 2 * HOUR);
     razorpay.before = down;
@@ -886,6 +956,37 @@ describe("the plan for a new ticket", () => {
 });
 
 describe("while Razorpay takes its time", () => {
+  test("another server is gone and still has the lock: the presses end, and later ones work", async () => {
+    const who = await someone();
+    const gone = await owner.connect();
+    const usual = lockWait.ms;
+    lockWait.ms = 300;
+    try {
+      await gone.query("begin");
+      await gone.query(
+        "select pg_advisory_xact_lock(hashtext('billing'), hashtext($1))",
+        [who.workspaceId],
+      );
+      const pressed = [subscribe(who), subscribe(who), cancelPlan(who)];
+      expect(await soon(Promise.all(pressed), 6_000)).toEqual([
+        "down",
+        "down",
+        "down",
+      ]);
+      expect(log.mock.calls.flat().sort()).toEqual([
+        "cancelling a plan: canceling statement due to lock timeout",
+        "starting a plan: canceling statement due to lock timeout",
+      ]);
+    } finally {
+      lockWait.ms = usual;
+      await gone.query("rollback");
+      gone.release();
+    }
+    expect(usual).toBeGreaterThan(32_000);
+    expect(razorpay.calls).toEqual([]);
+    expect(await subscribe(who)).toEqual({ url: expect.any(String) });
+  });
+
   test("ten presses of one workspace, and ten looks: nobody else waits", async () => {
     const [who, other] = [await someone(), await someone()];
     const looked = await Promise.all(

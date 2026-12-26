@@ -43,13 +43,13 @@ const goesOn = notInArray(subscription.status, ENDED);
 const planOf = (status: string | undefined): PlanName =>
   status === "active" || status === "pending" ? "team" : "sandbox";
 
-/** The one that goes on, or else the newest. */
+/** The newest. One that goes on always is: no other can start before it ends. */
 async function latest(workspaceId: string) {
   const [row] = await authDb
     .select()
     .from(subscription)
     .where(eq(subscription.organizationId, workspaceId))
-    .orderBy(desc(goesOn), desc(subscription.createdAt))
+    .orderBy(desc(subscription.createdAt))
     .limit(1)
     .catch(dropData);
   return row;
@@ -88,7 +88,7 @@ const keep = (said: Remote, asked: string) =>
     .set({
       status: said.status,
       currentEnd: said.currentEnd,
-      checkedAt: sql`greatest(${subscription.checkedAt}, ${asked}::timestamptz)`,
+      checkedAt: sql`${asked}::timestamptz`,
     })
     .where(
       and(
@@ -148,25 +148,27 @@ function syncOnce(id: string, now: number): Promise<unknown> {
 /**
  * The plan that holds now. Asks Razorpay only when the paid month is over and
  * nobody asked in the last hour. When it cannot be asked, Team holds for three
- * more days: an outage locks nobody out, and nobody keeps Team by one.
+ * more days: an outage locks nobody out, and nobody keeps Team by one. Team
+ * without a date counts from when Razorpay last said so.
  */
 export async function planNow(
   workspaceId: string,
   now: Date,
 ): Promise<PlanName> {
   const old = (at: Date) => +now - +at > HOUR;
+  const endOf = (r: typeof subscription.$inferSelect) =>
+    r.currentEnd ?? (planOf(r.status) === "team" ? r.checkedAt : now);
   let row = await latest(workspaceId);
   if (
-    row?.currentEnd &&
-    row.currentEnd < now &&
+    row &&
+    endOf(row) < now &&
     old(row.checkedAt) &&
     !ENDED.includes(row.status)
   ) {
     await syncOnce(row.id, +now);
     row = await latest(workspaceId);
   }
-  if (row?.currentEnd && +now - +row.currentEnd > GRACE && old(row.checkedAt))
-    return "sandbox";
+  if (row && +now - +endOf(row) > GRACE && old(row.checkedAt)) return "sandbox";
   return planOf(row?.status);
 }
 
@@ -177,11 +179,17 @@ const running = new Map<string, Promise<unknown>>();
  * The other two are for its own short queries, and for everybody else's.
  */
 const AT_ONCE = 3;
+/**
+ * How long a press waits for one on another server, which has at most four
+ * calls of 8 seconds to make. One that vanished may keep the lock for longer.
+ * Exported for the tests.
+ */
+export const lockWait = { ms: 35_000 };
 
 /**
  * Runs `fn` while nobody else changes this workspace's subscription, on any
  * server. The same press again shares the answer of the first. "down" when
- * Razorpay gave none, or a no.
+ * Razorpay gave none, or a no, and when the wait for the lock was too long.
  */
 function alone<T>(
   what: string,
@@ -200,6 +208,9 @@ function alone<T>(
   if (running.size >= AT_ONCE)
     return Promise.resolve(down(new Error("too many at once")));
   const mine = authTransaction(async (tx) => {
+    await tx.execute(
+      sql`select set_config('lock_timeout', ${String(lockWait.ms)}, true)`,
+    );
     // Two numbers, where every other lock has one: those never meet. It is all
     // this transaction does: what `fn` stores is there at once.
     await tx.execute(
@@ -208,7 +219,11 @@ function alone<T>(
     return fn();
   })
     .catch((e) =>
-      e instanceof BillingDown || e instanceof Refused ? down(e) : dropData(e),
+      e instanceof BillingDown ||
+      e instanceof Refused ||
+      e.cause?.code === "55P03" // It waited too long for the lock.
+        ? down(e)
+        : dropData(e),
     )
     .finally(() => running.delete(key));
   running.set(key, mine);
@@ -284,7 +299,6 @@ export async function cancelPlan(
   return alone("cancelling a plan", workspaceId, async () => {
     const row = await current(workspaceId);
     if (!row) return "none";
-    if (row.status === "active" && row.cancelKnownAt) return "ok";
     // Ours may be old, and cancelling now would take a month away that was
     // paid since.
     const now = await look(row.id);
@@ -298,31 +312,36 @@ export async function cancelPlan(
 
 /**
  * Written down first, because the answer can be lost, and nothing Razorpay says
- * later shows that it will end. Razorpay refuses a second time, so a no to one
- * that was asked before means yes. A no to the first leaves nothing behind.
+ * later shows that it will end. Only a yes from Razorpay is a yes, and it gives
+ * the same one again when it is asked twice. After a no nothing stays written
+ * down, whatever stood there before: nobody is told of an end that may not come.
  */
 async function endWithMonth(
-  { id, cancelAskedAt }: { id: string; cancelAskedAt: Date | null },
+  { id, organizationId, cancelAskedAt }: typeof subscription.$inferSelect,
   asked: string,
-): Promise<"ok" | "down"> {
-  const mark = (
-    set: Partial<Record<"cancelAskedAt" | "cancelKnownAt", Date | null>>,
-  ) =>
+): Promise<"ok"> {
+  const mark = (set: {
+    cancelAskedAt?: Date | null;
+    cancelKnownAt?: Date | null;
+  }) =>
     authDb
       .update(subscription)
       .set(set)
-      .where(eq(subscription.id, id))
+      .where(
+        and(
+          eq(subscription.id, id),
+          eq(subscription.organizationId, organizationId),
+        ),
+      )
       .catch(dropData);
   if (!cancelAskedAt) await mark({ cancelAskedAt: new Date() });
   try {
     const said = await billing.cancel(id, "at_end");
     if (ENDED.includes(said.status)) await keep(said, asked);
   } catch (e) {
-    if (!(e instanceof Refused)) throw e;
-    if (!cancelAskedAt) {
-      await mark({ cancelAskedAt: null });
-      throw e;
-    }
+    if (e instanceof Refused)
+      await mark({ cancelAskedAt: null, cancelKnownAt: null });
+    throw e;
   }
   await mark({ cancelKnownAt: new Date() });
   return "ok";
