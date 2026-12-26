@@ -6,40 +6,43 @@ export type Remote = {
   id: string;
   /** Razorpay's own word. A new one may appear, so it is not a list. */
   status: string;
-  /** The end of the month that is paid. Null until the first payment. */
+  /**
+   * The end of the month that was paid. Null until the first payment. One that
+   * was cancelled may keep it in the future: only the status says what holds.
+   */
   currentEnd: Date | null;
   /** Razorpay's page to pay on. */
   url: string;
-  /** What the plan costs a month. */
-  paise: number;
+  /**
+   * What the plan costs a month, or null where the answer does not say. Only
+   * the answers to `create` and `cancel` carry the plan, never one to `read`.
+   */
+  paise: number | null;
 };
 
-/** No answer in 8 seconds, or a 5xx: nobody knows what Razorpay did. */
+/**
+ * Nobody knows what holds at Razorpay: no answer in 8 seconds, or one that is
+ * neither a subscription nor a clear no. The message says which, and nothing
+ * of what was in it.
+ */
 export class BillingDown extends Error {}
 
-/** Razorpay understood and said no. */
-class Refused extends Error {
+/** Razorpay understood and said no: a 400, also for an id it has not, or a 404. */
+export class Refused extends Error {
   constructor(readonly status: number) {
     super(`Razorpay refused: ${status}`);
   }
 }
 
-const planShape = z.object({ item: z.object({ amount: z.number().int() }) });
-const subscriptionShape = z.object({
-  id: z.string().min(1),
+const subscriptionId = /^sub_\w+$/;
+const shape = z.object({
+  id: z.string().regex(subscriptionId),
   status: z.string().min(1),
   // Seconds since 1970.
   current_end: z.number().int().positive().nullable(),
   short_url: z.string(),
-  plan_id: z.string().min(1),
-  plan: planShape.optional(),
+  plan: z.object({ item: z.object({ amount: z.number().int() }) }).optional(),
 });
-const read = <T>(shape: z.ZodType<T>, answer: unknown): T => {
-  const result = shape.safeParse(answer);
-  if (!result.success)
-    throw new Error("Razorpay sent an answer of another form");
-  return result.data;
-};
 
 type Settings = Partial<
   Pick<
@@ -84,48 +87,53 @@ export function billingWith(settings: Settings) {
             },
             body: body && JSON.stringify(body),
             cache: "no-store",
+            redirect: "error",
             signal,
           },
         );
         text = await res.text();
       } catch {
-        throw new BillingDown("Razorpay did not answer");
+        throw new BillingDown(
+          signal.aborted
+            ? "Razorpay did not answer in 8 seconds"
+            : "The connection to Razorpay failed",
+        );
       }
-      // No error says what the answer was: it may name a person.
-      if (res.status >= 500)
-        throw new BillingDown(`Razorpay is down: ${res.status}`);
-      if (!res.ok) throw new Refused(res.status);
+      if (res.status === 400 || res.status === 404)
+        throw new Refused(res.status);
+      if (!res.ok) throw new BillingDown(`Razorpay answered ${res.status}`);
       try {
         return JSON.parse(text);
       } catch {
-        // Its own error quotes the beginning of the text.
-        throw new Error("Razorpay sent no JSON");
+        // Its own error quotes the beginning of the text, which may name a person.
+        throw new BillingDown("Razorpay sent no JSON");
       }
     };
   };
 
-  const remote = async (ask: Ask, answer: unknown): Promise<Remote> => {
-    const s = read(subscriptionShape, answer);
+  const remote = (answer: unknown): Remote => {
+    const { success, data: s } = shape.safeParse(answer);
+    if (!success)
+      throw new BillingDown("Razorpay sent an answer of another form");
     // The page makes a link of it.
     if (
       !s.short_url.startsWith("https://rzp.io/") &&
       !(standIn && s.short_url.startsWith(`${standIn}/`))
     )
-      throw new Error("Razorpay sent a link to another host");
-    // A new subscription comes with its plan. Razorpay's documents show the
-    // other answers with the plan's id alone.
-    const plan =
-      s.plan ??
-      read(planShape, await ask(`/plans/${encodeURIComponent(s.plan_id)}`));
+      throw new BillingDown("Razorpay sent a link to another host");
     return {
       id: s.id,
       status: s.status,
       currentEnd: s.current_end === null ? null : new Date(s.current_end * 1e3),
       url: s.short_url,
-      paise: plan.item.amount,
+      paise: s.plan?.item.amount ?? null,
     };
   };
-  const pathOf = (id: string) => `/subscriptions/${encodeURIComponent(id)}`;
+  const pathOf = (id: string) => {
+    if (!subscriptionId.test(id))
+      throw new Error("Not the id of a subscription");
+    return `/subscriptions/${id}`;
+  };
 
   return {
     /** Whether plans can be changed on this copy of Shepley. */
@@ -133,10 +141,8 @@ export function billingWith(settings: Settings) {
 
     /** Starts a subscription to Team. It is nothing until somebody pays at its url. */
     async create(): Promise<Remote> {
-      const ask = asking();
       return remote(
-        ask,
-        await ask("/subscriptions", {
+        await asking()("/subscriptions", {
           plan_id: teamPlan,
           total_count: 120, // months: Razorpay wants a number
           customer_notify: 0,
@@ -145,26 +151,26 @@ export function billingWith(settings: Settings) {
     },
 
     async read(id: string): Promise<Remote> {
-      const ask = asking();
-      return remote(ask, await ask(pathOf(id)));
+      return remote(await asking()(pathOf(id)));
     },
 
     /**
      * "at_end" leaves it active until the paid month is over, and nothing in
-     * any answer says that it will end. One that has ended gives its state.
+     * any answer says that it will end. It is refused where no month is paid.
+     * One that has ended already gives its state.
      */
     async cancel(id: string, when: "now" | "at_end"): Promise<Remote> {
       const ask = asking();
+      const path = pathOf(id);
       try {
-        return await remote(
-          ask,
-          await ask(`${pathOf(id)}/cancel`, {
+        return remote(
+          await ask(`${path}/cancel`, {
             cancel_at_cycle_end: when === "at_end" ? 1 : 0,
           }),
         );
       } catch (error) {
-        if (!(error instanceof Refused && error.status === 400)) throw error;
-        const now = await remote(ask, await ask(pathOf(id)));
+        if (!(error instanceof Refused)) throw error;
+        const now = remote(await ask(path));
         if (["cancelled", "completed", "expired"].includes(now.status))
           return now;
         throw error;

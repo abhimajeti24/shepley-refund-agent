@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { inspect } from "node:util";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -172,5 +174,76 @@ describe("what razorpayProvider sends and accepts", () => {
       // JSON.parse quotes the beginning of what it cannot read.
       expect(inspect(error)).not.toContain("Test");
     }
+  });
+
+  /** The real fetch, against a server on this computer that sends a refund elsewhere. */
+  const sentElsewhere = async (lookup: (key: string) => object | null) => {
+    const seen: string[] = [];
+    let key = "";
+    const server = createServer((req, res) => {
+      seen.push(`${req.method} ${req.url}`);
+      key = (req.headers["x-refund-idempotency"] as string) ?? key;
+      const found = req.url?.includes("/refunds?") ? lookup(key) : null;
+      if (req.url === "/elsewhere" || found)
+        res
+          .setHeader("content-type", "application/json")
+          .end(JSON.stringify(found ?? { id: "rfnd_wrong", items: [] }));
+      else res.writeHead(302, { location: "/elsewhere" }).end();
+    });
+    await new Promise<void>((ok) => server.listen(0, "localhost", ok));
+    const { port } = server.address() as AddressInfo;
+    const real = fetch;
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
+      real(
+        url.replace("https://api.razorpay.com", `http://localhost:${port}`),
+        init,
+      ),
+    );
+    try {
+      const { ws, id } = await paidRefund("pay_x");
+      const outcome = await execute(ws, id, faked()).catch((e) => e);
+      const shown = await withWorkspace(ws, async (tx) => ({
+        states: (await tx.select().from(executions)).map((e) => e.state),
+        refs: (await tx.select().from(executions)).map((e) => e.providerRef),
+      }));
+      return { outcome, seen, ...shown };
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  };
+  const asked = [
+    "POST /v1/payments/pay_x/refund",
+    "GET /v1/payments/pay_x/refunds?count=100",
+  ];
+
+  test("a refund that is sent elsewhere may have gone out: it is in doubt", async () => {
+    expect(await sentElsewhere(() => null)).toEqual({
+      outcome: "in_doubt",
+      seen: asked,
+      states: ["in_doubt"],
+      refs: [null],
+    });
+  });
+
+  test("where Razorpay then shows the refund, it is done", async () => {
+    const shows = (key: string) => ({
+      items: [{ id: "rfnd_1", notes: { execution_id: key } }],
+    });
+    expect(await sentElsewhere(shows)).toEqual({
+      outcome: "done",
+      seen: asked,
+      states: ["done"],
+      refs: ["rfnd_1"],
+    });
+  });
+
+  test("where Razorpay then shows none, it stays open and the next try looks first", async () => {
+    const { outcome, seen, states } = await sentElsewhere(() => ({
+      items: [],
+    }));
+    expect(outcome).toBeInstanceOf(Error);
+    expect(seen).toEqual(asked);
+    expect(states).toEqual(["pending"]);
   });
 });

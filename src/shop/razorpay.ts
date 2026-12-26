@@ -42,6 +42,9 @@ export function razorpayProvider(
     if (!isTestKey(keyId)) throw new Error("RAZORPAY_KEY_ID is not a test key");
     return fetch(`${api}${path}`, {
       ...init,
+      // Not followed: an answer from elsewhere is none. It throws, like a lost
+      // connection, and then the executor asks what became of the refund.
+      redirect: "error",
       headers: {
         authorization: `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`,
         "content-type": "application/json",

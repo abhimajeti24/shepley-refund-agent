@@ -10,6 +10,8 @@ import { chromium } from "@playwright/test";
 process.loadEnvFile(".env.local");
 const { RAZORPAY_KEY_ID: keyId, RAZORPAY_KEY_SECRET: keySecret } = process.env;
 if (!keyId || !keySecret) throw new Error("RAZORPAY_KEY_ID/SECRET are not set");
+if (!keyId.startsWith("rzp_test_"))
+  throw new Error("RAZORPAY_KEY_ID is not a test key");
 const amount = Number(process.argv[2] ?? 50000);
 const auth = `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`;
 

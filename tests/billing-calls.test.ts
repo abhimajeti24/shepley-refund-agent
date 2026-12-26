@@ -6,12 +6,18 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { inspect } from "node:util";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { plans } from "@/billing/plans";
-import { BillingDown, billing, billingWith } from "@/billing/razorpay";
+import { BillingDown, billing, billingWith, Refused } from "@/billing/razorpay";
+// Two forms, as the test account answers: creating and cancelling with the
+// plan, reading with the plan's id alone.
 import recorded from "./fixtures/razorpay-subscription.json";
+
+const { plan } = recorded.created;
 
 const settings = {
   RAZORPAY_KEY_ID: "rzp_test_MadeUp",
@@ -43,9 +49,16 @@ const answering = (...answers: (() => Response)[]) => {
   });
   return asked;
 };
-const says = (more: object = {}, status = 200) => {
-  return () => Response.json({ ...recorded, ...more }, { status });
-};
+/** What creating and cancelling answer. */
+const says =
+  (more: object = {}) =>
+  () =>
+    Response.json({ ...recorded.created, ...more });
+/** What reading answers. */
+const reads =
+  (more: object = {}) =>
+  () =>
+    Response.json({ ...recorded.read, ...more });
 // What Razorpay says when it refuses, with something nobody may read in a log.
 const refuses = () =>
   Response.json(
@@ -128,6 +141,7 @@ describe("what is asked, and what is kept of the answer", () => {
     url: "https://rzp.io/rzp/MadeUp",
     paise: 399_900,
   };
+  const asRead = { ...created, paise: null };
 
   test("create asks for ten years of the plan and no mail", async () => {
     const asked = answering(says());
@@ -160,9 +174,9 @@ describe("what is asked, and what is kept of the answer", () => {
     "expired",
     "a word nobody knows",
   ])("read gives the state as it is: %s", async (status) => {
-    const asked = answering(says({ status, current_end: 1_800_748_800 }));
+    const asked = answering(reads({ status, current_end: 1_800_748_800 }));
     expect(await team.read("sub_MadeUp")).toEqual({
-      ...created,
+      ...asRead,
       status,
       currentEnd: new Date("2027-01-24T00:00:00Z"),
     });
@@ -172,40 +186,49 @@ describe("what is asked, and what is kept of the answer", () => {
   });
 
   test("nothing about a person is kept", async () => {
-    answering(
-      says({
-        customer_id: "cust_MadeUp",
-        customer_email: "someone@example.com",
-        customer_contact: "+910000000000",
-        payment_method: "card",
-        notes: { note: "x" },
-      }),
-    );
-    expect(await team.read("sub_MadeUp")).toEqual(created);
+    const person = {
+      customer_id: "cust_MadeUp",
+      customer_email: "someone@example.com",
+      customer_contact: "+910000000000",
+      payment_method: "card",
+      notes: { note: "x" },
+    };
+    answering(says(person), reads(person));
+    expect(await team.create()).toEqual(created);
+    expect(await team.read("sub_MadeUp")).toEqual(asRead);
   });
 
-  test("an answer that only names its plan: the plan is asked for its amount", async () => {
-    const asked = answering(says({ plan: undefined }), () =>
-      Response.json({
-        ...recorded.plan,
-        item: { ...recorded.plan.item, amount: 100 },
-      }),
-    );
-    expect(await team.read("sub_MadeUp")).toEqual({ ...created, paise: 100 });
-    expect(asked.map(({ url }) => url)).toEqual([
-      `${api}/subscriptions/sub_MadeUp`,
-      `${api}/plans/plan_MadeUp`,
-    ]);
+  test("one that was paid and then cancelled keeps its end in the future", async () => {
+    const end = Math.floor(Date.now() / 1000) + 30 * 86_400;
+    answering(reads({ status: "cancelled", current_end: end }));
+    expect(await team.read("sub_MadeUp")).toEqual({
+      ...asRead,
+      status: "cancelled",
+      currentEnd: new Date(end * 1000),
+    });
   });
 
-  test("an id cannot change the path", async () => {
-    const asked = answering(says(), says());
-    await team.read("sub_x/../y?z");
-    await team.cancel("sub_x/../y?z", "now");
-    expect(asked.map(({ url }) => url)).toEqual([
-      `${api}/subscriptions/sub_x%2F..%2Fy%3Fz`,
-      `${api}/subscriptions/sub_x%2F..%2Fy%3Fz/cancel`,
-    ]);
+  test.for([
+    "",
+    "sub_",
+    "plan_MadeUp",
+    "sub_x/../y",
+    "sub_x?y",
+    "sub_x\n",
+    "..",
+  ])("what is no id of a subscription is refused before it is asked: %j", async (id) => {
+    const asked = answering();
+    for (const call of [
+      team.read(id),
+      team.cancel(id, "now"),
+      team.cancel(id, "at_end"),
+    ]) {
+      const error = await errorOf(call);
+      expect(error.message).toBe("Not the id of a subscription");
+      expect(error).not.toBeInstanceOf(Refused);
+      expect(error).not.toBeInstanceOf(BillingDown);
+    }
+    expect(asked).toEqual([]);
   });
 
   test("another address on this computer takes every call", async () => {
@@ -228,8 +251,9 @@ describe("the link to pay", () => {
     "",
   ])("is refused at another host: %s", async (short_url) => {
     answering(says({ short_url }));
-    const { message } = await errorOf(team.create());
-    expect(message).toBe("Razorpay sent a link to another host");
+    const error = await errorOf(team.create());
+    expect(error).toBeInstanceOf(BillingDown);
+    expect(error.message).toBe("Razorpay sent a link to another host");
   });
 
   test("may be the stand-in's in the browser tests, and no other", async () => {
@@ -239,7 +263,7 @@ describe("the link to pay", () => {
       says({ short_url: `${local}0/pay/sub_MadeUp` }),
     );
     expect((await browser.create()).url).toBe(`${local}/pay/sub_MadeUp`);
-    await errorOf(browser.create());
+    expect(await errorOf(browser.create())).toBeInstanceOf(BillingDown);
   });
 });
 
@@ -261,32 +285,41 @@ describe("cancelling", () => {
     "completed",
     "expired",
   ])("one that has ended already gives its state: %s", async (status) => {
-    const asked = answering(refuses, says({ status }));
-    expect((await team.cancel("sub_MadeUp", "now")).status).toBe(status);
+    const asked = answering(refuses, reads({ status }));
+    expect(await team.cancel("sub_MadeUp", "now")).toMatchObject({
+      status,
+      paise: null,
+    });
     expect(asked.map(({ method }) => method)).toEqual(["POST", "GET"]);
   });
 
-  test("a refusal for one that goes on stays an error", async () => {
-    answering(refuses, says({ status: "active" }));
+  test("a refusal for one that goes on stays a refusal", async () => {
+    answering(refuses, reads({ status: "active" }));
     const error = await errorOf(team.cancel("sub_MadeUp", "now"));
-    expect(error).not.toBeInstanceOf(BillingDown);
+    expect(error).toBeInstanceOf(Refused);
     expect(error.message).toBe("Razorpay refused: 400");
   });
 
-  test.for([
-    500, 401, 429,
-  ])("only a 400 makes it look: %i does not", async (status) => {
-    const asked = answering(
-      () => new Response("Test Person", { status }),
-      says({ status: "cancelled" }),
-    );
-    const { message } = await errorOf(team.cancel("sub_MadeUp", "now"));
-    expect(message).toContain(String(status));
-    expect(asked).toHaveLength(1);
+  test("a refusal, and then nobody can say what it is now", async () => {
+    answering(refuses, () => new Response("Test Person", { status: 500 }));
+    const error = await errorOf(team.cancel("sub_MadeUp", "now"));
+    expect(error).toBeInstanceOf(BillingDown);
+  });
+
+  test("only a refusal makes it look at the state", async () => {
+    for (const status of [401, 429, 500]) {
+      const asked = answering(
+        () => new Response("Test Person", { status }),
+        reads({ status: "cancelled" }),
+      );
+      const error = await errorOf(team.cancel("sub_MadeUp", "now"));
+      expect(error).toBeInstanceOf(BillingDown);
+      expect(asked).toHaveLength(1);
+    }
   });
 });
 
-describe("when the answer is none", () => {
+describe("a no from Razorpay, and an answer that is none", () => {
   const calls = {
     create: () => team.create(),
     read: () => team.read("sub_MadeUp"),
@@ -294,10 +327,53 @@ describe("when the answer is none", () => {
   };
   const names = Object.keys(calls) as (keyof typeof calls)[];
 
-  test.for(names)("%s: a 500 is Razorpay being down", async (name) => {
-    answering(() => new Response("Test Person", { status: 500 }));
-    const error = await errorOf(calls[name]());
-    expect(error).toBeInstanceOf(BillingDown);
+  test.for([400, 404])("%i is a no", async (status) => {
+    const no = () => new Response("Test Person", { status });
+    for (const name of names) {
+      answering(no, no);
+      const error = await errorOf(calls[name]());
+      expect(error).toBeInstanceOf(Refused);
+      expect(error).not.toBeInstanceOf(BillingDown);
+      expect(error).toMatchObject({
+        status,
+        message: `Razorpay refused: ${status}`,
+      });
+    }
+  });
+
+  test.for([
+    300, 302, 401, 403, 408, 409, 422, 429, 500, 502, 503,
+  ])("%i is Razorpay being down", async (status) => {
+    for (const name of names) {
+      answering(() => new Response("Test Person", { status }));
+      const error = await errorOf(calls[name]());
+      expect(error).toBeInstanceOf(BillingDown);
+      expect(error).not.toBeInstanceOf(Refused);
+      expect(error.message).toBe(`Razorpay answered ${status}`);
+    }
+  });
+
+  const form = "Razorpay sent an answer of another form";
+  test.for([
+    ["no JSON", () => new Response("Test Person"), "Razorpay sent no JSON"],
+    [
+      "nothing",
+      () => new Response(null, { status: 204 }),
+      "Razorpay sent no JSON",
+    ],
+    ["another form", () => Response.json({ id: "Test Person" }), form],
+    ["a list", () => Response.json(["Test Person"]), form],
+    ["a date in words", says({ current_end: "Test Person" }), form],
+    ["no state", says({ status: undefined }), form],
+    ["an id of something else", says({ id: "Test Person" }), form],
+    ["a plan without its amount", says({ plan: { item: {} } }), form],
+  ] as const)("%s is Razorpay being down", async ([, answer, message]) => {
+    for (const name of names) {
+      answering(answer);
+      const error = await errorOf(calls[name]());
+      expect(error).toBeInstanceOf(BillingDown);
+      expect(error.message).toBe(message);
+    }
   });
 
   test.for(
@@ -305,21 +381,22 @@ describe("when the answer is none", () => {
   )("%s: nothing in 8 seconds is Razorpay being down", async (name) => {
     const timeout = vi
       .spyOn(AbortSignal, "timeout")
-      .mockImplementation(() => AbortSignal.abort());
+      .mockImplementation(() =>
+        AbortSignal.abort(new DOMException("", "TimeoutError")),
+      );
     vi.stubGlobal("fetch", async (_: string, { signal }: RequestInit) => {
       signal?.throwIfAborted();
       return says()();
     });
     const error = await errorOf(calls[name]());
     expect(error).toBeInstanceOf(BillingDown);
+    expect(error.message).toBe("Razorpay did not answer in 8 seconds");
     expect(timeout.mock.calls).toEqual([[8_000]]);
   });
 
   test("the 8 seconds are for a whole call, also when it asks twice", async () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
-    answering(refuses, says({ status: "cancelled", plan: undefined }), () =>
-      Response.json(recorded.plan),
-    );
+    answering(refuses, reads({ status: "cancelled" }));
     await team.cancel("sub_MadeUp", "now");
     expect(timeout).toHaveBeenCalledTimes(1);
   });
@@ -336,38 +413,55 @@ describe("when the answer is none", () => {
           }),
         ),
     );
-    expect(await errorOf(team.read("sub_x"))).toBeInstanceOf(BillingDown);
-    expect(await errorOf(team.read("sub_x"))).toBeInstanceOf(BillingDown);
-  });
-
-  test("a 400 is an error, and not Razorpay being down", async () => {
-    answering(refuses, refuses);
-    for (const call of [team.create(), team.read("sub_MadeUp")]) {
-      const error = await errorOf(call);
-      expect(error).not.toBeInstanceOf(BillingDown);
-      expect(error.message).toBe("Razorpay refused: 400");
+    for (let i = 0; i < 2; i++) {
+      const error = await errorOf(team.read("sub_x"));
+      expect(error).toBeInstanceOf(BillingDown);
+      expect(error.message).toBe("The connection to Razorpay failed");
     }
   });
 
-  test.for([
-    ["no JSON", () => new Response("Test Person")],
-    ["another form", () => Response.json({ id: "Test Person" })],
-    ["a list", () => Response.json(["Test Person"])],
-    ["a date in words", says({ current_end: "Test Person" })],
-    ["no state", says({ status: undefined })],
-  ] as const)("%s is an error that does not show it", async ([, answer]) => {
-    answering(answer);
-    const error = await errorOf(team.read("sub_MadeUp"));
-    expect(error).not.toBeInstanceOf(BillingDown);
-    expect(error.message).toMatch(/^Razorpay sent /);
+  test("an answer that sends us elsewhere is not followed", async () => {
+    // With the real fetch, against a server on this computer.
+    const seen: string[] = [];
+    const server = createServer((req, res) => {
+      seen.push(`${req.method} ${req.url}`);
+      if (req.url === "/elsewhere")
+        res
+          .setHeader("content-type", "application/json")
+          .end(JSON.stringify(recorded.created));
+      else res.writeHead(302, { location: "/elsewhere" }).end();
+    });
+    await new Promise<void>((ok) => server.listen(0, "localhost", ok));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const there = billingWith({
+        ...settings,
+        RAZORPAY_API: `http://localhost:${port}`,
+      });
+      for (const call of [
+        () => there.create(),
+        () => there.read("sub_MadeUp"),
+        () => there.cancel("sub_MadeUp", "now"),
+      ])
+        expect(await errorOf(call())).toBeInstanceOf(BillingDown);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+    expect(seen).toEqual([
+      "POST /v1/subscriptions",
+      "GET /v1/subscriptions/sub_MadeUp",
+      "POST /v1/subscriptions/sub_MadeUp/cancel",
+    ]);
   });
 });
 
 /**
  * The script in a folder with its own .env.local, so that it cannot see the
- * real one, and with a stand-in for fetch loaded before it.
+ * real one, and with a stand-in for fetch loaded before it. Like Razorpay the
+ * stand-in refuses events in any form but names set to true.
  */
-describe("scripts/razorpay-billing.mjs", () => {
+describe("the scripts", () => {
   const hook = "https://shepley.example/api/billing/razorpay";
   const events = [
     "authenticated",
@@ -381,16 +475,29 @@ describe("scripts/razorpay-billing.mjs", () => {
     "resumed",
     "updated",
   ].map((name) => `subscription.${name}`);
+  const named = (names: string[], on: boolean) =>
+    Object.fromEntries(names.map((name) => [name, on]));
+  const off = { "payment.failed": false, "refund.created": false };
   const old = {
     id: "MadeUpHook",
     url: "https://old.example/x",
     active: false,
-    events: ["payment.failed"],
+    events: { ...named(events, false), ...off },
   };
-  const right = { id: old.id, url: hook, active: true, events };
+  const right = {
+    id: old.id,
+    url: hook,
+    active: true,
+    events: { ...off, ...named(events, true) },
+  };
   const list = (...items: object[]) => ({ count: items.length, items });
 
-  const run = (args: string[], answers: unknown[], more: object = {}) => {
+  const run = (
+    args: string[],
+    answers: unknown[],
+    more: object = {},
+    script = "razorpay-billing.mjs",
+  ) => {
     mkdirSync(".local", { recursive: true });
     const cwd = mkdtempSync(resolve(".local", "razorpay-script-"));
     const env = {
@@ -406,8 +513,16 @@ describe("scripts/razorpay-billing.mjs", () => {
     const standIn = `
       import { appendFileSync } from "node:fs";
       const answers = ${JSON.stringify(answers)};
-      globalThis.fetch = async (url, { method, body } = {}) => {
-        appendFileSync("asked", JSON.stringify({ url, method, body: body && JSON.parse(body) }) + "\\n");
+      globalThis.fetch = async (url, { method, body, redirect } = {}) => {
+        const sent = body && JSON.parse(body);
+        appendFileSync("asked", JSON.stringify({ url, method, body: sent }) + "\\n");
+        if (redirect !== "error") {
+          console.error("follows an answer that leads elsewhere");
+          process.exit(1);
+        }
+        const { events } = sent ?? {};
+        if (events && (Array.isArray(events) || Object.values(events).some((on) => on !== true)))
+          return new Response("Test Person", { status: 400 });
         const next = answers.shift();
         if (typeof next === "number") return new Response("Test Person", { status: next });
         return typeof next === "string" ? new Response(next) : Response.json(next);
@@ -425,7 +540,7 @@ describe("scripts/razorpay-billing.mjs", () => {
         [
           "--import",
           `data:text/javascript,${encodeURIComponent(standIn)}`,
-          resolve("scripts/razorpay-billing.mjs"),
+          resolve("scripts", script),
           ...args,
         ],
         {
@@ -461,21 +576,21 @@ describe("scripts/razorpay-billing.mjs", () => {
   };
 
   test("without an address it checks the plan and changes nothing", () => {
-    const { status, stdout, asked } = run([], [recorded.plan]);
+    const { status, stdout, asked } = run([], [plan]);
     expect(stdout).toBe("plan_MadeUp ok\n");
     expect(status).toBe(0);
     expect(asked).toEqual([{ url: `${api}/plans/plan_MadeUp`, method: "GET" }]);
   });
 
   test.for([
-    ["amount", { item: { ...recorded.plan.item, amount: 399_901 } }],
-    ["currency", { item: { ...recorded.plan.item, currency: "USD" } }],
+    ["amount", { item: { ...plan.item, amount: 399_901 } }],
+    ["currency", { item: { ...plan.item, currency: "USD" } }],
     ["period", { period: "yearly" }],
     ["interval", { interval: 2 }],
   ] as const)("a plan with another %s stops it", ([name, more]) => {
     const { status, stderr, asked } = run(
       ["https://shepley.example"],
-      [{ ...recorded.plan, ...more }],
+      [{ ...plan, ...more }],
     );
     expect(stderr).toContain(`plan_MadeUp has another ${name}`);
     expect(status).toBe(1);
@@ -485,7 +600,7 @@ describe("scripts/razorpay-billing.mjs", () => {
   test("with an address it changes the webhook that is there, and looks again", () => {
     const { status, stdout, asked } = run(
       ["https://shepley.example"],
-      [recorded.plan, list(old), right, list(right)],
+      [plan, list(old), right, list(right)],
     );
     expect(stdout).toBe("plan_MadeUp ok\nMadeUpHook active\n");
     expect(status).toBe(0);
@@ -494,43 +609,45 @@ describe("scripts/razorpay-billing.mjs", () => {
       {
         url: `${api}/webhooks/MadeUpHook`,
         method: "PUT",
-        body: { url: hook, active: true, secret: "w".repeat(32), events },
+        body: {
+          url: hook,
+          active: true,
+          secret: "w".repeat(32),
+          events: named(events, true),
+        },
       },
       { url: `${api}/webhooks`, method: "GET" },
     ]);
   });
 
-  test("it makes the webhook where there is none", () => {
-    const { status, asked } = run(
-      ["https://shepley.example/"],
-      [recorded.plan, list(), right, list(right)],
-    );
-    expect(status).toBe(0);
-    expect(asked[2]).toMatchObject({
-      url: `${api}/webhooks`,
-      method: "POST",
-      body: { url: hook },
-    });
-  });
-
-  test("two webhooks: it does not guess which one", () => {
+  test.for([
+    ["none", [], "There is no webhook"],
+    ["two", [old, { ...old, id: "MadeUpOther" }], "MadeUpHook, MadeUpOther"],
+  ] as const)("%s there: it stops and changes nothing", ([
+    ,
+    hooks,
+    message,
+  ]) => {
     const { status, stderr, asked } = run(
       ["https://shepley.example"],
-      [recorded.plan, list(old, { ...old, id: "MadeUpOther" })],
+      [plan, list(...hooks)],
     );
-    expect(stderr).toContain("MadeUpHook, MadeUpOther");
+    expect(stderr).toContain(message);
     expect(status).toBe(1);
-    expect(asked).toHaveLength(2);
+    expect(asked.map(({ method }) => method)).toEqual(["GET", "GET"]);
   });
 
   test.for([
     ["off", { ...right, active: false }],
     ["at another address", { ...right, url: old.url }],
-    ["without an event", { ...right, events: events.slice(1) }],
+    [
+      "without an event",
+      { ...right, events: { ...right.events, [events[0]]: false } },
+    ],
   ] as const)("a webhook that is still %s is not called right", ([, now]) => {
     const { status, stderr } = run(
       ["https://shepley.example"],
-      [recorded.plan, list(old), now, list(now)],
+      [plan, list(old), now, list(now)],
     );
     expect(stderr).toContain("MadeUpHook is not as asked");
     expect(status).toBe(1);
@@ -567,6 +684,18 @@ describe("scripts/razorpay-billing.mjs", () => {
   ] as const)("%s: nothing is asked", ([, args, more, message]) => {
     const { status, stderr, asked } = run([...args], [], more);
     expect(stderr).toContain(message);
+    expect(status).toBe(1);
+    expect(asked).toEqual([]);
+  });
+
+  test("the one that makes a test payment refuses a live key too", () => {
+    const { status, stderr, asked } = run(
+      [],
+      [],
+      { RAZORPAY_KEY_ID: "rzp_live_MadeUp" },
+      "razorpay-test-payment.mjs",
+    );
+    expect(stderr).toContain("RAZORPAY_KEY_ID is not a test key");
     expect(status).toBe(1);
     expect(asked).toEqual([]);
   });

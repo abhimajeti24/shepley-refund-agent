@@ -1,5 +1,6 @@
 // Checks that the plan at Razorpay is the one in src/billing/plans.ts. With the
-// address of a site it also points the account's one webhook at it.
+// address of a site it also points the account's one webhook at it. It makes
+// none: Razorpay lets nobody delete one with a key.
 // Usage: node scripts/razorpay-billing.mjs [https://site]
 // Reads .env.local for what is not set already. Prints ids and states, never a
 // key, the secret or an answer.
@@ -30,6 +31,7 @@ const ask = async (method, path, body) => {
       "content-type": "application/json",
     },
     body: body && JSON.stringify(body),
+    redirect: "error",
     signal: AbortSignal.timeout(8_000),
   });
   if (!res.ok) throw new Error(`Razorpay refused: ${res.status} for ${path}`);
@@ -51,46 +53,45 @@ if (other.length) throw new Error(`${id} has another ${other.join(", ")}`);
 console.log(`${id} ok`);
 
 if (site) {
-  const wanted = {
-    url: `${site.origin}/api/billing/razorpay`,
-    active: true,
-    secret: env.RAZORPAY_WEBHOOK_SECRET,
-    events: [
-      "authenticated",
-      "activated",
-      "charged",
-      "pending",
-      "halted",
-      "cancelled",
-      "completed",
-      "paused",
-      "resumed",
-      "updated",
-    ].map((name) => `subscription.${name}`),
-  };
+  const events = [
+    "authenticated",
+    "activated",
+    "charged",
+    "pending",
+    "halted",
+    "cancelled",
+    "completed",
+    "paused",
+    "resumed",
+    "updated",
+  ].map((name) => `subscription.${name}`);
+  const url = `${site.origin}/api/billing/razorpay`;
   const hooks = async () => (await ask("GET", "/webhooks")).items;
-  // Razorpay lets nobody delete a webhook with a key, so the one there is changed.
+
   const there = await hooks();
+  if (!there.length)
+    throw new Error(
+      "There is no webhook at Razorpay. Make one in its dashboard, in test mode, and run this again.",
+    );
   if (there.length > 1)
     throw new Error(
-      `There is more than one webhook: ${there.map((h) => h.id).join(", ")}`,
+      `There is more than one webhook at Razorpay: ${there.map((h) => h.id).join(", ")}`,
     );
-  if (there.length) await ask("PUT", `/webhooks/${there[0].id}`, wanted);
-  else await ask("POST", "/webhooks", wanted);
+  await ask("PUT", `/webhooks/${there[0].id}`, {
+    url,
+    active: true,
+    secret: env.RAZORPAY_WEBHOOK_SECRET,
+    // Names set to true. Razorpay refuses a list.
+    events: Object.fromEntries(events.map((name) => [name, true])),
+  });
 
   // What it says now, not what it was told.
   const [now] = await hooks();
-  // A list of names, or an object with the names that are on.
-  const on = Array.isArray(now?.events)
-    ? now.events
-    : Object.entries(now?.events ?? {}).flatMap(([name, yes]) =>
-        yes ? [name] : [],
-      );
   if (
-    now?.url !== wanted.url ||
+    now?.url !== url ||
     now.active !== true ||
-    !wanted.events.every((name) => on.includes(name))
+    !events.every((name) => now.events?.[name] === true)
   )
-    throw new Error(`${now?.id ?? "The webhook"} is not as asked`);
+    throw new Error(`${there[0].id} is not as asked`);
   console.log(`${now.id} active`);
 }
