@@ -30,12 +30,12 @@ const cannot: Partial<Record<Came, ReactNode>> = {
 };
 
 /**
- * Whether a failed press needs no telling any more, by what was pressed and what
- * can be done now: Team started or ended after all, or the page says itself that
- * Razorpay did not confirm.
+ * Whether a failed press needs no telling beside the state it left, by what was
+ * pressed and what can be done now: Team started or ended after all, or the page
+ * says itself that Razorpay did not confirm.
  */
 export function moot(pressed: Change, now: Change | null) {
-  if (pressed === "start") return now !== "start";
+  if (pressed === "start" || pressed === "drop") return now !== pressed;
   if (now === "end again") return pressed !== "end again";
   return now === null || now === "start";
 }
@@ -70,9 +70,15 @@ export function PlanButtons({
 }) {
   const router = useRouter();
   const [busy, start] = useTransition();
-  /** The press that failed, and why. Kept when the state changed with it. */
-  const [failed, setFailed] = useState<{ press: Change; why: ReactNode }>();
-  if (failed && moot(failed.press, change)) setFailed(undefined);
+  /** The press that failed, why, and the state it left: told beside no other. */
+  const [failed, setFailed] = useState<{
+    press: Change;
+    why: ReactNode;
+    beside?: string;
+  }>();
+  if (failed && !failed.beside) setFailed({ ...failed, beside: state });
+  else if (failed && (failed.beside !== state || moot(failed.press, change)))
+    setFailed(undefined);
   /** The state in which Razorpay was asked again. */
   const [asked, setAsked] = useState<string>();
   /** When the page last asked. */

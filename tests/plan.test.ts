@@ -175,8 +175,8 @@ describe("whether a press that failed is still told", () => {
   test.each([
     // Team is there, or waits to be paid: it was started after all.
     ["start", ["start"]],
+    ["drop", ["drop"]],
     // Nothing is there to end, it ends, or the page itself says what is known.
-    ["drop", ["drop", "end", "end now"]],
     ["end", ["drop", "end", "end now"]],
     ["end now", ["drop", "end", "end now"]],
     ["end again", ["drop", "end", "end again", "end now"]],
@@ -410,6 +410,15 @@ describe("what the page says", () => {
     const silent = render(past, { asked: "silent" });
     expect(silent.said).toBe(
       `Razorpay didn't answer. It last did on 24 December, 13:05 (UTC). ${said} Team stays on until it answers, for three days at most.`,
+    );
+  });
+
+  test("silent since a charge that is tried again: those words are Razorpay's old ones", () => {
+    const { said } = render(team({ status: "pending", until: yesterday }), {
+      asked: "silent",
+    });
+    expect(said).toBe(
+      "Razorpay didn't answer. This is what it said on 24 December, 13:05 (UTC). Razorpay couldn't take this month's payment and is trying again. Team stays on meanwhile.",
     );
   });
 

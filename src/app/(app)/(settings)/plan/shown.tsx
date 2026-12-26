@@ -45,7 +45,8 @@ export function Shown({
   const admin = who === "admin";
   const silent = asked === "silent";
   /** The paid month has ended, and Razorpay has not said what came after. */
-  const over = standing.until !== null && standing.until < now;
+  const over =
+    status === "active" && standing.until !== null && standing.until < now;
   return (
     <>
       <section

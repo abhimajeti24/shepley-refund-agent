@@ -298,6 +298,34 @@ test("a press that failed is told until it is no longer true", async ({
   await expect(said(page)).toHaveCount(0);
 });
 
+test("a failed press is not told beside a payment that came after it", async ({
+  page,
+}) => {
+  await newShop(page);
+  const id = await startTeam(page);
+  for (const [status, words] of [
+    ["authenticated", CARD],
+    ["active", PAID],
+  ] as const) {
+    await tell(id, { status: "created", answers: "yes" });
+    await page.reload();
+    await expect(state(page)).toHaveText(UNPAID);
+    await tell(id, { answers: "breaks" });
+    await button(page, "Stay on Sandbox").click();
+    await expect(state(page)).toHaveText(SILENT);
+    await expect(said(page)).toHaveText(NOT_THROUGH);
+    // The same state, and it is still told.
+    await tell(id, { answers: "yes" });
+    await button(page, "Ask again").click();
+    await expect(state(page)).toHaveText(UNPAID);
+    await expect(said(page)).toHaveText(NOT_THROUGH);
+    await tell(id, { status, current_end: inAMonth() });
+    await button(page, "Ask again").click();
+    await expect(state(page)).toHaveText(words);
+    await expect(said(page)).toHaveCount(0);
+  }
+});
+
 test("the card is given, and the first payment takes its time", async ({
   page,
 }) => {
