@@ -109,11 +109,11 @@ export default function Start() {
               </p>
               <p>
                 <strong>Download your data</strong> gives you one JSON file. It
-                has every version of the limits and the policy, the saved
-                answers and every case. A case comes with the customer&rsquo;s
-                email address, the message, the drafts and the saved answers
-                they used, the questions, who decided what, and what was carried
-                out.
+                has the plan with its state, every version of the limits and the
+                policy, the saved answers and every case. A case comes with the
+                customer&rsquo;s email address, the message, the drafts and the
+                saved answers they used, the questions, who decided what, and
+                what was carried out.
               </p>
               <p>
                 It leaves out the steps the agents took, the API keys, what is

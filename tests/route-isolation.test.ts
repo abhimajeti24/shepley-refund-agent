@@ -7,6 +7,17 @@ import { cases, shopCustomers, shopOrders } from "@/db/schema";
 import { createWorkspace, newEmail, signIn } from "./helpers/auth";
 import { owner } from "./helpers/db";
 
+// Made up. The route for Razorpay is only there with them, and nothing it gets
+// here is signed, so nobody is asked.
+vi.hoisted(() =>
+  Object.assign(process.env, {
+    RAZORPAY_API: "http://localhost:9",
+    RAZORPAY_KEY_ID: "rzp_test_MadeUp",
+    RAZORPAY_KEY_SECRET: "made-up-secret",
+    RAZORPAY_WEBHOOK_SECRET: "w".repeat(32),
+    RAZORPAY_TEAM_PLAN: "plan_MadeUp",
+  }),
+);
 // A ticket that is taken starts a run, and none runs here.
 vi.mock("workflow/api", async (real) => ({
   ...(await real<typeof import("workflow/api")>()),
@@ -39,10 +50,12 @@ const canaryTicket = {
 
 // Every exported method of every route file must be listed here.
 // "public" needs no sign-in. "auth" is Better Auth, covered by auth.test.ts.
-const routes: Record<string, "public" | "auth" | Case> = {
+// "signed" is opened by a signature over its body, covered by billing-webhook.test.ts.
+const routes: Record<string, "public" | "auth" | "signed" | Case> = {
   "GET health": "public",
   "GET auth/[...all]": "auth",
   "POST auth/[...all]": "auth",
+  "POST billing/razorpay": "signed",
   "GET shop/orders": { url: () => "/api/shop/orders?limit=100" },
   "GET shop/orders/[number]": {
     url: () => "/api/shop/orders/99001",
@@ -195,6 +208,24 @@ afterAll(() => setGuest(guest, false));
 
 test("every route and method is listed", () =>
   expect(Object.keys(handlers).sort()).toEqual(Object.keys(routes).sort()));
+
+test.each(
+  Object.keys(routes).filter((key) => routes[key] === "signed"),
+)("%s is opened by no session and no key", async (key) => {
+  const body = {
+    created_at: Math.floor(Date.now() / 1_000),
+    payload: { subscription: { entity: { id: "sub_MadeUp" } } },
+  };
+  for (const headers of [
+    new Headers(),
+    a.headers,
+    new Headers({ authorization: `Bearer ${a.key}` }),
+  ]) {
+    const res = await call(key, `/api/${key.split(" ")[1]}`, {}, headers, body);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "bad_request" });
+  }
+});
 
 describe.concurrent.each(tenant)("%s", (key, route) => {
   const open = route.as === "key";

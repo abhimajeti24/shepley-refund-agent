@@ -44,7 +44,8 @@ const GRACE = 3 * 24 * HOUR;
 
 /** Razorpay never takes one of these back. The index in the schema has them too. */
 const ENDED = ["cancelled", "completed", "expired"];
-const goesOn = notInArray(subscription.status, ENDED);
+/** Of one that has not ended, as far as we know. */
+export const goesOn = notInArray(subscription.status, ENDED);
 const planOf = (status: string | undefined): PlanName =>
   status === "active" || status === "pending" ? "team" : "sandbox";
 

@@ -16,6 +16,7 @@ import { openTicket } from "@/api/tickets";
 import { POST as sendTicket } from "@/app/api/v1/tickets/route";
 import { type Member, requireMember } from "@/auth/guard";
 import { auth } from "@/auth/server";
+import { BillingDown, billing } from "@/billing/razorpay";
 import { authTransaction, withWorkspace } from "@/db/client";
 import { asks, cases } from "@/db/schema";
 import { caseFlow } from "@/flows/case";
@@ -145,6 +146,16 @@ async function holds(query: string, values: unknown[]) {
   return { pid: rows[0].pid as number, letGo };
 }
 
+const subscriptionId = () => `sub_${randomUUID().replaceAll("-", "")}`;
+const SUBSCRIBE = `insert into auth.subscription (id, organization_id, status, url)
+  values ($1, $2, $3, 'https://rzp.io/rzp/MadeUp')`;
+/** A subscription of this shop, by our own row. */
+async function subscribed(workspaceId: string, status: string) {
+  const id = subscriptionId();
+  await owner.query(SUBSCRIBE, [id, workspaceId, status]);
+  return id;
+}
+
 /** A shop with something in every table, and more than one person. */
 async function lived() {
   const { email, headers, member } = await signedUp();
@@ -201,6 +212,7 @@ async function lived() {
     await savePolicy(tx, 2, {});
   });
   await makeKey(member, "Till");
+  await subscribed(workspaceId, "cancelled");
   await owner.query(
     `insert into auth.passkey (id, public_key, user_id, credential_id, counter, device_type, backed_up)
      values ($1, 'k', $2, $1, 0, 'singleDevice', false)`,
@@ -238,6 +250,7 @@ describe("leaving", () => {
         "auth.organization",
         "auth.passkey",
         "auth.session",
+        "auth.subscription",
         'auth."user"',
         "auth.verification",
         "public.answers",
@@ -526,6 +539,149 @@ const openIn = (member: Member) =>
     }),
   );
 
+/** What a deletion left to do, as it is written down. */
+async function note(hooks: string[], runIds: string[], subscription?: string) {
+  const id = randomUUID();
+  await owner.query(
+    "insert into auth.closing (id, hooks, run_ids, subscription_id) values ($1, $2, $3, $4)",
+    [id, JSON.stringify(hooks), JSON.stringify(runIds), subscription],
+  );
+  return id;
+}
+const unknown = (n: number) =>
+  Array.from(
+    { length: n },
+    (_, i) => `wrun_01ARZ3NDEKTSV4RRFF${String(i).padStart(8, "0")}`,
+  );
+
+describe("the subscription of a deleted workspace", () => {
+  /** Razorpay, which cancels whatever it is asked to, unless it is down. */
+  function razorpay() {
+    const it = { down: false, cancelled: [] as string[] };
+    vi.spyOn(billing, "cancel").mockImplementation(async (id, when) => {
+      if (it.down) throw new BillingDown("Razorpay did not answer");
+      it.cancelled.push(`${id} ${when}`);
+      return {
+        id,
+        status: "cancelled",
+        currentEnd: null,
+        url: "",
+        paise: null,
+      };
+    });
+    return it;
+  }
+  const noted = async (id: string) =>
+    (
+      await owner.query(
+        "select subscription_id from auth.closing where id = $1",
+        [id],
+      )
+    ).rows.map((r) => r.subscription_id);
+
+  test("Razorpay does not answer: the workspace is gone, the note stays, and the next try cancels it", async () => {
+    const { member, email } = await signedUp();
+    // There is no case, so this is all that is left to do.
+    const subscription = await subscribed(member.workspaceId, "active");
+    const it = razorpay();
+    it.down = true;
+    expect(await leave(member.userId, member.workspaceId)).toBe("left");
+    expect(await holding(member.userId, member.workspaceId, email)).toEqual([]);
+    expect(it.cancelled).toEqual([]);
+    const { id } = await finishing();
+    for (let tries = 0; tries < 2; tries++) {
+      await expect(finishClosing(id)).rejects.toThrow("did not answer");
+      expect(await noted(id)).toEqual([subscription]);
+    }
+    it.down = false;
+    await finishClosing(id);
+    expect(it.cancelled).toEqual([`${subscription} now`]);
+    expect(await holding(id, subscription)).toEqual([]);
+    // Safe to repeat.
+    await finishClosing(id);
+    expect(it.cancelled).toHaveLength(1);
+  });
+
+  test.each([
+    ["created", true],
+    ["authenticated", true],
+    ["active", true],
+    ["pending", true],
+    ["halted", true],
+    ["paused", true],
+    ["a word we do not know", true],
+    ["cancelled", false],
+    ["completed", false],
+    ["expired", false],
+  ])("one that is %s: written down is %s", async (status, written) => {
+    const { member } = await signedUp();
+    const other = await signedUp();
+    const theirs = await subscribed(other.member.workspaceId, "active");
+    // An earlier one that ended never hides the one that goes on.
+    await subscribed(member.workspaceId, "cancelled");
+    const subscription = await subscribed(member.workspaceId, status);
+    expect(await leave(member.userId, member.workspaceId)).toBe("left");
+    if (written)
+      expect(await noted((await finishing()).id)).toEqual([subscription]);
+    else expect(start).not.toHaveBeenCalled();
+    expect(await holding(theirs)).toEqual(["auth.subscription"]);
+  });
+
+  test("a link that was given at that very moment is not missed", async () => {
+    const { member } = await signedUp();
+    const subscription = subscriptionId();
+    const giving = await holds(SUBSCRIBE, [
+      subscription,
+      member.workspaceId,
+      "created",
+    ]);
+    const leaving = leave(member.userId, member.workspaceId);
+    await until(() => isWaiting(giving.pid)).finally(giving.letGo);
+    expect(await leaving).toBe("left");
+    expect(await noted((await finishing()).id)).toEqual([subscription]);
+  });
+
+  test("Razorpay is down: the runs are erased all the same", async () => {
+    razorpay().down = true;
+    const id = await note([], unknown(1), subscriptionId());
+    await expect(finishClosing(id)).rejects.toThrow("did not answer");
+    expect(deleteRuns).toHaveBeenCalledWith(unknown(1));
+    expect(await holding(id)).toEqual(["auth.closing"]);
+  });
+
+  test("the runs cannot be erased: it is cancelled all the same", async () => {
+    const it = razorpay();
+    const subscription = subscriptionId();
+    const id = await note([], unknown(1), subscription);
+    vi.mocked(deleteRuns).mockRejectedValue(new Error("the host is down"));
+    await expect(finishClosing(id)).rejects.toThrow("the host is down");
+    expect(it.cancelled).toEqual([`${subscription} now`]);
+    expect(await holding(id)).toEqual(["auth.closing"]);
+  });
+
+  test("two at once: both are done, and nothing is left", async () => {
+    const it = razorpay();
+    const subscription = subscriptionId();
+    const id = await note([], [], subscription);
+    await Promise.all([finishClosing(id), finishClosing(id)]);
+    expect(new Set(it.cancelled)).toEqual(new Set([`${subscription} now`]));
+    expect(await holding(id)).toEqual([]);
+  });
+
+  test("a note from before subscriptions were written down asks nobody", async () => {
+    const it = razorpay();
+    it.down = true;
+    const id = randomUUID();
+    // As the code before this one writes it, for a minute after the migration.
+    await owner.query(
+      "insert into auth.closing (id, hooks, run_ids) values ($1, '[]', '[]')",
+      [id],
+    );
+    await finishClosing(id);
+    expect(await holding(id)).toEqual([]);
+  });
+});
+
 describe("the runs of a deleted workspace", () => {
   test("they end as gone, and a minute later what they stored is deleted", async () => {
     const { member } = await signedUp();
@@ -574,21 +730,6 @@ describe("the runs of a deleted workspace", () => {
     expect(kept.runId).toBe(runId);
     expect(await kept.metadata).toBeUndefined();
   });
-
-  /** What a deletion left to do, as it is written down. */
-  async function note(hooks: string[], runIds: string[]) {
-    const id = randomUUID();
-    await owner.query(
-      "insert into auth.closing (id, hooks, run_ids) values ($1, $2, $3)",
-      [id, JSON.stringify(hooks), JSON.stringify(runIds)],
-    );
-    return id;
-  }
-  const unknown = (n: number) =>
-    Array.from(
-      { length: n },
-      (_, i) => `wrun_01ARZ3NDEKTSV4RRFF${String(i).padStart(8, "0")}`,
-    );
 
   test("they are deleted 100 at a time", async () => {
     const id = await note([], unknown(250));

@@ -425,6 +425,7 @@ describe("the other pages", () => {
       "cases",
       "exportedAt",
       "limits",
+      "plan",
       "policies",
       "workspace",
     ]);
@@ -445,7 +446,7 @@ describe("the other pages", () => {
       "subject",
     ]);
     for (const said of [
-      "It has every version of the limits and the policy, the saved answers and every case. A case comes with the customer's email address, the message, the drafts and the saved answers they used, the questions, who decided what, and what was carried out.",
+      "It has the plan with its state, every version of the limits and the policy, the saved answers and every case. A case comes with the customer's email address, the message, the drafts and the saved answers they used, the questions, who decided what, and what was carried out.",
       "It leaves out the steps the agents took, the API keys, what is kept about mails, and the customers and orders of the sample shop. Nothing about your own sign-in is in it: no address, no passkeys and no sign-in records.",
       "A colleague without a name is called Someone.",
       "A ticket that comes in during the download, or what is decided during it, may be missing.",

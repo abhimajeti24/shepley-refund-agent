@@ -1,6 +1,8 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Member } from "@/auth/guard";
 import { namesOf } from "@/auth/names";
+import { plans } from "@/billing/plans";
+import { standing } from "@/billing/subscription";
 import { organization } from "@/db/auth-schema";
 import { authDb, type Tx, withWorkspace } from "@/db/client";
 import {
@@ -30,7 +32,9 @@ const itself = "Shepley";
  * held while a browser is slow. What a part shows is one moment: something done
  * while it is read is in it whole or not at all. It has no key, no session and
  * no turn of a model, and of the people here no address: only the customers'
- * own.
+ * own. Of its subscription it has the plan that holds, Razorpay's word for the
+ * state and the end of the paid month, as last heard. Not its id, nor the link
+ * to pay at.
  */
 export async function* exportOf(
   member: Member,
@@ -57,7 +61,13 @@ export async function* exportOf(
     .where(eq(organization.id, member.workspaceId))
     .catch(dropData);
   if (!shop) throw new Error("no such workspace");
-  yield `${JSON.stringify({ exportedAt: at, workspace: shop.name }).slice(0, -1)},"cases":[`;
+  const { holds, status, until } = await standing(member.workspaceId, at);
+  const about = {
+    exportedAt: at,
+    workspace: shop.name,
+    plan: { name: plans[holds].name, status, until },
+  };
+  yield `${JSON.stringify(about).slice(0, -1)},"cases":[`;
 
   let after: Place | null = null;
   do {

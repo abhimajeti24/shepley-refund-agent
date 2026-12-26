@@ -2,6 +2,7 @@ import { apiCase } from "@/api/cases";
 import { ApiError, keyRoute } from "@/api/route";
 import { openTicket, TicketForm, ticketLimits } from "@/api/tickets";
 import { withWorkspace } from "@/db/client";
+import { bytesOf } from "@/lib/body";
 
 /** What is wrong with each field, in words that never repeat what was sent. */
 const fields: Record<string, string> = {
@@ -11,31 +12,15 @@ const fields: Record<string, string> = {
 };
 const notAnObject = "The body is not a JSON object.";
 
-/** The body as JSON, counted as it arrives: Content-Length can lie. */
 async function json(req: Request): Promise<unknown> {
-  const reader = req.body?.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  while (reader) {
-    // Fails when the sender hangs up: no fault of ours, so none is logged.
-    const { done, value } = await reader.read().catch(() => {
-      throw new ApiError("bad_request", "The body broke off before its end.");
-    });
-    if (done) break;
-    size += value.byteLength;
-    if (size > ticketLimits.bodyBytes) {
-      // Not waited for: the answer does not depend on it.
-      reader.cancel().catch(() => {});
-      // Without this, the next request on the connection gets no answer: what
-      // was left unread is in its way.
-      throw new ApiError("too_large", undefined, { Connection: "close" });
-    }
-    chunks.push(value);
-  }
+  const body = await bytesOf(req, ticketLimits.bodyBytes);
+  // No fault of ours, so none is logged.
+  if (body === "broken")
+    throw new ApiError("bad_request", "The body broke off before its end.");
+  if (body === "too_large")
+    throw new ApiError("too_large", undefined, { Connection: "close" });
   try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(
-      Buffer.concat(chunks),
-    );
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(body);
     return JSON.parse(text);
   } catch {
     // The parser's own message quotes the body.

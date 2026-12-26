@@ -11,6 +11,7 @@ import {
 } from "@playwright/test";
 import pg from "pg";
 import type { ModelId } from "../src/agent/cost";
+import type { Told } from "./razorpay-stand-in";
 
 export { expect };
 
@@ -205,6 +206,18 @@ export const changePlan = (owner: string, set: string) =>
     `update auth.subscription set ${set} where organization_id = (${shopOf})`,
     [owner],
   );
+/** Tells the stand-in for Razorpay what to answer about this one, and gives what it has. */
+export async function tell(
+  id: string,
+  told: Partial<Told> = {},
+): Promise<Told> {
+  const res = await fetch(`${process.env.RAZORPAY_API}/told/${id}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(told),
+  });
+  return (await res.json()) as Told;
+}
 /** Opens cases in this person's shop that wait for someone, with no run. */
 export const openCases = (owner: string, count: number) =>
   changeRows(

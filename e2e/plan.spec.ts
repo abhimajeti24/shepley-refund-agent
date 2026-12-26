@@ -11,15 +11,14 @@ import {
   setRole,
   signedInADayAgo,
   signInAsNewPerson,
+  tell,
   test,
 } from "./fixtures";
 import { inspect } from "./inspect";
-import type { Told } from "./razorpay-stand-in";
 
 // Each test has its own shop, and with it its own subscription.
 test.describe.configure({ timeout: 120_000 });
 
-const razorpay = process.env.RAZORPAY_API as string;
 const main = (page: Page) => page.getByRole("main");
 const button = (page: Page, name: string) =>
   main(page).getByRole("button", { name, exact: true });
@@ -56,15 +55,6 @@ async function newShop(page: Page) {
   await nameWorkspace(page);
   await page.goto("/plan");
   return email;
-}
-/** Tells the stand-in what to answer about this one, and gives what it has. */
-async function tell(id: string, told: Partial<Told> = {}): Promise<Told> {
-  const res = await fetch(`${razorpay}/told/${id}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(told),
-  });
-  return (await res.json()) as Told;
 }
 /** Starts Team without paying. Gives the subscription's id. */
 async function startTeam(page: Page) {

@@ -185,13 +185,16 @@ export const apiKey = auth.table(
 
 /**
  * What is left to do once a shop is gone, written down in the transaction that
- * deletes it: the hooks its runs wait on, and the runs whose stored data goes.
- * It names no person and points at nothing, so nothing takes it along.
+ * deletes it: the hooks its runs wait on, the runs whose stored data goes, and
+ * the subscription to cancel. It names no person and points at nothing, so
+ * nothing takes it along.
  */
 export const closing = auth.table("closing", {
   id: text("id").primaryKey(),
   hooks: jsonb("hooks").$type<string[]>().notNull(),
   runIds: jsonb("run_ids").$type<string[]>().notNull(),
+  /** Razorpay's id of it, when one went on. */
+  subscriptionId: text("subscription_id"),
   /** When it was written down, and from then on when a sweep last took it. */
   triedAt: at("tried_at").notNull().defaultNow(),
 });

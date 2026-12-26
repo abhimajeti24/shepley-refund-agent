@@ -48,7 +48,7 @@ test("every request gets a new nonce, and the page is told which", () => {
   );
 });
 
-test("only the pictures of Moss and the way in for tickets go without the policy, and only the pictures keep for a day", async () => {
+test("only the pictures of Moss and the ways in for tickets and for Razorpay go without the policy, and only the pictures keep for a day", async () => {
   const passes = (url: string) => goesThrough({ config, nextConfig, url });
   const keeps = async (path: string) => {
     const url = `http://localhost${path}`;
@@ -73,14 +73,20 @@ test("only the pictures of Moss and the way in for tickets go without the policy
     "/api/v1/nope",
     "/api/v1/cases/nope",
     "/a/api/v1/tickets",
+    "/api/billing",
+    "/api/billing/razorpay/nope",
+    "/api/billing/razorpayx",
+    "/a/api/billing/razorpay",
   ]) {
     expect(passes(page), page).toBe(true);
     expect(await keeps(page), page).toBe(
       page.startsWith("/api/v1/") ? "private, no-store" : null,
     );
   }
-  // The proxy would read its whole body before anyone looked at the key.
+  // The proxy would read a whole body before anyone looked at the key, or
+  // counted its bytes.
   expect(passes("/api/v1/tickets")).toBe(false);
+  expect(passes("/api/billing/razorpay")).toBe(false);
   expect(await keeps("/api/v1/tickets")).toBe("private, no-store");
   for (const file of ["/moss/gather-00.webp", "/moss/stuck.webp"]) {
     expect(passes(file), file).toBe(false);

@@ -3,12 +3,15 @@ import { and, asc, eq, lt, ne, sql } from "drizzle-orm";
 import { createHook, RetryableError, sleep } from "workflow";
 import { deleteRuns, getHookByToken, getRun, start } from "workflow/api";
 import { HookNotFoundError } from "workflow/errors";
+import { billing } from "@/billing/razorpay";
+import { goesOn } from "@/billing/subscription";
 import {
   closing,
   invitation,
   member,
   organization,
   session,
+  subscription,
   user,
   verification,
 } from "@/db/auth-schema";
@@ -29,9 +32,10 @@ import { dropData, logError } from "@/lib/log";
 // is a plain function.
 //
 // A shop is deleted in one transaction, and what the host still has of it is
-// not: its runs wait on hooks, and keep what they stored. So that transaction
-// writes both down in `closing`. A row there is work that is left, and whoever
-// finds it may do all of it again.
+// not: its runs wait on hooks, and keep what they stored. Nor is what Razorpay
+// has: a subscription that goes on. So that transaction writes all of it down
+// in `closing`. A row there is work that is left, and whoever finds it may do
+// all of it again.
 
 /** Closes a guest shop when its time is up, or ends when it was closed before. */
 export async function closeFlow(userId: string, at: Date): Promise<void> {
@@ -83,7 +87,10 @@ export async function leave(
   return "left";
 }
 
-/** Ends the runs of a deleted workspace, and then deletes what they stored. */
+/**
+ * Ends the runs of a deleted workspace, and then deletes what they stored and
+ * cancels its subscription.
+ */
 export async function finishFlow(id: string): Promise<void> {
   "use workflow";
   // Only a head start for the runs: the last step wakes them all again.
@@ -109,6 +116,11 @@ export async function finishClosing(id: string): Promise<void> {
   // One that fails must not keep the others' data: all are tried first. A wake
   // that failed counts too, since a run nobody wrote down has only its hook.
   const failed: unknown[] = [];
+  // First, as it costs money. One that ended meanwhile is no error.
+  if (left.subscriptionId)
+    await billing
+      .cancel(left.subscriptionId, "now")
+      .catch((e) => failed.push(e));
   await wakeAll(left.hooks).catch((e) => failed.push(e));
   const found = await unwritten(left.hooks, failed);
   await erase([...left.runIds, ...found], failed);
@@ -121,6 +133,9 @@ export async function finishClosing(id: string): Promise<void> {
  * deletions of an hour ago whose own run did not. The next press does the rest.
  * One that fails goes to the back and has to wait an hour: some can never be
  * finished, and those must not hold up the others.
+ * ponytail: this runs only when a guest shop is opened, and that guest waits. A
+ * subscription that is not cancelled goes on being charged until then. It is
+ * test money: before real money, run this on a schedule.
  */
 export async function sweep(now: Date): Promise<void> {
   "use step";
@@ -238,6 +253,7 @@ async function deleteAll(
   hooks: string[] = [],
 ): Promise<boolean> {
   const runIds: string[] = [];
+  let subscriptionId: string | undefined;
   if (shop) {
     // ponytail: this takes a second connection while it holds the shop's row.
     // Five tickets for that shop at this moment can hold all of that pool and
@@ -247,6 +263,13 @@ async function deleteAll(
     const runs = await withWorkspace(shop, runsIn);
     hooks.push(...runs.hooks);
     runIds.push(...runs.runIds);
+    // Read under the lock on the shop, which a new one needs to be stored: none
+    // is missed. A guest has none.
+    const [plan] = await tx
+      .select({ id: subscription.id })
+      .from(subscription)
+      .where(and(eq(subscription.organizationId, shop), goesOn));
+    subscriptionId = plan?.id;
     // The sessions of the others stay, and no foreign key clears this.
     await tx
       .update(session)
@@ -266,8 +289,8 @@ async function deleteAll(
     .delete(invitation)
     .where(eq(sql`lower(${invitation.email})`, person.email.toLowerCase()));
   await tx.delete(user).where(eq(user.id, person.id));
-  if (!hooks.length && !runIds.length) return false;
-  await tx.insert(closing).values({ id, hooks, runIds });
+  if (!hooks.length && !runIds.length && !subscriptionId) return false;
+  await tx.insert(closing).values({ id, hooks, runIds, subscriptionId });
   return true;
 }
 
@@ -304,7 +327,11 @@ async function runsIn(tx: Tx) {
 
 const leftOf = async (id: string) => {
   const [found] = await authDb
-    .select({ hooks: closing.hooks, runIds: closing.runIds })
+    .select({
+      hooks: closing.hooks,
+      runIds: closing.runIds,
+      subscriptionId: closing.subscriptionId,
+    })
     .from(closing)
     .where(eq(closing.id, id))
     .catch(dropData);

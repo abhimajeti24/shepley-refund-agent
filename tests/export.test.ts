@@ -88,6 +88,15 @@ const addCases = (ws: string, count: number, message = "Please help.") =>
     [ws, count, message],
   );
 
+/** What we have of Razorpay's about this shop, asked for so many hours ago. */
+const subscribed = (ws: string, status: string, until: string, hours = 0) =>
+  owner.query(
+    `insert into auth.subscription (id, organization_id, status, current_end, url, checked_at)
+     values ('sub_canary' || replace($1, '-', ''), $1, $2, $3, 'https://rzp.io/rzp/canary',
+       now() - $4 * interval '1 hour')`,
+    [ws, status, until, hours],
+  );
+
 test("everything the workspace holds, in one object, and nothing that opens it", async () => {
   const ws = await shop({ state: "closed" });
   await owner.query("update auth.organization set name = $2 where id = $1", [
@@ -105,6 +114,7 @@ test("everything the workspace holds, in one object, and nothing that opens it",
   ]);
   const made = await makeKey(await requireMember(me.headers), "Till");
   if (typeof made === "string") throw new Error(made);
+  await subscribed(ws, "active", "2027-01-26T18:30:00Z");
   const draft = {
     workspaceId: ws,
     caseId: "case1",
@@ -280,6 +290,11 @@ test("everything the workspace holds, in one object, and nothing that opens it",
   expect(rest).toEqual({
     exportedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.+Z$/),
     workspace: 'Kim\'s "Hats"',
+    plan: {
+      name: "Team",
+      status: "active",
+      until: "2027-01-26T18:30:00.000Z",
+    },
     // The built-in ones too: a case names the versions it ran under.
     limits: [
       { version: 0, limits: defaultLimits, by: "Shepley", createdAt: null },
@@ -430,8 +445,32 @@ test("everything the workspace holds, in one object, and nothing that opens it",
     theirs: colleague.email,
     id: colleague.userId,
     ws,
+    subscription: "sub_",
+    link: "rzp.io",
   }))
     expect(text.includes(secret), what).toBe(false);
+});
+
+test.each([
+  [null, { name: "Sandbox", status: null, until: null }],
+  // It keeps its end in the future: only the state says what holds.
+  [
+    ["cancelled", "2099-01-01"],
+    { name: "Sandbox", status: "cancelled", until: null },
+  ],
+  // Nobody could ask Razorpay since: the plan that holds is not Team any more.
+  [
+    ["active", "2026-01-01", 2],
+    { name: "Sandbox", status: "active", until: "2026-01-01T00:00:00.000Z" },
+  ],
+] as const)("the plan of a shop with %j", async (has, plan) => {
+  const ws = await bareWorkspace();
+  if (has) {
+    const [status, until, hours] = has;
+    await subscribed(ws, status, `${until}T00:00:00Z`, hours);
+  }
+  const { headers } = await signedIn(ws);
+  expect((await download(headers)).file.plan).toEqual(plan);
 });
 
 test("a download that no browser opens as a page, named after the day", async () => {

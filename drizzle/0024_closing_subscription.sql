@@ -1,0 +1,1 @@
+ALTER TABLE "auth"."closing" ADD COLUMN "subscription_id" text;

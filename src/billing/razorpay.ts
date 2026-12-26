@@ -34,7 +34,8 @@ export class Refused extends Error {
   }
 }
 
-const subscriptionId = /^sub_\w+$/;
+/** The form of Razorpay's ids: what is of another reaches no database and no address. */
+export const subscriptionId = /^sub_\w+$/;
 const shape = z.object({
   id: z.string().regex(subscriptionId),
   status: z.string().min(1),

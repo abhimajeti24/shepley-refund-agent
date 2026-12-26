@@ -169,6 +169,13 @@
       "when": 1798277572721,
       "tag": "0023_subscription_security",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798293458962,
+      "tag": "0024_closing_subscription",
+      "breakpoints": true
     }
   ]
 }

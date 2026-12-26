@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { get, type IncomingMessage } from "node:http";
 import type { Page } from "@playwright/test";
@@ -8,6 +9,7 @@ import {
   nameWorkspace,
   signedInADayAgo,
   signInAsNewPerson,
+  tell,
   test,
 } from "./fixtures";
 import { inspect } from "./inspect";
@@ -108,6 +110,66 @@ test("takes the data along, then deletes everything, by keyboard on a small phon
   // The same address is someone new, who has nothing.
   await signInAsNewPerson(page, email);
   await expect(heading(page)).toHaveText("Name your workspace");
+});
+
+test("a workspace on Team is deleted, and Razorpay is told to cancel", async ({
+  page,
+  baseURL,
+}) => {
+  // The rest of a deletion waits a minute for the runs to end.
+  test.setTimeout(180_000);
+  await signInAsNewPerson(page);
+  await nameWorkspace(page);
+  await page.goto("/plan");
+  await button(page, "Start Team").click();
+  const link = main(page).getByRole("link", { name: /^Pay at Razorpay/ });
+  const id = (await link.getAttribute("href"))?.split("/").at(-1) as string;
+
+  // It is paid in a tab that nobody comes back from. Razorpay knocks, with no
+  // cookie and as a program does.
+  await tell(id, {
+    status: "active",
+    current_end: Math.floor(Date.now() / 1_000) + 30 * 24 * 3_600,
+  });
+  const knock = (body: string) =>
+    fetch(`${baseURL}/api/billing/razorpay`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-razorpay-signature": createHmac(
+          "sha256",
+          process.env.RAZORPAY_WEBHOOK_SECRET as string,
+        )
+          .update(body)
+          .digest("hex"),
+      },
+      body,
+    });
+  const event = JSON.stringify({
+    event: "subscription.activated",
+    payload: { subscription: { entity: { id, status: "active" } } },
+    created_at: Math.floor(Date.now() / 1_000),
+  });
+  const tooLarge = await knock(event.padEnd(200_000, " "));
+  expect(tooLarge.status).toBe(400);
+  expect(tooLarge.headers.get("connection")).toBe("close");
+  const taken = await knock(event);
+  expect(await taken.json()).toEqual({ ok: true });
+
+  // This page asks nobody: it knows from the knock.
+  await page.goto("/account");
+  await expect(part(page)).toContainText("Team ends at once too.");
+  await field(page).fill("Tarn & Field");
+  await button(page, "Delete everything").click();
+  await isGone(page);
+  await expect
+    .poll(async () => (await tell(id)).status, { timeout: 100_000 })
+    .toBe("cancelled");
+  const { calls } = await tell(id);
+  expect(calls.filter((call) => call !== "read")).toEqual([
+    "create",
+    "cancel now",
+  ]);
 });
 
 test("without a workspace, the account goes after one more question", async ({
