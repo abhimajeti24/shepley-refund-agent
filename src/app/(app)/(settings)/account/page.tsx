@@ -2,15 +2,22 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import type { ReactNode } from "react";
 import { MOST_A_DAY, wantsMail } from "@/asks/mail";
-import { currentUser, currentWorkspace, pageMember } from "@/auth/page";
-import type { Role } from "@/auth/roles";
+import {
+  currentUser,
+  currentWorkspace,
+  pageMember,
+  signedInLately,
+} from "@/auth/page";
+import { hasRole, type Role } from "@/auth/roles";
 import { auth } from "@/auth/server";
 import { SignOut } from "@/components/sign-out";
 import { day } from "@/lib/format";
 import { dropData } from "@/lib/log";
 import { onlyReachesOwner } from "@/lib/mail";
+import { closeShopAction } from "./actions";
 import { AskMail } from "./ask-mail";
-import { CloseShop } from "./close-shop";
+import { AskOnceMore } from "./ask-once-more";
+import { Leave } from "./leave";
 import { Passkeys } from "./passkeys";
 
 export const metadata: Metadata = { title: "Account" };
@@ -41,7 +48,16 @@ export default async function Account() {
         <Row name="Role">{roleWords[member.role]}</Row>
       </dl>
       {member.guest ? (
-        <CloseShop />
+        <div className="mt-10 border-t border-line pt-8">
+          <AskOnceMore
+            about="Its orders, cases and answers are deleted. This can’t be undone."
+            first="Close this shop now"
+            keep="Keep the shop"
+            sure="Close and delete it"
+            busy="Closing…"
+            act={closeShopAction}
+          />
+        </div>
       ) : (
         <>
           {askMail !== null && (
@@ -86,6 +102,23 @@ export default async function Account() {
           <div className="mt-10 border-t border-line pt-8">
             <SignOut />
           </div>
+          <section
+            aria-labelledby="leave"
+            className="mt-10 border-t border-line pt-8"
+          >
+            <h2 id="leave" className="text-xl font-semibold">
+              Leave
+            </h2>
+            {hasRole(member.role, "admin") ? (
+              <Leave
+                userId={member.userId}
+                workspace={workspace?.name ?? ""}
+                fresh={await signedInLately()}
+              />
+            ) : (
+              <p className="mt-2">An admin of this workspace can delete it.</p>
+            )}
+          </section>
         </>
       )}
     </div>

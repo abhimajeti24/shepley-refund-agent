@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 export function TextField({
   id,
@@ -8,7 +8,7 @@ export function TextField({
   ...rest
 }: ComponentProps<"input"> & {
   id: string;
-  label: string;
+  label: ReactNode;
   hint?: string;
   problem?: string;
 }) {

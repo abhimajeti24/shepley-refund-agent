@@ -2364,7 +2364,7 @@ describe.concurrent("a case as a durable run", () => {
       mails,
       sending,
     }) => {
-      const { userId, email, run } = await waiting();
+      const { ws, userId, email, run } = await waiting();
       const { promise, resolve } = Promise.withResolvers<undefined>();
       const lengths = [5 * minutes, 24 * hours];
       for (let i = 0; i < mails; i++) {
@@ -2374,7 +2374,7 @@ describe.concurrent("a case as a durable run", () => {
       }
       if (!sending) await sleeping(run, lengths[mails]);
       await until(() => expect(mailed(email)).toHaveLength(mails));
-      expect(await leave(userId)).toBe("left");
+      expect(await leave(userId, ws)).toBe("left");
       resolve(undefined);
       expect(await run.returnValue).toBe("gone");
       expect(mailed(email)).toHaveLength(mails);

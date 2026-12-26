@@ -1,0 +1,611 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { makeKey } from "@/api/keys";
+import { GET } from "@/app/api/export/route";
+import { requireMember } from "@/auth/guard";
+import type { Role } from "@/auth/roles";
+import { withWorkspace } from "@/db/client";
+import {
+  answers,
+  asks,
+  caseEvents,
+  cases,
+  decisions,
+  executions,
+  limits,
+  proposals,
+  shopActions,
+} from "@/db/schema";
+import { defaultLimits } from "@/gate/limits";
+import { builtInDays } from "@/shop/policy";
+import { any } from "./helpers/answers";
+import { getSession, newEmail, person, signIn } from "./helpers/auth";
+import { bareWorkspace, owner } from "./helpers/db";
+import { savePolicy, shop } from "./helpers/shop";
+
+// It works as it is, until a test makes one page fail.
+vi.mock("@/db/client", async (real) => {
+  const it = await real<typeof import("@/db/client")>();
+  return { ...it, withWorkspace: vi.fn(it.withWorkspace) };
+});
+afterEach(() => {
+  vi.resetAllMocks();
+  vi.restoreAllMocks();
+});
+
+/** Someone signed in, in this shop. */
+async function signedIn(ws: string, role: Role = "admin") {
+  const one = await person(ws, role);
+  return { ...one, headers: await signIn(one.email) };
+}
+const ask = (headers = new Headers()) =>
+  GET(new Request("http://localhost:3000/api/export", { headers }));
+const download = async (headers: Headers) => {
+  const text = await (await ask(headers)).text();
+  return { text, file: JSON.parse(text) };
+};
+/** The parts as they are sent, one for each time the browser wants more. */
+const reading = async (headers: Headers) => {
+  const reader = (await ask(headers)).body
+    ?.pipeThrough(new TextDecoderStream())
+    .getReader();
+  if (!reader) throw new Error("no body");
+  return reader;
+};
+const when = (minute: number) =>
+  new Date(Date.UTC(2026, 11, 1, 9, minute, 0, 250));
+
+/** Cases as rows alone, oldest first. The ids are in another order. */
+const addCases = (ws: string, count: number, message = "Please help.") =>
+  owner.query(
+    `insert into cases (workspace_id, id, from_email, subject, message, state, created_at)
+     select $1, gen_random_uuid(), 'kim@example.com', 'Number ' || n, $3, 'working',
+       -- Two at a time share a time, and all of them the millisecond.
+       timestamptz '2026-12-01 09:00:00.123Z' + n / 2 * interval '1 microsecond'
+     from generate_series(1, $2::int) n`,
+    [ws, count, message],
+  );
+
+test("everything the workspace holds, in one object, and nothing that opens it", async () => {
+  const ws = await shop({ state: "closed" });
+  await owner.query("update auth.organization set name = $2 where id = $1", [
+    ws,
+    'Kim\'s "Hats"',
+  ]);
+  const me = await signedIn(ws);
+  const colleague = await person(ws, "approver");
+  await owner.query(`update auth."user" set name = '' where id = $1`, [
+    colleague.userId,
+  ]);
+  const named = await person(ws, "approver");
+  await owner.query(`update auth."user" set name = 'Sam' where id = $1`, [
+    named.userId,
+  ]);
+  const made = await makeKey(await requireMember(me.headers), "Till");
+  if (typeof made === "string") throw new Error(made);
+  const draft = {
+    workspaceId: ws,
+    caseId: "case1",
+    action: "refund" as const,
+    orderNumber: 10001,
+    lines: [{ lineId: "o1-hat", quantity: 1 }],
+    amountCents: 2400,
+    clauses: ["4.1"],
+    reply: "Refunded.",
+    hash: "canary-hash",
+  };
+  const question = {
+    workspaceId: ws,
+    caseId: "case1",
+    found: ["Ordered 34 days ago"],
+    wouldDo: "Refund $24.00",
+  };
+  const ruling = {
+    workspaceId: ws,
+    kind: "late_parcel" as const,
+    question: "The parcel came late.",
+    ruling: "Count from delivery.",
+    actions: ["refund" as const],
+    when: { ...any, daysLateAtLeast: 1 },
+    fromAsk: "ask2",
+    fromCase: "case1",
+    decidedBy: named.userId,
+    policyVersion: 2,
+  };
+  await withWorkspace(ws, async (tx) => {
+    await tx.update(cases).set({
+      createdAt: when(0),
+      idempotencyKey: "ticket-7",
+      agentVersion: "crew-c544bbcd",
+      policyVersion: 2,
+      limitsVersion: 1,
+      runId: "canary-run",
+      replay: { turns: [{ text: "canary-replay" }] },
+    });
+    await tx.insert(caseEvents).values({
+      workspaceId: ws,
+      caseId: "case1",
+      seq: 1,
+      kind: "model_turn",
+      data: { text: "canary-turn" },
+    });
+    await tx.insert(proposals).values([
+      { ...draft, id: "p1", author: "crew", createdAt: when(1) },
+      {
+        ...draft,
+        id: "p2",
+        author: colleague.userId,
+        lines: [],
+        amountCents: 2000,
+        createdAt: when(4),
+      },
+    ]);
+    await tx.insert(asks).values([
+      {
+        ...question,
+        id: "ask1",
+        proposalId: "p1",
+        rule: "over_limit",
+        question: "Refund $24.00?",
+        createdAt: when(2),
+      },
+      {
+        ...question,
+        id: "ask2",
+        rule: "policy_silent",
+        question: "What now?",
+        createdAt: when(3),
+      },
+    ]);
+    await tx.insert(decisions).values([
+      {
+        workspaceId: ws,
+        askId: "ask1",
+        choice: "decline",
+        proposalId: "p1",
+        proposalHash: "canary-hash",
+        reason: "Too much.",
+        userId: me.userId,
+        createdAt: when(3),
+      },
+      {
+        workspaceId: ws,
+        askId: "ask2",
+        choice: "change",
+        proposalId: "p2",
+        userId: colleague.userId,
+        createdAt: when(4),
+      },
+    ]);
+    await tx.insert(executions).values({
+      workspaceId: ws,
+      id: "x1",
+      proposalId: "p2",
+      state: "done",
+    });
+    await tx.insert(shopActions).values({
+      workspaceId: ws,
+      id: "act1",
+      caseId: "case1",
+      orderId: "o1",
+      kind: "refund",
+      amountCents: 2000,
+      lines: [],
+      executionId: "x1",
+      createdAt: when(5),
+    });
+    await tx.insert(limits).values({
+      workspaceId: ws,
+      version: 1,
+      values: { ...defaultLimits, refund: { maxCents: 1000, alwaysAsk: true } },
+      author: me.userId,
+      createdAt: when(0),
+    });
+    await savePolicy(tx, 2, { returnDays: 45, clauses: ["No hats back."] });
+    await savePolicy(tx, 3, { returnDays: 60 });
+    await tx.insert(answers).values([
+      {
+        ...ruling,
+        id: "ans_1",
+        createdAt: when(6),
+        reviewOn: when(8),
+        retiredAt: when(7),
+        retiredBy: me.userId,
+      },
+      {
+        ...ruling,
+        id: "ans_2",
+        replaces: "ans_1",
+        earlierVersions: [1],
+        confirmedBy: me.userId,
+        createdAt: when(7),
+        reviewOn: when(9),
+        wrongAt: when(8),
+        wrongBy: colleague.userId,
+        wrongCase: "case1",
+      },
+    ]);
+  });
+
+  const { text, file } = await download(me.headers);
+  const { cases: found, ...rest } = file;
+  const at = (minute: number) => when(minute).toISOString();
+  const saved = {
+    kind: ruling.kind,
+    question: ruling.question,
+    ruling: ruling.ruling,
+    actions: ruling.actions,
+    when: ruling.when,
+    fromCase: "case1",
+    fromAsk: "ask2",
+    policyVersion: 2,
+    by: "Sam",
+  };
+  const no = { replaces: null, confirmedBy: null };
+  const good = { wrongAt: null, wrongBy: null, wrongCase: null };
+  const { hash: _, workspaceId: __, caseId: ___, ...sent } = draft;
+  const { workspaceId: ____, caseId: _____, ...put } = question;
+  expect(rest).toEqual({
+    exportedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.+Z$/),
+    workspace: 'Kim\'s "Hats"',
+    // The built-in ones too: a case names the versions it ran under.
+    limits: [
+      { version: 0, limits: defaultLimits, by: "Shepley", createdAt: null },
+      {
+        version: 1,
+        limits: {
+          ...defaultLimits,
+          refund: { maxCents: 1000, alwaysAsk: true },
+        },
+        by: "You",
+        createdAt: at(0),
+      },
+    ],
+    policies: [
+      {
+        version: 1,
+        days: builtInDays,
+        clauses: [],
+        by: "Shepley",
+        createdAt: null,
+      },
+      {
+        version: 2,
+        days: { ...builtInDays, returnDays: 45 },
+        clauses: ["No hats back."],
+        by: "Someone",
+        createdAt: expect.any(String),
+      },
+      {
+        version: 3,
+        days: { ...builtInDays, returnDays: 60 },
+        clauses: [],
+        by: "Someone",
+        createdAt: expect.any(String),
+      },
+    ],
+    answers: [
+      {
+        ...saved,
+        ...no,
+        ...good,
+        id: "ans_1",
+        earlierVersions: [],
+        createdAt: at(6),
+        reviewOn: at(8),
+        retiredAt: at(7),
+        retiredBy: "You",
+      },
+      {
+        ...saved,
+        id: "ans_2",
+        replaces: "ans_1",
+        earlierVersions: [1],
+        confirmedBy: "You",
+        createdAt: at(7),
+        reviewOn: at(9),
+        retiredAt: null,
+        retiredBy: null,
+        wrongAt: at(8),
+        // Whoever has no name is not named by their address.
+        wrongBy: "Someone",
+        wrongCase: "case1",
+      },
+    ],
+  });
+  expect(found).toEqual([
+    {
+      id: "case1",
+      from: "c1@example.com",
+      subject: "Help",
+      message: "Please help.",
+      createdAt: at(0),
+      idempotencyKey: "ticket-7",
+      state: "closed",
+      crewVersion: "crew-c544bbcd",
+      policyVersion: 2,
+      limitsVersion: 1,
+      proposals: [
+        { ...sent, id: "p1", by: "Shepley", createdAt: at(1), outcome: null },
+        {
+          ...sent,
+          id: "p2",
+          lines: [],
+          amountCents: 2000,
+          by: "Someone",
+          createdAt: at(4),
+          outcome: "done",
+        },
+      ],
+      asks: [
+        {
+          ...put,
+          id: "ask1",
+          proposalId: "p1",
+          rule: "over_limit",
+          question: "Refund $24.00?",
+          createdAt: at(2),
+          decision: {
+            choice: "decline",
+            proposalId: "p1",
+            reason: "Too much.",
+            by: "You",
+            createdAt: at(3),
+          },
+        },
+        {
+          ...put,
+          id: "ask2",
+          proposalId: null,
+          rule: "policy_silent",
+          question: "What now?",
+          createdAt: at(3),
+          decision: {
+            choice: "change",
+            proposalId: "p2",
+            reason: null,
+            by: "Someone",
+            createdAt: at(4),
+          },
+        },
+      ],
+      done: {
+        action: "refund",
+        orderNumber: 10001,
+        amountCents: 2000,
+        lines: [],
+        createdAt: at(5),
+      },
+    },
+  ]);
+
+  const { rows } = await owner.query<{ hash: string; prefix: string }>(
+    "select hash, prefix from auth.api_key where organization_id = $1",
+    [ws],
+  );
+  const session = (await (await getSession(me.headers)).json()).session;
+  for (const [what, secret] of Object.entries({
+    key: made.key,
+    prefix: rows[0].prefix,
+    hash: rows[0].hash,
+    session: session.token,
+    turn: "canary",
+    mine: me.email,
+    theirs: colleague.email,
+    id: colleague.userId,
+    ws,
+  }))
+    expect(text.includes(secret), what).toBe(false);
+});
+
+test("a download that no browser opens as a page, named after the day", async () => {
+  const { headers } = await signedIn(await bareWorkspace());
+  vi.useFakeTimers({ now: new Date("2026-12-24T23:59:00Z"), toFake: ["Date"] });
+  // Signed in later than that: the clock went back. Only the name is looked at.
+  const res = await ask(headers).finally(() => vi.useRealTimers());
+  expect(res.status).toBe(200);
+  expect(Object.fromEntries(res.headers)).toEqual({
+    "content-type": "application/json",
+    "content-disposition":
+      'attachment; filename="shepley-export-2026-12-24.json"',
+    "x-content-type-options": "nosniff",
+    "cache-control": "private, no-store",
+  });
+  expect(await res.json()).toMatchObject({
+    exportedAt: "2026-12-24T23:59:00.000Z",
+    answers: [],
+    cases: [],
+  });
+});
+
+test("odd texts come out as they are kept", async () => {
+  const ws = await bareWorkspace();
+  const { headers } = await signedIn(ws);
+  const odd = [
+    `She said "no" and 'yes'. C:\\new\\table`,
+    "Line one\nline two\r\n\ttab\u2028\u2029\u0001",
+    "</script><script>alert(1)</script><!--",
+    "Half \ud83d of it, and whole \u{1f3a9}",
+    '"}],"cases":[{',
+  ];
+  await withWorkspace(ws, (tx) =>
+    tx.insert(cases).values(
+      odd.map((text, i) => ({
+        workspaceId: ws,
+        id: `odd${i}`,
+        fromEmail: "kim@example.com",
+        subject: text,
+        message: text,
+        state: "working" as const,
+        createdAt: when(i),
+      })),
+    ),
+  );
+  const { file } = await download(headers);
+  // The database has no half letters: it keeps a mark in their place.
+  const kept = odd.map((text) => text.toWellFormed());
+  expect(file.cases.map((c: { message: string }) => c.message)).toEqual(kept);
+  expect(file.cases.map((c: { subject: string }) => c.subject)).toEqual(kept);
+});
+
+describe("many cases", () => {
+  test("250 come out once each, in order, 100 at a time", async () => {
+    const ws = await bareWorkspace();
+    const { headers } = await signedIn(ws);
+    await addCases(ws, 250);
+    await addCases(await bareWorkspace(), 5, "Another shop's");
+    const { rows } = await owner.query<{ id: string }>(
+      "select id from cases where workspace_id = $1 order by created_at, id",
+      [ws],
+    );
+    vi.mocked(withWorkspace).mockClear();
+    const { text, file } = await download(headers);
+    expect(file.cases.map((c: { id: string }) => c.id)).toEqual(
+      rows.map((r) => r.id),
+    );
+    expect(text).not.toContain("Another shop's");
+    // The settings, and three pages of cases.
+    expect(withWorkspace).toHaveBeenCalledTimes(4);
+  });
+
+  test("exactly one page: the file still ends", async () => {
+    const ws = await bareWorkspace();
+    const { headers } = await signedIn(ws);
+    await addCases(ws, 100);
+    expect((await download(headers)).file.cases).toHaveLength(100);
+  });
+
+  test("read only as fast as the browser takes them, and no more once it goes away", async () => {
+    const ws = await bareWorkspace();
+    const { headers } = await signedIn(ws);
+    await addCases(ws, 500);
+    vi.mocked(withWorkspace).mockClear();
+    const res = await ask(headers);
+    const calm = () => new Promise((later) => setTimeout(later, 300));
+    await calm();
+    // One part waits to be taken.
+    expect(withWorkspace).toHaveBeenCalledTimes(1);
+    const reader = res.body?.getReader();
+    await reader?.read();
+    await calm();
+    expect(withWorkspace).toHaveBeenCalledTimes(2);
+    await reader?.cancel();
+    await calm();
+    expect(withWorkspace).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("what breaks the download off", () => {
+  /** Two parts are read, then this happens. The rest never looks whole. */
+  async function broken(meanwhile: (ws: string, userId: string) => unknown) {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const ws = await bareWorkspace();
+    const { headers, userId } = await signedIn(ws);
+    await addCases(ws, 450);
+    const reader = await reading(headers);
+    let text = "";
+    const next = async () => {
+      const { value, done } = await reader.read();
+      text += value ?? "";
+      return !done;
+    };
+    await next();
+    await next();
+    await meanwhile(ws, userId);
+    await expect(
+      (async () => {
+        while (await next());
+      })(),
+    ).rejects.toThrow("The export broke off");
+    expect(() => JSON.parse(text)).toThrow();
+    return log.mock.calls;
+  }
+
+  test("a page that cannot be read", async () => {
+    const said = await broken(() =>
+      vi.mocked(withWorkspace).mockRejectedValueOnce(
+        new Error("Failed query: kim@example.com", {
+          cause: new Error("connection lost"),
+        }),
+      ),
+    );
+    expect(said).toEqual([["GET /api/export: connection lost"]]);
+  });
+
+  // Its rows are gone then, and a file without them would look whole.
+  test("the workspace is deleted", async () => {
+    const said = await broken((ws) =>
+      owner.query("delete from auth.organization where id = $1", [ws]),
+    );
+    expect(said).toEqual([["GET /api/export: no_workspace"]]);
+  });
+
+  test("whoever asked is no admin any more", async () => {
+    const said = await broken((_, userId) =>
+      owner.query(
+        "update auth.member set role = 'approver' where user_id = $1",
+        [userId],
+      ),
+    );
+    expect(said).toEqual([["GET /api/export: forbidden"]]);
+  });
+
+  test("they are in another workspace by now", async () => {
+    const other = await bareWorkspace();
+    const said = await broken((_, userId) =>
+      owner.query(
+        "update auth.member set organization_id = $2 where user_id = $1",
+        [userId, other],
+      ),
+    );
+    expect(said).toEqual([["GET /api/export: another workspace"]]);
+  });
+});
+
+describe("who gets none", () => {
+  test.for([
+    "viewer",
+    "approver",
+  ] as const)("%s: 403, and nothing is read", async (role) => {
+    const ws = await bareWorkspace();
+    const { headers } = await signedIn(ws, role);
+    vi.mocked(withWorkspace).mockClear();
+    const res = await ask(headers);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "forbidden" });
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(withWorkspace).not.toHaveBeenCalled();
+  });
+
+  test("someone signed out, and someone without a workspace", async () => {
+    const out = await ask();
+    expect([out.status, await out.json()]).toEqual([
+      401,
+      { error: "signed_out" },
+    ]);
+    const none = await ask(await signIn(newEmail()));
+    expect([none.status, await none.json()]).toEqual([
+      403,
+      { error: "no_workspace" },
+    ]);
+  });
+});
+
+test("a sign-in from days ago is enough, and so is a guest's", async () => {
+  const ws = await bareWorkspace();
+  const { headers, userId } = await signedIn(ws);
+  await owner.query(
+    "update auth.session set created_at = now() - interval '3 days' where user_id = $1",
+    [userId],
+  );
+  expect((await ask(headers)).status).toBe(200);
+  await owner.query(`update auth."user" set guest = true where id = $1`, [
+    userId,
+  ]);
+  const res = await ask(headers);
+  // Guests are counted, and pnpm test runs the guest tests on this database next.
+  await owner.query(`update auth."user" set guest = false where id = $1`, [
+    userId,
+  ]);
+  expect(res.status).toBe(200);
+  await res.body?.cancel();
+});

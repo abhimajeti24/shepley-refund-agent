@@ -5,22 +5,31 @@ import { authDb } from "@/db/client";
 import { dropData } from "@/lib/log";
 
 /** A person as the screens name them to this member. */
-export async function nameOf(userId: string, member: Member) {
+export async function nameOf(
+  userId: string,
+  member: Member,
+  /** False: whoever has no name is not named by their address either. */
+  { address = true } = {},
+) {
   if (userId === member.userId) return "You";
   const [row] = await authDb
     .select({ name: user.name, email: user.email })
     .from(user)
     .where(eq(user.id, userId))
     .catch(dropData);
-  return row?.name || row?.email || "Someone";
+  return row?.name || (address && row?.email) || "Someone";
 }
 
 /** The same of several people, each asked for once. */
-export const namesOf = async (userIds: string[], member: Member) =>
+export const namesOf = async (
+  userIds: string[],
+  member: Member,
+  options?: { address: boolean },
+) =>
   new Map(
     await Promise.all(
       [...new Set(userIds)].map(
-        async (id) => [id, await nameOf(id, member)] as const,
+        async (id) => [id, await nameOf(id, member, options)] as const,
       ),
     ),
   );

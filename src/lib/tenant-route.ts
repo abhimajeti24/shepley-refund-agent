@@ -12,9 +12,10 @@ const json = (body: unknown, status = 200) =>
   });
 
 /**
- * The only way to write an API route that touches a workspace's data. It checks
- * the person and their role, opens that workspace, and turns errors into answers
- * that say nothing about what went wrong inside. A null result is a 404.
+ * The way to write an API route that touches a workspace's data: only the export
+ * goes its own, because it streams. It checks the person and their role, opens
+ * that workspace, and turns errors into answers that say nothing about what went
+ * wrong inside. A null result is a 404.
  */
 export function tenantRoute<P = Record<string, never>>(
   min: Role,

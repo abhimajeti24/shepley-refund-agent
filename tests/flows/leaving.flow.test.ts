@@ -257,7 +257,7 @@ describe("leaving", () => {
       other.email,
     );
 
-    expect(await leave(member.userId)).toBe("left");
+    expect(await leave(member.userId, member.workspaceId)).toBe("left");
     await finished();
     expect(
       await holding(other.member.userId, other.member.workspaceId, other.email),
@@ -293,7 +293,7 @@ describe("leaving", () => {
     await requestLink(email);
     const all = [userId, email, member.workspaceId, member.userId];
     const before = await holding(...all);
-    expect(await leave(userId)).toBe("forbidden");
+    expect(await leave(userId, member.workspaceId)).toBe("forbidden");
     expect(await holding(...all)).toEqual(before);
     expect(start).not.toHaveBeenCalledWith(finishFlow, expect.anything());
     const { rows } = await owner.query(
@@ -309,18 +309,64 @@ describe("leaving", () => {
     const session = await auth.api.getSession({ headers });
     const userId = session?.user.id as string;
     await requestLink(email);
-    expect(await leave(userId)).toBe("left");
+    expect(await leave(userId, null)).toBe("left");
     expect(await holding(userId, email)).toEqual([]);
     expect(start).not.toHaveBeenCalled();
-    // And nobody at all is gone already.
-    expect(await leave(userId)).toBe("left");
+    // And nobody at all is gone already, whatever they were shown.
+    expect(await leave(userId, null)).toBe("left");
+    expect(await leave(userId, "ws_once")).toBe("left");
+  });
+
+  test("not the workspace they were shown: changed, and nothing is deleted", async () => {
+    const { member } = await signedUp();
+    const other = await signedUp();
+    const { userId, email } = await person(other.member.workspaceId, "viewer");
+    const alone = await signIn(newEmail());
+    const session = await auth.api.getSession({ headers: alone });
+    const without = session?.user.id as string;
+    const all = [
+      ...[member.userId, member.workspaceId, userId, email, without],
+      ...[other.member.userId, other.member.workspaceId],
+    ];
+    const rows = async () =>
+      (
+        await owner.query(
+          `select (select count(*) from auth."user" where id = any($1)) as people,
+             (select count(*) from auth.organization where id = any($1)) as shops,
+             (select count(*) from auth.member where user_id = any($1)) as members,
+             (select count(*) from auth.session where user_id = any($1)) as sessions`,
+          [all],
+        )
+      ).rows[0];
+    const before = await rows();
+    expect(before).toEqual({
+      people: "4",
+      shops: "2",
+      members: "3",
+      sessions: "3",
+    });
+    for (const [who, shown] of [
+      // They were in another one by then, as an admin and as a viewer.
+      [member.userId, other.member.workspaceId],
+      [userId, member.workspaceId],
+      // They had none when they were asked, and have one now.
+      [member.userId, null],
+      // It was there, and is not any more.
+      [without, member.workspaceId],
+    ] as const)
+      expect(await leave(who, shown)).toBe("changed");
+    expect(await rows()).toEqual(before);
+    expect(start).not.toHaveBeenCalled();
   });
 
   test("two calls at once: they left, both times", async () => {
     const { member, email } = await signedUp();
     await openIn(member);
     expect(
-      await Promise.all([leave(member.userId), leave(member.userId)]),
+      await Promise.all([
+        leave(member.userId, member.workspaceId),
+        leave(member.userId, member.workspaceId),
+      ]),
     ).toEqual(["left", "left"]);
     // One of them wrote down what is left, and one run does it.
     expect(vi.mocked(start)).toHaveBeenCalledTimes(1);
@@ -328,15 +374,22 @@ describe("leaving", () => {
     expect(await holding(member.userId, member.workspaceId, email)).toEqual([]);
   });
 
-  test("two admins at once: both left, and the workspace is gone", async () => {
+  test("two admins at once: one left with the workspace, and the other is told", async () => {
     const { member, email } = await signedUp();
     const second = await person(member.workspaceId, "admin");
     await openIn(member);
-    expect(
-      await Promise.all([leave(member.userId), leave(second.userId)]),
-    ).toEqual(["left", "left"]);
+    const both = await Promise.all([
+      leave(member.userId, member.workspaceId),
+      leave(second.userId, member.workspaceId),
+    ]);
+    expect(both.toSorted()).toEqual(["changed", "left"]);
     expect(vi.mocked(start)).toHaveBeenCalledTimes(1);
     await finished();
+    // The other keeps their account, until they say so once more.
+    const still = both[0] === "changed" ? member.userId : second.userId;
+    expect(await holding(member.workspaceId)).toEqual([]);
+    expect(await holding(still)).toContain('auth."user"');
+    expect(await leave(still, null)).toBe("left");
     expect(
       await holding(
         member.userId,
@@ -348,7 +401,7 @@ describe("leaving", () => {
     ).toEqual([]);
   });
 
-  test("made a workspace at that very moment: it goes too, and is not left with nobody in it", async () => {
+  test("made a workspace at that very moment: they never saw it go, so both stay", async () => {
     const headers = await signIn(newEmail());
     const session = await auth.api.getSession({ headers });
     const userId = session?.user.id as string;
@@ -358,10 +411,16 @@ describe("leaving", () => {
        values ($2, $1, $2, 'admin', now())`,
       [shop, userId],
     );
-    const leaving = leave(userId);
+    const leaving = leave(userId, null);
     await until(() => isWaiting(joining.pid)).finally(joining.letGo);
-    expect(await leaving).toBe("left");
-    expect(await holding(userId, shop)).toEqual([]);
+    expect(await leaving).toBe("changed");
+    expect(await holding(userId, shop)).toEqual(
+      expect.arrayContaining([
+        'auth."user"',
+        "auth.member",
+        "auth.organization",
+      ]),
+    );
   });
 
   test("made a viewer while the workspace was waited for: forbidden", async () => {
@@ -370,7 +429,7 @@ describe("leaving", () => {
       "update auth.member set role = 'viewer' where user_id = $1",
       [member.userId],
     );
-    const leaving = leave(member.userId);
+    const leaving = leave(member.userId, member.workspaceId);
     await until(() => isWaiting(demoting.pid)).finally(demoting.letGo);
     expect(await leaving).toBe("forbidden");
     expect(await holding(member.workspaceId)).toContain("auth.organization");
@@ -383,7 +442,7 @@ describe("leaving", () => {
         cause: Object.assign(new Error("deadlock detected"), { code: "40P01" }),
       });
     vi.mocked(authTransaction).mockRejectedValueOnce(deadlock());
-    expect(await leave(member.userId)).toBe("left");
+    expect(await leave(member.userId, member.workspaceId)).toBe("left");
     expect(await holding(member.userId, member.workspaceId, email)).toEqual([]);
 
     // Once, and no other failure at all.
@@ -392,9 +451,13 @@ describe("leaving", () => {
     vi.mocked(authTransaction)
       .mockRejectedValueOnce(deadlock())
       .mockRejectedValueOnce(deadlock());
-    await expect(leave(other.member.userId)).rejects.toThrow("deadlock");
+    await expect(
+      leave(other.member.userId, other.member.workspaceId),
+    ).rejects.toThrow("deadlock");
     vi.mocked(authTransaction).mockRejectedValueOnce(new Error("lost"));
-    await expect(leave(other.member.userId)).rejects.toThrow("lost");
+    await expect(
+      leave(other.member.userId, other.member.workspaceId),
+    ).rejects.toThrow("lost");
     expect(authTransaction).toHaveBeenCalledTimes(3);
     expect(await requireMember(other.headers)).toEqual(other.member);
   });
@@ -410,7 +473,7 @@ describe("leaving", () => {
       "select 1 from shop_orders where workspace_id = $1 limit 1 for update",
       [workspaceId],
     );
-    const leaving = leave(member.userId);
+    const leaving = leave(member.userId, member.workspaceId);
     const ticket = {
       from: "kim@example.com",
       subject: "Hat",
@@ -488,7 +551,7 @@ describe("the runs of a deleted workspace", () => {
       stuck.caseId,
     ]);
 
-    expect(await leave(member.userId)).toBe("left");
+    expect(await leave(member.userId, member.workspaceId)).toBe("left");
     const runs = [...waiting.map((w) => w.run), unwritten];
     for (const run of [...runs, old])
       expect(await run.returnValue).toBe("gone");

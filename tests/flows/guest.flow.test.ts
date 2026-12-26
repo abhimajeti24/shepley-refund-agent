@@ -812,7 +812,7 @@ describe("sweeping", () => {
     const member = await requireMember(headers);
     const { run } = await asked(member);
     vi.mocked(start).mockRejectedValueOnce(lost());
-    expect(await leave(member.userId)).toBe("left");
+    expect(await leave(member.userId, member.workspaceId)).toBe("left");
     expect(log.mock.calls).toEqual([
       [expect.stringContaining("connection lost")],
     ]);

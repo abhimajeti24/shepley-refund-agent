@@ -482,7 +482,8 @@ async function openAskStep(
     await openAsk(tx, { id: askId, caseId, ...question, found });
   });
   // The ask is there, so not knowing this must not break the case. The step
-  // that mails looks for itself.
+  // that mails looks for itself. Asked once: whoever turns the mails on later is
+  // mailed about the next question, not about this one.
   const people = await wanting(workspaceId).catch((e) =>
     logError("who wants ask mail", e),
   );

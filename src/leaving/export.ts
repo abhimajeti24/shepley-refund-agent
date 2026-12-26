@@ -1,0 +1,259 @@
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import type { Member } from "@/auth/guard";
+import { namesOf } from "@/auth/names";
+import { organization } from "@/db/auth-schema";
+import { authDb, type Tx, withWorkspace } from "@/db/client";
+import {
+  answers,
+  asks,
+  cases,
+  decisions,
+  executions,
+  proposals,
+  shopActions,
+  shopOrders,
+} from "@/db/schema";
+import { defaultLimits, limitVersions } from "@/gate/limits";
+import { dropData } from "@/lib/log";
+import { builtIn } from "@/shop/policy";
+import { savedPolicies, startingPolicy } from "@/shop/policy-save";
+
+/** How many cases are read at once. */
+const PAGE = 100;
+/** Who made what no person made. */
+const itself = "Shepley";
+
+/**
+ * Everything a workspace holds, as the text of one JSON object in parts. Each
+ * part is read when it is asked for, in a transaction of its own, so nothing is
+ * held while a browser is slow. It has no key, no session and no turn of a
+ * model, and of the people here no address: only the customers' own.
+ */
+export async function* exportOf(
+  member: Member,
+  at: Date,
+): AsyncGenerator<string> {
+  const read = <T>(fn: (tx: Tx) => Promise<T>) =>
+    withWorkspace(member.workspaceId, fn);
+  /** Each as the case page names them, but nobody by their address. */
+  const naming = async (ids: (string | null | undefined)[]) => {
+    const names = await namesOf(
+      ids.filter((id) => typeof id === "string"),
+      member,
+      { address: false },
+    );
+    return (id: string | null) => (id === null ? null : names.get(id));
+  };
+
+  const [shop] = await authDb
+    .select({ name: organization.name })
+    .from(organization)
+    .where(eq(organization.id, member.workspaceId))
+    .catch(dropData);
+  if (!shop) throw new Error("no such workspace");
+  const saved = await read(async (tx) => ({
+    limits: (await limitVersions(tx)).reverse(),
+    policies: (await savedPolicies(tx)).reverse(),
+    answers: await tx
+      .select()
+      .from(answers)
+      .orderBy(asc(answers.createdAt), asc(answers.id)),
+  }));
+  const by = await naming([
+    ...[...saved.limits, ...saved.policies].map((v) => v.author),
+    ...saved.answers.flatMap((a) => [
+      a.decidedBy,
+      a.confirmedBy,
+      a.retiredBy,
+      a.wrongBy,
+    ]),
+  ]);
+  const head = {
+    exportedAt: at,
+    workspace: shop.name,
+    // With the built-in ones: a case names the versions it ran under.
+    limits: [
+      {
+        version: builtIn.limitsVersion,
+        limits: defaultLimits,
+        by: itself,
+        createdAt: null,
+      },
+      ...saved.limits.map(({ author, ...v }) => ({ ...v, by: by(author) })),
+    ],
+    policies: [
+      {
+        version: startingPolicy.version,
+        ...startingPolicy.policy,
+        by: itself,
+        createdAt: null,
+      },
+      ...saved.policies.map(({ version, policy, author, createdAt }) => ({
+        version,
+        ...policy,
+        by: by(author),
+        createdAt,
+      })),
+    ],
+    answers: saved.answers.map(({ workspaceId: _, decidedBy, ...a }) => ({
+      ...a,
+      by: by(decidedBy),
+      confirmedBy: by(a.confirmedBy),
+      retiredBy: by(a.retiredBy),
+      wrongBy: by(a.wrongBy),
+    })),
+  };
+  yield `${JSON.stringify(head).slice(0, -1)},"cases":[`;
+
+  let after: Place | null = null;
+  do {
+    const page: Page = await read((tx) => pageOf(tx, after));
+    const by = await naming([
+      ...page.proposals.map((p) => p.author),
+      ...page.asks.map((a) => a.decidedBy),
+    ]);
+    const drafts = Map.groupBy(page.proposals, (p) => p.caseId);
+    const asked = Map.groupBy(page.asks, (a) => a.caseId);
+    const done = new Map(page.done.map(({ caseId, ...d }) => [caseId, d]));
+    const lines = page.cases.map(({ place: _, ...c }) =>
+      JSON.stringify({
+        ...c,
+        proposals: (drafts.get(c.id) ?? []).map(
+          ({ caseId: _, author, ...p }) => ({
+            ...p,
+            by: author === "crew" || author === "agent" ? itself : by(author),
+          }),
+        ),
+        asks: (asked.get(c.id) ?? []).map(
+          ({ caseId: _, decision, decidedBy, ...a }) => ({
+            ...a,
+            decision: decision && { ...decision, by: by(decidedBy) },
+          }),
+        ),
+        done: done.get(c.id) ?? null,
+      }),
+    );
+    // A line for each case, so that a person can find their way in it too.
+    yield `${after && lines.length ? "," : ""}\n${lines.join(",\n")}`;
+    after = page.cases.length < PAGE ? null : (page.cases.at(-1) as Row).place;
+  } while (after);
+  yield "\n]}\n";
+}
+
+/**
+ * The last case of a page. Its time is kept as the database writes it: a `Date`
+ * is cut to the millisecond, and the next page would begin too early.
+ */
+type Place = { at: string; id: string };
+type Page = Awaited<ReturnType<typeof pageOf>>;
+type Row = Page["cases"][number];
+
+/**
+ * The next cases, oldest first, with what belongs to them.
+ * ponytail: no index has this order, nor the case of a proposal, so each page
+ * goes over the shop's rows once. Add them when a shop has tens of thousands.
+ */
+async function pageOf(tx: Tx, after: Place | null) {
+  const found = await tx
+    .select({
+      place: {
+        at: sql<string>`${cases.createdAt}::text`,
+        id: cases.id,
+      },
+      id: cases.id,
+      from: cases.fromEmail,
+      subject: cases.subject,
+      message: cases.message,
+      createdAt: cases.createdAt,
+      /** The shop's own number for the ticket. */
+      idempotencyKey: cases.idempotencyKey,
+      state: cases.state,
+      crewVersion: cases.agentVersion,
+      policyVersion: cases.policyVersion,
+      limitsVersion: cases.limitsVersion,
+    })
+    .from(cases)
+    .where(
+      after
+        ? sql`(${cases.createdAt}, ${cases.id}) > (${after.at}::timestamptz, ${after.id})`
+        : undefined,
+    )
+    .orderBy(asc(cases.createdAt), asc(cases.id))
+    .limit(PAGE);
+  const ids = found.map((c) => c.id);
+  return {
+    cases: found,
+    proposals: await tx
+      .select({
+        caseId: proposals.caseId,
+        id: proposals.id,
+        action: proposals.action,
+        orderNumber: proposals.orderNumber,
+        lines: proposals.lines,
+        amountCents: proposals.amountCents,
+        clauses: proposals.clauses,
+        reply: proposals.reply,
+        author: proposals.author,
+        createdAt: proposals.createdAt,
+        /** What came of carrying it out. Null when that was never begun. */
+        outcome: executions.state,
+      })
+      .from(proposals)
+      .leftJoin(
+        executions,
+        and(
+          eq(executions.workspaceId, proposals.workspaceId),
+          eq(executions.proposalId, proposals.id),
+        ),
+      )
+      .where(inArray(proposals.caseId, ids))
+      .orderBy(asc(proposals.createdAt), asc(proposals.id)),
+    asks: await tx
+      .select({
+        caseId: asks.caseId,
+        id: asks.id,
+        proposalId: asks.proposalId,
+        rule: asks.rule,
+        question: asks.question,
+        found: asks.found,
+        wouldDo: asks.wouldDo,
+        createdAt: asks.createdAt,
+        decidedBy: decisions.userId,
+        decision: {
+          choice: decisions.choice,
+          proposalId: decisions.proposalId,
+          reason: decisions.reason,
+          createdAt: decisions.createdAt,
+        },
+      })
+      .from(asks)
+      .leftJoin(
+        decisions,
+        and(
+          eq(decisions.workspaceId, asks.workspaceId),
+          eq(decisions.askId, asks.id),
+        ),
+      )
+      .where(inArray(asks.caseId, ids))
+      .orderBy(asc(asks.createdAt), asc(asks.id)),
+    // The shop's own record, never what was only proposed or approved.
+    done: await tx
+      .select({
+        caseId: shopActions.caseId,
+        action: shopActions.kind,
+        orderNumber: shopOrders.number,
+        amountCents: shopActions.amountCents,
+        lines: shopActions.lines,
+        createdAt: shopActions.createdAt,
+      })
+      .from(shopActions)
+      .innerJoin(
+        shopOrders,
+        and(
+          eq(shopOrders.workspaceId, shopActions.workspaceId),
+          eq(shopOrders.id, shopActions.orderId),
+        ),
+      )
+      .where(inArray(shopActions.caseId, ids)),
+  };
+}

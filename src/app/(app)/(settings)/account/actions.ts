@@ -1,5 +1,6 @@
 "use server";
 
+import { eq } from "drizzle-orm";
 import { refresh } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -7,7 +8,9 @@ import { setAskMail } from "@/asks/mail";
 import { AuthError, requireMember } from "@/auth/guard";
 import { turnAway } from "@/auth/page";
 import { auth } from "@/auth/server";
-import { closeShop } from "@/leaving/close";
+import { organization, user } from "@/db/auth-schema";
+import { authDb } from "@/db/client";
+import { closeShop, leave } from "@/leaving/close";
 import { dropData, logError } from "@/lib/log";
 
 /**
@@ -39,6 +42,87 @@ export async function closeShopAction(): Promise<
   redirect("/");
 }
 
+const elsewhere = {
+  problem: "You are signed in as someone else now. Reload the page.",
+};
+const unread = {
+  problem: "That could not be read. Reload the page and try again.",
+};
+
+/**
+ * Deletes whoever presses it, with their workspace. `userId` is whose screen it
+ * was pressed on, and `typed` the workspace's name as they typed it, or null on
+ * the screen of someone who has no workspace. Both are only compared: the
+ * sign-in alone decides who goes. The cookie stays, as above. "left" is for the
+ * screen to load the front page anew: after a redirect, the browser's way back
+ * would show the page that was left, name and address and all.
+ */
+export async function leaveAction(
+  userId: unknown,
+  typed: unknown,
+): Promise<{ problem: string; why?: "name" | "stale" } | "left"> {
+  if (
+    typeof userId !== "string" ||
+    (typeof typed !== "string" && typed !== null)
+  )
+    return unread;
+  const changed = {
+    problem:
+      "This changed since you opened the page, so nothing was deleted. Reload the page.",
+  };
+  const forbidden = { problem: "An admin of this workspace can delete it." };
+  try {
+    const cookie = await headers();
+    const current = await auth.api
+      .getSession({ headers: cookie })
+      .catch(dropData);
+    if (!current) throw new AuthError("signed_out");
+    if (current.user.id !== userId) return elsewhere;
+    if (current.user.guest)
+      return { problem: "A guest shop has its own button for this." };
+    let workspaceId: string | null = null;
+    if (typed !== null) {
+      const member = await requireMember(cookie, "admin", { fresh: true });
+      const [found] = await authDb
+        .select({ name: organization.name })
+        .from(organization)
+        .where(eq(organization.id, member.workspaceId))
+        .catch(dropData);
+      // Deleted since the line above, by them or by someone else.
+      if (!found) throw new AuthError("no_workspace");
+      if (typed.trim() !== found.name.trim())
+        return {
+          why: "name",
+          problem:
+            "That isn't the workspace's name, so nothing was deleted. Capital letters count.",
+        };
+      workspaceId = member.workspaceId;
+    }
+    const done = await leave(userId, workspaceId);
+    if (done === "changed") return changed;
+    if (done === "forbidden") return forbidden;
+  } catch (e) {
+    const code = e instanceof AuthError ? e.code : null;
+    if (!code) logError("deleting an account", e);
+    // An earlier press may have gone through, or this one before it failed.
+    // Being signed out alone does not say so.
+    const [there] = await authDb
+      .select({ id: user.id })
+      .from(user)
+      .where(eq(user.id, userId))
+      .catch(() => [{ id: userId }]);
+    if (there) {
+      if (code === "signed_out") redirect("/sign-in");
+      if (code === "stale")
+        return { why: code, problem: "To delete it, sign in again." };
+      if (code === "forbidden") return forbidden;
+      if (code === "no_workspace") return changed;
+      return { problem: "It wasn't deleted. Try again." };
+    }
+  }
+  return "left";
+}
+
 /**
  * Someone turns their own mails on or off. The screen says whose switch it is,
  * which is only compared: the sign-in alone decides whose row changes. The page
@@ -51,14 +135,8 @@ export async function askMailAction(
   const forbidden = { problem: "Only approvers and admins get these mails." };
   try {
     const member = await requireMember(await headers());
-    if (member.userId !== userId)
-      return {
-        problem: "You are signed in as someone else now. Reload the page.",
-      };
-    if (typeof on !== "boolean")
-      return {
-        problem: "That could not be read. Reload the page and try again.",
-      };
+    if (member.userId !== userId) return elsewhere;
+    if (typeof on !== "boolean") return unread;
     if ((await setAskMail(member, on)) === "forbidden") return forbidden;
   } catch (e) {
     if (e instanceof AuthError) {

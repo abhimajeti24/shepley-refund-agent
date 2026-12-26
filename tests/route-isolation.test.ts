@@ -54,6 +54,7 @@ const routes: Record<string, "public" | "auth" | Case> = {
     params: (a) => ({ id: a.canaryId }),
     missing: { url: "/api/shop/customers/nobody", params: { id: "nobody" } },
   },
+  "GET export": { url: () => "/api/export" },
   // Shop A sends its ticket again. Another shop, under the same
   // Idempotency-Key, sends its own and gets a case of its own.
   "POST v1/tickets": {

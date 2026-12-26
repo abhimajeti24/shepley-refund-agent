@@ -62,14 +62,19 @@ export async function closeShop(userId: string): Promise<void> {
 
 /**
  * Deletes a person and, for an admin, their workspace with everyone's work in
- * it. The other people in it keep their accounts. "left" also when they were
- * gone before. The rest is finished by `finishFlow`. Whether they may ask for
- * this is for the caller to know.
+ * it. The other people in it keep their accounts. `workspaceId` is the one they
+ * were shown, or null when they were told they have none: "changed", with
+ * nothing deleted, when that is no longer so. "left" also when they were gone
+ * before. The rest is finished by `finishFlow`. Whether they may ask for this is
+ * for the caller to know.
  */
-export async function leave(userId: string): Promise<"left" | "forbidden"> {
+export async function leave(
+  userId: string,
+  workspaceId: string | null,
+): Promise<"left" | "forbidden" | "changed"> {
   "use step";
-  const done = await oncePastDeadlock(() => deletePerson(userId));
-  if (done === "forbidden") return done;
+  const done = await oncePastDeadlock(() => deletePerson(userId, workspaceId));
+  if (done === "forbidden" || done === "changed") return done;
   if (done)
     // They are gone, whatever becomes of this: then the sweep does the rest.
     await start(finishFlow, [done.left], { experimental_retention: 0 }).catch(
@@ -197,7 +202,7 @@ const deleteGuest = (userId: string) =>
   });
 
 /** Gives the id under which it is written down what is left, if anything is. */
-const deletePerson = (userId: string) =>
+const deletePerson = (userId: string, shown: string | null) =>
   authTransaction(async (tx) => {
     const person = await lockPerson(tx, userId);
     if (!person) return null;
@@ -212,13 +217,13 @@ const deletePerson = (userId: string) =>
     const [before] = await theirs;
     if (before) await lockShop(tx, before.shop);
     const [now] = await theirs.for("update");
+    const shop = now?.shop ?? null;
+    if (shop !== shown) return "changed" as const;
     if (now && now.role !== "admin") return "forbidden" as const;
     // An id of its own: it says nothing about them, and no call for a guest
     // can take it.
     const left = randomUUID();
-    return (await deleteAll(tx, left, person, now?.shop ?? null))
-      ? { left }
-      : null;
+    return (await deleteAll(tx, left, person, shop)) ? { left } : null;
   });
 
 /**
