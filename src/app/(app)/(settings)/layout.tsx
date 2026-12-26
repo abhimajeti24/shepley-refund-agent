@@ -7,7 +7,7 @@ export default function SettingsLayout({ children }: LayoutProps<"/">) {
         <h2 id="settings" className="text-slate">
           Settings
         </h2>
-        <div className="flex gap-x-6">
+        <div className="flex flex-wrap gap-x-4 sm:gap-x-6">
           <NavLink href="/account">Account</NavLink>
           <NavLink href="/limits">Limits</NavLink>
           <NavLink href="/policy">Policy</NavLink>

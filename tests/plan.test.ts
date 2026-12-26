@@ -3,6 +3,7 @@ import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { endAction, startAction } from "@/app/(app)/(settings)/plan/actions";
 import PlanPage from "@/app/(app)/(settings)/plan/page";
+import { moot } from "@/app/(app)/(settings)/plan/plan-buttons";
 import { Shown, type Who } from "@/app/(app)/(settings)/plan/shown";
 import type { Role } from "@/auth/roles";
 import { BillingDown, billing } from "@/billing/razorpay";
@@ -169,6 +170,21 @@ describe("the page", () => {
   });
 });
 
+describe("whether a press that failed is still told", () => {
+  const all = ["start", "drop", "end", "end again", "end now", null] as const;
+  test.each([
+    // Team is there, or waits to be paid: it was started after all.
+    ["start", ["start"]],
+    // Nothing is there to end, it ends, or the page itself says what is known.
+    ["drop", ["drop", "end", "end now"]],
+    ["end", ["drop", "end", "end now"]],
+    ["end now", ["drop", "end", "end now"]],
+    ["end again", ["drop", "end", "end again", "end now"]],
+  ] as const)("after %s", (pressed, told) => {
+    expect(all.filter((now) => !moot(pressed, now))).toEqual(told);
+  });
+});
+
 describe("what the page says", () => {
   const none: Standing = {
     plan: "sandbox",
@@ -261,7 +277,7 @@ describe("what the page says", () => {
     [
       "ending, as far as anyone knows",
       team({ ending: true }),
-      "Paid until 26 Jan 2027 (UTC). We asked Razorpay to end Team, but it didn't confirm. Ask again.",
+      "Paid until 26 Jan 2027 (UTC). We asked Razorpay to end Team, but it didn't confirm.",
       ["Ask again to end Team"],
     ],
     [
@@ -283,10 +299,16 @@ describe("what the page says", () => {
       ["Start Team"],
     ],
     [
-      "a word nobody knows",
+      "the card is given, and the first payment not taken",
       other("authenticated"),
-      "Razorpay calls Team “authenticated” now. The plan is Sandbox until it says “active”.",
-      ["Stay on Sandbox"],
+      "Razorpay has the card, but hasn't taken the first payment yet. The plan is Sandbox until it does.",
+      ["Ask again", "Stay on Sandbox"],
+    ],
+    [
+      "a word nobody knows",
+      other("on_hold"),
+      "Razorpay calls Team “on_hold” now. The plan is Sandbox until it says “active”.",
+      ["Ask again", "Stay on Sandbox"],
     ],
   ])("%s", (_, standing, said, buttons) => {
     const page = render(standing);
@@ -351,6 +373,44 @@ describe("what the page says", () => {
       "Razorpay didn't answer. This is what it said on 24 December, 13:05 (UTC). Paid until 26 Jan 2027 (UTC), then charged again each month.",
     );
     expect(buttons).toEqual(["Ask again", "End Team"]);
+  });
+
+  const yesterday = new Date("2026-12-25T18:30:00Z");
+  test.each([
+    [
+      "",
+      {},
+      "The paid month ended on 25 Dec 2026 (UTC). Razorpay hasn't said yet what came after.",
+      ["End Team"],
+    ],
+    [
+      ", and its end is confirmed",
+      { ending: true, endingKnown: true },
+      "The paid month ended on 25 Dec 2026 (UTC), and Team isn't charged again. Razorpay hasn't said yet that it is over.",
+      [],
+    ],
+    [
+      ", and its end is not confirmed",
+      { ending: true },
+      "The paid month ended on 25 Dec 2026 (UTC). We asked Razorpay to end Team, but it didn't confirm. It hasn't said yet what came after.",
+      ["Ask again to end Team"],
+    ],
+  ])("the paid month is over%s", (_, more, said, buttons) => {
+    const past = team({ until: yesterday, ...more });
+    const page = render(past);
+    expect(page.said).toBe(`${said} Team stays on meanwhile.`);
+    expect(page.buttons).toEqual(buttons);
+    expect(page.text).toContain("Current plan: Team");
+    expect(page.text).not.toContain("to the end of the paid month");
+    if (buttons.length)
+      expect(page.text).toContain(
+        `If Razorpay charged another month, ending it keeps Team to the end of that one. After that the plan is Sandbox, and ${about}`,
+      );
+    // What it said before the end is not what is written here.
+    const silent = render(past, { asked: "silent" });
+    expect(silent.said).toBe(
+      `Razorpay didn't answer. It last did on 24 December, 13:05 (UTC). ${said} Team stays on until it answers, for three days at most.`,
+    );
   });
 
   test("silent for too long: Sandbox, why, and nothing to start or to end", () => {

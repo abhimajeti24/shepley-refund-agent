@@ -23,6 +23,8 @@ export type Told = {
   answers: "yes" | "breaks" | "waits";
   /** The next call to cancel is done, and its answer lost. */
   loses: boolean;
+  /** The next call to cancel gets a no. */
+  refuses: boolean;
   /** What the app asked, in order. */
   calls: string[];
 };
@@ -87,6 +89,7 @@ const server = createServer(async (req, res) => {
       current_end: null,
       answers: "yes",
       loses: false,
+      refuses: false,
       calls: ["create"],
     };
     all.set(id, made);
@@ -101,6 +104,10 @@ const server = createServer(async (req, res) => {
   if (!what) return answer(it, false);
   if (["cancelled", "completed", "expired"].includes(it.status))
     return refuse(`Subscription is not cancellable in ${it.status} status.`);
+  if (it.refuses) {
+    it.refuses = false;
+    return refuse("The request could not be completed");
+  }
   if (!atEnd) it.status = "cancelled";
   else if (it.status === "created")
     return refuse(

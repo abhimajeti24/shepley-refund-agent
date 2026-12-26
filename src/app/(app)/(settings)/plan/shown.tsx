@@ -18,6 +18,8 @@ const barred = {
   member: "Only an admin can change the plan.",
 };
 
+const again = "Team can be started again.";
+
 /** The plan, what is used of it, and Team. */
 export function Shown({
   workspace,
@@ -41,6 +43,9 @@ export function Shown({
   const total = used.closed + used.open;
   const change = asked === "asking" ? null : toChange(standing);
   const admin = who === "admin";
+  const silent = asked === "silent";
+  /** The paid month has ended, and Razorpay has not said what came after. */
+  const over = standing.until !== null && standing.until < now;
   return (
     <>
       <section
@@ -83,12 +88,12 @@ export function Shown({
           ) : (
             <>
               {/* What holds after too long a silence says when that began. */}
-              {asked === "silent" && plan === holds && standing.checkedAt && (
+              {silent && plan === holds && standing.checkedAt && (
                 <p className="mb-2">
-                  {`Razorpay didn't answer. This is what it said on ${moment(standing.checkedAt)}.`}
+                  {`Razorpay didn't answer. ${over ? "It last did" : "This is what it said"} on ${moment(standing.checkedAt)}.`}
                 </p>
               )}
-              {inWords(standing)}
+              {inWords(standing, over, silent)}
             </>
           )}
         </output>
@@ -107,10 +112,19 @@ export function Shown({
             change={admin ? change : null}
             payAt={admin && status === "created" ? url : null}
             goesOn={url !== null}
-            silent={asked === "silent"}
-            canAsk={
-              who !== "member" && (asked === "silent" || status === "created")
+            ending={
+              change === "end now"
+                ? `This month isn't paid, so ending it takes Team away at once. ${again}`
+                : `${over ? "If Razorpay charged another month, ending it keeps Team to the end of that one" : "Ending it keeps Team to the end of the paid month"}. After that the plan is Sandbox, and ${again}`
             }
+            same={
+              silent
+                ? "Still no answer."
+                : status === "created"
+                  ? "Razorpay says it isn't paid yet."
+                  : "Razorpay says the same as before."
+            }
+            canAsk={who !== "member" && (silent || change === "drop")}
           />
         )}
       </section>
@@ -147,25 +161,37 @@ function toChange(s: Standing): Change | null {
 }
 
 /** What Razorpay said of Team, in words that stay true when it was long ago. */
-function inWords(s: Standing): string | null {
+function inWords(s: Standing, over: boolean, silent: boolean): string | null {
   if (!s.url || !s.checkedAt) return null;
   if (s.plan !== s.holds)
     return `Razorpay last answered on ${moment(s.checkedAt)}. Team was on then, but nobody can tell whether it still is. So the plan is Sandbox until Razorpay answers.`;
   switch (s.status) {
     case "active": {
+      const asked = "We asked Razorpay to end Team, but it didn't confirm.";
+      if (s.until && over)
+        return [
+          `The paid month ended on ${day(s.until)} (UTC)${s.endingKnown ? ", and Team isn't charged again" : ""}.`,
+          s.endingKnown
+            ? "Razorpay hasn't said yet that it is over."
+            : `${s.ending ? `${asked} It` : "Razorpay"} hasn't said yet what came after.`,
+          silent
+            ? "Team stays on until it answers, for three days at most."
+            : "Team stays on meanwhile.",
+        ].join(" ");
       const paid = s.until
         ? `Paid until ${day(s.until)} (UTC)`
         : "Paid for this month";
       if (s.endingKnown)
-        return `${paid}, and not charged again. After that the plan is Sandbox, and Team can be started again.`;
-      if (s.ending)
-        return `${paid}. We asked Razorpay to end Team, but it didn't confirm. Ask again.`;
+        return `${paid}, and not charged again. After that the plan is Sandbox, and ${again}`;
+      if (s.ending) return `${paid}. ${asked}`;
       return `${paid}, then charged again each month.`;
     }
     case "pending":
       return "Razorpay couldn't take this month's payment and is trying again. Team stays on meanwhile.";
     case "created":
       return "Team isn't paid yet, so the plan is Sandbox.";
+    case "authenticated":
+      return "Razorpay has the card, but hasn't taken the first payment yet. The plan is Sandbox until it does.";
     case "halted":
       return "Razorpay gave up on this month's payment, so the plan is Sandbox.";
     case "paused":

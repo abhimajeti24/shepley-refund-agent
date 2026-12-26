@@ -28,11 +28,17 @@ const cannot: Partial<Record<Came, ReactNode>> = {
   down: "It didn't go through, as far as we know. Press again.",
   lost: noReply,
 };
-const after = "Team can be started again.";
-const ending = {
-  end: `Ending it keeps Team to the end of the paid month. After that the plan is Sandbox, and ${after}`,
-  "end now": `This month isn't paid, so ending it takes Team away at once. ${after}`,
-};
+
+/**
+ * Whether a failed press needs no telling any more, by what was pressed and what
+ * can be done now: Team started or ended after all, or the page says itself that
+ * Razorpay did not confirm.
+ */
+export function moot(pressed: Change, now: Change | null) {
+  if (pressed === "start") return now !== "start";
+  if (now === "end again") return pressed !== "end again";
+  return now === null || now === "start";
+}
 
 /** What can be done about Team, and the page asking Razorpay again. */
 export function PlanButtons({
@@ -41,7 +47,8 @@ export function PlanButtons({
   change,
   payAt,
   goesOn,
-  silent,
+  ending,
+  same,
   canAsk,
 }: {
   /** Whose plan this is. */
@@ -54,15 +61,18 @@ export function PlanButtons({
   payAt: string | null;
   /** Whether Razorpay may have news. */
   goesOn: boolean;
-  /** Razorpay did not answer this time. */
-  silent: boolean;
+  /** What ending Team does. */
+  ending: string;
+  /** Told when Razorpay was asked again and the state is the same. */
+  same: string;
   /** Whether there is a button to ask Razorpay again. */
   canAsk: boolean;
 }) {
   const router = useRouter();
   const [busy, start] = useTransition();
-  /** Why a press changed nothing, and the state it was pressed in. */
-  const [problem, setProblem] = useState<{ in: string; said: ReactNode }>();
+  /** The press that failed, and why. Kept when the state changed with it. */
+  const [failed, setFailed] = useState<{ press: Change; why: ReactNode }>();
+  if (failed && moot(failed.press, change)) setFailed(undefined);
   /** The state in which Razorpay was asked again. */
   const [asked, setAsked] = useState<string>();
   /** When the page last asked. */
@@ -111,24 +121,26 @@ export function PlanButtons({
     });
   }
 
-  /** Busy until the page shows what came of it, or gives why nothing did. */
+  /** Busy until the page shows what came of it. */
   const press = (action: typeof startAction | typeof endAction) =>
-    new Promise<{ problem: ReactNode } | undefined>((done) => {
+    new Promise<undefined>((done) => {
       begin();
+      setAsked(undefined);
+      setFailed(undefined);
       start(async () => {
         const came = await action(workspace).catch(ifLost("lost" as const));
-        if (["ok", "already", "none", "down"].includes(came)) {
-          last.current = Date.now();
-          router.refresh();
-        }
-        done(came in cannot ? { problem: cannot[came] } : undefined);
+        // Told together with the state it left.
+        start(() => {
+          if (["ok", "already", "none", "down"].includes(came)) {
+            last.current = Date.now();
+            router.refresh();
+          }
+          if (change && came in cannot)
+            setFailed({ press: change, why: cannot[came] });
+        });
+        done(undefined);
       });
     });
-  async function pressHere(action: typeof startAction | typeof endAction) {
-    setProblem(undefined);
-    const no = await press(action);
-    if (no) setProblem({ in: state, said: no.problem });
-  }
 
   return (
     <>
@@ -171,31 +183,17 @@ export function PlanButtons({
             <Button
               kind="primary"
               busy={busy}
-              onClick={() => pressHere(startAction)}
+              onClick={() => press(startAction)}
             >
               {busy ? "Asking Razorpay…" : "Start Team"}
             </Button>
           )}
           {change === "drop" && (
-            <Button busy={busy} onClick={() => pressHere(endAction)}>
+            <Button busy={busy} onClick={() => press(endAction)}>
               Stay on Sandbox
             </Button>
           )}
-          <output>
-            {asked === state &&
-              !busy &&
-              (silent
-                ? "Still no answer."
-                : "Razorpay says it isn't paid yet.")}
-          </output>
-        </div>
-      )}
-      {problem?.in === state && (
-        <div
-          role="alert"
-          className={`mt-3 ${typeof problem.said === "string" ? "text-red" : ""}`}
-        >
-          {problem.said}
+          <output>{asked === state && !busy && same}</output>
         </div>
       )}
       {(change === "end" || change === "end again" || change === "end now") && (
@@ -203,7 +201,7 @@ export function PlanButtons({
           <AskOnceMore
             // Another state asks anew.
             key={`${state} ${change}`}
-            about={ending[change === "end now" ? change : "end"]}
+            about={ending}
             first={
               change === "end again" ? "Ask again to end Team" : "End Team"
             }
@@ -212,6 +210,14 @@ export function PlanButtons({
             busy="Asking Razorpay…"
             act={() => press(endAction)}
           />
+        </div>
+      )}
+      {failed && (
+        <div
+          role="alert"
+          className={`mt-3 ${typeof failed.why === "string" ? "text-red" : ""}`}
+        >
+          {failed.why}
         </div>
       )}
     </>
