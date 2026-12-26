@@ -122,7 +122,7 @@ async function told(t: Trace): Promise<Told> {
   };
 }
 
-describe("the front page's harder tickets", () => {
+describe("the harder tickets", () => {
   test("each trace is the scored run", () => {
     expect(traces.map((t) => t.id)).toEqual([
       "x11",

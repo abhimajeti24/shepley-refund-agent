@@ -87,6 +87,16 @@ export const heldTo: Record<(typeof gateRules)[number]["on"], string> = {
   "money and goods": "Only when money or goods would go out",
 };
 
+/** The models by name, and what each does. */
+export const jobs: Record<Role, [name: string, job: string]> = {
+  intake: ["Intake", "Reads the message and fills in a form"],
+  supervisor: ["Supervisor", "Decides the next step"],
+  records: ["Records", "Reads this customer’s orders"],
+  policy: ["Policy", "Finds the clauses and saved answers that fit"],
+  resolver: ["Resolver", "Writes the action and the reply"],
+  checker: ["Checker", "Reviews the draft"],
+};
+
 type Reach = Record<
   "message" | "orders" | "policy" | "answers" | "money",
   boolean

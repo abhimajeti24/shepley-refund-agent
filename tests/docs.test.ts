@@ -52,6 +52,7 @@ import Limits from "../src/app/(site)/docs/limits/page";
 import Start from "../src/app/(site)/docs/page";
 import Plans from "../src/app/(site)/docs/plans/page";
 import Recorded from "../src/app/(site)/docs/recorded/page";
+import Security from "../src/app/(site)/docs/security/page";
 import Front from "../src/app/(site)/page";
 import Privacy from "../src/app/(site)/privacy/page";
 import Results from "../src/app/(site)/results/page";
@@ -69,6 +70,7 @@ const html: Record<string, string> = {
   "/docs/limits": render(Limits),
   "/docs/api": render(Api),
   "/docs/plans": render(Plans),
+  "/docs/security": render(Security),
   "/docs/recorded": render(Recorded),
 };
 /** What a reader sees. Only tags that stand between words leave a space. */
@@ -645,12 +647,12 @@ test("what is said of a no, of credit and of who may answer", () => {
   );
 });
 
-describe("all six", () => {
+describe("all of them", () => {
   test("no number is typed into a page, but for what never changes", () => {
     // Styles, headings, code that counts, the least a text may hold, a
-    // status, a field's name.
+    // status, a field's name, the name of a ticket.
     const allowed =
-      /className="[^"]*"|<\/?h\d|i \+ 1|null,\s*2,?|\b1 to\b|status 201|try gets 201|status of 500 or above|502 or 504|404 or 405|customerActions90d|\/ 1024|min-h-11/g;
+      /className="[^"]*"|<\/?h\d|i \+ 1|null,\s*2,?|\b1 to\b|status 201|try gets 201|status of 500 or above|502 or 504|404 or 405|customerActions90d|\/ 1024|min-h-11|#m34/g;
     for (const { href } of docsPages) {
       const typed = readFileSync(`src/app/(site)${href}/page.tsx`, "utf8");
       expect(typed.replace(allowed, "").match(/.*\d.*/g), href).toBeNull();

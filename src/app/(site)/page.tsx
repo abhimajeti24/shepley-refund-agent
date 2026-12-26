@@ -4,9 +4,8 @@ import { product } from "@/lib/product";
 import { demo } from "@/site/demo";
 import { Demo } from "./demo";
 import { Gather } from "./gather";
-import { Harder } from "./harder";
 import { RealHeights } from "./real-heights";
-import { Access, Cost, Gate, Memory, Score, Security } from "./sections";
+import { Alone, Memory, Shop, Try, Wrong } from "./sections";
 
 export const metadata: Metadata = {
   description: `${product.name} works refund and return tickets for online shops, and asks you when your policy runs out.`,
@@ -20,15 +19,13 @@ export default async function Front() {
   return (
     <>
       <Demo demo={demo} />
+      <Try />
       <RealHeights nonce={nonce} />
       <Gather />
-      <Gate />
-      <Access />
       <Memory />
-      <Score />
-      <Cost />
-      <Security />
-      <Harder />
+      <Alone />
+      <Wrong />
+      <Shop />
     </>
   );
 }

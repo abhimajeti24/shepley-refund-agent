@@ -12,13 +12,10 @@ const headings = [
   "It asks once.",
   "The next case",
   "It works like a sheepdog",
-  "Why it stops",
-  "Who can touch what",
   "What it remembers",
+  "What it never does alone",
   "It is sometimes wrong",
-  "What a case costs",
-  "Security",
-  "Give it a harder one",
+  "Run a shop yourself",
 ];
 
 const first = (page: Page) =>
@@ -164,6 +161,12 @@ test("what the agents found is there to open, and says what was left out", async
   const finding = first(page).getByText(
     demo.first.rows[2].details?.[0] ?? "none",
   );
+  const steps = first(page).getByRole("listitem").filter({
+    hasText: demo.first.rows[0].text,
+  });
+  await expect(steps).toBeHidden();
+  await first(page).getByText("What Shepley did, in 9 steps").click();
+  await expect(steps).toBeVisible();
   await expect(finding).toBeHidden();
   await first(page).getByText("Read what its agents found").click();
   await expect(finding).toBeVisible();
@@ -350,7 +353,7 @@ test("at 375 px the question comes before what led to it", async ({ page }) => {
     (await first(page).getByText(text).first().boundingBox())?.y ?? 0;
   const question = await top("Refund $95.00 on order 10482?");
   expect(question).toBeGreaterThan(await top(demo.first.message));
-  expect(question).toBeLessThan(await top(demo.first.rows[0].text));
+  expect(question).toBeLessThan(await top("What Shepley did"));
   // After each press the next buttons are on the screen, not only the heading.
   const seen = (name: string) =>
     expect(button(page, name)).toBeInViewport({ ratio: 1 });
@@ -419,22 +422,34 @@ test.describe("without scripts", () => {
       await expect(
         sections.nth(i).getByRole("heading", { name, exact: true }),
       ).toBeVisible();
-    // What a screen reader is told: which table it is, every cell under its
-    // header, and the number of each rule.
+    // The steps open without scripts too.
+    await first(page).getByText("What Shepley did").click();
+    await expect(first(page).getByRole("listitem").first()).toBeVisible();
+  });
+
+  test("so are the tables and the tickets that the page leads to", async ({
+    page,
+  }) => {
+    // What a screen reader is told: which table it is, and every cell under
+    // its header.
     const table = (name: string) =>
       page.getByRole("table", { name, exact: true });
-    await expect(table("Who can touch what")).toHaveCount(1);
+    await page.goto("/docs/decides");
+    const executor = table("Who can touch what").getByRole("row", {
+      name: /^Executor/,
+    });
+    await expect(executor.getByRole("cell")).toHaveText([
+      "No",
+      "Yes",
+      "No",
+      "No",
+      "Yes",
+    ]);
+    await page.goto("/results");
     const intake = table("What a case costs").getByRole("row", {
       name: /^Intake/,
     });
     await expect(intake.getByRole("cell")).toHaveCount(2);
-    const rules = page.getByRole("region", { name: "Why it stops" });
-    await expect(rules).toMatchAriaSnapshot(`
-      - list:
-        - listitem:
-          - text: "1"
-          - paragraph: /The shop.s own system says it cannot be done/
-    `);
     // A ticket opens without scripts too, and only one at a time.
     const tickets = page.locator('details[name="ticket"]');
     await tickets.nth(3).locator("summary").first().click();
@@ -453,7 +468,7 @@ test.describe("without scripts", () => {
 test("each of the six tickets can be read, and m34 says it was wrong", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("/results");
   const tickets = page.locator('details[name="ticket"]');
   await expect(tickets).toHaveCount(6);
   for (const [i, h] of harder.entries()) {
@@ -488,11 +503,11 @@ test("each of the six tickets can be read, and m34 says it was wrong", async ({
   await inspect(page, "the last ticket and its findings");
 });
 
-test("a link in the page leads to the ticket that went wrong", async ({
+test("the page shows the ticket that went wrong, and leads to its steps", async ({
   page,
 }) => {
-  const links = page.getByRole("link", {
-    name: "the last ticket on this page",
+  const link = page.getByRole("link", {
+    name: "Read its steps, and 5 more tickets",
   });
   const last = page.locator('details[name="ticket"]').last();
   const arrived = async () => {
@@ -502,16 +517,22 @@ test("a link in the page leads to the ticket that went wrong", async ({
     ).toBeInViewport({ ratio: 1 });
     await expect(page.locator('details[name="ticket"][open]')).toHaveCount(1);
   };
+  const { message, reply } = harder[5].told;
   for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 700 });
     await page.goto("/");
-    await expect(links).toHaveCount(2);
-    await links.first().click();
+    const wrong = page.getByRole("article");
+    for (const said of ["Went wrong", message, reply ?? "none"])
+      await expect(wrong).toContainText(said);
+    await link.click();
+    await arrived();
+    await page.goto("/docs/decides");
+    await page.getByRole("link", { name: "one ticket in the tests" }).click();
     await arrived();
   }
   // By keyboard, and the next Tab goes on from there.
   await page.goto("/");
-  await links.last().focus();
+  await link.focus();
   await page.keyboard.press("Enter");
   await arrived();
   await page.keyboard.press("Tab");
@@ -606,19 +627,21 @@ for (const [width, height] of [
         await expectPlace(page, "It is sometimes wrong", before.top);
       });
 
-    for (const from of ["/", "/results"])
-      test(`the header's Security link leads there from ${from}`, async ({
-        page,
-      }) => {
-        await page.goto(from);
-        await page.waitForLoadState("networkidle");
-        await page
-          .getByRole("banner")
-          .getByRole("link", { name: "Security" })
-          .click();
-        await expect(page).toHaveURL("/#security");
-        await expectPlace(page, "Security", 24);
-      });
+    // The header's Security link led there once, and others may have kept it.
+    test("the old address of Security still leads to what it never does", async ({
+      page,
+    }) => {
+      await page.goto("/#security");
+      await expectPlace(page, "What it never does alone", 24);
+      await page
+        .getByRole("banner")
+        .getByRole("link", { name: "Security" })
+        .click();
+      await expect(page).toHaveURL("/docs/security");
+      await expect(
+        page.getByRole("heading", { level: 1, name: "Security" }),
+      ).toBeInViewport();
+    });
   });
 
 test("canary and pink are only where they may be", async ({ page }) => {
@@ -626,8 +649,8 @@ test("canary and pink are only where they may be", async ({ page }) => {
   const colours = async () =>
     (await allFills(page)).map((used) => [...new Set(used)].join());
   const at = (first: string, next: string) => [
-    ...[first, next, "", "", ""],
-    ...["pink", "", "", "", ""],
+    ...[first, next, ""],
+    ...["pink", "", "", ""],
   ];
   expect(await colours()).toEqual(at("canary", ""));
   await approve(page);
@@ -692,8 +715,8 @@ test.describe("signed in", () => {
     });
     await page.goto("/");
     const open = page.getByRole("link", { name: "Open Shepley" });
-    // In the header and at the end, found out with one request.
-    await expect(open).toHaveCount(2);
+    // In the header, after the demo and at the end, found out with one request.
+    await expect(open).toHaveCount(3);
     await expect(button(page, "Open a guest shop")).toHaveCount(0);
     expect(asked).toEqual(["/api/auth/get-session"]);
     await open.last().click();
@@ -886,11 +909,11 @@ test.describe("the gather", () => {
     await expect(canvas).toBeHidden();
     expect(await redrawn()).toBe(before);
 
-    // On to another place, 500 px into the scene that comes back.
+    // On to another place, 250 px into the scene that comes back.
     await canvas.evaluate((el) => {
       const all = el.parentElement?.parentElement as HTMLElement;
       const { top } = all.getBoundingClientRect();
-      scrollBy({ top: top + 500, behavior: "instant" });
+      scrollBy({ top: top + 250, behavior: "instant" });
     });
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await expect(canvas).toBeVisible();
@@ -975,7 +998,10 @@ test.describe("Moss", () => {
         await page.setViewportSize({ width, height: 700 });
         await page.goto(path);
         const main = page.getByRole("main");
-        const open = main.getByRole("button", { name: "Open a guest shop" });
+        // The front page has another one after the demo. Moss is by the last.
+        const open = main
+          .getByRole("button", { name: "Open a guest shop" })
+          .last();
         await open.scrollIntoViewIfNeeded();
         await expect(pose(main, "working")).toBeHidden();
         if (before) await expect(pose(main, before)).toBeInViewport();
@@ -1004,7 +1030,10 @@ test.describe("Moss", () => {
     for (const path of ["/", "/sign-in"]) {
       await page.goto(path);
       const main = page.getByRole("main");
-      await main.getByRole("button", { name: "Open a guest shop" }).click();
+      await main
+        .getByRole("button", { name: "Open a guest shop" })
+        .last()
+        .click();
       const error = main.getByRole("alert");
       await expect(error).toHaveText("The shop didn't open. Try again.");
       await expect(moss(error)).toHaveCount(0);
@@ -1016,7 +1045,7 @@ test.describe("Moss", () => {
     await page.goto("/");
     await expect(moss(page).first()).toBeAttached();
     for (const place of [
-      page.getByRole("region", { name: "Security" }),
+      page.getByRole("region", { name: "What it never does alone" }),
       first(page),
       next(page),
     ]) {
@@ -1135,6 +1164,7 @@ test("nothing serious for accessibility, before and after each path", async ({
   await button(page, "Go back and save").click();
   await button(page, "Save this answer").click();
   await expect(heading(page, "The next case closed by itself")).toBeFocused();
+  await first(page).getByText("What Shepley did").click();
   await first(page).getByText("Read what its agents found").click();
   await inspect(page, "saved");
 });

@@ -10,7 +10,7 @@ const captions = [
 ];
 
 /**
- * Section 3. In a wide window it is one scene that follows the scroll, with its
+ * In a wide window it is one scene that follows the scroll, with its
  * captions above it. Everywhere else each caption has a still. `whole`, because
  * a section that is skipped cuts off what is wider than the page.
  */

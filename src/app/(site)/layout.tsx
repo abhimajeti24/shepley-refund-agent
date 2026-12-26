@@ -37,9 +37,9 @@ export default function SiteLayout({ children }: LayoutProps<"/">) {
           >
             <Results />
             <Docs />
-            <a href="/#security" className={link}>
+            <Link href="/docs/security" prefetch={false} className={link}>
               Security
-            </a>
+            </Link>
             <GitHub />
           </nav>
           {/* A fixed width, so nothing moves when its words change. */}

@@ -1,14 +1,16 @@
 import Link from "next/link";
 import { guestLimits } from "@/guest/limits";
 import { product } from "@/lib/product";
+import { REVIEW_DAYS } from "@/memory/answers";
 import {
   mailAfterMinutes,
   mailsADay,
   remindAfterHours,
   undoSeconds,
 } from "@/site/docs";
-import { gateRules, heldTo } from "@/site/facts";
+import { gateRules, heldTo, jobs } from "@/site/facts";
 import { DocsPage, link, metadataOf } from "../parts";
+import { Reach } from "./reach";
 
 export const metadata = metadataOf("/docs/decides");
 
@@ -55,16 +57,32 @@ export default function Decides() {
                   </dd>
                 </div>
               </dl>
+            </>
+          ),
+        },
+        {
+          id: "access",
+          title: "Who can touch what",
+          body: (
+            <>
               <p>
-                The front page shows{" "}
-                <a href="/#access" className={link}>
-                  what each of them can see and touch
-                </a>
-                , and{" "}
-                <a href="/#remembers" className={link}>
-                  what a saved answer does
-                </a>
-                .
+                {product.name} is not one model. It has{" "}
+                {Object.keys(jobs).length} roles, each a model with its own job,
+                and together they are called the crew. Each is given a part of
+                the case, and none of them can move money.
+              </p>
+              <Reach />
+              <p>
+                Yes means that it is sent the thing itself, word for word, or
+                reads it from the shop. Without a yes, it hears at most what
+                another role reports. So the Supervisor works from
+                Intake&rsquo;s form and from what Records found.
+              </p>
+              <p>
+                When Intake flags words that give orders, code takes them out of
+                the form the other roles get. Only code gets them, to show a
+                person. Intake is told to keep them out of the rest of its form,
+                but it is a model and can slip.
               </p>
             </>
           ),
@@ -100,8 +118,61 @@ export default function Decides() {
               </p>
               <p>
                 A case can also reach a person without a draft, such as when no
-                model is connected.
+                model is connected or when the models get stuck.
               </p>
+              <p>
+                Some of these rules act on what the models report. What the
+                models miss, the gate can miss too. That is how{" "}
+                <a href="/results#m34" className={link}>
+                  one ticket in the tests
+                </a>{" "}
+                went wrong.
+              </p>
+            </>
+          ),
+        },
+        {
+          id: "answers",
+          title: "What a saved answer does",
+          body: (
+            <>
+              <p>
+                A saved answer settles one kind of question, and only where its
+                conditions hold. It never raises a limit or switches off another
+                rule: a refund above the shop&rsquo;s limit asks every time.
+              </p>
+              <dl className="space-y-4">
+                <div>
+                  <dt className="font-semibold">Saved</dt>
+                  <dd>
+                    A person decides a case, reads the conditions and presses
+                    Save. Without that press nothing is remembered.
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-semibold">Used</dt>
+                  <dd>
+                    The next case that meets the conditions closes without that
+                    question, and its steps name the answer.
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-semibold">Looked at again</dt>
+                  <dd>
+                    After {REVIEW_DAYS} days it is no longer used, and after a
+                    policy change it is no longer used for cases under the new
+                    policy. {product.name} asks again until a person has looked
+                    at it.
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-semibold">Stopped</dt>
+                  <dd>
+                    A person can stop it at any time, and cases like it are
+                    asked again. What was already done stays done.
+                  </dd>
+                </div>
+              </dl>
             </>
           ),
         },

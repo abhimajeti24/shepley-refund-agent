@@ -121,7 +121,7 @@ export function Scene({ children }: { children: ReactNode }) {
       return play(scene.current, stage.current, canvas.current);
   }, []);
   return (
-    <div ref={scene} className="gather mt-8 moves:h-[calc(var(--tall)+200svh)]">
+    <div ref={scene} className="gather mt-8 moves:h-[calc(var(--tall)+100svh)]">
       <div
         ref={stage}
         className="moves:sticky moves:top-(--edge) moves:flex moves:h-(--tall) moves:flex-col moves:gap-4 moves:py-8"

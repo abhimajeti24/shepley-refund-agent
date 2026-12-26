@@ -200,11 +200,11 @@ export function Demo({ demo }: { demo: Recorded }) {
         </p>
       </section>
 
-      <section aria-labelledby="next" className="mt-20 lg:mt-28">
+      <section aria-labelledby="next" className="mt-10">
         <h2
           id="next"
           tabIndex={-1}
-          className={`scroll-mt-6 text-3xl tracking-tight ${heading}`}
+          className={`scroll-mt-6 text-2xl tracking-tight ${heading}`}
         >
           {at === "saved"
             ? "The next case closed by itself"
@@ -312,12 +312,16 @@ function Case({
       </div>
       {rows && (
         <div className={`md:pt-0 ${inset}`}>
-          <p className="font-semibold">What Shepley did</p>
-          <Rows rows={rows} />
-          <Findings
-            rows={rows}
-            left=" One line is left out: it only names an internal id of the order."
-          />
+          <details>
+            <summary className={`cursor-pointer ${link}`}>
+              What Shepley did, in {rows.length} steps
+            </summary>
+            <Rows rows={rows} />
+            <Findings
+              rows={rows}
+              left=" One line is left out: it only names an internal id of the order."
+            />
+          </details>
         </div>
       )}
     </div>

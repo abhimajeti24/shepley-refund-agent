@@ -407,7 +407,7 @@ test("a public page says where one is, and links to a shop already open", async 
     ["Shepley", "/"],
     ["Results", "/results"],
     ["Docs", "/docs"],
-    ["Security", "/#security"],
+    ["Security", "/docs/security"],
     ["GitHub", github],
   ]);
   expect(await links("contentinfo")).toEqual([

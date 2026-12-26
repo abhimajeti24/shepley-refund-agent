@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import type { Role } from "@/crew/models";
 import { product } from "@/lib/product";
+import { demo } from "@/site/demo";
+import { jobs } from "@/site/facts";
+import { harder } from "@/site/harder";
 import {
   applying,
   cost,
@@ -21,11 +25,18 @@ import {
   time,
   versusTable,
 } from "@/site/results";
+import { Tickets } from "../harder";
+import { longDay } from "../told";
 
 export const metadata: Metadata = {
   title: "Results",
   description: `What ${product.name} got wrong, what it got right and how it compares with one agent. Scored runs on a made-up shop, and few cases.`,
 };
+
+const { roleMicros, first } = demo;
+/** A cent has 10,000 micros, so four places hold every one of them. */
+const cents = (micros: number) => (micros / 10_000).toFixed(4);
+const dearest = Math.max(...Object.values(roleMicros));
 
 const link = "text-carbon underline underline-offset-4 hover:no-underline";
 const source = `${product.repo}/blob/main/evals`;
@@ -117,6 +128,15 @@ export default function Results() {
         ))}
       </Part>
 
+      <Part id="tickets" title="Tickets to read">
+        <p>
+          These {harder.length} tickets are replayed from the scored runs. All
+          but the last are the first run of their ticket, so nobody picked a
+          good one. The last was picked because it went wrong.
+        </p>
+        <Tickets />
+      </Part>
+
       <Part title="The crew against one agent">
         <p>
           One agent means a single model that does the whole job. These runs
@@ -180,6 +200,58 @@ export default function Results() {
           first runs of these cases. It cannot be set beside the single agents.
           They were not run again, and the gate and the way days are counted
           have changed since.
+        </p>
+      </Part>
+
+      <Part id="cost" title="What a case costs">
+        <p>
+          The models that worked on {first.customer}&rsquo;s case, the first on
+          the front page, cost {cents(first.costMicros)} cents. That is one
+          recorded run on {longDay(demo.recordedOn)}, up to the question.
+        </p>
+        <table aria-label="What a case costs" className="w-full tabular-nums">
+          <thead className="sr-only">
+            <tr>
+              <th scope="col">Role</th>
+              <th scope="col">Share</th>
+              <th scope="col">Cents</th>
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(roleMicros).map(([role, micros]) => (
+              <tr key={role}>
+                <th scope="row" className="w-28 py-1.5 text-left font-normal">
+                  {jobs[role as Role][0]}
+                </th>
+                <td className="py-1.5">
+                  <span
+                    className="block h-5 min-w-px rounded-sm bg-slate"
+                    style={{ width: `${(micros / dearest) * 100}%` }}
+                  />
+                </td>
+                <td className="w-24 py-1.5 text-right"> {cents(micros)} </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot className="font-semibold">
+            <tr>
+              <th scope="row" className="pt-3 text-left">
+                Together
+              </th>
+              <td />
+              <td className="pt-3 text-right">
+                {" "}
+                {cents(first.costMicros)} cents
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+        <p>
+          This counts what the models read and what they wrote, at their public
+          prices, and nothing else, such as hosting or your own time. After a
+          yes there is nothing to add, because code sends the refund. It is a
+          cost and not a price. The plans have prices, but they are a test and
+          no money moves.
         </p>
       </Part>
 

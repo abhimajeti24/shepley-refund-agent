@@ -30,7 +30,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/front-dark.png">
-  <img src="docs/images/front.png" alt="The front page of Shepley. Under the headline It asks once, a ticket from Maya R. about a tent that came late with a tear, and the steps Shepley took. Beside it, in yellow, its question: Refund $95.00 on order 10482? Damage must be reported within 30 days of ordering, this is day 34, but the courier was 9 days late. The buttons are Approve refund of $95.00 and Decline, and a note below says it is replayed from a real run on 23 December 2026." width="100%">
+  <img src="docs/images/front.png" alt="The front page of Shepley. Under the headline It asks once, a ticket from Maya R. about a tent that came late with a tear. Beside it, in yellow, its question: Refund $95.00 on order 10482? Damage must be reported within 30 days of ordering, this is day 34, but the courier was 9 days late. The buttons are Approve refund of $95.00 and Decline, and a note below says it is replayed from a real run on 23 December 2026. Under it waits the next case, a similar ticket from Tom H." width="100%">
 </picture>
 
 ## One question, asked once
@@ -69,7 +69,7 @@ Three rules hold in every version:
 
 ## What works today
 
-- **A front page** that asks you a question, shows six harder tickets replayed from scored runs, one of them wrong, and links to the results.
+- **A front page** that asks you a question and shows a ticket that went wrong. The Results page has that one and five more, replayed from scored runs.
 - **A guest shop.** The app on the sample shop, with no email, deleted after 24 hours.
 - **Two ways to sign in, no passwords.** A link by email that works once and lasts ten minutes, or a passkey.
 - **A workspace for each shop**, with three roles: viewer, approver and admin.

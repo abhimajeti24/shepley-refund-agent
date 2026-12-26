@@ -203,6 +203,7 @@ test("an answer to a press takes at most 200 ms", async ({ page }) => {
   const button = (name: string) =>
     press(name, page.getByRole("button", { name, exact: true }));
   await open(page);
+  await press("the steps", page.getByText("What Shepley did, in 9 steps"));
   await button("Approve refund of $95.00");
   await button("Save this answer");
 
@@ -223,6 +224,7 @@ test("an answer to a press takes at most 200 ms", async ({ page }) => {
   );
   await button("Go back and approve");
 
+  await page.goto("/results", { waitUntil: "networkidle" });
   const tickets = page.locator('details[name="ticket"]');
   await expect(tickets).toHaveCount(6);
   // The first is open from the start, so it is pressed last.

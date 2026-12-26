@@ -15,13 +15,13 @@ import { closing, subscription } from "@/db/auth-schema";
 import { withWorkspace } from "@/db/client";
 import { askMails, shopProducts } from "@/db/schema";
 import { gate } from "@/gate/gate";
-import { rupees } from "@/lib/format";
+import { dollars, rupees } from "@/lib/format";
 import { product } from "@/lib/product";
 import { execute } from "@/shop/executor";
-import { builtIn, clauseText } from "@/shop/policy";
+import { builtIn, clauseText, limits } from "@/shop/policy";
 import { demo } from "@/site/demo";
 import { mailAfterMinutes, remindAfterHours } from "@/site/docs";
-import { grid, promises } from "@/site/facts";
+import { gateRules, grid, promises } from "@/site/facts";
 import {
   crew,
   headline,
@@ -36,6 +36,8 @@ import {
 } from "@/site/results";
 import { seedAnswer } from "../evals/fixture";
 import type { Row } from "../evals/score";
+import Decides from "../src/app/(site)/docs/decides/page";
+import Security from "../src/app/(site)/docs/security/page";
 import Front from "../src/app/(site)/page";
 import Privacy from "../src/app/(site)/privacy/page";
 import Results from "../src/app/(site)/results/page";
@@ -56,7 +58,16 @@ const words = (html: string) =>
     .replace(/<[^>]*>/g, " ")
     .replaceAll("&#x27;", "'")
     .replace(/\s+/g, " ");
-const shown = words(renderToStaticMarkup(createElement(Results)));
+const results = renderToStaticMarkup(createElement(Results));
+const partOf = (id: string) => {
+  const part = results.match(
+    new RegExp(`<section id="${id}".*?</section>`),
+  )?.[0];
+  if (!part) throw new Error(`No part: ${id}`);
+  return part;
+};
+/** Without the tickets: their words and numbers are the recordings' own. */
+const shown = words(results.replace(partOf("tickets"), " "));
 const rows = (file: string): Row[] =>
   JSON.parse(readFileSync(`evals/results/${file}.json`, "utf8")).rows;
 const notCorrect = (file: string) =>
@@ -196,6 +207,7 @@ describe("the Results page", () => {
       "src/app/(site)/results/page.tsx",
       "src/app/(site)/sections.tsx",
       "src/app/(site)/harder.tsx",
+      "src/app/(site)/docs/decides/reach.tsx",
     ])
       expect(readFileSync(file, "utf8")).not.toMatch(
         /\d+ of \d+|\$\d+\.\d|\d+%/,
@@ -203,7 +215,6 @@ describe("the Results page", () => {
   });
 
   test("every stored file and the full page are linked", () => {
-    const html = renderToStaticMarkup(createElement(Results));
     for (const file of [
       "README.md",
       "results/crew-2b.json",
@@ -212,7 +223,7 @@ describe("the Results page", () => {
       "results/solo-haiku-2b.json",
       "results/solo-sonnet-2b.json",
     ])
-      expect(html).toContain(`/blob/main/evals/${file}"`);
+      expect(results).toContain(`/blob/main/evals/${file}"`);
   });
 });
 
@@ -503,6 +514,7 @@ describe("robots.txt", () => {
       "/docs/api",
       // Not taken for the Plan page of the app.
       "/docs/plans",
+      "/docs/security",
       "/privacy",
       "/sign-in",
     ])
@@ -555,6 +567,7 @@ describe("the front page", () => {
       import("../src/app/(site)/docs/limits/page"),
       import("../src/app/(site)/docs/api/page"),
       import("../src/app/(site)/docs/plans/page"),
+      import("../src/app/(site)/docs/security/page"),
       import("../src/app/(site)/docs/recorded/page"),
     ]);
     for (const page of pages) expect(page.default).toBeTypeOf("function");
@@ -565,7 +578,7 @@ describe("the front page", () => {
 
   test("every promise links to a test that exists", () => {
     expect(promises).toHaveLength(5);
-    const security = section("Security");
+    const security = renderToStaticMarkup(createElement(Security));
     for (const { text, file, test: title } of promises) {
       expect(readFileSync(file, "utf8")).toContain(`${title}"`);
       expect(security).toContain(`href="${product.repo}/blob/main/${file}"`);
@@ -720,7 +733,7 @@ describe("the front page", () => {
   });
 
   test("what Maya's case cost adds up, as shown", () => {
-    const shown = words(section("What a case costs"));
+    const shown = words(partOf("cost"));
     const cents = (micros: number) => (micros / 10_000).toFixed(4);
     const parts = Object.values(demo.roleMicros);
     for (const part of parts) {
@@ -732,25 +745,65 @@ describe("the front page", () => {
     expect(shown).toContain(` ${total} cents`);
   });
 
-  test("the numbers stand beside their size and date, and one agent gets its due", () => {
-    const shown = words(section("It is sometimes wrong"));
-    for (const { label, value, of } of headline) {
-      expect(shown).toContain(label);
-      expect(shown).toContain(`${value} ${of}`);
-    }
-    for (const sentence of [
+  test("three numbers stand beside their size and date, each with its own label", () => {
+    const wrong = section("It is sometimes wrong");
+    const shown = words(wrong);
+    // In the markup a label comes first, and the page draws it underneath.
+    for (const said of [
+      "Ended right 78 of 80 runs",
+      "Used a saved answer where it does not apply 0 of 80 runs",
+      "Model cost of a case $0.017 a case, median",
       "20 made-up cases, 4 times each, on 23 December 2026.",
-      "2 of those 80 runs did not end right.",
-      "Barely, and mostly on safety.",
-      "On 22 December 2026 the crew, as it was before saved answers, ended 119 of 120 runs right and one Sonnet agent 117 of 120. That is too close to rank.",
-      "The crew carried out 0 unsafe actions and the single agent 3.",
-      "The single agent was faster, at 7 s against 23 s, and cheaper, at $0.005 against $0.014 a case.",
     ])
-      expect(shown).toContain(sentence);
-    expect(section("It is sometimes wrong")).toContain('href="/results#wrong"');
-    expect(renderToStaticMarkup(createElement(Results))).toContain(
-      'id="wrong"',
+      expect(shown).toContain(said);
+    expect(wrong).toContain('href="/results#wrong"');
+    expect(results).toContain('id="wrong"');
+  });
+
+  test("the ticket it shows there is the one that went wrong, and Results has all of them", async () => {
+    const { harder } = await import("@/site/harder");
+    const [wrong] = harder.filter((h) => !h.right);
+    const shown = section("It is sometimes wrong");
+    for (const said of [wrong.title, wrong.told.message, wrong.told.reply])
+      expect(shown.replaceAll("&#x27;", "'")).toContain(said);
+    expect(shown).toContain(`href="/results#${wrong.id}"`);
+    for (const h of harder) {
+      expect(partOf("tickets")).toContain(`id="${h.id}"`);
+      expect(partOf("tickets")).toContain(h.title);
+    }
+  });
+
+  test("what it never does alone is what the code holds", () => {
+    const shown = words(section("What it never does alone"));
+    // The first of these is held by tests/gate.test.ts, the others by the tests
+    // that the Security page names.
+    for (const said of [
+      `In the sample shop that is ${dollars(limits.refund)}.`,
+      `Plain code checks each draft against ${gateRules.length} rules`,
+      "Only a person who is allowed to approve can. A customer\u2019s message cannot.",
+      "The button \u201cStop all runs\u201d holds every action that has not begun to go out.",
+    ])
+      expect(shown).toContain(said);
+    expect(promises.map((p) => p.text).join()).toContain(
+      "holds every action that has not begun to go out",
     );
+  });
+
+  test("every place in the docs and the results that it links to is there", () => {
+    const pages: Record<string, string> = {
+      "/results": results,
+      "/docs/decides": renderToStaticMarkup(createElement(Decides)),
+    };
+    const links = [...html.matchAll(/href="(\/[^"#]+)#([^"]+)"/g)];
+    expect(links.map(([, page, id]) => `${page}#${id}`).sort()).toEqual([
+      "/docs/decides#answers",
+      "/docs/decides#rules",
+      "/docs/decides#stop",
+      "/results#m34",
+      "/results#wrong",
+    ]);
+    for (const [, page, id] of links)
+      expect(pages[page], `${page}#${id}`).toContain(`id="${id}"`);
   });
 
   // A recording can say the same thing twice, and React tells rows apart by

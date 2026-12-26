@@ -42,6 +42,13 @@ export const docsPages = [
       "What the two plans cover, what counts, and what happens when one is used up.",
   },
   {
+    href: "/docs/security",
+    name: "Security",
+    title: "Security",
+    description:
+      "What Shepley promises about data and money, and the test that checks each promise.",
+  },
+  {
     href: "/docs/recorded",
     name: "What is real",
     title: "What is real and what is recorded",
