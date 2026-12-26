@@ -147,7 +147,7 @@ test("a workspace made in another tab is not deleted from here", async ({
   await nameWorkspace(other);
   await button(page, "Delete it").click();
   await expect(main(page).getByRole("alert").last()).toHaveText(
-    "This changed since you opened the page, so nothing was deleted. Reload the page.",
+    "This changed since you opened the page, so this press deleted nothing. Reload the page.",
   );
   await page.reload();
   await expect(page).toHaveURL(/\/asks$/);

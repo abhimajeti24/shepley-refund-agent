@@ -250,13 +250,12 @@ test("close now: back on the front page, and the old address leads to sign-in", 
   expect(await who(page)).not.toBeNull();
 
   await button(page, "Close this shop now").click();
-  const closed = page.waitForResponse((r) => r.request().method() === "POST");
   await button(page, "Close and delete it").click();
-  expect((await closed).headers()["x-action-redirect"]).toMatch(/^\/;/);
   await expect(heading(page)).toHaveText("It asks once.");
   await expect(page).toHaveURL("/");
   expect(await who(page)).toBeNull();
-  await page.goto("/account");
+  // Nor does the browser still have the page of the closed shop.
+  await page.goBack();
   await expect(page).toHaveURL(toSignIn);
 });
 

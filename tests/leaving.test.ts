@@ -4,6 +4,7 @@ import { leaveAction } from "@/app/(app)/(settings)/account/actions";
 import Account from "@/app/(app)/(settings)/account/page";
 import Welcome from "@/app/(auth)/welcome/page";
 import type { Role } from "@/auth/roles";
+import { authDb } from "@/db/client";
 import { leave } from "@/leaving/close";
 import { getSession, newEmail, person, signIn } from "./helpers/auth";
 import { bareWorkspace, owner } from "./helpers/db";
@@ -203,7 +204,7 @@ describe("the button that deletes", () => {
 
   const CHANGED = {
     problem:
-      "This changed since you opened the page, so nothing was deleted. Reload the page.",
+      "This changed since you opened the page, so this press deleted nothing. Reload the page.",
   };
   test("they made or lost a workspace since the screen was opened: nothing is deleted", async () => {
     const { userId, ws } = await signedIn();
@@ -252,6 +253,31 @@ describe("the button that deletes", () => {
     expect(log.mock.calls).toEqual(
       Array(2).fill(["deleting an account: connection lost"]),
     );
+  });
+
+  test.for([
+    ["after it was deleted", true],
+    ["before it was", false],
+  ] as const)("the database is gone %s, and cannot say which: nor does the page", async ([
+    ,
+    deleted,
+  ]) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { userId, ws } = await signedIn();
+    const really = vi.mocked(leave).getMockImplementation() as typeof leave;
+    const lost = () => Promise.reject(new Error("connection lost"));
+    vi.mocked(leave).mockImplementationOnce(async (...asked) => {
+      if (deleted) await really(...asked);
+      vi.spyOn(authDb, "select").mockReturnValueOnce({
+        from: () => ({ where: lost }),
+      } as never);
+      return lost();
+    });
+    expect(await press(userId, NAME)).toEqual({
+      problem:
+        "No reply came back, so this may or may not have gone through. Reload the page to see.",
+    });
+    expect(await there(userId, ws)).toHaveLength(deleted ? 0 : 3);
   });
 });
 

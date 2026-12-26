@@ -181,33 +181,30 @@ async function pageOf(tx: Tx, after: Place | null) {
     .orderBy(asc(cases.createdAt), asc(cases.id))
     .limit(PAGE);
   const ids = found.map((c) => c.id);
+  // Each of these sees what is stored when it begins. So whatever names a
+  // proposal is read before the proposals, or a decision made in between could
+  // name one that is not in the file.
   return {
     cases: found,
-    proposals: await tx
+    // The shop's own record, never what was only proposed or approved.
+    done: await tx
       .select({
-        caseId: proposals.caseId,
-        id: proposals.id,
-        action: proposals.action,
-        orderNumber: proposals.orderNumber,
-        lines: proposals.lines,
-        amountCents: proposals.amountCents,
-        clauses: proposals.clauses,
-        reply: proposals.reply,
-        author: proposals.author,
-        createdAt: proposals.createdAt,
-        /** What came of carrying it out. Null when that was never begun. */
-        outcome: executions.state,
+        caseId: shopActions.caseId,
+        action: shopActions.kind,
+        orderNumber: shopOrders.number,
+        amountCents: shopActions.amountCents,
+        lines: shopActions.lines,
+        createdAt: shopActions.createdAt,
       })
-      .from(proposals)
-      .leftJoin(
-        executions,
+      .from(shopActions)
+      .innerJoin(
+        shopOrders,
         and(
-          eq(executions.workspaceId, proposals.workspaceId),
-          eq(executions.proposalId, proposals.id),
+          eq(shopOrders.workspaceId, shopActions.workspaceId),
+          eq(shopOrders.id, shopActions.orderId),
         ),
       )
-      .where(inArray(proposals.caseId, ids))
-      .orderBy(asc(proposals.createdAt), asc(proposals.id)),
+      .where(inArray(shopActions.caseId, ids)),
     asks: await tx
       .select({
         caseId: asks.caseId,
@@ -236,24 +233,30 @@ async function pageOf(tx: Tx, after: Place | null) {
       )
       .where(inArray(asks.caseId, ids))
       .orderBy(asc(asks.createdAt), asc(asks.id)),
-    // The shop's own record, never what was only proposed or approved.
-    done: await tx
+    proposals: await tx
       .select({
-        caseId: shopActions.caseId,
-        action: shopActions.kind,
-        orderNumber: shopOrders.number,
-        amountCents: shopActions.amountCents,
-        lines: shopActions.lines,
-        createdAt: shopActions.createdAt,
+        caseId: proposals.caseId,
+        id: proposals.id,
+        action: proposals.action,
+        orderNumber: proposals.orderNumber,
+        lines: proposals.lines,
+        amountCents: proposals.amountCents,
+        clauses: proposals.clauses,
+        reply: proposals.reply,
+        author: proposals.author,
+        createdAt: proposals.createdAt,
+        /** What came of carrying it out. Null when that was never begun. */
+        outcome: executions.state,
       })
-      .from(shopActions)
-      .innerJoin(
-        shopOrders,
+      .from(proposals)
+      .leftJoin(
+        executions,
         and(
-          eq(shopOrders.workspaceId, shopActions.workspaceId),
-          eq(shopOrders.id, shopActions.orderId),
+          eq(executions.workspaceId, proposals.workspaceId),
+          eq(executions.proposalId, proposals.id),
         ),
       )
-      .where(inArray(shopActions.caseId, ids)),
+      .where(inArray(proposals.caseId, ids))
+      .orderBy(asc(proposals.createdAt), asc(proposals.id)),
   };
 }

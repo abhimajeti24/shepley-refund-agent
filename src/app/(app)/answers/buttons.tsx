@@ -14,12 +14,13 @@ import {
   wrongAction,
 } from "./actions";
 import { CaseLinks, OtherAnswers } from "./answer-form";
+import { noReply } from "./no-reply";
 import { NewestVersion, useSay } from "./said";
+
+export { noReply };
 
 const link =
   "inline-flex min-h-11 items-center text-carbon underline underline-offset-4 hover:no-underline";
-export const noReply =
-  "No reply came back, so this may or may not have gone through. Reload the page to see.";
 const lost: Changed = { ok: false, problem: noReply };
 
 /**

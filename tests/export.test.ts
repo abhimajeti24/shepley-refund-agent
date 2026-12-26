@@ -1,3 +1,4 @@
+import pg from "pg";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { makeKey } from "@/api/keys";
 import { GET } from "@/app/api/export/route";
@@ -26,6 +27,10 @@ import { savePolicy, shop } from "./helpers/shop";
 vi.mock("@/db/client", async (real) => {
   const it = await real<typeof import("@/db/client")>();
   return { ...it, withWorkspace: vi.fn(it.withWorkspace) };
+});
+vi.mock("@/auth/guard", async (real) => {
+  const it = await real<typeof import("@/auth/guard")>();
+  return { ...it, requireMember: vi.fn(it.requireMember) };
 });
 afterEach(() => {
   vi.resetAllMocks();
@@ -447,6 +452,84 @@ test("odd texts come out as they are kept", async () => {
   expect(file.cases.map((c: { subject: string }) => c.subject)).toEqual(kept);
 });
 
+test("answered while it is read: what the file names is in the file", async () => {
+  const ws = await shop();
+  const { headers, userId } = await signedIn(ws);
+  const draft = {
+    workspaceId: ws,
+    caseId: "case1",
+    action: "refund" as const,
+    orderNumber: 10001,
+    lines: [],
+    amountCents: 2000,
+    clauses: [],
+    reply: "Refunded.",
+    hash: "h",
+  };
+  await withWorkspace(ws, async (tx) => {
+    await tx.insert(proposals).values({ ...draft, id: "p1", author: "crew" });
+    await tx.insert(asks).values({
+      workspaceId: ws,
+      id: "ask1",
+      caseId: "case1",
+      proposalId: "p1",
+      rule: "over_limit",
+      question: "Refund $20.00?",
+      found: [],
+      wouldDo: "Refund $20.00",
+    });
+  });
+  /** Someone changes the refund, and it is carried out. */
+  const answer = () =>
+    withWorkspace(ws, async (tx) => {
+      await tx.insert(proposals).values({ ...draft, id: "p2", author: userId });
+      await tx.insert(decisions).values({
+        workspaceId: ws,
+        askId: "ask1",
+        choice: "change",
+        proposalId: "p2",
+        userId,
+      });
+      await tx.insert(executions).values({
+        workspaceId: ws,
+        id: "x1",
+        proposalId: "p2",
+        state: "done",
+      });
+      await tx.insert(shopActions).values({
+        workspaceId: ws,
+        id: "act1",
+        caseId: "case1",
+        orderId: "o1",
+        kind: "refund",
+        amountCents: 2000,
+        lines: [],
+        executionId: "x1",
+      });
+    });
+  // Whichever of the two is read second waits until that is stored.
+  const query = pg.Client.prototype.query as (...sent: unknown[]) => unknown;
+  let reads = 0;
+  vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (
+    this: pg.Client,
+    ...sent: unknown[]
+  ) {
+    const text = (sent[0] as { text?: string }).text ?? String(sent[0]);
+    if (/ from "(asks|proposals)"/.test(text) && ++reads === 2)
+      return answer().then(() => query.apply(this, sent));
+    return query.apply(this, sent);
+  } as never);
+  const [found] = (await download(headers)).file.cases;
+  expect(reads).toBe(2);
+  // Answered too late for this file, which is so of all that came of it.
+  expect(found.asks).toMatchObject([{ id: "ask1", decision: null }]);
+  expect(found.done).toBeNull();
+  expect(found.proposals.map((p: { id: string }) => p.id)).toEqual([
+    "p1",
+    "p2",
+  ]);
+});
+
 describe("many cases", () => {
   test("250 come out once each, in order, 100 at a time", async () => {
     const ws = await bareWorkspace();
@@ -492,6 +575,46 @@ describe("many cases", () => {
     await calm();
     expect(withWorkspace).toHaveBeenCalledTimes(2);
   });
+});
+
+test.for([
+  "a part is read",
+  "the member is looked at again",
+] as const)("the browser goes away while %s: no failure, and nothing more is read", async (during) => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const ws = await bareWorkspace();
+  const { headers } = await signedIn(ws);
+  await addCases(ws, 500);
+  const calm = () => new Promise((later) => setTimeout(later, 300));
+  const reader = (await ask(headers)).body?.getReader();
+  // The first part waits to be taken. The next one is held up.
+  await vi.waitFor(() => expect(requireMember).toHaveBeenCalledTimes(2), 5000);
+  await vi.mocked(requireMember).mock.results[1].value;
+  await calm();
+  const held = Promise.withResolvers<void>();
+  const hold = (of: typeof withWorkspace | typeof requireMember) => {
+    const it = vi.mocked(of as (...asked: unknown[]) => Promise<unknown>);
+    const really = it.getMockImplementation();
+    it.mockClear().mockImplementationOnce(async (...asked) => {
+      await held.promise;
+      return really?.(...asked);
+    });
+  };
+  const reading = during === "a part is read";
+  vi.mocked(requireMember).mockClear();
+  vi.mocked(withWorkspace).mockClear();
+  hold(reading ? withWorkspace : requireMember);
+  await reader?.read();
+  await vi.waitFor(() =>
+    expect(reading ? withWorkspace : requireMember).toHaveBeenCalledTimes(1),
+  );
+  const gone = reader?.cancel();
+  held.resolve();
+  await gone;
+  await calm();
+  expect(log.mock.calls).toEqual([]);
+  expect(withWorkspace).toHaveBeenCalledTimes(1);
+  expect(requireMember).toHaveBeenCalledTimes(reading ? 0 : 1);
 });
 
 describe("what breaks the download off", () => {

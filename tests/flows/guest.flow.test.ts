@@ -1098,19 +1098,12 @@ describe("what a guest has only so much of", () => {
   });
 });
 
-/** Where an action sends the browser. Next.js does that by throwing. */
-const sentTo = (action: Promise<unknown>) =>
-  action.then(
-    (result) => result,
-    (e) => String(e.digest).split(";")[2],
-  );
-
 describe("closing now", () => {
   test("closing now deletes the shop and the session", async () => {
     const { member, headers } = await open();
     const closing = await waitingOn(`close:${member.userId}`);
     asking = headers;
-    expect(await sentTo(closeShopAction())).toBe("/");
+    expect(await closeShopAction()).toBe("left");
     await ended(closing);
     expect(await rowsOf(member)).toEqual([]);
     // The cookie the browser still has is nobody's: the sign-in screen shows
@@ -1122,7 +1115,7 @@ describe("closing now", () => {
       /session_token=;[^,]*Max-Age=0/,
     );
     // And a second press, from a tab left open, goes to the same place.
-    expect(await sentTo(closeShopAction())).toBe("/");
+    expect(await closeShopAction()).toBe("left");
   });
 
   test("closing now refuses a real account", async () => {
@@ -1130,7 +1123,7 @@ describe("closing now", () => {
     const member = await requireMember(headers);
     const before = await rowsOf(member);
     asking = headers;
-    expect(await sentTo(closeShopAction())).toEqual({
+    expect(await closeShopAction()).toEqual({
       problem: "Only a guest shop can be closed.",
     });
     expect(await rowsOf(member)).toEqual(before);
@@ -1141,7 +1134,7 @@ describe("closing now", () => {
     const { member, headers } = await open();
     asking = headers;
     vi.mocked(wake).mockRejectedValue(lost());
-    expect(await sentTo(closeShopAction())).toBe("/");
+    expect(await closeShopAction()).toBe("left");
     expect(await rowsOf(member)).toEqual([]);
     vi.mocked(wake).mockReset();
     await closeShop(member.userId);
@@ -1154,7 +1147,7 @@ describe("closing now", () => {
     const before = await rowsOf(member);
     asking = headers;
     vi.mocked(authTransaction).mockRejectedValueOnce(lost());
-    expect(await sentTo(closeShopAction())).toEqual({
+    expect(await closeShopAction()).toEqual({
       problem: "The shop didn't close. Try again.",
     });
     expect(log.mock.calls).toEqual([

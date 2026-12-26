@@ -15,15 +15,18 @@ export async function GET(req: Request): Promise<Response> {
     const member = await requireMember(req.headers, "admin");
     const now = new Date();
     const parts = exportOf(member, now);
+    let gone = false;
     const body = new ReadableStream<Uint8Array>({
       async pull(controller) {
         try {
           const { value, done } = await parts.next();
+          if (gone) return;
           // Asked again after each reading: the rows of a workspace that was
           // deleted meanwhile are gone, and the file would look whole without.
           const still = await requireMember(req.headers, "admin");
           if (still.workspaceId !== member.workspaceId)
             throw new Error("another workspace");
+          if (gone) return;
           if (done) controller.close();
           else controller.enqueue(new TextEncoder().encode(value));
         } catch (e) {
@@ -33,8 +36,11 @@ export async function GET(req: Request): Promise<Response> {
           controller.error(new Error("The export broke off"));
         }
       },
-      // The browser went away.
-      cancel: async () => void (await parts.return(undefined)),
+      // The browser went away, maybe while a part is being read.
+      async cancel() {
+        gone = true;
+        await parts.return(undefined);
+      },
     });
     return new Response(body, {
       headers: {

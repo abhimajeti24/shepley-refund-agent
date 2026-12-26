@@ -12,15 +12,16 @@ import { organization, user } from "@/db/auth-schema";
 import { authDb } from "@/db/client";
 import { closeShop, leave } from "@/leaving/close";
 import { dropData, logError } from "@/lib/log";
+import { noReply } from "../../answers/no-reply";
 
 /**
  * Deletes a guest and their shop now, not after its day. The cookie stays: its
  * session goes with the user, so it signs nobody in, and the library takes it
- * away the next time it is shown one.
+ * away the next time it is shown one. "left" is for the screen to load the
+ * front page anew: after a redirect, the browser's way back would show the page
+ * of what was deleted.
  */
-export async function closeShopAction(): Promise<
-  { problem: string } | undefined
-> {
+export async function closeShopAction(): Promise<{ problem: string } | "left"> {
   const cookie = await headers();
   const session = () =>
     auth.api.getSession({ headers: cookie }).catch(dropData);
@@ -39,7 +40,7 @@ export async function closeShopAction(): Promise<
     if (await session().catch(() => true))
       return { problem: "The shop didn't close. Try again." };
   }
-  redirect("/");
+  return "left";
 }
 
 const elsewhere = {
@@ -53,9 +54,8 @@ const unread = {
  * Deletes whoever presses it, with their workspace. `userId` is whose screen it
  * was pressed on, and `typed` the workspace's name as they typed it, or null on
  * the screen of someone who has no workspace. Both are only compared: the
- * sign-in alone decides who goes. The cookie stays, as above. "left" is for the
- * screen to load the front page anew: after a redirect, the browser's way back
- * would show the page that was left, name and address and all.
+ * sign-in alone decides who goes. The cookie stays, and "left" means the same,
+ * as above.
  */
 export async function leaveAction(
   userId: unknown,
@@ -68,7 +68,7 @@ export async function leaveAction(
     return unread;
   const changed = {
     problem:
-      "This changed since you opened the page, so nothing was deleted. Reload the page.",
+      "This changed since you opened the page, so this press deleted nothing. Reload the page.",
   };
   const forbidden = { problem: "An admin of this workspace can delete it." };
   try {
@@ -106,12 +106,13 @@ export async function leaveAction(
     if (!code) logError("deleting an account", e);
     // An earlier press may have gone through, or this one before it failed.
     // Being signed out alone does not say so.
-    const [there] = await authDb
+    const found = await authDb
       .select({ id: user.id })
       .from(user)
       .where(eq(user.id, userId))
-      .catch(() => [{ id: userId }]);
-    if (there) {
+      .catch(() => null);
+    if (!found) return { problem: noReply };
+    if (found.length) {
       if (code === "signed_out") redirect("/sign-in");
       if (code === "stale")
         return { why: code, problem: "To delete it, sign in again." };

@@ -24,8 +24,8 @@ export function AskOnceMore({
   sure: string;
   /** What `sure` says while it is done. */
   busy: string;
-  /** Leads away, says that what the page is about has "left", or why not. */
-  act: () => Promise<{ problem: string } | "left" | undefined>;
+  /** Leads to sign-in, says that what the page is about has "left", or why not. */
+  act: () => Promise<{ problem: string } | "left">;
 }) {
   const words = useId();
   const [asked, setAsked] = useState<boolean | null>(null);
@@ -47,9 +47,9 @@ export function AskOnceMore({
         if (result === "left") {
           window.location.assign("/");
           await new Promise(() => {}); // busy until the page is gone
-        } else setProblem(result?.problem ?? "");
+        } else setProblem(result.problem);
       } catch (e) {
-        unstable_rethrow(e); // the way to the front page
+        unstable_rethrow(e); // the way to sign-in
         setProblem(noReply);
       }
     });
