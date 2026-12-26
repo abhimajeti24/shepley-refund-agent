@@ -88,6 +88,9 @@ async function save(page: Page) {
   await expect(used).toBeVisible();
   await expect(used.locator("..")).toContainText(demo.offer.ruling);
   await expect(used.locator("..")).toContainText("Saved by you");
+  await expect(
+    next(page).getByText("What came before, in 8 steps"),
+  ).toBeVisible();
   await expect(next(page).getByText("Refunded $54.00")).toBeVisible();
   await expect(next(page)).toContainText(demo.next.saved.reply ?? "none");
   await expect(next(page)).not.toContainText("so it asks");

@@ -1,5 +1,5 @@
-// How the front page tells a recorded case. The demo runs in the browser and the
-// harder tickets do not, so nothing here needs a script.
+// How a recorded case is told. The demo runs in the browser and the tickets on
+// the Results page do not, so nothing here needs a script.
 
 // Its type only: the data comes in as a prop, so no script carries it.
 import type { ToldRow } from "@/site/demo";

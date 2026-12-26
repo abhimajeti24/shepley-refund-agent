@@ -6,7 +6,7 @@ import { Findings, inset, longDay, panel, Rows, Sent } from "./told";
  * at a time, with or without scripts.
  */
 export const Tickets = () => (
-  <div className={`@container divide-y divide-line ${panel}`}>
+  <div className={`divide-y divide-line ${panel}`}>
     {harder.map((h, i) => (
       <details key={h.id} name="ticket" open={i === 0}>
         <summary className="flex cursor-pointer flex-wrap items-baseline justify-between gap-x-6 px-4 py-4 sm:px-6">
@@ -23,7 +23,7 @@ export const Tickets = () => (
         </summary>
         <div className={`pt-1 ${inset}`}>
           {/* A link to an id inside a closed ticket opens it. One to the
-                  ticket itself would not. The margin keeps the title in view. */}
+              ticket itself would not. The margin keeps the title in view. */}
           <p id={h.id} className="max-w-prose scroll-mt-28">
             {h.note}
           </p>
@@ -39,7 +39,7 @@ const Ticket = ({ h }: { h: Hard }) => {
   const { ask, reply, customer, message, rows, costMicros } = h.told;
   return (
     <>
-      <div className="mt-6 grid gap-x-10 gap-y-6 @2xl:grid-cols-2">
+      <div className="mt-6 space-y-6">
         <div>
           <p className="font-semibold">New ticket, from {customer}</p>
           <blockquote className="mt-2">&ldquo;{message}&rdquo;</blockquote>

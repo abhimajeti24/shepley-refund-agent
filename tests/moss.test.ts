@@ -35,10 +35,10 @@ test("each pose stands where the design puts it, and nowhere else", () => {
     ),
   );
   expect(places.sort()).toEqual([
-    "done: app/(site)/harder.tsx",
+    "done: app/(site)/sections.tsx",
     "resting: app/(app)/asks/screen.tsx",
     "stuck: app/not-found.tsx",
     "working: app/(auth)/sign-in/page.tsx",
-    "working: app/(site)/harder.tsx",
+    "working: app/(site)/sections.tsx",
   ]);
 });

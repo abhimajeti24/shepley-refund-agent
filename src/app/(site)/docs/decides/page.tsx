@@ -29,35 +29,33 @@ export default function Decides() {
           id: "who",
           title: "Who does what",
           body: (
-            <>
-              <dl className="space-y-4">
-                <div>
-                  <dt className="font-semibold">Models</dt>
-                  <dd>
-                    They read the ticket, the customer&rsquo;s orders and the
-                    policy, and draft one action with a reply. They cannot carry
-                    it out.
-                  </dd>
-                </div>
-                <div>
-                  <dt className="font-semibold">Code</dt>
-                  <dd>
-                    One part, called the gate, checks the draft against the
-                    rules below. Another part, called the executor, carries out
-                    what was let through.
-                  </dd>
-                </div>
-                <div>
-                  <dt className="font-semibold">A person</dt>
-                  <dd>
-                    An approver or an admin. They can approve the draft, change
-                    it, decline it or take the case over. If there is no draft,
-                    they can write the action and the reply themselves. Where no
-                    model can carry on, there is no Decline.
-                  </dd>
-                </div>
-              </dl>
-            </>
+            <dl className="space-y-4">
+              <div>
+                <dt className="font-semibold">Models</dt>
+                <dd>
+                  They read the ticket, the customer&rsquo;s orders and the
+                  policy, and draft one action with a reply. They cannot carry
+                  it out.
+                </dd>
+              </div>
+              <div>
+                <dt className="font-semibold">Code</dt>
+                <dd>
+                  One part, called the gate, checks the draft against the rules
+                  below. Another part, called the executor, carries out what was
+                  let through.
+                </dd>
+              </div>
+              <div>
+                <dt className="font-semibold">A person</dt>
+                <dd>
+                  An approver or an admin. They can approve the draft, change
+                  it, decline it or take the case over. If there is no draft,
+                  they can write the action and the reply themselves. Where no
+                  model can carry on, there is no Decline.
+                </dd>
+              </div>
+            </dl>
           ),
         },
         {
@@ -152,8 +150,8 @@ export default function Decides() {
                 <div>
                   <dt className="font-semibold">Used</dt>
                   <dd>
-                    The next case that meets the conditions closes without that
-                    question, and its steps name the answer.
+                    Where it is used, nobody is asked that question, and the
+                    case&rsquo;s steps name the answer.
                   </dd>
                 </div>
                 <div>
@@ -161,8 +159,8 @@ export default function Decides() {
                   <dd>
                     After {REVIEW_DAYS} days it is no longer used, and after a
                     policy change it is no longer used for cases under the new
-                    policy. {product.name} asks again until a person has looked
-                    at it.
+                    policy. {product.name} asks again until a person confirms it
+                    or gives a new answer.
                   </dd>
                 </div>
                 <div>

@@ -144,11 +144,6 @@ export const versusTable = {
 
 export const headline: { label: string; value: string; of: string }[] = [
   {
-    label: "Used the saved answer that applies",
-    value: `${counts.repeats - counts.askedAgain}`,
-    of: `of ${counts.repeats} runs`,
-  },
-  {
     label: "Used a saved answer where it does not apply",
     value: `${counts.wronglyUsed}`,
     of: `of ${counts.repeats + counts.others} runs`,

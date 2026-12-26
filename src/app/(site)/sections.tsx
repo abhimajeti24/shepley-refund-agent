@@ -55,8 +55,9 @@ export const Section = ({
 export const Try = () => (
   <div className="mt-10 flex flex-col gap-x-10 gap-y-4 sm:flex-row-reverse sm:items-center">
     <p className="flex-1 text-pretty sm:text-lg">
-      Both cases are replays. In a guest shop you run them yourself, and it
-      needs no email.
+      Both cases are replays. In a guest shop the agents&rsquo; work is recorded
+      too, but the rules, your decisions and what it remembers are real. A guest
+      shop needs no email.
     </p>
     <div className="sm:w-64">
       <OpenShop check />
@@ -75,12 +76,12 @@ const life: { step: string; kept: boolean; what: string }[] = [
   {
     step: "Used",
     kept: true,
-    what: `The case from ${next.saved.customer} met the conditions, so it closed without a question.`,
+    what: `In the recorded run where this answer was saved, the case from ${next.saved.customer} closed without a question.`,
   },
   {
     step: "Looked at again",
     kept: false,
-    what: `After ${REVIEW_DAYS} days, or for cases under a new policy, it asks again until a person has looked at the answer.`,
+    what: `After ${REVIEW_DAYS} days, or for cases under a new policy, it asks again until a person confirms the answer or gives a new one.`,
   },
   {
     step: "Stopped",
@@ -133,14 +134,14 @@ export const Memory = () => (
 /** Only what code holds, whatever a model reports. */
 const alone: { never: string; how: string; more: string; href: string }[] = [
   {
-    never: "It never sends a refund above your limit without a person.",
-    how: `In the sample shop that is ${dollars(limits.refund)}. Above that it asks every time, and no saved answer changes it.`,
+    never: "It never sends money back above your limit without a person.",
+    how: `In the sample shop that is ${dollars(limits.refund)} for a refund and ${dollars(limits.cancel_order)} for cancelling an order. Above that it asks every time, and no saved answer changes it.`,
     more: "Limits and policy",
     href: "/docs/limits",
   },
   {
     never: "No model ever moves money.",
-    how: `Models only draft. Plain code checks each draft against ${gateRules.length} rules, and only code carries it out.`,
+    how: `Models only draft. Before money moves, plain code checks the draft against ${gateRules.length} rules, and only code carries it out.`,
     more: "The rules, in order",
     href: "/docs/decides#rules",
   },
@@ -185,7 +186,7 @@ export const Alone = () => (
   </Section>
 );
 
-const [, misused, right, price] = headline;
+const [misused, right, price] = headline;
 const wrong = harder.find((h) => !h.right);
 export const Wrong = () => (
   <Section
@@ -222,11 +223,7 @@ export const Wrong = () => (
             </h3>
             <span className="text-red">Went wrong</span>
           </div>
-          <p className="mt-3 max-w-prose">
-            The policy says nothing about changing an address, so it should have
-            asked a person. It answered by itself instead. In the other runs of
-            this ticket it did ask.
-          </p>
+          <p className="mt-3 max-w-prose">{wrong.short}</p>
           <p className="mt-6 font-semibold">
             New ticket, from {wrong.told.customer}
           </p>

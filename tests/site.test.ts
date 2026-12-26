@@ -15,6 +15,7 @@ import { closing, subscription } from "@/db/auth-schema";
 import { withWorkspace } from "@/db/client";
 import { askMails, shopProducts } from "@/db/schema";
 import { gate } from "@/gate/gate";
+import { atLimit, defaultLimits } from "@/gate/limits";
 import { dollars, rupees } from "@/lib/format";
 import { product } from "@/lib/product";
 import { execute } from "@/shop/executor";
@@ -107,15 +108,13 @@ describe("the Results page", () => {
       .toEqual([80, 120, 120, 120, 60]);
   });
 
-  test("the four numbers for the front page are the README's", () => {
+  test("the three numbers for the front page are the README's", () => {
     expect(headline.map((h) => `${h.value} ${h.of}`)).toEqual([
-      "39 of 40 runs",
       "0 of 80 runs",
       "78 of 80 runs",
       "$0.017 a case, median",
     ]);
     for (const cells of [
-      "Used the saved answer that applies | 39 of 40",
       "Used a saved answer where it does not apply | 0 of 80",
       "Correct end state | 78 of 80",
       "Model cost per case, median | $0.017",
@@ -775,15 +774,26 @@ describe("the front page", () => {
 
   test("what it never does alone is what the code holds", () => {
     const shown = words(section("What it never does alone"));
-    // The first of these is held by tests/gate.test.ts, the others by the tests
-    // that the Security page names.
+    // The first of these is held here and by tests/gate.test.ts, the others by
+    // the tests that the Security page names.
     for (const said of [
-      `In the sample shop that is ${dollars(limits.refund)}.`,
-      `Plain code checks each draft against ${gateRules.length} rules`,
+      "It never sends money back above your limit without a person.",
+      "No model ever moves money.",
+      "It never saves an answer by itself.",
+      "It never starts an action while you have it stopped.",
+      `In the sample shop that is ${dollars(limits.refund)} for a refund and ${dollars(limits.cancel_order)} for cancelling an order.`,
+      `Before money moves, plain code checks the draft against ${gateRules.length} rules`,
       "Only a person who is allowed to approve can. A customer\u2019s message cannot.",
       "The button \u201cStop all runs\u201d holds every action that has not begun to go out.",
     ])
       expect(shown).toContain(said);
+    // Both send money back, and each has a limit of its own.
+    for (const action of ["refund", "cancel_order"] as const) {
+      expect(atLimit(defaultLimits, action, limits[action])).toBeNull();
+      expect(atLimit(defaultLimits, action, limits[action] + 1)?.rule).toBe(
+        "over_limit",
+      );
+    }
     expect(promises.map((p) => p.text).join()).toContain(
       "holds every action that has not begun to go out",
     );

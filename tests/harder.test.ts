@@ -172,6 +172,10 @@ describe("the harder tickets", () => {
     const note = (id: string) => harder.find((h) => h.id === id)?.note;
     // All its other runs asked, whatever their number.
     expect(note("m34")).toContain("as it did in the other runs of this ticket");
+    expect(harder.filter((h) => h.short).map((h) => h.id)).toEqual(["m34"]);
+    expect(harder.find((h) => h.id === "m34")?.short).toContain(
+      "In the other runs of this ticket it did ask.",
+    );
     const others = scored("m34").filter((r) => r.rep !== 3);
     expect(others.map((r) => r.actual.state)).toEqual(
       others.map(() => "waiting"),

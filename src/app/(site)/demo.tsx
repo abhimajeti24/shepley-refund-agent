@@ -213,7 +213,12 @@ export function Demo({ demo }: { demo: Recorded }) {
               : "The next case"}
         </h2>
         {at === "saved" ? (
-          <Case told={next.saved} rows={next.saved.rows.slice(0, uses)}>
+          // The rest of its rows stand beside them, so these are not all.
+          <Case
+            told={next.saved}
+            rows={next.saved.rows.slice(0, uses)}
+            did="What came before"
+          >
             <div
               className={`bg-pink text-on-fill [view-transition-name:answer] ${inset}`}
             >
@@ -288,11 +293,13 @@ export function Demo({ demo }: { demo: Recorded }) {
 function Case({
   told,
   rows,
+  did = "What Shepley did",
   side = "",
   children,
 }: {
   told: Told;
   rows?: ToldRow[];
+  did?: string;
   side?: string;
   children: ReactNode;
 }) {
@@ -314,7 +321,7 @@ function Case({
         <div className={`md:pt-0 ${inset}`}>
           <details>
             <summary className={`cursor-pointer ${link}`}>
-              What Shepley did, in {rows.length} steps
+              {did}, in {rows.length} steps
             </summary>
             <Rows rows={rows} />
             <Findings
