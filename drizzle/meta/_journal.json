@@ -155,6 +155,20 @@
       "when": 1798236494575,
       "tag": "0021_closing_security",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798277569118,
+      "tag": "0022_subscription",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798277572721,
+      "tag": "0023_subscription_security",
+      "breakpoints": true
     }
   ]
 }

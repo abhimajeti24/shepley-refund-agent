@@ -196,6 +196,43 @@ export const closing = auth.table("closing", {
   triedAt: at("tried_at").notNull().defaultNow(),
 });
 
+/**
+ * What Razorpay last said about a workspace's subscription to Team. Only the
+ * status says which plan holds: one that was cancelled can keep an end in the
+ * future. Nothing about the person who pays is kept.
+ */
+export const subscription = auth.table(
+  "subscription",
+  {
+    /** Razorpay's own id. */
+    id: text("id").primaryKey(),
+    organizationId: organizationId(),
+    /** Razorpay's own word. A new one may appear, so nothing checks it. */
+    status: text("status").notNull(),
+    /** The end of the month that was paid. */
+    currentEnd: at("current_end"),
+    /** Razorpay's page to pay on. */
+    url: text("url").notNull(),
+    /**
+     * Written down before Razorpay is asked to end it with the paid month, as
+     * the answer can be lost and no later one says that it will end.
+     */
+    cancelAskedAt: at("cancel_asked_at"),
+    /** When Razorpay was known to have said yes to that. */
+    cancelKnownAt: at("cancel_known_at"),
+    /** When Razorpay was asked for what stands here, by this database's clock. */
+    checkedAt: at("checked_at").notNull().defaultNow(),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("subscription_organization_id_idx").on(t.organizationId),
+    // One at a time that has not ended.
+    uniqueIndex("subscription_one_going_on")
+      .on(t.organizationId)
+      .where(sql`${t.status} not in ('cancelled', 'completed', 'expired')`),
+  ],
+);
+
 export const rateLimit = auth.table("rate_limit", {
   id: text("id").primaryKey(),
   key: text("key").notNull().unique(),

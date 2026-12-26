@@ -1,0 +1,329 @@
+import { and, desc, eq, notInArray, sql } from "drizzle-orm";
+import type { Member } from "@/auth/guard";
+import { hasRole } from "@/auth/roles";
+import { subscription } from "@/db/auth-schema";
+import { authDb, authTransaction } from "@/db/client";
+import { dropData, logError } from "@/lib/log";
+import { type PlanName, plans } from "./plans";
+import { BillingDown, billing, Refused, type Remote } from "./razorpay";
+
+// The sign-in tables have no row-level security: every query here names the
+// workspace or one subscription.
+//
+// Razorpay may take 8 seconds for an answer. No row is locked in that time, and
+// no transaction holds a change, so whoever opens a case, reads the plan or
+// deletes the workspace never waits for it.
+
+/** What our own row says of a workspace's plan. */
+export type Standing = {
+  plan: PlanName;
+  /** Razorpay's word, or null when there never was a subscription. */
+  status: string | null;
+  /** The end of the paid month, while the plan is Team. */
+  until: Date | null;
+  /** Razorpay was asked to end Team with the paid month. */
+  ending: boolean;
+  /**
+   * Razorpay said yes to that. While it is false and `ending` is true the answer
+   * was lost, or Razorpay was never reached: `cancelPlan` again finds out.
+   */
+  endingKnown: boolean;
+  /** Razorpay's page to pay on, for one that has not ended. */
+  url: string | null;
+  checkedAt: Date | null;
+};
+
+const HOUR = 3_600_000;
+/** How long Team holds past the paid month when Razorpay cannot be asked. */
+const GRACE = 3 * 24 * HOUR;
+
+/** Razorpay never takes one of these back. The index in the schema has them too. */
+const ENDED = ["cancelled", "completed", "expired"];
+const goesOn = notInArray(subscription.status, ENDED);
+const planOf = (status: string | undefined): PlanName =>
+  status === "active" || status === "pending" ? "team" : "sandbox";
+
+/** The one that goes on, or else the newest. */
+async function latest(workspaceId: string) {
+  const [row] = await authDb
+    .select()
+    .from(subscription)
+    .where(eq(subscription.organizationId, workspaceId))
+    .orderBy(desc(goesOn), desc(subscription.createdAt))
+    .limit(1)
+    .catch(dropData);
+  return row;
+}
+
+/** The one that goes on, if there is one. */
+async function current(workspaceId: string) {
+  const row = await latest(workspaceId);
+  return row && !ENDED.includes(row.status) ? row : undefined;
+}
+
+export async function standing(workspaceId: string): Promise<Standing> {
+  const row = await latest(workspaceId);
+  const plan = planOf(row?.status);
+  const team = plan === "team";
+  return {
+    plan,
+    status: row?.status ?? null,
+    until: team ? row.currentEnd : null,
+    ending: team && row.cancelAskedAt !== null,
+    endingKnown: team && row.cancelKnownAt !== null,
+    url: row && !ENDED.includes(row.status) ? row.url : null,
+    checkedAt: row?.checkedAt ?? null,
+  };
+}
+
+/**
+ * Stores what Razorpay said when it was asked at `asked`. Two may ask at once,
+ * and the one that asked later wins, whichever is answered first: so whatever
+ * happened before somebody asked is never overwritten by an older answer. An
+ * end always counts, and nothing comes after it.
+ */
+const keep = (said: Remote, asked: string) =>
+  authDb
+    .update(subscription)
+    .set({
+      status: said.status,
+      currentEnd: said.currentEnd,
+      checkedAt: sql`greatest(${subscription.checkedAt}, ${asked}::timestamptz)`,
+    })
+    .where(
+      and(
+        eq(subscription.id, said.id),
+        goesOn,
+        ENDED.includes(said.status)
+          ? undefined
+          : sql`${subscription.checkedAt} <= ${asked}::timestamptz`,
+      ),
+    )
+    .catch(dropData);
+
+/** Asks Razorpay and keeps the answer. Null for one we do not have. */
+async function look(id: string): Promise<(Remote & { asked: string }) | null> {
+  // The database's clock, as servers may differ. As text, to the microsecond.
+  const [row] = await authDb
+    .select({ asked: sql<string>`clock_timestamp()::text` })
+    .from(subscription)
+    .where(eq(subscription.id, id))
+    .catch(dropData);
+  if (!row) return null;
+  const said = await billing.read(id);
+  await keep(said, row.asked);
+  return { ...said, asked: row.asked };
+}
+
+/**
+ * Asks Razorpay what holds now and keeps it. This is the one call that does not
+ * know the workspace. Throws `BillingDown`, with the row as it was, when there
+ * is no answer, and also when Razorpay does not know the subscription: ours came
+ * from there, so that is no news about it.
+ */
+export async function sync(id: string): Promise<"ok" | "unknown"> {
+  const said = await look(id).catch((e) => {
+    throw e instanceof Refused ? new BillingDown(e.message) : e;
+  });
+  return said ? "ok" : "unknown";
+}
+
+/** When `planNow` last asked about a subscription, and that call. */
+const lookedAt = new Map<string, { at: number; done: Promise<unknown> }>();
+
+/**
+ * Tickets that come together share one call, and after one that failed the next
+ * minute's tickets do not wait 8 seconds each.
+ */
+function syncOnce(id: string, now: number): Promise<unknown> {
+  const before = lookedAt.get(id);
+  if (before && now - before.at < 60_000) return before.done;
+  for (const [other, { at }] of lookedAt)
+    if (now - at >= 60_000) lookedAt.delete(other);
+  const done = sync(id).catch((e) => logError("asking about a plan", e));
+  lookedAt.set(id, { at: now, done });
+  return done;
+}
+
+/**
+ * The plan that holds now. Asks Razorpay only when the paid month is over and
+ * nobody asked in the last hour. When it cannot be asked, Team holds for three
+ * more days: an outage locks nobody out, and nobody keeps Team by one.
+ */
+export async function planNow(
+  workspaceId: string,
+  now: Date,
+): Promise<PlanName> {
+  const old = (at: Date) => +now - +at > HOUR;
+  let row = await latest(workspaceId);
+  if (
+    row?.currentEnd &&
+    row.currentEnd < now &&
+    old(row.checkedAt) &&
+    !ENDED.includes(row.status)
+  ) {
+    await syncOnce(row.id, +now);
+    row = await latest(workspaceId);
+  }
+  if (row?.currentEnd && +now - +row.currentEnd > GRACE && old(row.checkedAt))
+    return "sandbox";
+  return planOf(row?.status);
+}
+
+/** What goes on here: one entry for each workspace and what was pressed. */
+const running = new Map<string, Promise<unknown>>();
+/**
+ * Each holds one of the pool's five connections until Razorpay has answered.
+ * The other two are for its own short queries, and for everybody else's.
+ */
+const AT_ONCE = 3;
+
+/**
+ * Runs `fn` while nobody else changes this workspace's subscription, on any
+ * server. The same press again shares the answer of the first. "down" when
+ * Razorpay gave none, or a no.
+ */
+function alone<T>(
+  what: string,
+  workspaceId: string,
+  fn: () => Promise<T>,
+): Promise<T | "down"> {
+  const key = `${what}:${workspaceId}`;
+  const same = running.get(key) as Promise<T | "down"> | undefined;
+  if (same) return same;
+  const down = (e: unknown) => {
+    logError(what, e);
+    return "down" as const;
+  };
+  // ponytail: the fourth at one moment on one server has to press again. If
+  // that happens, give these locks a pool of their own.
+  if (running.size >= AT_ONCE)
+    return Promise.resolve(down(new Error("too many at once")));
+  const mine = authTransaction(async (tx) => {
+    // Two numbers, where every other lock has one: those never meet. It is all
+    // this transaction does: what `fn` stores is there at once.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext('billing'), hashtext(${workspaceId}))`,
+    );
+    return fn();
+  })
+    .catch((e) =>
+      e instanceof BillingDown || e instanceof Refused ? down(e) : dropData(e),
+    )
+    .finally(() => running.delete(key));
+  running.set(key, mine);
+  return mine;
+}
+
+/** Gives the link to pay at. One that is not paid yet gives its own again. */
+export async function subscribe(
+  member: Member,
+): Promise<{ url: string } | "forbidden" | "guest" | "already" | "down"> {
+  if (!hasRole(member.role, "admin")) return "forbidden";
+  if (member.guest) return "guest";
+  const { workspaceId } = member;
+  return alone("starting a plan", workspaceId, async () => {
+    const row = await current(workspaceId);
+    if (row?.status === "created") return { url: row.url };
+    if (row) {
+      const givenUp = (status: string) =>
+        status === "halted" || status === "paused";
+      if (!givenUp(row.status)) return "already";
+      // Ours may be old, and cancelling cannot be undone.
+      const now = await look(row.id);
+      if (!now) return "down"; // The workspace is gone.
+      if (givenUp(now.status))
+        await keep(await billing.cancel(row.id, "now"), now.asked);
+      else if (!ENDED.includes(now.status)) return "already";
+    }
+    return begin(workspaceId);
+  });
+}
+
+/**
+ * Nobody has the link of a new subscription before it is stored. So one that is
+ * not, because its answer was lost, the database failed or the workspace is
+ * gone, is never paid and runs out by itself. It carries no note of whose it is.
+ */
+async function begin(workspaceId: string): Promise<{ url: string } | "down"> {
+  const made = await billing.create();
+  if (made.paise !== plans.team.paise) {
+    logError(
+      "starting a plan",
+      new Error("Razorpay's plan has another price than ours"),
+    );
+    await billing.cancel(made.id, "now");
+    return "down";
+  }
+  const stored = await authDb
+    .insert(subscription)
+    .values({
+      id: made.id,
+      organizationId: workspaceId,
+      status: made.status,
+      currentEnd: made.currentEnd,
+      url: made.url,
+    })
+    // Another one goes on: our connection with the lock was lost on the way.
+    .onConflictDoNothing()
+    .returning({ id: subscription.id })
+    .catch((e) => {
+      // It may be stored all the same: then the next press finds it.
+      logError("storing a subscription", e);
+      return [];
+    });
+  return stored.length ? { url: made.url } : "down";
+}
+
+/** Ends Team with the paid month, and at once where no month is paid. */
+export async function cancelPlan(
+  member: Member,
+): Promise<"ok" | "forbidden" | "none" | "down"> {
+  if (!hasRole(member.role, "admin") || member.guest) return "forbidden";
+  const { workspaceId } = member;
+  return alone("cancelling a plan", workspaceId, async () => {
+    const row = await current(workspaceId);
+    if (!row) return "none";
+    if (row.status === "active" && row.cancelKnownAt) return "ok";
+    // Ours may be old, and cancelling now would take a month away that was
+    // paid since.
+    const now = await look(row.id);
+    if (!now) return "none";
+    if (ENDED.includes(now.status)) return "ok";
+    if (now.status === "active") return endWithMonth(row, now.asked);
+    await keep(await billing.cancel(row.id, "now"), now.asked);
+    return "ok";
+  });
+}
+
+/**
+ * Written down first, because the answer can be lost, and nothing Razorpay says
+ * later shows that it will end. Razorpay refuses a second time, so a no to one
+ * that was asked before means yes. A no to the first leaves nothing behind.
+ */
+async function endWithMonth(
+  { id, cancelAskedAt }: { id: string; cancelAskedAt: Date | null },
+  asked: string,
+): Promise<"ok" | "down"> {
+  const mark = (
+    set: Partial<Record<"cancelAskedAt" | "cancelKnownAt", Date | null>>,
+  ) =>
+    authDb
+      .update(subscription)
+      .set(set)
+      .where(eq(subscription.id, id))
+      .catch(dropData);
+  if (!cancelAskedAt) await mark({ cancelAskedAt: new Date() });
+  try {
+    const said = await billing.cancel(id, "at_end");
+    if (ENDED.includes(said.status)) await keep(said, asked);
+  } catch (e) {
+    if (!(e instanceof Refused)) throw e;
+    if (!cancelAskedAt) {
+      await mark({ cancelAskedAt: null });
+      throw e;
+    }
+  }
+  await mark({ cancelKnownAt: new Date() });
+  return "ok";
+}
