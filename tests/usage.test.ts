@@ -1,10 +1,13 @@
 import pg from "pg";
-import { afterEach, describe, expect, test, vi } from "vitest";
-import { type PlanName, plans } from "@/billing/plans";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { apiErrors } from "@/api/facts";
+import type { PlanName } from "@/billing/plans";
+import { billing } from "@/billing/razorpay";
 import { month, usage, whenFull } from "@/billing/usage";
 import { withWorkspace } from "@/db/client";
 import { type Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
+import { errorAdvice } from "@/site/docs";
 import { past } from "./helpers/cases";
 import { owner } from "./helpers/db";
 import { shop } from "./helpers/shop";
@@ -181,23 +184,74 @@ describe("what counts", () => {
 });
 
 describe("the words when it is used up", () => {
+  const plansCanChange = (can: boolean) =>
+    vi.spyOn(billing, "ready", "get").mockReturnValue(can);
+  beforeEach(() => {
+    plansCanChange(true);
+  });
+  const say = (
+    plan: PlanName,
+    closed: number,
+    open: number,
+    now = inDecember,
+  ) => whenFull(plan, now, { closed, open });
+
   test("name the number, the month and the first day of the next", () => {
-    expect(whenFull("sandbox", lastOfDecember)).toBe(
-      "This workspace has used the 50 cases of its plan for December. New tickets are taken again from 1 January (UTC), or on a larger plan.",
-    );
-    expect(whenFull("sandbox", firstOfJanuary)).toContain(
+    for (const [closed, open] of [
+      [50, 0],
+      [49, 1],
+      [1, 49],
+    ])
+      expect(say("sandbox", closed, open, lastOfDecember)).toBe(
+        "This workspace has used the 50 cases of its plan for December. New tickets are taken again from 1 January (UTC), or on a larger plan.",
+      );
+    expect(say("sandbox", 50, 0, firstOfJanuary)).toContain(
       "for January. New tickets are taken again from 1 February (UTC)",
     );
   });
 
-  test("promise a larger plan only where there is one", () => {
-    expect(whenFull("team", inDecember)).toBe(
+  test.each([
+    [0, 50],
+    [30, 50],
+    [0, 120],
+  ])("%i closed and %i open: the open ones alone fill it, and may on the 1st too", (closed, open) =>
+    expect(say("sandbox", closed, open)).toBe(
+      `This workspace has ${open} open cases, and its plan covers 50 in a month. New tickets are taken again on a larger plan, or from 1 January (UTC) if fewer than 50 are open then.`,
+    ));
+
+  const used =
+    "This workspace has used the 50 cases of its plan for December. New tickets are taken again from 1 January (UTC).";
+  const openToo =
+    "This workspace has 60 open cases, and its plan covers 50 in a month. New tickets are taken again from 1 January (UTC) if fewer than 50 are open then.";
+
+  test("promise a larger plan only where it takes one more now", () => {
+    // Fallen from Team in the middle of a month.
+    expect(say("sandbox", 249, 0)).toContain("larger plan");
+    expect(say("sandbox", 250, 0)).toBe(used);
+    expect(say("sandbox", 210, 40)).toBe(used);
+    expect(say("sandbox", 189, 60)).toContain("larger plan");
+    expect(say("sandbox", 190, 60)).toBe(openToo);
+  });
+
+  test("promise none on the largest", () => {
+    expect(say("team", 250, 0)).toBe(
       "This workspace has used the 250 cases of its plan for December. New tickets are taken again from 1 January (UTC).",
     );
-    const most = Math.max(...Object.values(plans).map((p) => p.cases));
-    for (const name of Object.keys(plans) as PlanName[])
-      expect(whenFull(name, inDecember).includes("larger plan")).toBe(
-        plans[name].cases < most,
-      );
+    expect(say("team", 0, 250)).toBe(
+      "This workspace has 250 open cases, and its plan covers 250 in a month. New tickets are taken again from 1 January (UTC) if fewer than 250 are open then.",
+    );
+  });
+
+  test("promise none on a copy where plans cannot be changed", () => {
+    plansCanChange(false);
+    expect(say("sandbox", 50, 0)).toBe(used);
+    expect(say("sandbox", 0, 60)).toBe(openToo);
+  });
+
+  test("the fixed ones in the docs promise no room that open cases can take", () => {
+    expect(apiErrors.plan_full.message).toContain(
+      "if the open ones leave room",
+    );
+    expect(errorAdvice.plan_full).toContain("still open on the first day");
   });
 });

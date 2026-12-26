@@ -47,7 +47,7 @@ export const apiErrors = {
   plan_full: {
     status: 403,
     message:
-      "This workspace has used the cases of its plan for this month. New tickets are taken again from the first day of the next, in UTC.",
+      "The cases closed this month and those open now fill this workspace's plan. New tickets are taken again from the first day of the next month, in UTC, if the open ones leave room.",
   },
   not_found: { status: 404, message: "No ticket sent with a key has this id." },
   key_reused: {

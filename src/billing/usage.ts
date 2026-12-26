@@ -12,6 +12,7 @@ import {
 import type { Tx } from "@/db/client";
 import { cases, executions, proposals } from "@/db/schema";
 import { type PlanName, plans } from "./plans";
+import { billing } from "./razorpay";
 
 const nameOf = new Intl.DateTimeFormat("en-GB", {
   month: "long",
@@ -78,10 +79,23 @@ export async function usage(
   return found;
 }
 
-/** What to say when the month of `now` has no place left on this plan. */
-export function whenFull(plan: PlanName, now: Date): string {
+/**
+ * What to say when nothing more fits this plan in the month of `now`. Open cases
+ * take their places into the next month, so where they fill the plan alone its
+ * first day promises nothing. Closing them frees none before that. A larger plan
+ * is named only where it takes one more now, and can be had on this copy.
+ */
+export function whenFull(
+  plan: PlanName,
+  now: Date,
+  { closed, open }: { closed: number; open: number },
+): string {
   const { cases: most } = plans[plan];
   const { to, name } = month(now);
-  const larger = Object.values(plans).some((p) => p.cases > most);
-  return `This workspace has used the ${most} cases of its plan for ${name}. New tickets are taken again from 1 ${nameOf.format(to)} (UTC)${larger ? ", or on a larger plan" : ""}.`;
+  const larger =
+    billing.ready && Object.values(plans).some((p) => p.cases > closed + open);
+  const day = `from 1 ${nameOf.format(to)} (UTC)`;
+  return open < most
+    ? `This workspace has used the ${most} cases of its plan for ${name}. New tickets are taken again ${day}${larger ? ", or on a larger plan" : ""}.`
+    : `This workspace has ${open} open cases, and its plan covers ${most} in a month. New tickets are taken again ${larger ? "on a larger plan, or " : ""}${day} if fewer than ${most} are open then.`;
 }

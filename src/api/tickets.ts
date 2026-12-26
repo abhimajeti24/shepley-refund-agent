@@ -82,9 +82,9 @@ const findOrStore = (
     // The clock that also says when a case closed. Read under the lock, whose
     // wait can end in the next month.
     const now = new Date();
-    const { closed, open } = await usage(tx, now);
-    if (closed + open >= plans[plan].cases)
-      return { refused: "plan_full", message: whenFull(plan, now) };
+    const used = await usage(tx, now);
+    if (used.closed + used.open >= plans[plan].cases)
+      return { refused: "plan_full", message: whenFull(plan, now, used) };
     const caseId = await openCase(tx, { fromEmail, subject, message });
     await tx.update(cases).set({ idempotencyKey }).where(eq(cases.id, caseId));
     return { caseId, repeated: false, needsRun: true };

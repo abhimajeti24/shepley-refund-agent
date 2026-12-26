@@ -385,6 +385,7 @@ describe("the cases of a plan", () => {
     razorpay = () => {
       throw new Error("nobody should ask");
     };
+    vi.spyOn(billing, "ready", "get").mockReturnValue(true);
     atRazorpay = vi.spyOn(billing, "read").mockImplementation(
       async (id) =>
         ({
@@ -528,6 +529,29 @@ describe("the cases of a plan", () => {
     await past(ws, 40, { state: "waiting" });
     expect(await failed(await post(key))).toEqual(planFull(50));
     expect(await casesOf(ws)).toHaveLength(120);
+  });
+
+  test("open cases that fill the plan alone are named, as the next month does not free their places", async () => {
+    const { ws, key } = await keyed();
+    await past(ws, 7, { done: now });
+    await past(ws, 120, { state: "waiting" });
+    expect(await failed(await post(key))).toEqual([
+      403,
+      "plan_full",
+      "This workspace has 120 open cases, and its plan covers 50 in a month. New tickets are taken again on a larger plan, or from 1 January (UTC) if fewer than 50 are open then.",
+    ]);
+  });
+
+  test("no larger plan is named where it would take no more, or cannot be had", async () => {
+    const { ws, key } = await keyed();
+    await subscribed(ws, { status: "cancelled" });
+    await past(ws, 249, { done: now });
+    expect(await failed(await post(key))).toEqual(planFull(50));
+    vi.spyOn(billing, "ready", "get").mockReturnValue(false);
+    expect(await failed(await post(key))).toEqual(planFull(50, ""));
+    vi.spyOn(billing, "ready", "get").mockReturnValue(true);
+    await past(ws, 1, { done: now });
+    expect(await failed(await post(key))).toEqual(planFull(50, ""));
   });
 
   test("Razorpay is asked only where the answer changes something, and no lock waits for it", async () => {

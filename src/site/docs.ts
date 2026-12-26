@@ -163,7 +163,7 @@ export const errorAdvice: Record<ApiErrorCode, string> = {
     'Check the Authorization header. A missing, a wrong and a revoked key get this same answer, but a key revoked while it is over its limit can hear "too many requests" until that minute is over.',
   shop_full: "Every case it has can still be read.",
   plan_full:
-    "The message you get names the number and the day. The ticket is not kept, so send it again then. Every case the workspace has goes on and can still be read. One that is still open on that day takes a place in the new month too.",
+    "The message you get has the numbers and the day, and names a larger plan where that would help. The ticket is not kept, so send it again once there is room. Open cases go on, and every case can still be read. Those still open on the first day of the next month take places in it too.",
   not_found:
     "Check the id, and that the key is of the shop the ticket was sent to.",
   key_reused: "Give each new ticket an Idempotency-Key of its own.",
