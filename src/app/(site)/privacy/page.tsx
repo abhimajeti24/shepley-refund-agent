@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { keyLimits } from "@/api/facts";
 import { guestLimits } from "@/guest/limits";
@@ -50,19 +51,69 @@ export default function Privacy() {
         <p>
           Asking for a sign-in link stores your address in our database at once,
           even if you never use the link. That record is removed at a later
-          clean-up. Resend sends the link, so it gets your address too.
+          clean-up, or with your account. Resend sends the link, so it gets your
+          address too.
         </p>
         <p>
-          An account is kept until you ask for its removal. A sign-in record is
-          deleted when you sign out. Otherwise it can stay, even after it has
-          expired.
+          A sign-in record is deleted when you sign out. Otherwise it can stay
+          as long as the account, even after it has expired.
         </p>
         <p>
-          To ask privately you need a GitHub account: open the{" "}
+          An account is kept until you delete it on its Account page. This also
+          deletes the workspace, with its orders, cases, answers, keys and
+          settings. The other people in the workspace keep their accounts.
+          Before you delete it, you can{" "}
+          <Link href="/docs#leave" prefetch={false} className={link}>
+            download your data
+          </Link>
+          . If you have not named a workspace yet, the button is on the page
+          that asks for its name.
+        </p>
+        <p>
+          Your sign-in goes at once, with your passkeys, your sign-in records
+          and any sign-in link you never used. What the hosts still keep is at
+          the end of this page.
+        </p>
+        <p>
+          If you once belonged to another workspace, your user id stays there
+          beside what you did. It is a random id, and leads to nobody once your
+          account is deleted.
+        </p>
+        <p>
+          If you cannot sign in, or are not an admin of your workspace, ask for
+          it instead. To ask privately you need a GitHub account: open the{" "}
           <a href={`${product.repo}/security`} className={link}>
             Security tab on GitHub
           </a>{" "}
           and choose Report a vulnerability.
+        </p>
+      </Part>
+
+      <Part title="Mails about cases">
+        <p>
+          When a case waits for an answer, the site mails the approvers and
+          admins of its workspace. Each of them can turn this off on the Account
+          page. Guests get no mail.{" "}
+          <Link href="/docs/decides#mail" prefetch={false} className={link}>
+            When the mails come
+          </Link>
+        </p>
+        <p>
+          Such a mail says why the case waits. If there is a draft, it says what{" "}
+          {product.name} would do, and for what amount. It does not name the
+          customer or the order, or quote the message.
+        </p>
+        <p>
+          The site keeps whether you want these mails. For each one it keeps
+          whom it was for, which question it was about, whether it was the first
+          or the reminder, and when it was sent. This is deleted with the
+          workspace.
+        </p>
+        <p>
+          Resend sends these mails and the sign-in links. It gets your address
+          and the text, and keeps sent mail for 30 days, also when you delete
+          your account before that. For now, mail from this site reaches only
+          its owner.
         </p>
       </Part>
 
@@ -113,14 +164,24 @@ export default function Privacy() {
           Each case is worked by a run at Vercel, which keeps what the run was
           told and found, encrypted, while the run is going or waiting. For a
           guest shop that is deleted when the run ends. For an account it is
-          deleted within 66 days after. A copy can stay in Vercel&rsquo;s
-          encrypted backups for a short time after that.
+          deleted within 66 days after.
         </p>
         <p>
-          Vercel keeps the ids and times of runs for up to a year. It also logs
-          requests, which can include the address asked for, your IP address and
-          your browser&rsquo;s name. The site&rsquo;s owner can read those logs
-          for 1 hour.{" "}
+          Once you delete the account, its runs are ended and this is deleted
+          within minutes. If that fails, it is tried again when a visitor opens
+          a guest shop an hour or more later. For runs that began on 25 December
+          2026 or before, the 66 days still hold.
+        </p>
+        <p>
+          A copy can stay in Vercel&rsquo;s encrypted backups for a short time
+          after it is deleted.
+        </p>
+        <p>
+          Vercel keeps the ids, times and states of runs, and the names of their
+          steps, for up to a year, also after a shop or an account is deleted.
+          It also logs requests, which can include the address asked for, your
+          IP address and your browser&rsquo;s name. The site&rsquo;s owner can
+          read those logs for 1 hour.{" "}
           <a href="https://vercel.com/legal/privacy-notice" className={link}>
             Vercel&rsquo;s privacy notice
           </a>{" "}

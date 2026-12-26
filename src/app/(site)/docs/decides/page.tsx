@@ -1,7 +1,12 @@
 import Link from "next/link";
 import { guestLimits } from "@/guest/limits";
 import { product } from "@/lib/product";
-import { undoSeconds } from "@/site/docs";
+import {
+  mailAfterMinutes,
+  mailsADay,
+  remindAfterHours,
+  undoSeconds,
+} from "@/site/docs";
 import { gateRules, heldTo } from "@/site/facts";
 import { DocsPage, link, metadataOf } from "../parts";
 
@@ -96,6 +101,48 @@ export default function Decides() {
               <p>
                 A case can also reach a person without a draft, such as when no
                 model is connected.
+              </p>
+            </>
+          ),
+        },
+        {
+          id: "mail",
+          title: "When a question waits",
+          body: (
+            <>
+              <p>
+                When a question has waited {mailAfterMinutes} minutes,{" "}
+                {product.name} mails the approvers and admins of the shop. If
+                nobody has answered {remindAfterHours} hours after that, it
+                mails them once more. Nothing goes out because nobody answered.
+              </p>
+              <p>
+                The mail says why the case waits and has a link to the question.
+                If there is a draft, it says what {product.name} would do, and
+                for what amount. It leaves out the customer, the order number
+                and the message.
+              </p>
+              <p>
+                Nobody can decide from the mail. The link leads to the app, and
+                it takes a sign-in to answer there.
+              </p>
+              <p>
+                Each person can turn these mails off on their Account page, and
+                on again. Turned on again, they may leave out a case that
+                already waits. One person gets {mailsADay} of these mails a day
+                at most. A day starts at midnight UTC. Even if no mail arrives,
+                the case waits in the app.
+              </p>
+              <p>
+                A guest shop sends none. On this site, mail reaches only its
+                owner for now.{" "}
+                <Link
+                  href="/docs/recorded#missing"
+                  prefetch={false}
+                  className={link}
+                >
+                  What is not here yet
+                </Link>
               </p>
             </>
           ),

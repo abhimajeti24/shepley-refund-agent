@@ -44,8 +44,10 @@ Anyone may open the front page, the docs, the Results and Privacy pages and the 
 | The guest can delete it at once on the Account page | `tests/flows/guest.flow.test.ts` |
 | If a run is lost, the next new guest closes up to five shops that are more than 25 hours old, oldest first | `tests/flows/guest.flow.test.ts` |
 | Closing never touches a real account, or any shop but the one made for that guest | `tests/flows/guest.flow.test.ts` |
+| What is left to do is written down in the transaction that deletes the shop: the ids of its runs and of what they wait on, no name and no address. So a crash right after it leaves no run waiting for ever | `tests/flows/guest.flow.test.ts` |
+| What is still written down an hour later is finished when the next guest shop is opened, five at a time | `tests/flows/guest.flow.test.ts` |
 
-Not covered: the 5 tries are counted by IP address, so an office shares them, and someone with many addresses gets round them. Then the 100 open shops are the wall, and someone who fills them shuts other guests out until those shops close. There is no bot check. If closing stops right after the shop is deleted, a waiting run may never end, and what it was told stays with the host.
+Not covered: the 5 tries are counted by IP address, so an office shares them, and someone with many addresses gets round them. Then the 100 open shops are the wall, and someone who fills them shuts other guests out until those shops close. There is no bot check. Lost runs are looked for only when someone opens a guest shop. Until then a shop can outlive its 24 hours, and what is written down waits.
 
 ## API keys
 
@@ -62,7 +64,7 @@ An admin can make a key, so that the shop's own system can send tickets and read
 | It is shown once. After **Done** or after leaving the page, it is nowhere on the page | `e2e/keys.spec.ts` |
 | Only an admin can see the list of keys, make one or revoke one. Making one needs a sign-in from the last 24 hours. Revoking one does not | `tests/keys.test.ts`, `e2e/keys.spec.ts` |
 | It belongs to the shop. It works until someone revokes it, also when the person who made it has left, and is deleted with the shop | `tests/keys.test.ts` |
-| A revoked key is refused from the next request on. A missing, a malformed, an unknown and a revoked key get the same answer. A key revoked while it is over its 60 requests hears "too many requests" until that minute is over | `tests/keys.test.ts`, `tests/api.test.ts` |
+| A revoked key is refused from the next request on. A missing, a malformed, an unknown and a revoked key get the same answer. A key revoked while it is over its 60 requests can hear "too many requests" until that minute is over | `tests/keys.test.ts`, `tests/api.test.ts` |
 | One shop cannot see or revoke another's keys | `tests/keys.test.ts` |
 | The database role that reads the shops' data cannot read keys | `tests/keys.test.ts` |
 
@@ -78,6 +80,44 @@ Keys are stored with the sign-in tables, and those have no row-level security. I
 
 Not covered: whoever has a copy of a key can use it until it is revoked, so look at the list when someone leaves. Requests with a key that does not exist are not counted. Only a guest shop has a limit on how many tickets it takes in all.
 
+## Mails about cases
+
+Shepley mails the people of a shop when a question has waited, after 5 minutes, and once more 24 hours later. The mail has a link to the question, which opens only for someone signed in to that shop.
+
+| What a mail does | Where it is checked |
+|---|---|
+| It goes to the approvers and admins of that shop who have not turned it off. A viewer, a guest and the customer get none | `tests/ask-mail.test.ts` |
+| It says why the case waits, and the action and amount of the draft. It names no customer and no order, and repeats no word of the message or the reply | `tests/ask-mail.test.ts` |
+| It has no button and no link that decides | `tests/ask-mail.test.ts`, `tests/docs.test.ts` |
+| Each of the two arrives once at most for each person, also when its step runs twice: every try has the same key for Resend | `tests/ask-mail.test.ts`, `tests/flows/case.flow.test.ts` |
+| None is sent once the question is answered or the shop is deleted | `tests/ask-mail.test.ts`, `tests/flows/case.flow.test.ts` |
+| One person gets 20 mails about cases a day at most, also when many cases wait at once | `tests/ask-mail.test.ts` |
+| A mail that fails does not hold up the case, and its address is not in the logs | `tests/ask-mail.test.ts`, `tests/flows/case.flow.test.ts` |
+| Each person can turn only their own mails on or off | `tests/ask-mail.test.ts` |
+
+Not covered: whoever can read the mailbox learns that a case waits, the action and the amount. A mail that failed counts among the 20. Resend keeps sent mail for 30 days, also after the account is deleted.
+
+## Taking the data, and leaving
+
+| The download | Where it is checked |
+|---|---|
+| Only an admin gets it, and only of their own workspace | `tests/export.test.ts`, `tests/route-isolation.test.ts` |
+| It has no API key, no session, and no address or id of the people in the workspace. The customers' addresses and messages are in it | `tests/export.test.ts` |
+| It breaks off when the workspace is deleted, or the person is no longer its admin, or a part cannot be read. So half a file does not look like a whole one | `tests/export.test.ts`, `e2e/leaving.spec.ts` |
+| It is sent as a file to save, never as a page | `tests/export.test.ts` |
+
+| Deleting an account | Where it is checked |
+|---|---|
+| An admin deletes their account and the workspace together. An approver and a viewer are refused | `tests/leaving.test.ts`, `tests/flows/leaving.flow.test.ts` |
+| It takes the workspace's name, typed, and a sign-in from the last 24 hours | `tests/leaving.test.ts`, `e2e/leaving.spec.ts` |
+| Exactly the workspace that was shown is deleted. If it is another one by then, nothing is | `tests/leaving.test.ts`, `tests/flows/leaving.flow.test.ts` |
+| Someone without a workspace deletes their account alone. That asks once more, and takes no name and no recent sign-in | `tests/leaving.test.ts`, `e2e/leaving.spec.ts` |
+| One transaction deletes every row of the workspace, the person, their sessions and passkeys, and every sign-in link and invitation with their address | `tests/flows/leaving.flow.test.ts` |
+| The other people in the workspace keep their accounts, and another workspace is not touched | `tests/flows/leaving.flow.test.ts` |
+| The runs are ended, and a minute later what they stored at the host is deleted. This too is written down in the transaction, and finished later if it fails | `tests/flows/leaving.flow.test.ts`, `tests/flows/guest.flow.test.ts` |
+
+Not covered: the download needs no recent sign-in, so an admin's stolen session is enough for it. The other people in a workspace are not asked before an admin deletes it, or told. The host keeps ids, names of steps, states and times of runs for up to a year. Runs that began on 25 December 2026 or before are ended, but what they stored goes only with the host's own time, within 66 days. Whoever belonged to another workspace before leaves their user id there, beside what they did. The site's owner can restore the database for up to 6 hours.
+
 ## What to expect from the design
 
 | Promise | Where it is checked |
@@ -87,7 +127,7 @@ Not covered: whoever has a copy of a key can use it until it is revoked, so look
 | A mail scanner that opens the link does not use it up or sign in | `e2e/first-run.spec.ts` |
 | Errors in the logs say why, without session tokens, emails or customer details | `tests/failures.test.ts` |
 | Requests that change something are refused when they come from another site | `tests/auth.test.ts` |
-| Shepley sends a customer nothing. The only mail is the sign-in link. The reply to a customer stays in the case, where the shop's own system can read it | `tests/mail.test.ts`, `tests/flows/tickets.flow.test.ts` |
+| Shepley sends a customer nothing. It mails only sign-in links, and the people of a shop about their waiting cases. The reply to a customer stays in the case, where the shop's own system can read it | `tests/mail.test.ts`, `tests/ask-mail.test.ts`, `tests/flows/tickets.flow.test.ts` |
 | Scripts without the page's nonce do not run | `tests/proxy.test.ts`, `e2e/first-run.spec.ts` |
 | A customer's message cannot save an answer, change one or pass for one, and no answer is offered for saving on a message flagged as trying to steer | `tests/poisoning.test.ts` |
 | Only an approver or an admin can save, edit, confirm or stop an answer | `tests/save-answer.test.ts`, `e2e/answers.spec.ts` |

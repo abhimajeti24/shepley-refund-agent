@@ -1,18 +1,21 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { getTableColumns } from "drizzle-orm";
 import pg from "pg";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test, vi } from "vitest";
+import { MOST_A_DAY } from "@/asks/mail";
 import type { Role } from "@/crew/models";
 import { promptsFor, supervisorTools } from "@/crew/prompts";
 import { runCrew } from "@/crew/run";
 import { withWorkspace } from "@/db/client";
-import { shopProducts } from "@/db/schema";
+import { askMails, shopProducts } from "@/db/schema";
 import { gate } from "@/gate/gate";
 import { product } from "@/lib/product";
 import { execute } from "@/shop/executor";
 import { builtIn, clauseText } from "@/shop/policy";
 import { demo } from "@/site/demo";
+import { mailAfterMinutes, remindAfterHours } from "@/site/docs";
 import { grid, promises } from "@/site/facts";
 import {
   crew,
@@ -223,6 +226,87 @@ describe("the Privacy page", () => {
     );
     expect(privacy).toContain(
       "with the customer\u2019s email address, the subject and the message. The Idempotency-Key it was sent under is kept too. The sender chooses that one, so it may name an order or a person.",
+    );
+  });
+
+  test("an account goes when its owner deletes it, and the page says what goes", () => {
+    expect(privacy).not.toContain("until you ask for its removal");
+    for (const said of [
+      "An account is kept until you delete it on its Account page.",
+      "This also deletes the workspace, with its orders, cases, answers, keys and settings.",
+      "Your sign-in goes at once, with your passkeys, your sign-in records and any sign-in link you never used.",
+      "The other people in the workspace keep their accounts.",
+      // Ruling 5c-7: the app may not change what was decided in another shop.
+      "If you once belonged to another workspace, your user id stays there beside what you did.",
+      "If you cannot sign in, or are not an admin of your workspace, ask for it instead.",
+    ])
+      expect(privacy).toContain(said);
+  });
+
+  test("what the runs of a deleted account stored goes within minutes, and the exceptions are named", () => {
+    // The run that finishes a deletion waits this long, and then erases.
+    expect(readFileSync("src/leaving/close.ts", "utf8")).toContain(
+      'await sleep("1m");\n  await finishClosing(id);',
+    );
+    for (const said of [
+      "Once you delete the account, its runs are ended and this is deleted within minutes.",
+      "If that fails, it is tried again when a visitor opens a guest shop an hour or more later.",
+      "For runs that began on 25 December 2026 or before, the 66 days still hold.",
+      "for up to a year, also after a shop or an account is deleted.",
+    ])
+      expect(privacy).toContain(said);
+    expect(privacy).not.toContain("nothing is left");
+  });
+
+  test("everything that is kept of a mail is named", () => {
+    expect(Object.keys(getTableColumns(askMails)).sort()).toEqual([
+      "askId",
+      "createdAt",
+      "doneAt",
+      "kind",
+      "userId",
+      "workspaceId",
+    ]);
+    for (const said of [
+      "Guests get no mail.",
+      "It does not name the customer or the order, or quote the message.",
+      "The site keeps whether you want these mails. For each one it keeps whom it was for, which question it was about, whether it was the first or the reminder, and when it was sent. This is deleted with the workspace.",
+      "It gets your address and the text, and keeps sent mail for 30 days, also when you delete your account before that.",
+    ])
+      expect(privacy).toContain(said);
+  });
+
+  test("no exclamation mark, no semicolon and no dash in what it says", () => {
+    const prose = privacy.replaceAll("&amp;", "&");
+    expect(prose).not.toMatch(/[!;\u2013\u2014]/);
+  });
+});
+
+describe("README.md and SECURITY.md", () => {
+  const security = readFileSync("SECURITY.md", "utf8");
+  const start = readFileSync("README.md", "utf8");
+
+  test("every test that SECURITY.md names is there", () => {
+    const named = security.match(/(tests|e2e)\/[\w/.-]+\.ts/g) ?? [];
+    expect(named.length).toBeGreaterThan(50);
+    for (const file of named) expect(existsSync(file), file).toBe(true);
+  });
+
+  test("they say of mails and of deleting what the code does", () => {
+    for (const said of [
+      `One person gets ${MOST_A_DAY} mails about cases a day`,
+      `after ${mailAfterMinutes} minutes, and once more ${remindAfterHours} hours later`,
+    ])
+      expect(security).toContain(said);
+    for (const old of [
+      "The only mail is the sign-in link",
+      "a waiting run may never end",
+      'requests hears "too many',
+    ])
+      expect(security).not.toContain(old);
+    const minutes = { 5: "five" }[mailAfterMinutes as number];
+    expect(start).toContain(
+      `gets a mail after ${minutes} minutes, and one more ${remindAfterHours} hours later`,
     );
   });
 });

@@ -46,6 +46,11 @@ export type DocsPath = (typeof docsPages)[number]["href"];
 
 /** How long an approved action waits before it goes out. */
 export const undoSeconds = 5;
+/** How long a question waits before people are mailed, and how long after that once more. */
+export const mailAfterMinutes = 5;
+export const remindAfterHours = 24;
+/** How many of these mails one person gets in a day. */
+export const mailsADay = 20;
 /** How long ago a sign-in may be for a change of the settings. */
 export const signInHours = 24;
 /** The days in which one customer's actions are counted. */
@@ -155,7 +160,7 @@ export const errorAdvice: Record<ApiErrorCode, string> = {
   bad_request: "The message you get says what is wrong.",
   idempotency_key_missing: "Choose one for each ticket.",
   bad_key:
-    'Check the Authorization header. A missing, a wrong and a revoked key get this same answer, but a key revoked while it is over its limit hears "too many requests" until that minute is over.',
+    'Check the Authorization header. A missing, a wrong and a revoked key get this same answer, but a key revoked while it is over its limit can hear "too many requests" until that minute is over.',
   shop_full: "Every case it has can still be read.",
   not_found:
     "Check the id, and that the key is of the shop the ticket was sent to.",

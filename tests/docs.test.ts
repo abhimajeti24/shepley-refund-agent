@@ -7,12 +7,14 @@ import { type ApiCase, apiCase } from "@/api/cases";
 import { apiErrors, caseStates, keyLimits, ticketLimits } from "@/api/facts";
 import { TicketForm } from "@/api/tickets";
 import { decide, openAsk } from "@/asks/asks";
+import { askMail, MOST_A_DAY } from "@/asks/mail";
 import { isFresh } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
 import { cases } from "@/db/schema";
 import { most as mostOfLimits } from "@/gate/bounds";
 import { defaultLimits, LimitsForm } from "@/gate/limits";
 import { guestLimits } from "@/guest/limits";
+import { exportOf } from "@/leaving/export";
 import {
   dayCounts,
   dayNames,
@@ -33,6 +35,10 @@ import {
   curlCase,
   curlTicket,
   docsPages,
+  mailAfterMinutes,
+  mailsADay,
+  remindAfterHours,
+  signInHours,
   states,
   ticketExample,
   undoSeconds,
@@ -306,7 +312,10 @@ describe("the API page", () => {
       "an error of the host, such as 502 or 504",
       "stop at a final state",
       "If an API key leaks, revoke it and give new tickets an Idempotency-Key with a new prefix.",
-      'a key revoked while it is over its limit hears "too many requests" until that minute is over.',
+      // Which server remembers it is chance.
+      'a key revoked while it is over its limit can hear "too many requests" until that minute is over.',
+      "When a shop is deleted, so are its keys.",
+      "Outside a guest shop, people are told by mail that a case waits, but an answer can still take days.",
       // Nobody is told by Shepley, however it ends.
       "Somebody has to write to your customer.",
     ])
@@ -346,6 +355,115 @@ describe("the other pages", () => {
     });
     expect(isFresh(ago(hours - 0.1))).toBe(true);
     expect(isFresh(ago(hours + 0.1))).toBe(false);
+  });
+
+  test("mails come when the run sends them, and no more often", () => {
+    const run = readFileSync("src/flows/case.ts", "utf8");
+    expect(run).toContain(
+      `const MAILS = [\n  ["${mailAfterMinutes}m", "first"],\n  ["${remindAfterHours}h", "reminder"],\n] as const;`,
+    );
+    expect(mailsADay).toBe(MOST_A_DAY);
+    for (const said of [
+      `When a question has waited ${mailAfterMinutes} minutes, ${product.name} mails the approvers and admins of the shop. If nobody has answered ${remindAfterHours} hours after that, it mails them once more.`,
+      "Nothing goes out because nobody answered.",
+      `One person gets ${mailsADay} of these mails a day at most.`,
+      "A guest shop sends none.",
+      "On this site, mail reaches only its owner for now.",
+    ])
+      expect(shown["/docs/decides"]).toContain(said);
+    expect(shown["/docs/recorded"]).not.toContain("the only email");
+  });
+
+  test("a mail has what the page says, and is handed nothing else", () => {
+    const { subject, text } = askMail(
+      { id: "ask_1", rule: "over_limit" },
+      { action: "refund", amountCents: 9500 },
+      "first",
+    );
+    expect(text).toMatch(/Why: .*\nIt would do: a refund of \$95\.00\./);
+    // The question's page and the switch: neither address decides anything.
+    expect(text.match(/https?:\S+/g)).toEqual([
+      `${process.env.BETTER_AUTH_URL}/asks/ask_1`,
+      `${process.env.BETTER_AUTH_URL}/account`,
+    ]);
+    expect(subject).toContain("refund of $95.00");
+    for (const said of [
+      `The mail says why the case waits and has a link to the question. If there is a draft, it says what ${product.name} would do, and for what amount.`,
+      "It leaves out the customer, the order number and the message.",
+      "Nobody can decide from the mail.",
+    ])
+      expect(shown["/docs/decides"]).toContain(said);
+  });
+
+  test("the download has what the page says, and leaves out what it says", async () => {
+    const ws = await shop();
+    await withWorkspace(ws, (tx) =>
+      openAsk(tx, {
+        caseId: "case1",
+        proposalId: null,
+        rule: "model_unavailable",
+        question: "Shall I?",
+        found: [],
+        wouldDo: "",
+      }),
+    );
+    const parts: string[] = [];
+    for await (const part of exportOf(
+      { userId: "u1", workspaceId: ws, role: "admin" },
+      new Date(),
+    ))
+      parts.push(part);
+    const file = JSON.parse(parts.join(""));
+    // A part more or less, and the page has to say so.
+    expect(Object.keys(file).sort()).toEqual([
+      "answers",
+      "cases",
+      "exportedAt",
+      "limits",
+      "policies",
+      "workspace",
+    ]);
+    expect(Object.keys(file.cases[0]).sort()).toEqual([
+      "asks",
+      "createdAt",
+      "crewVersion",
+      "done",
+      "from",
+      "id",
+      "idempotencyKey",
+      "limitsVersion",
+      "message",
+      "policyVersion",
+      "proposals",
+      "state",
+      "subject",
+    ]);
+    for (const said of [
+      "It has every version of the limits and the policy, the saved answers and every case. A case comes with the customer's email address, the message, the drafts, the questions, who decided what, and what was carried out.",
+      "It leaves out the steps the agents took, the API keys, and the customers and orders of the sample shop.",
+      "A colleague without a name is called Someone.",
+    ])
+      expect(shown["/docs"]).toContain(said.replaceAll("'", "\u2019"));
+  });
+
+  test("the buttons for the data are called what the page calls them", () => {
+    const page = shown["/docs"];
+    const at = "src/app/(app)/(settings)/account";
+    for (const [name, file] of [
+      ["Download your data", `${at}/leave.tsx`],
+      ["Delete everything", `${at}/leave.tsx`],
+      ["Close this shop now", `${at}/page.tsx`],
+      ["Delete this account", "src/app/(auth)/welcome/page.tsx"],
+    ]) {
+      expect(page).toContain(name);
+      expect(readFileSync(file, "utf8")).toContain(name);
+    }
+    expect(page).toContain(
+      `You type the workspace\u2019s name first, and it takes a sign-in from the last ${signInHours} hours.`,
+    );
+    expect(readFileSync(`${at}/actions.ts`, "utf8")).toContain(
+      'requireMember(cookie, "admin", { fresh: true })',
+    );
   });
 
   test("every limit has where it starts and how far it goes", () => {

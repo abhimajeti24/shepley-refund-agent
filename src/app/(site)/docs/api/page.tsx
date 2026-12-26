@@ -68,7 +68,8 @@ export default function Api() {
               <p>
                 A key belongs to the shop, not to the person who made it. It
                 works until someone revokes it, also when that person has left.
-                It opens the two addresses on this page and nothing else.
+                When a shop is deleted, so are its keys. It opens the two
+                addresses on this page and nothing else.
               </p>
             </>
           ),
@@ -149,9 +150,17 @@ export default function Api() {
                 system has to deliver it.
               </p>
               <p>
-                {product.name} does not call your system back, and a person can
-                take days to answer. Read each open case once a minute at most,
-                and stop at a final state.
+                {product.name} does not call your system back. Outside a guest
+                shop, people are told by mail that a case waits, but an answer
+                can still take days. Read each open case once a minute at most,
+                and stop at a final state.{" "}
+                <Link
+                  href="/docs/decides#mail"
+                  prefetch={false}
+                  className={link}
+                >
+                  When the mails come
+                </Link>
               </p>
               <Names
                 head={["Field", "What it holds"]}

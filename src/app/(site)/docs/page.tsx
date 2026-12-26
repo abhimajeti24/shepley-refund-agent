@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { guestLimits } from "@/guest/limits";
 import { product } from "@/lib/product";
-import { docsPages } from "@/site/docs";
+import { docsPages, signInHours } from "@/site/docs";
 import { DocsPage, link, metadataOf } from "./parts";
 
 export const metadata = metadataOf("/docs");
@@ -91,6 +91,49 @@ export default function Start() {
                 <p>How it is built, and how to run it on your own computer.</p>
               </li>
             </ul>
+          ),
+        },
+        {
+          id: "leave",
+          title: "Take your data, or leave",
+          body: (
+            <>
+              <p>
+                An admin finds both on the Account page, under Settings. An
+                approver or a viewer has to ask an admin.
+              </p>
+              <p>
+                <strong>Download your data</strong> gives you one JSON file. It
+                has every version of the limits and the policy, the saved
+                answers and every case. A case comes with the customer&rsquo;s
+                email address, the message, the drafts, the questions, who
+                decided what, and what was carried out.
+              </p>
+              <p>
+                It leaves out the steps the agents took, the API keys, and the
+                customers and orders of the sample shop. A colleague without a
+                name is called Someone. A ticket that comes in during the
+                download may be missing. If the file cannot be read to its end,
+                the download fails.
+              </p>
+              <p>
+                <strong>Delete everything</strong> deletes the workspace with
+                all that is in it, and your own account. You type the
+                workspace&rsquo;s name first, and it takes a sign-in from the
+                last {signInHours} hours. You cannot undo it. The other people
+                in the workspace keep their accounts.{" "}
+                <Link href="/privacy" prefetch={false} className={link}>
+                  What the hosts keep for a while
+                </Link>
+              </p>
+              <p>
+                If you have not named a workspace yet, the button is{" "}
+                <strong>Delete this account</strong>, on the page that asks for
+                its name. In a guest shop the button is{" "}
+                <strong>Close this shop now</strong>, and there is none for the
+                download.
+              </p>
+            </>
           ),
         },
       ]}

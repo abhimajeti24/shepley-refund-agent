@@ -26,7 +26,7 @@
   <a href="../../actions/workflows/ci.yml"><img src="../../actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
 </p>
 
-> **Status: it asks once, and that has been measured.** When the policy does not settle a case, a person answers and can save the answer. On 20 cases it had never seen, run four times each, Shepley used the saved answer in 39 of the 40 runs where one applied, and never where it did not. [The score](evals/README.md) also has every mistake, and says where one agent does as well as the crew for a third of the price. The live site has no model key. The models' part of its sample cases and of its front page is a recording of real runs, and the screen says so. In a guest shop the gate, the database, the executor, the saved answers and the endings are real. The front page's were worked beforehand. Sign-in emails reach only the owner until the project has its own domain, so the guest shop is the way in.
+> **Status: it asks once, and that has been measured.** When the policy does not settle a case, a person answers and can save the answer. On 20 cases it had never seen, run four times each, Shepley used the saved answer in 39 of the 40 runs where one applied, and never where it did not. [The score](evals/README.md) also has every mistake, and says where one agent does as well as the crew for a third of the price. The live site has no model key. The models' part of its sample cases and of its front page is a recording of real runs, and the screen says so. In a guest shop the gate, the database, the executor, the saved answers and the endings are real. The front page's were worked beforehand. Emails reach only the owner until the project has its own domain, so the guest shop is the way in.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/front-dark.png">
@@ -80,6 +80,8 @@ Three rules hold in every version:
 - **Runs that survive a crash.** A case can wait days for an answer and pick up where it was, and a refund is never paid twice.
 - **A crew.** A supervisor calls in workers that each do one thing: read the message, read the orders, find the clauses, write the draft, check it. Code compares every quote from the policy with the policy itself. None of them can carry anything out.
 - **An API.** A shop's own system sends tickets with a key and reads what came of them. The [docs](https://shepley-refund-agent.vercel.app/docs/api) say how.
+- **Mail about waiting questions.** Whoever may answer gets a mail after five minutes, and one more 24 hours later if nobody has answered. It names no customer and no order, and nobody can decide from it. Each person can turn it off. A guest shop sends none.
+- **Leaving.** An admin can download the limits, the policy, the saved answers and the cases as one JSON file, and can delete the workspace with their account. The [privacy page](https://shepley-refund-agent.vercel.app/privacy) says what the hosts still keep for a while.
 - **Cases.** Every case's timeline in words, step by step, with the model cost of each turn. An admin can stop all runs at once.
 
 ## How well it works
@@ -134,11 +136,13 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 
 **A refund is never paid twice.** The executor claims, acts and records in three separate steps, with the execution's id as the idempotency key. [`tests/executor.test.ts`](tests/executor.test.ts) breaks the connection right after the shop acted and checks that the retry finds the refund instead of paying again. [The same crashes](tests/razorpay/executor.razorpay.test.ts) are tested against Razorpay's real test mode.
 
-**No answer never means yes.** A question waits on a durable hook, at no cost, until a person answers. There is no deadline after which it approves itself.
+**No answer never means yes.** A question waits on a durable hook until a person answers. Two mails remind people of it. There is no deadline after which it approves itself.
 
 **The front page's case cannot drift from the product.** [`tests/flows/demo.flow.test.ts`](tests/flows/demo.flow.test.ts) plays its case through the real gate, database and executor on each choice a visitor has. The page shows a file made from that run, and the test fails when the product would now say something else.
 
 **A guest is an ordinary account with one more column.** The same screens and row-level security serve a guest, and what a guest may not do is refused on the server. A durable run sleeps for a day and then [deletes the guest and the shop](src/leaving/close.ts), with a sweep behind it in case the run is lost.
+
+**A deletion writes down what is left to do.** One transaction deletes a workspace, but its runs are at the host, where the database cannot reach. So the same transaction [notes which runs](src/leaving/close.ts) have to be ended and erased, and the note goes only when that is done. A crash in between loses nothing. [`tests/flows/leaving.flow.test.ts`](tests/flows/leaving.flow.test.ts) looks through every table for what is left of the person and the shop.
 
 **Injected scripts do not run.** Every page has a Content Security Policy with a fresh nonce per request. A browser test plants a script and checks that nothing happens.
 
@@ -156,7 +160,7 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 | 2b. Crew | A supervisor with workers, [scored against the single agent](evals/README.md), refunds proved on Razorpay's test mode | Built |
 | 3. Memory | Saved answers, [scored](evals/README.md), and policy quotes checked by code | Built |
 | 4. Landing page | A front page with Moss in 3D, the guest shop and a Results page | Built |
-| 5. Service | The shop's own policy and limits, then API keys, asks by email, and plans with billing in test mode | Two of four parts built |
+| 5. Service | The shop's own policy and limits, then API keys, mail about waiting questions and a way to leave, and plans with billing in test mode | Three of four parts built |
 | 6. Hardening | Attack suite, published results | Planned |
 
 Phase 1 came before the crew on purpose, so that the results could say whether several agents beat one. They say: barely, and mostly on safety. A search over the policy waits until a shop has one too long for the prompt. The [plan](docs/PLAN.md) has the reasoning, the failure cases and the costs.
@@ -193,13 +197,13 @@ The browser tests run in Chromium only. The last of them fail when the front pag
 | `src/app`, `src/api` | Pages and API routes, and what a key can do |
 | `src/site` | The data behind the front page, the Results page and the docs |
 | `src/guest` | Guest shops: how one is opened and limited |
-| `src/leaving` | Deleting a guest shop or an account, and what is left to do after it |
+| `src/leaving` | Deleting a guest shop or an account, what is left to do after it, and the download |
 | `src/auth` | Sign-in, roles and the check that runs before every request |
 | `src/db` | Tables, connections and the workspace transaction |
 | `src/crew` | The crew: its prompts, its workers, the supervisor's loop and the journal a crashed run resumes from |
 | `src/agent` | The single agent it is measured against, and what both share |
 | `src/gate` | The rules between a proposal and an action |
-| `src/asks` | Questions to a person, and their answers |
+| `src/asks` | Questions to a person, their answers, and the mails about them |
 | `src/memory` | Saved answers: when one applies, how it is saved and how it is stopped |
 | `src/flows` | Durable runs: a case from ticket to end |
 | `src/shop` | The sample shop, its policy and executor |

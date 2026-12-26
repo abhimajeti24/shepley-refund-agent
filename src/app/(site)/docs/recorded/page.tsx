@@ -102,8 +102,9 @@ export default function Recorded() {
                 customers and orders.
               </li>
               <li>
-                Email reaches only the owner of this site for now, and the only
-                email is the sign-in link. So a guest shop is the way in.
+                Email reaches only the owner of this site for now. That goes for
+                sign-in links and for mails about waiting cases. So a guest shop
+                is the way in.
               </li>
             </ul>
           ),

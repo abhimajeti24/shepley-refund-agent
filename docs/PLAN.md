@@ -1,6 +1,6 @@
 # Shepley: product plan
 
-Status: approved 20 December 2026, last changed 25 December 2026. The [README](../README.md) says what works today.
+Status: approved 20 December 2026, last changed 26 December 2026. The [README](../README.md) says what works today.
 
 **Shepley works refund and return tickets for online shops. When the shop's policy runs out, it asks a person, then remembers the answer.**
 
@@ -196,7 +196,7 @@ Then, for judgement questions only: **Use this answer next time?** (section 6). 
 - **You approve what you saw.** An approval is tied to a hash of the exact proposal. Any change voids it.
 - **Facts are re-read before acting.** If the order changed while the ask waited, it asks again and shows what changed.
 - **One answer wins.** If two people respond, the first is kept and the second is told who answered.
-- **Silence never means yes.** After the deadline the ask moves to the next person. It never runs by itself.
+- **Silence never means yes.** People get a mail after five minutes, and one more a day later. It never runs by itself.
 - **Short undo.** Approved money actions wait five seconds with a visible Undo.
 
 ## 6. Memory
@@ -310,6 +310,8 @@ Exact versions are pinned at Phase 0 from the current docs.
 | `shop_actions` | What was done in the sample shop | **Insert only.** Unique on case: one action each |
 | `proposals` | Exact action, reply, hash | Never edited. A change creates a new row |
 | `asks`, `decisions` | Question, rule fired, who answered | Unique on ask: first answer wins |
+| `ask_mails` | Which mail about an ask went to whom, and when | A row is added before the mail is sent. The app can only mark it as done |
+| `closing` | What is left to do after a workspace is deleted | In the `auth` schema. Written in the transaction that deletes, gone when it is done. Holds ids alone |
 | `api_key` | The keys of a shop's own system | In the `auth` schema. Holds a hash, never the key |
 | `executions` | One per proposal, provider result | Unique on proposal: the no-double-refund rule |
 | `answers`, `answer_uses` | Memory and where it was applied | The app cannot change an answer's words, actions or conditions |
@@ -832,7 +834,24 @@ Where 5b differs from the sections above:
 | Not in this plan: what a guest can use up with a key | Tickets count with the sample cases, 10 in all. One active key, and 20 ever | A ticket uses the host's free plan as a sample case does |
 | Docs, one of the public pages | Five pages under `/docs`. Tests compare their rules, numbers, errors and examples with the code | A page must not say something else than the code does |
 
-**State, 25 December 2026.** 5b is built. It made no model call, and the crew is still `crew-c544bbcd`. 5c and 5d are not built.
+**State, 25 December 2026.** 5b is built. It made no model call, and the crew is still `crew-c544bbcd`.
+
+### Changes made in Phase 5c
+
+Where 5c differs from the sections above:
+
+| The spec says | 5c does | Why |
+|---|---|---|
+| After the deadline the ask moves to the next person | There is no deadline and no next person. Every approver and admin who wants it gets a mail once a question has waited five minutes, and a reminder 24 hours later | Whoever has just started a case is looking at it. Silence still never means yes |
+| Email: ask notifications | The mail says why the case waits, the action and its amount, with a link. It names no customer and no order, and has no button that decides | "You approve what you saw" needs the screen |
+| Not in this plan: how many mails | 20 a day for each person. None for a guest shop | Sign-in links share the 100 a day of the free mail plan |
+| Not in this plan: a mail sent twice | Its place is written down first, then it is sent under a key that stays the same, then it is marked as done. No connection to the database is held meanwhile | A crash repeats the mail under the same key, and Resend delivers it once |
+| Real delete | An admin deletes the workspace and their account, after typing its name, with a sign-in from the last 24 hours. Someone without a workspace can delete their account too. Other people in the workspace keep theirs | Until now an account could go only by asking the owner |
+| Not in this plan: the runs of a deleted workspace | The transaction that deletes it also writes down which runs to end and to erase. A run does so a minute later. If it fails, the next guest shop that is opened an hour or more later takes it up | The runs are at the host, outside the transaction. Before, a crash between the two left them waiting for ever |
+| Delete test confirms rows are gone | It does, over every column of every table. At the host the ids, step names, states and times of runs stay for up to a year. Runs from before 5b keep what they stored for up to 66 days | The host deletes what a run stored, not that it ran |
+| Real export | One JSON file with every version of the limits and the policy, the saved answers and the cases. No keys, no steps of the agents, no orders of the sample shop. It breaks off rather than look whole | The orders are made up |
+
+**State, 26 December 2026.** 5c is built. It made no model call, and the crew is still `crew-c544bbcd`. Mail still reaches only the owner, until the project has its own domain. 5d is not built.
 
 ### README at launch
 
