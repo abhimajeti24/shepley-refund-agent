@@ -859,7 +859,7 @@ Where 5d differs from the sections above:
 
 | The spec says | 5d does | Why |
 |---|---|---|
-| Three plans: Sandbox, Team and Business | Two: Sandbox, free, with 50 cases a month, and Team, with 250 for ₹3,999 | Business would have nothing that Team has not |
+| Three plans: Sandbox, Team and Business | Two: Sandbox, free, with 50 cases a month, and Team, with 250 for ₹3,999 | Business would differ only in the number of cases |
 | Prices in dollars, on Stripe's test mode | Rupees, on Razorpay's. Only test keys are taken, and no money moves | Razorpay's test account refuses a plan in dollars |
 | An extra case costs $0.60 or $0.50 | There are none. A new ticket is refused with the reason and the day from which tickets are taken again. Open cases go on | A plan is one fixed price a month, and the limit is checked before a case is stored |
 | 1, 5 or any number of approvers | The number of cases is all that differs | Nobody can be invited yet |

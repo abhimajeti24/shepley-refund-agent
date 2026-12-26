@@ -576,6 +576,20 @@ describe("the plans", () => {
     }
   });
 
+  test("a guest's shop is held by its own number", () => {
+    for (const said of [
+      `A guest shop opens ${guestLimits.cases} cases in all, sample cases too, so it is full long before its plan is used up.`,
+      "In a workspace that is not a guest's, sample cases can still be run too.",
+    ])
+      expect(page).toContain(said.replaceAll("'", "\u2019"));
+    expect(page).not.toContain("and sample cases can still be run");
+    expect(api).toContain(
+      "Any other shop takes as many tickets a month as its plan covers. Sample cases do not count.",
+    );
+    // The part, and not the top of the page.
+    expect(html["/docs/plans"]).toContain('href="/privacy#plans"');
+  });
+
   test("its buttons, its error and its times are the code's", () => {
     const buttons = source("src/app/(app)/(settings)/plan/plan-buttons.tsx");
     for (const name of ["Start Team", "Pay at Razorpay", "End Team"]) {

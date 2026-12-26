@@ -318,8 +318,8 @@ export default function Api() {
               <p>
                 A guest shop opens {guestLimits.cases} cases, sample cases and
                 tickets together. After {guestLimits.hours} hours it is deleted
-                with its keys and cases. Any other shop takes as many a month as
-                its plan covers.{" "}
+                with its keys and cases. Any other shop takes as many tickets a
+                month as its plan covers. Sample cases do not count.{" "}
                 <Link href="/docs/plans" prefetch={false} className={link}>
                   Plans
                 </Link>

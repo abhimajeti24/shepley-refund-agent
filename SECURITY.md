@@ -80,7 +80,7 @@ Keys are stored with the sign-in tables, and those have no row-level security. I
 | A shop takes as many cases a month as its plan covers, also when several tickets arrive at once. Samples are not counted, nor a case that a person takes over | `tests/api.test.ts`, `tests/usage.test.ts` |
 | The same ticket sent again with the same `Idempotency-Key` opens no second case, also when both arrive at once | `tests/flows/tickets.flow.test.ts` |
 
-Not covered: whoever has a copy of a key can use it until it is revoked, so look at the list when someone leaves. Requests with a key that does not exist are not counted. A case that a person takes over frees its place in the plan, so a shop that takes over every case is held only by the 60 requests a minute.
+Not covered: whoever has a copy of a key can use it until it is revoked, so look at the list when someone leaves. Requests with a key that does not exist are not counted. A case that a person takes over frees its place in the plan, so a shop that takes over every case is held only by the 60 requests a minute of each key, and it can have 10 keys. Sample cases have no limit but in a guest shop: an approver or an admin of any other shop can run as many as they like.
 
 ## Mails about cases
 
@@ -128,7 +128,7 @@ Razorpay calls one address here when a subscription changes. **What it sends is 
 
 Subscriptions are stored with the sign-in tables, and those have no row-level security. In its place every query names the workspace or one subscription.
 
-Not covered: an event with a wrong signature is neither counted nor logged, so a wrong secret shows only in Razorpay's dashboard. When events fail for a whole day, Razorpay stops sending them. Shepley still asks by itself when someone opens the Plan page. It also asks when a ticket comes in that Sandbox has no place for, if the paid month is over or none was paid yet, as far as it knows. That is once an hour at most while Razorpay answers. If it does not answer then, Team stays on for three days at most. What a person types on Razorpay's page is kept by Razorpay, and Shepley cannot delete it.
+Not covered: an event with a wrong signature is neither counted nor logged, so a wrong secret shows only in Razorpay's dashboard. When events fail for a whole day, Razorpay stops sending them. Then somebody has to switch the webhook on again in Razorpay's dashboard. Shepley still asks by itself when someone opens the Plan page. It also asks when a ticket comes in that Sandbox has no place for, if the paid month is over or none was paid yet, as far as it knows. That is once an hour at most while Razorpay answers. If it does not answer then, Team stays on for three days at most. What a person types on Razorpay's page is kept by Razorpay, and Shepley cannot delete it.
 
 ## Taking the data, and leaving
 

@@ -4,13 +4,14 @@ import pg from "pg";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test, vi } from "vitest";
+import { keyLimits } from "@/api/facts";
 import { MOST_A_DAY } from "@/asks/mail";
 import { plans } from "@/billing/plans";
 import { billingWith } from "@/billing/razorpay";
 import type { Role } from "@/crew/models";
 import { promptsFor, supervisorTools } from "@/crew/prompts";
 import { runCrew } from "@/crew/run";
-import { subscription } from "@/db/auth-schema";
+import { closing, subscription } from "@/db/auth-schema";
 import { withWorkspace } from "@/db/client";
 import { askMails, shopProducts } from "@/db/schema";
 import { gate } from "@/gate/gate";
@@ -40,6 +41,7 @@ import Privacy from "../src/app/(site)/privacy/page";
 import Results from "../src/app/(site)/results/page";
 import { Findings, Rows } from "../src/app/(site)/told";
 import robots from "../src/app/robots";
+import recorded from "./fixtures/razorpay-subscription.json";
 import { lateYes } from "./helpers/answers";
 import { calls, says, scripted } from "./helpers/model";
 import { parcel, shop } from "./helpers/shop";
@@ -295,8 +297,14 @@ describe("the Privacy page", () => {
   });
 
   test("Razorpay is told what the page says: nothing about anyone", async () => {
+    // An answer with a person in it, as the real ones have.
     const told = vi.fn(async (_url: string, _init: RequestInit) =>
-      Response.json({}),
+      Response.json({
+        ...recorded.created,
+        customer_email: "kim@example.com",
+        customer_contact: "+910000000000",
+        card: { last4: "4242" },
+      }),
     );
     vi.stubGlobal("fetch", told);
     const made = billingWith({
@@ -305,8 +313,16 @@ describe("the Privacy page", () => {
       RAZORPAY_WEBHOOK_SECRET: "made-up",
       RAZORPAY_TEAM_PLAN: "plan_MadeUp",
     });
-    await made.create().catch(() => {});
+    const kept = await made.create();
     vi.unstubAllGlobals();
+    expect(Object.keys(kept).sort()).toEqual([
+      "currentEnd",
+      "id",
+      "paise",
+      "status",
+      "url",
+    ]);
+    expect(JSON.stringify(kept)).not.toMatch(/kim|0000000000|4242/);
     // Which plan, for how many months, and that nobody gets a mail.
     expect(JSON.parse(String(told.mock.calls[0][1].body))).toEqual({
       plan_id: "plan_MadeUp",
@@ -317,7 +333,29 @@ describe("the Privacy page", () => {
       "Razorpay runs in test mode, and no money moves.",
       "It does not say who you are or which workspace it is for.",
       "Whatever you type there goes to Razorpay, and this site keeps none of it.",
+      "What Razorpay sends to the site can hold your email address, your phone number and the last digits of the card. The site does not store or log any of it.",
       "Never type a real card.",
+    ])
+      expect(privacy).toContain(said);
+  });
+
+  test("what is left of a subscription once its workspace is deleted is named", () => {
+    // That it is cancelled after this minute and in this sweep, and that the id
+    // goes only then, is in flows/leaving.flow.test.ts.
+    const close = readFileSync("src/leaving/close.ts", "utf8");
+    expect(close).toContain('await sleep("1m");\n  await finishClosing(id);');
+    expect(close).toContain(".where(lt(closing.triedAt, hoursAgo(1)))");
+    expect(Object.keys(getTableColumns(closing)).sort()).toEqual([
+      "hooks",
+      "id",
+      "runIds",
+      "subscriptionId",
+      "triedAt",
+    ]);
+    for (const said of [
+      "Once you delete the workspace, the site cancels its subscription at Razorpay, about a minute later.",
+      "If Razorpay does not answer, the site tries again a few times, and after that when a visitor opens a guest shop an hour or more later.",
+      "Until that is done, it keeps the subscription\u2019s id.",
     ])
       expect(privacy).toContain(said);
   });
@@ -339,8 +377,6 @@ describe("the Privacy page", () => {
       "It also keeps when the subscription was made, when Razorpay was last asked about it, when it was asked to end it, and when it said yes.",
       "It does not keep who pressed the button.",
       "This is deleted with the workspace.",
-      "Once you delete the workspace, the site cancels its subscription at Razorpay, about a minute later.",
-      "Until that is done, it keeps the subscription\u2019s id.",
       "The site cannot delete what Razorpay itself keeps.",
     ])
       expect(privacy).toContain(said);
@@ -417,6 +453,15 @@ describe("what the files say of the plans", () => {
       expect(route).toContain(code);
       expect(security).toContain(said);
     }
+  });
+
+  test("SECURITY.md says what nothing holds back, and what somebody has to do", () => {
+    for (const said of [
+      `held only by the ${keyLimits.perMinute} requests a minute of each key, and it can have ${keyLimits.active} keys`,
+      "Sample cases have no limit but in a guest shop",
+      "Then somebody has to switch the webhook on again in Razorpay's dashboard",
+    ])
+      expect(security).toContain(said);
   });
 
   test("nothing says any more that there are no plans", () => {

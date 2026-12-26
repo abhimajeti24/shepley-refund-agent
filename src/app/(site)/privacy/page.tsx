@@ -138,7 +138,7 @@ export default function Privacy() {
         </p>
       </Part>
 
-      <Part title="Plans and payment">
+      <Part id="plans" title="Plans and payment">
         <p>
           The plans are a test. Razorpay runs in test mode, and no money moves.
           A guest shop cannot change its plan, so Razorpay is told nothing about
@@ -153,8 +153,9 @@ export default function Privacy() {
           You pay on Razorpay&rsquo;s own page. Opening it shows Razorpay your
           IP address, as with any site. Whatever you type there goes to
           Razorpay, and this site keeps none of it. What Razorpay sends to the
-          site can hold an email address. The site does not store that or write
-          it to a log. Never type a real card.
+          site can hold your email address, your phone number and the last
+          digits of the card. The site does not store or log any of it. Never
+          type a real card.
         </p>
         <p>
           For each subscription the site keeps Razorpay&rsquo;s id for it, its
@@ -238,8 +239,17 @@ export default function Privacy() {
   );
 }
 
-const Part = ({ title, children }: { title: string; children: ReactNode }) => (
-  <section className="mt-10">
+const Part = ({
+  id,
+  title,
+  children,
+}: {
+  /** Where another page leads to it. */
+  id?: string;
+  title: string;
+  children: ReactNode;
+}) => (
+  <section id={id} className="mt-10 scroll-mt-6">
     <h2 className="text-xl font-semibold">{title}</h2>
     <div className="mt-2 space-y-3">{children}</div>
   </section>

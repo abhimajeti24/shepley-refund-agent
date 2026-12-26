@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { plans } from "@/billing/plans";
+import { guestLimits } from "@/guest/limits";
 import { rupees } from "@/lib/format";
 import { product } from "@/lib/product";
 import { signInHours } from "@/site/docs";
@@ -35,6 +36,10 @@ export default function Plans() {
               <p>
                 Every workspace starts on {plans.sandbox.name}, and a guest shop
                 stays on it. The number of cases is all that differs.
+              </p>
+              <p>
+                A guest shop opens {guestLimits.cases} cases in all, sample
+                cases too, so it is full long before its plan is used up.
               </p>
             </>
           ),
@@ -84,8 +89,9 @@ export default function Plans() {
                 </Link>
               </p>
               <p>
-                Open cases go on, every case can still be read, and sample cases
-                can still be run. Nobody is charged for extra cases.
+                Open cases go on, and every case can still be read. In a
+                workspace that is not a guest&rsquo;s, sample cases can still be
+                run too. Nobody is charged for extra cases.
               </p>
             </>
           ),
@@ -134,7 +140,7 @@ export default function Plans() {
               <p>
                 Deleting the workspace ends Team too. About a minute later the
                 site cancels it at Razorpay.{" "}
-                <Link href="/privacy" prefetch={false} className={link}>
+                <Link href="/privacy#plans" prefetch={false} className={link}>
                   What Razorpay is told, and what is kept
                 </Link>
               </p>
