@@ -5,12 +5,16 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test, vi } from "vitest";
 import { MOST_A_DAY } from "@/asks/mail";
+import { plans } from "@/billing/plans";
+import { billingWith } from "@/billing/razorpay";
 import type { Role } from "@/crew/models";
 import { promptsFor, supervisorTools } from "@/crew/prompts";
 import { runCrew } from "@/crew/run";
+import { subscription } from "@/db/auth-schema";
 import { withWorkspace } from "@/db/client";
 import { askMails, shopProducts } from "@/db/schema";
 import { gate } from "@/gate/gate";
+import { rupees } from "@/lib/format";
 import { product } from "@/lib/product";
 import { execute } from "@/shop/executor";
 import { builtIn, clauseText } from "@/shop/policy";
@@ -233,10 +237,10 @@ describe("the Privacy page", () => {
     expect(privacy).not.toContain("until you ask for its removal");
     for (const said of [
       "An account is kept until you delete it on its Account page.",
-      "This also deletes the workspace, with its orders, cases, answers, keys and settings.",
+      "This also deletes the workspace, with its orders, cases, answers, keys, settings and plan.",
       "Your sign-in goes at once, with your passkeys, your sign-in records and any sign-in link you never used.",
       "The other people in the workspace keep their accounts.",
-      "Before you delete your account, you can download the workspace\u2019s limits, policy, answers and cases",
+      "Before you delete your account, you can download the workspace\u2019s plan, limits, policy, answers and cases",
       "If you have no workspace, the button is on the page that asks you to name one.",
       // Ruling 5c-7: the app may not change what was decided in another shop.
       "If a workspace you worked in stays, your user id stays there beside what you did and the mails you were sent.",
@@ -290,6 +294,58 @@ describe("the Privacy page", () => {
       expect(privacy).toContain(said);
   });
 
+  test("Razorpay is told what the page says: nothing about anyone", async () => {
+    const told = vi.fn(async (_url: string, _init: RequestInit) =>
+      Response.json({}),
+    );
+    vi.stubGlobal("fetch", told);
+    const made = billingWith({
+      RAZORPAY_KEY_ID: "rzp_test_MadeUp",
+      RAZORPAY_KEY_SECRET: "made-up",
+      RAZORPAY_WEBHOOK_SECRET: "made-up",
+      RAZORPAY_TEAM_PLAN: "plan_MadeUp",
+    });
+    await made.create().catch(() => {});
+    vi.unstubAllGlobals();
+    // Which plan, for how many months, and that nobody gets a mail.
+    expect(JSON.parse(String(told.mock.calls[0][1].body))).toEqual({
+      plan_id: "plan_MadeUp",
+      total_count: expect.any(Number),
+      customer_notify: 0,
+    });
+    for (const said of [
+      "Razorpay runs in test mode, and no money moves.",
+      "It does not say who you are or which workspace it is for.",
+      "Whatever you type there goes to Razorpay, and this site keeps none of it.",
+      "Never type a real card.",
+    ])
+      expect(privacy).toContain(said);
+  });
+
+  test("everything that is kept of a subscription is named", () => {
+    expect(Object.keys(getTableColumns(subscription)).sort()).toEqual([
+      "cancelAskedAt",
+      "cancelKnownAt",
+      "checkedAt",
+      "createdAt",
+      "currentEnd",
+      "id",
+      "organizationId",
+      "status",
+      "url",
+    ]);
+    for (const said of [
+      "For each subscription the site keeps Razorpay\u2019s id for it, its state, the end of the paid month and the link to Razorpay\u2019s page.",
+      "It also keeps when the subscription was made, when Razorpay was last asked about it, when it was asked to end it, and when it said yes.",
+      "It does not keep who pressed the button.",
+      "This is deleted with the workspace.",
+      "Once you delete the workspace, the site cancels its subscription at Razorpay, about a minute later.",
+      "Until that is done, it keeps the subscription\u2019s id.",
+      "The site cannot delete what Razorpay itself keeps.",
+    ])
+      expect(privacy).toContain(said);
+  });
+
   test("no exclamation mark, no semicolon and no dash in what it says", () => {
     const prose = privacy.replaceAll("&amp;", "&");
     expect(prose).not.toMatch(/[!;\u2013\u2014]/);
@@ -330,6 +386,57 @@ describe("README.md and SECURITY.md", () => {
   });
 });
 
+describe("what the files say of the plans", () => {
+  const read = (file: string) => readFileSync(file, "utf8");
+  const [start, security, plan] = [
+    "README.md",
+    "SECURITY.md",
+    "docs/PLAN.md",
+  ].map(read);
+  const { sandbox, team } = plans;
+
+  test("the numbers are the code's, and stand in one place of a file", () => {
+    const price = rupees(team.paise);
+    expect(start).toContain(
+      `Sandbox is free and covers ${sandbox.cases} cases a month. Team covers ${team.cases} for ${price}.`,
+    );
+    expect(plan).toContain(
+      `Sandbox, free, with ${sandbox.cases} cases a month, and Team, with ${team.cases} for ${price}`,
+    );
+    for (const text of [start, plan]) expect(text.split(price)).toHaveLength(2);
+    expect(security).not.toContain(price);
+  });
+
+  test("SECURITY.md has the bounds of the route that Razorpay calls", () => {
+    const route = read("src/app/api/billing/razorpay/route.ts");
+    for (const [code, said] of [
+      ["const OLDEST = 25 * 3_600;", "more than 25 hours old"],
+      ["const AHEAD = 5 * 60;", "more than 5 minutes ahead"],
+      ["const MOST_BYTES = 65_536;", "larger than 64 KB"],
+    ]) {
+      expect(route).toContain(code);
+      expect(security).toContain(said);
+    }
+  });
+
+  test("nothing says any more that there are no plans", () => {
+    for (const text of [
+      start,
+      security,
+      plan,
+      read("src/app/(site)/sections.tsx"),
+    ])
+      for (const old of [
+        "There is nothing to buy yet",
+        "5d is not built",
+        "None of this is built",
+        "Three of four parts",
+        "Only a guest shop has a limit on how many tickets",
+      ])
+        expect(text.includes(old), old).toBe(false);
+  });
+});
+
 describe("robots.txt", () => {
   /** As a crawler reads it: the longest rule that fits the address wins. */
   const allowed = (path: string) => {
@@ -349,6 +456,8 @@ describe("robots.txt", () => {
       "/results",
       "/docs",
       "/docs/api",
+      // Not taken for the Plan page of the app.
+      "/docs/plans",
       "/privacy",
       "/sign-in",
     ])
@@ -400,6 +509,7 @@ describe("the front page", () => {
       import("../src/app/(site)/docs/decides/page"),
       import("../src/app/(site)/docs/limits/page"),
       import("../src/app/(site)/docs/api/page"),
+      import("../src/app/(site)/docs/plans/page"),
       import("../src/app/(site)/docs/recorded/page"),
     ]);
     for (const page of pages) expect(page.default).toBeTypeOf("function");

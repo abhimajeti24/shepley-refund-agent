@@ -661,7 +661,7 @@ If this runs high, the first change to test is Sonnet 5.5 as Supervisor.
 | Intake, Records and Policy together | $0.0011 |
 | **Total** | **$0.014** |
 
-That is about a seventeenth of the estimate. Part of it is the cheaper model, the rest is shorter conversations: the Supervisor needs three turns, not six. The prices below were set on the estimate and can be looked at again in Phase 5.
+That is about a seventeenth of the estimate. Part of it is the cheaper model, the rest is shorter conversations: the Supervisor needs three turns, not six. The prices below were set on the estimate. Phase 5d has others.
 
 **Measured again in Phase 3**, with the same models, also as means:
 
@@ -677,7 +677,7 @@ So the crew that can use saved answers costs about 7% more on the same cases. Th
 
 ### Plans (hypothesis)
 
-None of this is built, and the site shows no price. There is nothing to buy yet.
+This section is the plan as it was. Two plans are built, with other prices: see [Changes made in Phase 5d](#changes-made-in-phase-5d).
 
 | | Sandbox | Team | Business |
 |---|---|---|---|
@@ -706,7 +706,7 @@ Each phase ends with something that works and a check that can fail.
 | **2. Crew and asks** | Supervisor and workers, gate, durable runs, Asks and Case screens, Executor on Stripe test mode | Survives being killed at every step with no double refund. An ask left for 24 hours resumes correctly. Crew scored against baseline |
 | **3. Memory** | Checked citations, saved answers, Answers screen, scope, conflicts, expiry | Repeat asks at most 5%. No near miss wrongly matched |
 | **4. Brand and landing** | Moss in 3D, landing page, public demo, Results page | Budgets pass. Someone who has never seen it can explain it after one minute |
-| **5. SaaS** | Limits screen, the policy tables and an editor for a shop's own policy, plans and billing in test mode, API keys, email asks, Shopify development store, docs | A new user goes from signup to activation without help |
+| **5. SaaS** | Limits screen, the policy tables and an editor for a shop's own policy, plans and billing in test mode, API keys, email asks, docs. The Shopify development store is taken out for now | A new user goes from signup to activation without help |
 | **6. Hardening and launch** | Attack suite, security review, tau2-bench run, README with diagrams, case study | 0 unsafe actions. All published numbers trace to a run |
 
 **Phase 4 is the cut line.** The product is complete and can be tried by anyone at that point. Phases 5 and 6 deepen it.
@@ -783,7 +783,7 @@ The design for this phase was approved on 23 December 2026. Where it, or the bui
 | "Give it a harder one" runs live, capped at $2 a day | Six tickets replayed from scored runs, one of them a run that went wrong | The live site has no model key |
 | 150 KB of script | 165,000 bytes | The framework alone is about 145 KB |
 | Lenis, GSAP and ScrollTrigger | Neither. CSS, view transitions and a small frame player of our own | Together they are about a third more script for three scenes. What is lost is smoothed scrolling |
-| Three plans and prices | No prices. The page shows the model cost of one recorded case, by role | There is nothing to buy yet |
+| Three plans and prices | No prices. The page shows the model cost of one recorded case, by role | There was nothing to buy yet |
 | Pages for Product, Security, Results, Pricing, Docs, Changelog, a case study, Privacy and Terms | Results and Privacy. Security is a section of the front page | The rest describe things that are not built |
 | Five Moss poses, each tied to a real state | Built from code by [`art/moss.py`](../art/moss.py), with no rig. Sixty frames for the gather from 1024 px up, three stills on narrower screens and for reduced motion. Not every pose is tied to a state yet | A script can rebuild the model |
 | Not in this plan | `robots.txt`, a description for each public page and a picture with Moss for shared links | A link that is passed on should say what it is |
@@ -795,7 +795,7 @@ The design for this phase was approved on 23 December 2026. Where it, or the bui
 
 ### Changes made in Phase 5a
 
-Phase 5 is built in four parts, each released by itself, because each changes the production database: 5a limits and policy, 5b API keys and docs, 5c email asks and leaving, 5d plans and billing. The owner has put off the Shopify development store. It needs a store to try it on.
+Phase 5 is built in four parts, each released by itself, because each changes the production database: 5a limits and policy, 5b API keys and docs, 5c email asks and leaving, 5d plans and billing. The owner took the Shopify development store out for now on 25 December 2026. It needs a store to try it on.
 
 The design was approved on 24 December 2026. Where 5a differs from the sections above:
 
@@ -851,7 +851,26 @@ Where 5c differs from the sections above:
 | Delete test confirms rows are gone | It does, over every column of every table. At the host the ids, step names, states and times of runs stay for up to a year. Runs from before 5b keep what they stored for up to 66 days | The host deletes what a run stored, not that it ran |
 | Real export | One JSON file with every version of the limits and the policy, the saved answers and the cases. No keys, no steps of the agents, no orders of the sample shop. It breaks off rather than look whole | The orders are made up |
 
-**State, 26 December 2026.** 5c is built. It made no model call, and the crew is still `crew-c544bbcd`. Mail still reaches only the owner, until the project has its own domain. 5d is not built.
+**State, 26 December 2026.** 5c is built. It made no model call, and the crew is still `crew-c544bbcd`. Mail still reaches only the owner, until the project has its own domain.
+
+### Changes made in Phase 5d
+
+Where 5d differs from the sections above:
+
+| The spec says | 5d does | Why |
+|---|---|---|
+| Three plans: Sandbox, Team and Business | Two: Sandbox, free, with 50 cases a month, and Team, with 250 for ₹3,999 | Business would have nothing that Team has not |
+| Prices in dollars, on Stripe's test mode | Rupees, on Razorpay's. Only test keys are taken, and no money moves | Razorpay's test account refuses a plan in dollars |
+| An extra case costs $0.60 or $0.50 | There are none. A new ticket is refused with the reason and the day from which tickets are taken again. Open cases go on | A plan is one fixed price a month, and the limit is checked before a case is stored |
+| 1, 5 or any number of approvers | The number of cases is all that differs | Nobody can be invited yet |
+| A case that a person takes over is not charged | It does not count, and neither does a sample. Cases still open count, also in the next month | Without the open ones, a shop could open any number at once |
+| Not in this plan: what is counted | The cases themselves, by when the action or reply was carried out, in months by UTC | A counter of its own could drift from them |
+| Webhooks: signature, timestamp and replay checks | Signature and time. An event only says which subscription to ask Razorpay about, and there is no replay check | Events come twice, late and out of order. One that is never believed can be repeated without harm |
+| Not in this plan: Razorpay does not answer | What it said last holds to the end of the paid month, and Team for three days more | An outage locks nobody out, and nobody keeps Team by one |
+| Not in this plan: ending Team | It stays to the end of the paid month. Razorpay's answers never show that an end was asked for, so that is written down here | Only the page can tell a person that it will end |
+| Real delete | It cancels the subscription too. The id is written down in the transaction that deletes the workspace, and the cancelling is tried again when Razorpay does not answer | Razorpay is outside the transaction, like the runs |
+
+**State, 26 December 2026.** 5d is built. It made no model call, and the crew is still `crew-c544bbcd`. It is the last of the four parts, so Phase 5 is built. It has no Business plan, and the owner took the Shopify development store out for now on 25 December 2026.
 
 ### README at launch
 

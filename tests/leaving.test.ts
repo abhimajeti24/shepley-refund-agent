@@ -318,7 +318,7 @@ describe("the screens", () => {
     expect(part).toContain("Download your data");
     expect(part).toContain(EXPORT);
     expect(part).toContain(
-      "Cases, answers, limits and policy, as one JSON file.",
+      "Cases, answers, limits, policy and plan, as one JSON file.",
     );
     expect(part).toMatch(/<h3[^>]*>Delete this account and workspace<\/h3>/);
     expect(part).toContain(WARNING);

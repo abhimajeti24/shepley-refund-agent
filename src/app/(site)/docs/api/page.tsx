@@ -318,7 +318,11 @@ export default function Api() {
               <p>
                 A guest shop opens {guestLimits.cases} cases, sample cases and
                 tickets together. After {guestLimits.hours} hours it is deleted
-                with its keys and cases.
+                with its keys and cases. Any other shop takes as many a month as
+                its plan covers.{" "}
+                <Link href="/docs/plans" prefetch={false} className={link}>
+                  Plans
+                </Link>
               </p>
               <p>
                 So far {product.name} knows only the customers and orders of the

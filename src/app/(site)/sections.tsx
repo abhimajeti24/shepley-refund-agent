@@ -375,7 +375,8 @@ export const Cost = () => (
       This counts what the models read and what they wrote, at their public
       prices, and nothing else, such as hosting or your own time. After a yes
       there is nothing to add, because code sends the refund. It is a cost and
-      not a price. There is nothing to buy yet.
+      not a price. The plans have prices, but they are a test and no money
+      moves.
     </p>
   </Section>
 );

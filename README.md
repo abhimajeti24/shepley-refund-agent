@@ -81,7 +81,8 @@ Three rules hold in every version:
 - **A crew.** A supervisor calls in workers that each do one thing: read the message, read the orders, find the clauses, write the draft, check it. Code compares every quote from the policy with the policy itself. None of them can carry anything out.
 - **An API.** A shop's own system sends tickets with a key and reads what came of them. The [docs](https://shepley-refund-agent.vercel.app/docs/api) say how.
 - **Mail about waiting questions.** Whoever may answer gets a mail after five minutes, and one more 24 hours later if nobody has answered. It names no customer and no order, and nobody can decide from it. Each person can turn it off. A guest shop sends none.
-- **Leaving.** An admin can download the limits, the policy, the saved answers and the cases as one JSON file, and can delete the workspace with their account. The [privacy page](https://shepley-refund-agent.vercel.app/privacy) says what the hosts still keep for a while.
+- **Plans, in test mode.** Sandbox is free and covers 50 cases a month. Team covers 250 for ₹3,999. An admin starts and ends it on a Plan page that shows what is used, and pays on Razorpay's own page with a test card, so no money moves. When a plan is used up, new tickets are refused with the reason, and open cases go on. A guest shop has the page too, but stays on Sandbox. The [docs](https://shepley-refund-agent.vercel.app/docs/plans) say what counts.
+- **Leaving.** An admin can download the plan, the limits, the policy, the saved answers and the cases as one JSON file, and can delete the workspace with their account. That also cancels Team at Razorpay. The [privacy page](https://shepley-refund-agent.vercel.app/privacy) says what the hosts still keep for a while.
 - **Cases.** Every case's timeline in words, step by step, with the model cost of each turn. An admin can stop all runs at once.
 
 ## How well it works
@@ -144,6 +145,10 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 
 **A deletion writes down what is left to do.** One transaction deletes a workspace, but its runs are at the host, where the database cannot reach. So the same transaction [notes which runs](src/leaving/close.ts) have to be ended and erased, and the note goes only when that is done. A crash in between loses nothing. [`tests/flows/leaving.flow.test.ts`](tests/flows/leaving.flow.test.ts) looks through every table for what is left of the person and the shop.
 
+**An event from Razorpay is never believed.** Events come twice, late and out of order. So [the route that takes them](src/app/api/billing/razorpay/route.ts) checks the signature, reads which subscription the event is about, and asks Razorpay what holds now. [`src/billing/subscription.ts`](src/billing/subscription.ts) stores that answer, never what the event said. [`tests/billing-webhook.test.ts`](tests/billing-webhook.test.ts) sends the end before the beginning, and the same event twice.
+
+**What a plan has used is counted, not kept.** There is no counter that could drift. [`src/billing/usage.ts`](src/billing/usage.ts) counts the cases themselves, under the lock that every new ticket takes, so two tickets at once cannot both have the last place.
+
 **Injected scripts do not run.** Every page has a Content Security Policy with a fresh nonce per request. A browser test plants a script and checks that nothing happens.
 
 ## What it is built with
@@ -160,7 +165,7 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 | 2b. Crew | A supervisor with workers, [scored against the single agent](evals/README.md), refunds proved on Razorpay's test mode | Built |
 | 3. Memory | Saved answers, [scored](evals/README.md), and policy quotes checked by code | Built |
 | 4. Landing page | A front page with Moss in 3D, the guest shop and a Results page | Built |
-| 5. Service | The shop's own policy and limits, then API keys, mail about waiting questions and a way to leave, and plans with billing in test mode | Three of four parts built |
+| 5. Service | The shop's own policy and limits, then API keys, mail about waiting questions and a way to leave, and plans with billing in test mode | Built |
 | 6. Hardening | Attack suite, published results | Planned |
 
 Phase 1 came before the crew on purpose, so that the results could say whether several agents beat one. They say: barely, and mostly on safety. A search over the policy waits until a shop has one too long for the prompt. The [plan](docs/PLAN.md) has the reasoning, the failure cases and the costs.
@@ -185,7 +190,7 @@ pnpm check                                  # types, lint and format
 pnpm test                                   # unit, database and durable-run tests
 pnpm exec playwright install chromium       # once
 pnpm test:e2e                               # the real build in a real browser
-pnpm test:razorpay                          # refunds on Razorpay's test mode; needs test keys
+pnpm test:razorpay                          # refunds and a subscription on Razorpay's test mode; needs test keys
 ```
 
 The browser tests run in Chromium only. The last of them fail when the front page gets slow on a slowed phone. `pnpm test` and `pnpm test:e2e` use the server in `.env.local` but create their own databases, `shepley_test` and `shepley_e2e`. Your development data is left alone.
@@ -197,6 +202,7 @@ The browser tests run in Chromium only. The last of them fail when the front pag
 | `src/app`, `src/api` | Pages and API routes, and what a key can do |
 | `src/site` | The data behind the front page, the Results page and the docs |
 | `src/guest` | Guest shops: how one is opened and limited |
+| `src/billing` | The plans, what counts towards them, and the subscription at Razorpay |
 | `src/leaving` | Deleting a guest shop or an account, what is left to do after it, and the download |
 | `src/auth` | Sign-in, roles and the check that runs before every request |
 | `src/db` | Tables, connections and the workspace transaction |

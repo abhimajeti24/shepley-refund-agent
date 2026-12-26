@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ComponentProps } from "react";
 import { most as mostOfLimits } from "@/gate/bounds";
 import { defaultLimits } from "@/gate/limits";
 import { guestLimits } from "@/guest/limits";
@@ -10,15 +11,15 @@ import {
   shopDayNote,
 } from "@/lib/changes";
 import { plural, shortDollars } from "@/lib/format";
-
 import { most } from "@/shop/clause";
 import { builtInDays } from "@/shop/policy";
 import { countedFrom, signInHours, volumeDays } from "@/site/docs";
-import { DocsPage, link, metadataOf } from "../parts";
+import { DocsPage, link, metadataOf, Numbers } from "../parts";
 
 export const metadata = metadataOf("/docs/limits");
 
-type Row = [name: string, start: string, most: string, note?: string];
+type Row = ComponentProps<typeof Numbers>["rows"][number];
+const range = ["Starts at", "At most"] as const;
 const { volume, ...actions } = defaultLimits;
 const amounts: Row[] = limited.flatMap((action): Row[] => {
   const { maxCents } = actions[action];
@@ -72,7 +73,7 @@ export default function Limits() {
                 Above an amount, a person decides. An amount equal to it is
                 still inside the limit.
               </p>
-              <Numbers name="Limit" rows={amounts} />
+              <Numbers head={["Limit", ...range]} rows={amounts} />
               <p>
                 Each of these, and return labels too, can also be set to{" "}
                 <strong>Always ask</strong>. Then a person sees every one,
@@ -83,9 +84,9 @@ export default function Limits() {
                 Once this much has gone out, a person decides about the next
                 refund, store credit, replacement or cancellation:
               </p>
-              <Numbers name="In all" rows={totals} />
+              <Numbers head={["In all", ...range]} rows={totals} />
               <p>These are the numbers in the policy:</p>
-              <Numbers name="Policy" rows={days} />
+              <Numbers head={["Policy", ...range]} rows={days} />
             </>
           ),
         },
@@ -197,42 +198,3 @@ export default function Limits() {
     />
   );
 }
-
-/** What each number starts at and how far it goes. Fits a phone as it is. */
-const Numbers = ({ name, rows }: { name: string; rows: Row[] }) => (
-  <div className="-mx-4 max-w-prose border-y border-line bg-paper sm:mx-0 sm:rounded-sm sm:border-x">
-    <table className="w-full text-left">
-      <thead>
-        <tr className="border-b border-line text-sm">
-          <th scope="col" className="px-4 py-2">
-            {name}
-          </th>
-          <th scope="col" className="py-2 pr-4 text-right whitespace-nowrap">
-            Starts at
-          </th>
-          <th scope="col" className="py-2 pr-4 text-right whitespace-nowrap">
-            At most
-          </th>
-        </tr>
-      </thead>
-      <tbody className="divide-y divide-line">
-        {rows.map(([what, start, highest, note]) => (
-          <tr key={what} className="align-top">
-            <th scope="row" className="px-4 py-2.5 font-normal">
-              {what}
-              {note && (
-                <span className="block text-sm text-slate"> {note}</span>
-              )}
-            </th>
-            <td className="py-2.5 pr-4 text-right whitespace-nowrap">
-              {start}
-            </td>
-            <td className="py-2.5 pr-4 text-right whitespace-nowrap">
-              {highest}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  </div>
-);

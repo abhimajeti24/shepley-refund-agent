@@ -36,6 +36,7 @@ Anyone may open the front page, the docs, the Results and Privacy pages and the 
 |---|---|
 | Every sign-in endpoint that is not on [a short list](src/guest/plugin.ts) or under `/sign-in`, such as adding a passkey, inviting anyone, or renaming or deleting the shop | `tests/flows/guest.flow.test.ts` |
 | Making anyone a guest, or stopping being one | `tests/flows/guest.flow.test.ts` |
+| Changing the plan | `tests/subscription.test.ts`, `tests/plan.test.ts` |
 | Another shop's data, on every API route | `tests/route-isolation.test.ts` |
 
 | Deleting a guest shop | Where it is checked |
@@ -76,9 +77,10 @@ Keys are stored with the sign-in tables, and those have no row-level security. I
 | A shop has 10 active keys. A guest shop has one, and 20 in all, revoked ones too | `tests/keys.test.ts` |
 | A ticket holds an address of 254 characters, a subject of 200 and a message of 10,000 | `tests/tickets.test.ts` |
 | A request is 64 KB at most. What is longer is not read to its end | `tests/api.test.ts` |
+| A shop takes as many cases a month as its plan covers, also when several tickets arrive at once. Samples are not counted, nor a case that a person takes over | `tests/api.test.ts`, `tests/usage.test.ts` |
 | The same ticket sent again with the same `Idempotency-Key` opens no second case, also when both arrive at once | `tests/flows/tickets.flow.test.ts` |
 
-Not covered: whoever has a copy of a key can use it until it is revoked, so look at the list when someone leaves. Requests with a key that does not exist are not counted. Only a guest shop has a limit on how many tickets it takes in all.
+Not covered: whoever has a copy of a key can use it until it is revoked, so look at the list when someone leaves. Requests with a key that does not exist are not counted. A case that a person takes over frees its place in the plan, so a shop that takes over every case is held only by the 60 requests a minute.
 
 ## Mails about cases
 
@@ -97,12 +99,44 @@ Shepley mails the people of a shop when a question has waited, after 5 minutes, 
 
 Not covered: whoever can read the mailbox learns that a case waits, the action and the amount. A mail that failed counts among the 20. Resend keeps sent mail for 30 days, also after the account is deleted.
 
+## Plans and payment
+
+An admin can move a workspace to the Team plan and back. The payment is made on Razorpay's own page, in its test mode, and no money moves.
+
+| What holds | Where it is checked |
+|---|---|
+| Only test keys are taken. A key that does not begin with `rzp_test_` stops the app when it reads its settings, and is refused once more before Razorpay is asked for anything | `tests/env.test.ts`, `tests/billing-calls.test.ts` |
+| Only an admin with a sign-in from the last 24 hours can start or end Team, or is shown the link to pay | `tests/plan.test.ts`, `tests/subscription.test.ts` |
+| Pressing twice, or on two servers at once, makes one subscription | `tests/subscription.test.ts` |
+| To start Team, Shepley sends Razorpay the id of the plan, and nothing about the person or the workspace | `tests/billing-calls.test.ts` |
+| Of Razorpay's answers it keeps the subscription's id, its state, the end of the paid month and the link to pay. No name, address, phone number or card is kept | `tests/billing-calls.test.ts` |
+| The link to pay leads to Razorpay's own host, or it is not used | `tests/billing-calls.test.ts` |
+| The database role that reads the shops' data cannot read subscriptions | `tests/subscription.test.ts` |
+
+Razorpay calls one address here when a subscription changes. **What it sends is never believed.** Events come twice, late and out of order, and a signature shows only who sent one, not that it still holds. So an event only says which subscription to ask about, and Shepley asks Razorpay what holds now.
+
+| What becomes of an event | Where it is checked |
+|---|---|
+| Its signature, HMAC-SHA256 over the bytes as they came, is checked before anything in them is read. A missing or a wrong one is refused | `tests/billing-webhook.test.ts` |
+| One that is more than 25 hours old or more than 5 minutes ahead is refused. Razorpay repeats an event for 24 hours | `tests/billing-webhook.test.ts` |
+| One larger than 64 KB is refused, and not read to its end | `tests/billing-webhook.test.ts` |
+| One that says Team is paid changes nothing if Razorpay, when asked, says otherwise. The same one twice, or the end before the beginning, does no harm | `tests/billing-webhook.test.ts` |
+| One about a subscription that is not here gets the same answer as any other, and Razorpay is not asked | `tests/billing-webhook.test.ts` |
+| When Razorpay cannot be asked, the plan stays as it was, and the answer tells Razorpay to send the event again | `tests/billing-webhook.test.ts` |
+| Nothing out of an event is written to the logs | `tests/billing-webhook.test.ts` |
+| Neither a sign-in nor an API key opens this address | `tests/route-isolation.test.ts` |
+
+Subscriptions are stored with the sign-in tables, and those have no row-level security. In its place every query names the workspace or one subscription.
+
+Not covered: an event with a wrong signature is neither counted nor logged, so a wrong secret shows only in Razorpay's dashboard. When events fail for a whole day, Razorpay stops sending them. Shepley still asks by itself when someone opens the Plan page, and when a ticket comes in that Sandbox has no place for and the paid month is over. If Razorpay does not answer then, Team stays on for three days at most. What a person types on Razorpay's page is kept by Razorpay, and Shepley cannot delete it.
+
 ## Taking the data, and leaving
 
 | The download | Where it is checked |
 |---|---|
 | Only an admin gets it, and only of their own workspace | `tests/export.test.ts`, `tests/route-isolation.test.ts` |
 | It has no API key, no session, and no address or id of the people in the workspace. The customers' addresses and messages are in it | `tests/export.test.ts` |
+| Of the plan it has the name, the state and the end of the paid month, not Razorpay's id or the link to pay | `tests/export.test.ts` |
 | It breaks off when the workspace is deleted, or the person is no longer its admin, or a part cannot be read. So half a file does not look like a whole one | `tests/export.test.ts`, `e2e/leaving.spec.ts` |
 | It is sent as a file to save, never as a page | `tests/export.test.ts` |
 
@@ -115,8 +149,9 @@ Not covered: whoever can read the mailbox learns that a case waits, the action a
 | One transaction deletes every row of the workspace, the person, their sessions and passkeys, and every sign-in link and invitation with their address | `tests/flows/leaving.flow.test.ts` |
 | The other people in the workspace keep their accounts, and another workspace is not touched | `tests/flows/leaving.flow.test.ts` |
 | The runs are ended, and a minute later what they stored at the host is deleted. This too is written down in the transaction, and tried again later if it fails | `tests/flows/leaving.flow.test.ts`, `tests/flows/guest.flow.test.ts` |
+| A subscription that has not ended is cancelled at Razorpay, about a minute later. Its id is written down in that same transaction, and kept until Razorpay has answered | `tests/flows/leaving.flow.test.ts`, `e2e/leaving.spec.ts` |
 
-Not covered: the download needs no recent sign-in, so an admin's stolen session is enough for it. The other people in a workspace are not asked before an admin deletes it, or told. The host keeps ids, names of steps, states and times of runs for up to a year. Runs that began on 25 December 2026 or before are ended, but what they stored goes only with the host's own time, within 66 days. If a workspace stays, the user id of whoever worked in it stays there too when their account is deleted, beside what they did and the mails they were sent. The site's owner can restore the database for up to 6 hours.
+Not covered: the download needs no recent sign-in, so an admin's stolen session is enough for it. If Razorpay does not answer the first few tries after a deletion, the next one comes only when someone opens a guest shop an hour or more later. Until then the subscription goes on at Razorpay, in test mode. The other people in a workspace are not asked before an admin deletes it, or told. The host keeps ids, names of steps, states and times of runs for up to a year. Runs that began on 25 December 2026 or before are ended, but what they stored goes only with the host's own time, within 66 days. If a workspace stays, the user id of whoever worked in it stays there too when their account is deleted, beside what they did and the mails they were sent. The site's owner can restore the database for up to 6 hours.
 
 ## What to expect from the design
 

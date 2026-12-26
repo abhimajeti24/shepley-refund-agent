@@ -165,3 +165,48 @@ export const Names = ({
     </table>
   </div>
 );
+
+/** Two short columns for each name, with a note under it. Fits a phone as it is. */
+export const Numbers = ({
+  head,
+  rows,
+}: {
+  head: readonly [name: string, first: string, second: string];
+  rows: [name: string, first: string, second: string, note?: string][];
+}) => (
+  <div className="-mx-4 max-w-prose border-y border-line bg-paper sm:mx-0 sm:rounded-sm sm:border-x">
+    <table className="w-full text-left">
+      <thead>
+        <tr className="border-b border-line text-sm">
+          <th scope="col" className="px-4 py-2">
+            {head[0]}
+          </th>
+          <th scope="col" className="py-2 pr-4 text-right whitespace-nowrap">
+            {head[1]}
+          </th>
+          <th scope="col" className="py-2 pr-4 text-right whitespace-nowrap">
+            {head[2]}
+          </th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-line">
+        {rows.map(([name, first, second, note]) => (
+          <tr key={name} className="align-top">
+            <th scope="row" className="px-4 py-2.5 font-normal">
+              {name}
+              {note && (
+                <span className="block text-sm text-slate"> {note}</span>
+              )}
+            </th>
+            <td className="py-2.5 pr-4 text-right whitespace-nowrap">
+              {first}
+            </td>
+            <td className="py-2.5 pr-4 text-right whitespace-nowrap">
+              {second}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+);

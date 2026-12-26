@@ -9,6 +9,7 @@ import { TicketForm } from "@/api/tickets";
 import { decide, openAsk } from "@/asks/asks";
 import { askMail, MOST_A_DAY } from "@/asks/mail";
 import { isFresh } from "@/auth/guard";
+import { plans } from "@/billing/plans";
 import { withWorkspace } from "@/db/client";
 import { cases } from "@/db/schema";
 import { most as mostOfLimits } from "@/gate/bounds";
@@ -22,7 +23,7 @@ import {
   limitNames,
   shopDayNote,
 } from "@/lib/changes";
-import { shortDollars } from "@/lib/format";
+import { rupees, shortDollars } from "@/lib/format";
 import { product } from "@/lib/product";
 import { checkProposal, saveProposal } from "@/shop/actions";
 import { most } from "@/shop/clause";
@@ -49,6 +50,7 @@ import Api from "../src/app/(site)/docs/api/page";
 import Decides from "../src/app/(site)/docs/decides/page";
 import Limits from "../src/app/(site)/docs/limits/page";
 import Start from "../src/app/(site)/docs/page";
+import Plans from "../src/app/(site)/docs/plans/page";
 import Recorded from "../src/app/(site)/docs/recorded/page";
 import Front from "../src/app/(site)/page";
 import Privacy from "../src/app/(site)/privacy/page";
@@ -66,6 +68,7 @@ const html: Record<string, string> = {
   "/docs/decides": render(Decides),
   "/docs/limits": render(Limits),
   "/docs/api": render(Api),
+  "/docs/plans": render(Plans),
   "/docs/recorded": render(Recorded),
 };
 /** What a reader sees. Only tags that stand between words leave a space. */
@@ -549,6 +552,65 @@ describe("the other pages", () => {
   });
 });
 
+describe("the plans", () => {
+  const page = shown["/docs/plans"];
+  const source = (file: string) =>
+    readFileSync(file, "utf8").replace(/\s+/g, " ");
+
+  test("each has its price and its cases, as the code has them", () => {
+    for (const { name, paise, cases: covered } of Object.values(plans))
+      expect(page).toContain(
+        ` ${name} ${paise ? rupees(paise) : "Free"} ${covered} `,
+      );
+    expect(page).toContain("Razorpay runs in test mode, and no money moves.");
+  });
+
+  test("what counts is said as the Plan page says it", () => {
+    const plan = source("src/app/(app)/(settings)/plan/shown.tsx");
+    for (const said of [
+      "A case counts when it closes without a person taking it over.",
+      "Cases open now count too, whenever they came.",
+    ]) {
+      expect(plan).toContain(said);
+      expect(page).toContain(said);
+    }
+  });
+
+  test("its buttons, its error and its times are the code's", () => {
+    const buttons = source("src/app/(app)/(settings)/plan/plan-buttons.tsx");
+    for (const name of ["Start Team", "Pay at Razorpay", "End Team"]) {
+      expect(buttons).toContain(name);
+      expect(page).toContain(name);
+    }
+    expect(Object.keys(apiErrors)).toContain("plan_full");
+    expect(page).toContain("is refused with plan_full, and is not kept.");
+    expect(source("src/billing/subscription.ts")).toContain(
+      "const GRACE = 3 * 24 * HOUR;",
+    );
+    expect(page).toContain("Team stays on for three days at most.");
+    expect(source("src/leaving/close.ts")).toContain('await sleep("1m");');
+    expect(page).toContain(
+      "About a minute later the site cancels it at Razorpay.",
+    );
+    expect(page).toContain(
+      `Only an admin can change the plan, with a sign-in from the last ${signInHours} hours.`,
+    );
+  });
+
+  test("no refund on this site reaches Razorpay, and the plans do", () => {
+    const using = globSync("src/**/*.{ts,tsx}")
+      .map((file) => file.replaceAll("\\", "/"))
+      .filter((file) =>
+        readFileSync(file, "utf8").includes("razorpayProvider"),
+      );
+    expect(using).toEqual(["src/shop/razorpay.ts"]);
+    const real = shown["/docs/recorded"];
+    expect(real).toContain("On this site no refund goes to Razorpay.");
+    expect(real).toContain("The payment for the Team plan.");
+    expect(real).not.toContain("no payment provider");
+  });
+});
+
 test("what is said of a no, of credit and of who may answer", () => {
   expect(shown["/docs/decides"]).toContain("An approver or an admin.");
   expect(shown["/docs/decides"]).toContain(
@@ -569,7 +631,7 @@ test("what is said of a no, of credit and of who may answer", () => {
   );
 });
 
-describe("all five", () => {
+describe("all six", () => {
   test("no number is typed into a page, but for what never changes", () => {
     // Styles, headings, code that counts, the least a text may hold, a
     // status, a field's name.

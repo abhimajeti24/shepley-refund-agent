@@ -35,6 +35,13 @@ export const docsPages = [
       "Send tickets from your own system, and read what came of them.",
   },
   {
+    href: "/docs/plans",
+    name: "Plans",
+    title: "Plans",
+    description:
+      "What the two plans cover, what counts, and what happens when one is used up.",
+  },
+  {
     href: "/docs/recorded",
     name: "What is real",
     title: "What is real and what is recorded",

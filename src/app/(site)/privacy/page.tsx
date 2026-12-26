@@ -60,11 +60,12 @@ export default function Privacy() {
         </p>
         <p>
           An account is kept until you delete it on its Account page. This also
-          deletes the workspace, with its orders, cases, answers, keys and
-          settings. The other people in the workspace keep their accounts.
+          deletes the workspace, with its orders, cases, answers, keys, settings
+          and plan. The other people in the workspace keep their accounts.
           Before you delete your account, you can{" "}
           <Link href="/docs#leave" prefetch={false} className={link}>
-            download the workspace&rsquo;s limits, policy, answers and cases
+            download the workspace&rsquo;s plan, limits, policy, answers and
+            cases
           </Link>
           . If you have no workspace, the button is on the page that asks you to
           name one.
@@ -134,6 +135,48 @@ export default function Privacy() {
         <p>
           A revoked key stays in the shop&rsquo;s list. All of this is deleted
           with the shop.
+        </p>
+      </Part>
+
+      <Part title="Plans and payment">
+        <p>
+          The plans are a test. Razorpay runs in test mode, and no money moves.
+          A guest shop cannot change its plan, so Razorpay is told nothing about
+          it.
+        </p>
+        <p>
+          When an admin presses Start Team, the site asks Razorpay for a
+          subscription to that plan. It does not say who you are or which
+          workspace it is for.
+        </p>
+        <p>
+          You pay on Razorpay&rsquo;s own page. Opening it shows Razorpay your
+          IP address, as with any site. Whatever you type there goes to
+          Razorpay, and this site keeps none of it. What Razorpay sends to the
+          site can hold an email address. The site does not store that or write
+          it to a log. Never type a real card.
+        </p>
+        <p>
+          For each subscription the site keeps Razorpay&rsquo;s id for it, its
+          state, the end of the paid month and the link to Razorpay&rsquo;s
+          page. It also keeps when the subscription was made, when Razorpay was
+          last asked about it, when it was asked to end it, and when it said
+          yes. It does not keep who pressed the button. This is deleted with the
+          workspace.
+        </p>
+        <p>
+          Once you delete the workspace, the site cancels its subscription at
+          Razorpay, about a minute later. If Razorpay does not answer, the site
+          tries again a few times, and after that when a visitor opens a guest
+          shop an hour or more later. Until that is done, it keeps the
+          subscription&rsquo;s id.
+        </p>
+        <p>
+          The site cannot delete what Razorpay itself keeps.{" "}
+          <a href="https://razorpay.com/privacy/" className={link}>
+            Razorpay&rsquo;s privacy policy
+          </a>{" "}
+          covers that.
         </p>
       </Part>
 

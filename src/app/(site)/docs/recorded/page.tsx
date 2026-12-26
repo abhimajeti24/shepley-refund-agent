@@ -41,6 +41,16 @@ export default function Recorded() {
                 </dd>
               </div>
               <div>
+                <dt className="font-semibold">In test mode</dt>
+                <dd>
+                  The payment for the Team plan. It is made on Razorpay&rsquo;s
+                  own page with a test card, and no money moves.{" "}
+                  <Link href="/docs/plans" prefetch={false} className={link}>
+                    Plans
+                  </Link>
+                </dd>
+              </div>
+              <div>
                 <dt className="font-semibold">Real</dt>
                 <dd>
                   In a shop you open, the rules, the database, the API, the
@@ -67,7 +77,8 @@ export default function Recorded() {
                 >
                   Those tests
                 </a>{" "}
-                are in the repository only. This site has no payment provider.
+                are in the repository only. On this site no refund goes to
+                Razorpay.
               </p>
               <p>
                 The{" "}

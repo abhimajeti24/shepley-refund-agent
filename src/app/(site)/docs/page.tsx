@@ -128,8 +128,9 @@ export default function Start() {
                 <strong>Delete everything</strong> deletes the workspace with
                 all that is in it, and your own account. You type the
                 workspace&rsquo;s name first, and it takes a sign-in from the
-                last {signInHours} hours. You cannot undo it. The other people
-                in the workspace keep their accounts.{" "}
+                last {signInHours} hours. You cannot undo it. If the workspace
+                is on Team, that ends too. The other people in the workspace
+                keep their accounts.{" "}
                 <Link href="/privacy" prefetch={false} className={link}>
                   What the hosts keep for a while
                 </Link>

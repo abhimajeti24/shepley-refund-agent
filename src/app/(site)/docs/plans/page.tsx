@@ -1,0 +1,147 @@
+import Link from "next/link";
+import { plans } from "@/billing/plans";
+import { rupees } from "@/lib/format";
+import { product } from "@/lib/product";
+import { signInHours } from "@/site/docs";
+import { DocsPage, link, metadataOf, Name, Numbers } from "../parts";
+
+export const metadata = metadataOf("/docs/plans");
+
+export default function Plans() {
+  return (
+    <DocsPage
+      href="/docs/plans"
+      lead={
+        <p>
+          A plan says how many cases a workspace can have in a month.{" "}
+          {product.name} is a resume project, and its plans are a test: Razorpay
+          runs in test mode, and no money moves.
+        </p>
+      }
+      parts={[
+        {
+          id: "two",
+          title: "The two plans",
+          body: (
+            <>
+              <Numbers
+                head={["Plan", "Price a month", "Cases a month"]}
+                rows={Object.values(plans).map(({ name, paise, cases }) => [
+                  name,
+                  paise ? rupees(paise) : "Free",
+                  String(cases),
+                ])}
+              />
+              <p>
+                Every workspace starts on {plans.sandbox.name}, and a guest shop
+                stays on it. The number of cases is all that differs.
+              </p>
+            </>
+          ),
+        },
+        {
+          id: "counts",
+          title: "What counts",
+          body: (
+            <>
+              <p>
+                A case counts when it closes without a person taking it over. It
+                counts in the month in which its action or reply was carried
+                out. A month begins and ends at midnight UTC.
+              </p>
+              <p>
+                Cases open now count too, whenever they came. So a case that is
+                still open on the first day of a month takes a place in the new
+                month.
+              </p>
+              <p>These do not count:</p>
+              <ul className="list-disc space-y-1 pl-6 marker:text-slate">
+                <li>sample cases</li>
+                <li>cases that a person took over</li>
+                <li>
+                  cases in which the action may or may not have gone through
+                </li>
+              </ul>
+              <p>
+                The Plan page, under Settings, shows how many of the
+                month&rsquo;s cases are used.
+              </p>
+            </>
+          ),
+        },
+        {
+          id: "full",
+          title: "When a plan is used up",
+          body: (
+            <>
+              <p>
+                A new ticket from your own system is refused with{" "}
+                <Name>plan_full</Name>, and is not kept. The answer says from
+                which day new tickets are taken again, and names a larger plan
+                where that would help. Send the ticket again then.{" "}
+                <Link href="/docs/api#errors" prefetch={false} className={link}>
+                  All errors
+                </Link>
+              </p>
+              <p>
+                Open cases go on, every case can still be read, and sample cases
+                can still be run. Nobody is charged for extra cases.
+              </p>
+            </>
+          ),
+        },
+        {
+          id: "team",
+          title: "Start or end Team",
+          body: (
+            <>
+              <p>
+                Only an admin can change the plan, with a sign-in from the last{" "}
+                {signInHours} hours. A guest cannot. On this site sign-in links
+                reach only its owner, so for now nobody else can start Team
+                here.
+              </p>
+              <ol className="list-decimal space-y-3 pl-6 marker:text-slate">
+                <li>
+                  On the Plan page, press <strong>Start Team</strong>.
+                </li>
+                <li>
+                  Press <strong>Pay at Razorpay</strong>. Razorpay&rsquo;s own
+                  page opens in a new tab. Pay with the test card that the Plan
+                  page shows. Never type a real one.
+                </li>
+                <li>
+                  Come back to the Plan page. Team begins once Razorpay says
+                  that the payment went through.
+                </li>
+              </ol>
+              <p>
+                Razorpay then charges for it again each month.{" "}
+                <strong>End Team</strong> stops that. Team stays to the end of
+                the paid month, and after that the plan is {plans.sandbox.name}.
+                Team can be started again.
+              </p>
+              <p>
+                If Razorpay cannot take a month&rsquo;s payment, Team stays on
+                while it tries again. That month is not paid, so ending Team
+                then takes it away at once. If Razorpay gives up, the plan is{" "}
+                {plans.sandbox.name}.
+              </p>
+              <p>
+                When the paid month is over and Razorpay does not answer, Team
+                stays on for three days at most.
+              </p>
+              <p>
+                Deleting the workspace ends Team too. About a minute later the
+                site cancels it at Razorpay.{" "}
+                <Link href="/privacy" prefetch={false} className={link}>
+                  What Razorpay is told, and what is kept
+                </Link>
+              </p>
+            </>
+          ),
+        },
+      ]}
+    />
+  );
+}

@@ -30,7 +30,7 @@ export function Leave({
   return (
     <>
       <p className="mt-2">
-        Cases, answers, limits and policy, as one JSON file.
+        Cases, answers, limits, policy and plan, as one JSON file.
       </p>
       {/* No Link: that is for pages, and would ask for the file ahead. */}
       <a
