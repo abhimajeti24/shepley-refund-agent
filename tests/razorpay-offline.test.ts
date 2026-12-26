@@ -177,12 +177,16 @@ describe("what razorpayProvider sends and accepts", () => {
   });
 
   /** The real fetch, against a server on this computer that sends a refund elsewhere. */
-  const sentElsewhere = async (lookup: (key: string) => object | null) => {
+  const sentElsewhere = async (
+    lookup: (key: string) => object | null,
+    tries = 1,
+  ) => {
     const seen: string[] = [];
     let key = "";
     const server = createServer((req, res) => {
       seen.push(`${req.method} ${req.url}`);
-      key = (req.headers["x-refund-idempotency"] as string) ?? key;
+      if (req.method === "POST")
+        key = (req.headers["x-refund-idempotency"] as string) ?? "";
       const found = req.url?.includes("/refunds?") ? lookup(key) : null;
       if (req.url === "/elsewhere" || found)
         res
@@ -201,7 +205,9 @@ describe("what razorpayProvider sends and accepts", () => {
     );
     try {
       const { ws, id } = await paidRefund("pay_x");
-      const outcome = await execute(ws, id, faked()).catch((e) => e);
+      let outcome: unknown;
+      for (let i = 0; i < tries; i++)
+        outcome = await execute(ws, id, faked()).catch((e) => e);
       const shown = await withWorkspace(ws, async (tx) => ({
         states: (await tx.select().from(executions)).map((e) => e.state),
         refs: (await tx.select().from(executions)).map((e) => e.providerRef),
@@ -239,11 +245,17 @@ describe("what razorpayProvider sends and accepts", () => {
   });
 
   test("where Razorpay then shows none, it stays open and the next try looks first", async () => {
-    const { outcome, seen, states } = await sentElsewhere(() => ({
-      items: [],
-    }));
+    /** The key of the last refund that was sent, at each look for it. */
+    const keys: string[] = [];
+    const { outcome, seen, states } = await sentElsewhere((key) => {
+      keys.push(key);
+      return { items: [] };
+    }, 2);
     expect(outcome).toBeInstanceOf(Error);
-    expect(seen).toEqual(asked);
+    const [refund, look] = asked;
+    expect(seen).toEqual([refund, look, look, refund, look]);
+    expect(keys).toEqual(Array(3).fill(expect.stringMatching(/^exe_/)));
+    expect(new Set(keys).size).toBe(1);
     expect(states).toEqual(["pending"]);
   });
 });

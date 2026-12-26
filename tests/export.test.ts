@@ -578,7 +578,8 @@ test("answered while it is read: the file shows none of it", async () => {
         executionId: "x1",
       });
     });
-  // The case is read, and what belongs to it is not yet.
+  // Everything of the page is read but the proposals. Read a moment later, the
+  // new one would be in the file and the decision that made it not.
   const calls = beforeQuery(/ from "proposals"/, answer);
   const [found] = (await download(headers)).file.cases;
   expect(calls.met).toBe(1);

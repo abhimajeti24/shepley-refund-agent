@@ -842,6 +842,8 @@ describe("cancelling", () => {
     const who = await someone();
     await has(who.workspaceId, "active");
     const there = await anotherServer();
+    // It has its connections, so that only the lock can hold it up.
+    await there.standing(who.workspaceId);
     razorpay.before = () => pause(200);
     expect(await Promise.all([cancelPlan(who), there.cancelPlan(who)])).toEqual(
       ["ok", "ok"],

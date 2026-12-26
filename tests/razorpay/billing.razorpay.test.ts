@@ -29,7 +29,11 @@ describe.skipIf(!billing.ready)("subscriptions at Razorpay", () => {
       expect((await billing.cancel(made.id, "now")).status).toBe("cancelled");
       expect((await billing.read(made.id)).status).toBe("cancelled");
     } finally {
-      if (!ended) await billing.cancel(made.id, "now");
+      // Something failed above, and that is what the test must tell.
+      if (!ended)
+        await billing
+          .cancel(made.id, "now")
+          .catch(() => console.error(`cancel it by hand: ${made.id}`));
     }
   });
 });
