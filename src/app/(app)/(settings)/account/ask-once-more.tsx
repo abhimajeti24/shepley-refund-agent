@@ -1,7 +1,14 @@
 "use client";
 
 import { unstable_rethrow } from "next/navigation";
-import { useEffect, useId, useRef, useState, useTransition } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 import { Button } from "@/components/button";
 import { noReply } from "../../answers/buttons";
 
@@ -24,12 +31,15 @@ export function AskOnceMore({
   sure: string;
   /** What `sure` says while it is done. */
   busy: string;
-  /** Leads to sign-in, says that what the page is about has "left", or why not. */
-  act: () => Promise<{ problem: string } | "left">;
+  /**
+   * Leads to sign-in, says that what the page is about has "left", or why not.
+   * Nothing where the page itself shows what came of it.
+   */
+  act: () => Promise<{ problem: ReactNode } | "left" | undefined>;
 }) {
   const words = useId();
   const [asked, setAsked] = useState<boolean | null>(null);
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState<ReactNode>("");
   const [acting, startActing] = useTransition();
   const firstButton = useRef<HTMLButtonElement>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
@@ -47,7 +57,7 @@ export function AskOnceMore({
         if (result === "left") {
           window.location.assign("/");
           await new Promise(() => {}); // busy until the page is gone
-        } else setProblem(result.problem);
+        } else setProblem(result?.problem);
       } catch (e) {
         unstable_rethrow(e); // the way to sign-in
         setProblem(noReply);
@@ -93,9 +103,9 @@ export function AskOnceMore({
         )}
       </div>
       {problem && (
-        <p role="alert" className="mt-3 text-red">
+        <div role="alert" className="mt-3 text-red">
           {problem}
-        </p>
+        </div>
       )}
     </>
   );

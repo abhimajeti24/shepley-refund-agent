@@ -14,12 +14,15 @@ import { leaveAction } from "./actions";
 export function Leave({
   userId,
   workspace,
+  team,
   fresh,
 }: {
   /** Whose screen this is. */
   userId: string;
   /** The workspace's name, which has to be typed. */
   workspace: string;
+  /** Whether it is on Team. */
+  team: boolean;
   /** Whether the sign-in is recent enough to delete it. */
   fresh: boolean;
 }) {
@@ -43,7 +46,7 @@ export function Leave({
       <p id={warning} className="mt-2">
         Its orders, cases, answers, keys and settings are deleted, and so is
         your sign-in. Anyone else in the workspace loses it too, and keeps their
-        account. This can&rsquo;t be undone.
+        account. {team && "Team ends at once too. "}This can&rsquo;t be undone.
       </p>
       {fresh ? (
         <DeleteAll userId={userId} workspace={workspace} warning={warning} />

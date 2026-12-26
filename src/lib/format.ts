@@ -11,12 +11,28 @@ const date = new Intl.DateTimeFormat("en-GB", {
   year: "numeric",
   timeZone: "UTC",
 });
+const time = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "UTC",
+});
+const dayAndMonth = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "long",
+  timeZone: "UTC",
+});
+const inr = new Intl.NumberFormat("en-IN", {
+  style: "currency",
+  currency: "INR",
+  maximumFractionDigits: 0,
+});
 const DAY = 86_400_000;
 
 export const dollars = (cents: number) => money.format(cents / 100);
 /** Without the cents when there are none, as in "$1,000" and "$12.50". */
 export const shortDollars = (cents: number) =>
   dollars(cents).replace(/\.00$/, "");
+export const rupees = (paise: number) => inr.format(paise / 100);
 /**
  * An amount a person typed, in cents: "42", "42.5", "$42" or "1,000.50". Null
  * for anything else. A comma only ever groups thousands, so "100,50" is never
@@ -47,6 +63,9 @@ export const didWhat = (choice: keyof typeof verbs, drafted: boolean) =>
 /** Shepley writes to no customer. Said of a reply on a ticket sent with a key. */
 export const passesOn = "Your own system passes this on to the customer.";
 export const day = (d: Date) => date.format(d);
+/** As in "24 December, 13:05 (UTC)". */
+export const moment = (d: Date) =>
+  `${dayAndMonth.format(d)}, ${time.format(d)} (UTC)`;
 
 /** Calendar days between the promised and the actual day. Never negative. */
 export const daysLate = (due: Date, arrived: Date) =>

@@ -12,6 +12,7 @@ import {
   standing,
   subscribe,
   sync,
+  syncHere,
 } from "@/billing/subscription";
 import { authDb } from "@/db/client";
 import { leave } from "@/leaving/close";
@@ -184,6 +185,7 @@ describe("which plan a workspace has", () => {
     const id = await has(a, status, { end, checked });
     expect(await standing(a)).toEqual({
       plan,
+      holds: plan,
       status,
       until: plan === "team" ? end : null,
       ending: false,
@@ -202,6 +204,7 @@ describe("which plan a workspace has", () => {
     await has(a, "active", { end: nextMonth() });
     expect(await standing(b)).toEqual({
       plan: "sandbox",
+      holds: "sandbox",
       status: null,
       until: null,
       ending: false,
@@ -593,6 +596,46 @@ describe("asking what holds now", () => {
   });
 });
 
+describe("asking for the Plan page", () => {
+  test("keeps the answer about the one that goes on here, and says that it came", async () => {
+    const [a, b] = [await bareWorkspace(), await bareWorkspace()];
+    const end = nextMonth();
+    await has(a, "cancelled", { created: ago(DAY) });
+    await has(a, "created", { there: "active", thereEnd: end });
+    await has(b, "created", { there: "active", thereEnd: end });
+    expect(await syncHere(a)).toBe(true);
+    expect(razorpay.calls).toEqual(["read"]);
+    expect(await standing(a)).toMatchObject({ holds: "team", until: end });
+    expect(await standing(b)).toMatchObject({ holds: "sandbox" });
+  });
+
+  test("nothing goes on: nothing is asked", async () => {
+    const [a, b] = [await bareWorkspace(), await bareWorkspace()];
+    await has(a, "cancelled", { end: nextMonth() });
+    for (const ws of [a, b]) expect(await syncHere(ws)).toBe(true);
+    expect(razorpay.calls).toEqual([]);
+  });
+
+  test("no answer: it says so, asks each time, and the row stays as it was", async () => {
+    const a = await bareWorkspace();
+    const checked = ago(HOUR);
+    await has(a, "active", { end: nextMonth(), checked });
+    razorpay.before = down;
+    for (let i = 0; i < 2; i++) expect(await syncHere(a)).toBe(false);
+    expect(razorpay.calls).toHaveLength(2);
+    expect((await standing(a)).checkedAt).toEqual(checked);
+  });
+
+  test("a mistake of ours is not told as Razorpay's silence", async () => {
+    const a = await bareWorkspace();
+    await has(a, "active", { end: nextMonth() });
+    razorpay.before = () => {
+      throw new Error("Razorpay is not set up");
+    };
+    await expect(syncHere(a)).rejects.toThrow("not set up");
+  });
+});
+
 describe("cancelling", () => {
   test("only an admin, and no guest", async () => {
     const who = await someone();
@@ -886,7 +929,11 @@ describe("the plan for a new ticket", () => {
       const ws = await bareWorkspace();
       const end = new Date(+now - over);
       await has(ws, "active", { end, checked: end, there });
-      return planNow(ws, now);
+      const { plan, holds } = await standing(ws, now);
+      const given = await planNow(ws, now);
+      // The Plan page says the same without asking, and what the row says too.
+      expect([plan, holds]).toEqual(["team", given]);
+      return given;
     };
     expect(await plan(2 * HOUR)).toBe("team");
     expect(await plan(3 * DAY)).toBe("team");

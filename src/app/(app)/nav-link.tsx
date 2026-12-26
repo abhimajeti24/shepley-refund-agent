@@ -17,7 +17,8 @@ export function NavLink({
     | "/account"
     | "/limits"
     | "/policy"
-    | "/keys";
+    | "/keys"
+    | "/plan";
   /** Where it is current, when it leads to one of several pages. */
   pages?: string[];
   children: ReactNode;

@@ -746,7 +746,7 @@ test.describe("the mails about waiting cases", () => {
     const heard = await listen(page);
     await page
       .getByRole("navigation", { name: "Settings" })
-      .getByRole("link", { name: "API keys" })
+      .getByRole("link", { name: "Plan" })
       .focus();
     await page.keyboard.press("Tab");
     await expect(mailMe(page)).toBeFocused();

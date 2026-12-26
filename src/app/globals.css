@@ -194,6 +194,21 @@
   }
 }
 
+/* A meter in our colours. Its own are green on white, also in the dark theme. */
+@utility gauge {
+  @apply appearance-none overflow-hidden rounded-sm border border-slate bg-paper bg-none;
+  /* It stands in the middle one of three rows otherwise, half as high. */
+  &::-webkit-meter-bar {
+    @apply row-span-full rounded-none border-0 bg-paper bg-none;
+  }
+  &::-webkit-meter-optimum-value {
+    @apply bg-ink bg-none;
+  }
+  &::-moz-meter-bar {
+    @apply bg-ink bg-none;
+  }
+}
+
 /* Placeholders wait 300 ms before they show, so a fast page never flashes one. */
 @utility late {
   animation: late 1ms 300ms both;

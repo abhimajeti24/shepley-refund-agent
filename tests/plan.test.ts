@@ -1,0 +1,402 @@
+import { createElement } from "react";
+import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { endAction, startAction } from "@/app/(app)/(settings)/plan/actions";
+import PlanPage from "@/app/(app)/(settings)/plan/page";
+import { Shown, type Who } from "@/app/(app)/(settings)/plan/shown";
+import type { Role } from "@/auth/roles";
+import { BillingDown, billing } from "@/billing/razorpay";
+import type { Standing } from "@/billing/subscription";
+import { person, signIn } from "./helpers/auth";
+import { bareWorkspace, owner } from "./helpers/db";
+
+// What Next.js gives a page and an action.
+let asking = new Headers();
+vi.mock("next/headers", () => ({ headers: async () => asking }));
+vi.mock("next/navigation", async (real) => ({
+  ...(await real<typeof import("next/navigation")>()),
+  useRouter: () => ({}),
+}));
+let log: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  vi.spyOn(billing, "ready", "get").mockReturnValue(true);
+  log = vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => vi.restoreAllMocks());
+
+const link = "https://rzp.io/rzp/MadeUp";
+const end = new Date("2027-01-26T18:30:00Z");
+
+/** What Razorpay is asked, all of which it answers. */
+function razorpay(status = "created") {
+  const calls: string[] = [];
+  const says = (call: string, id: string, is: string) => {
+    calls.push(call);
+    const currentEnd = is === "active" ? end : null;
+    return { id, status: is, currentEnd, url: link, paise: 399_900 };
+  };
+  vi.spyOn(billing, "create").mockImplementation(async () =>
+    says("create", `sub_${crypto.randomUUID().replaceAll("-", "")}`, status),
+  );
+  vi.spyOn(billing, "read").mockImplementation(async (id) =>
+    says("read", id, status),
+  );
+  vi.spyOn(billing, "cancel").mockImplementation(async (id, when) =>
+    says(`cancel ${when}`, id, when === "now" ? "cancelled" : status),
+  );
+  return calls;
+}
+async function signedIn(role: Role = "admin", guest = false) {
+  const ws = await bareWorkspace();
+  const one = await person(ws, role);
+  asking = await signIn(one.email);
+  if (guest)
+    await owner.query(`update auth."user" set guest = true where id = $1`, [
+      one.userId,
+    ]);
+  return { ...one, ws };
+}
+const has = (ws: string, status: string) =>
+  owner.query(
+    `insert into auth.subscription (id, organization_id, status, current_end, url)
+     values ('sub_' || replace(gen_random_uuid()::text, '-', ''), $1, $2, $3, $4)`,
+    [ws, status, status === "active" ? end : null, link],
+  );
+
+describe("the buttons", () => {
+  test("start, end and end again, and the link is in no reply", async () => {
+    const calls = razorpay();
+    const { ws } = await signedIn();
+    expect(await startAction(ws)).toBe("ok");
+    expect(await endAction(ws)).toBe("ok");
+    expect(await endAction(ws)).toBe("none");
+    expect(calls).toEqual(["create", "read", "cancel now"]);
+  });
+
+  test("Team that was started in another tab is not started again", async () => {
+    const calls = razorpay("active");
+    const { ws } = await signedIn();
+    await has(ws, "active");
+    expect(await startAction(ws)).toBe("already");
+    expect(calls).toEqual([]);
+  });
+
+  test.each([
+    "viewer",
+    "approver",
+  ] as const)("refused to a member who is %s, and Razorpay is not asked", async (role) => {
+    const calls = razorpay("active");
+    const { ws } = await signedIn(role);
+    await has(ws, "active");
+    for (const press of [startAction, endAction])
+      expect(await press(ws)).toBe("forbidden");
+    expect(calls).toEqual([]);
+  });
+
+  test("a guest is refused, though they are the admin of their shop", async () => {
+    const calls = razorpay();
+    const { ws } = await signedIn("admin", true);
+    expect(await startAction(ws)).toBe("guest");
+    expect(await endAction(ws)).toBe("forbidden");
+    expect(calls).toEqual([]);
+  });
+
+  test("a sign-in from a day ago, and the screen of another workspace: not asked", async () => {
+    const calls = razorpay("active");
+    const other = await signedIn();
+    const { ws, userId } = await signedIn();
+    for (const theirs of [other.ws, undefined, { ws }])
+      for (const press of [startAction, endAction])
+        expect(await press(theirs)).toBe("elsewhere");
+    await owner.query(
+      "update auth.session set created_at = now() - interval '25 hours' where user_id = $1",
+      [userId],
+    );
+    for (const press of [startAction, endAction])
+      expect(await press(ws)).toBe("stale");
+    expect(calls).toEqual([]);
+  });
+
+  test("no answer is down, and what nobody can tell is lost", async () => {
+    razorpay("active");
+    const { ws } = await signedIn();
+    await has(ws, "active");
+    vi.mocked(billing.read).mockRejectedValueOnce(new BillingDown("silence"));
+    expect(await endAction(ws)).toBe("down");
+    vi.mocked(billing.cancel).mockRejectedValueOnce(
+      new Error("Failed query", { cause: new Error("connection lost") }),
+    );
+    expect(await endAction(ws)).toBe("lost");
+    expect(log.mock.calls.flat()).toEqual([
+      "cancelling a plan: silence",
+      "ending Team: connection lost",
+    ]);
+  });
+});
+
+describe("the page", () => {
+  /** All of it, once Razorpay has answered. */
+  const open = async () => {
+    const stream = await renderToReadableStream(await PlanPage());
+    await stream.allReady;
+    return new Response(stream).text();
+  };
+  const START = "Start Team";
+
+  test("asks only about one that goes on", async () => {
+    const calls = razorpay("active");
+    const { ws } = await signedIn();
+    expect(await open()).toContain(START);
+    await has(ws, "cancelled");
+    expect(await open()).toContain(START);
+    expect(calls).toEqual([]);
+    await has(ws, "created");
+    expect(await open()).toContain("0 of 250 cases used");
+    expect(calls).toEqual(["read"]);
+  });
+
+  test("on a copy that has no keys, nothing is asked and nothing can be pressed", async () => {
+    const calls = razorpay();
+    vi.spyOn(billing, "ready", "get").mockReturnValue(false);
+    const { ws } = await signedIn();
+    for (const status of [null, "active"]) {
+      if (status) await has(ws, status);
+      const html = await open();
+      expect(html).toContain("be changed on this copy of Shepley.");
+      expect(html).not.toContain("<button");
+    }
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("what the page says", () => {
+  const none: Standing = {
+    plan: "sandbox",
+    holds: "sandbox",
+    status: null,
+    until: null,
+    ending: false,
+    endingKnown: false,
+    url: null,
+    checkedAt: null,
+  };
+  const checkedAt = new Date("2026-12-24T13:05:00Z");
+  const team = (more: Partial<Standing> = {}): Standing => ({
+    ...none,
+    plan: "team",
+    holds: "team",
+    status: "active",
+    until: end,
+    url: link,
+    checkedAt,
+    ...more,
+  });
+  const other = (status: string): Standing => ({
+    ...none,
+    status,
+    url: link,
+    checkedAt,
+  });
+  const render = (
+    standing: Standing,
+    {
+      who = "admin" as Who,
+      asked = "answered" as "asking" | "answered" | "silent",
+      used = { closed: 9, open: 3 },
+    } = {},
+  ) => {
+    const html = renderToStaticMarkup(
+      createElement(Shown, {
+        workspace: "ws_1",
+        who,
+        standing,
+        used,
+        now: new Date("2026-12-26T12:00:00Z"),
+        asked,
+      }),
+    );
+    const text = (part: string) =>
+      part
+        .replace(/<[^>]*>/g, " ")
+        .replaceAll("&#x27;", "'")
+        .replace(/\s+/g, " ")
+        .trim();
+    return {
+      html,
+      text: text(html),
+      said: text(html.match(/<output.*?<\/output>/)?.[0] ?? ""),
+      buttons: [...html.matchAll(/<button.*?<\/button>/g)].map(([b]) =>
+        text(b),
+      ),
+    };
+  };
+  const about = "Team can be started again.";
+
+  test.each([
+    ["none", none, "", ["Start Team"]],
+    [
+      "not paid",
+      other("created"),
+      "Team isn't paid yet, so the plan is Sandbox.",
+      ["Ask again", "Stay on Sandbox"],
+    ],
+    [
+      "on",
+      team(),
+      "Paid until 26 Jan 2027 (UTC), then charged again each month.",
+      ["End Team"],
+    ],
+    [
+      "on, and the end is not known",
+      team({ until: null }),
+      "Paid for this month, then charged again each month.",
+      ["End Team"],
+    ],
+    [
+      "ending",
+      team({ ending: true, endingKnown: true }),
+      `Paid until 26 Jan 2027 (UTC), and not charged again. After that the plan is Sandbox, and ${about}`,
+      [],
+    ],
+    [
+      "ending, as far as anyone knows",
+      team({ ending: true }),
+      "Paid until 26 Jan 2027 (UTC). We asked Razorpay to end Team, but it didn't confirm. Ask again.",
+      ["Ask again to end Team"],
+    ],
+    [
+      "a charge that is tried again",
+      team({ status: "pending" }),
+      "Razorpay couldn't take this month's payment and is trying again. Team stays on meanwhile.",
+      ["End Team"],
+    ],
+    [
+      "a charge given up",
+      other("halted"),
+      "Razorpay gave up on this month's payment, so the plan is Sandbox.",
+      ["Start Team"],
+    ],
+    [
+      "paused",
+      other("paused"),
+      "Razorpay paused Team, so the plan is Sandbox.",
+      ["Start Team"],
+    ],
+    [
+      "a word nobody knows",
+      other("authenticated"),
+      "Razorpay calls Team “authenticated” now. The plan is Sandbox until it says “active”.",
+      ["Stay on Sandbox"],
+    ],
+  ])("%s", (_, standing, said, buttons) => {
+    const page = render(standing);
+    expect(page.said).toBe(said);
+    expect(page.buttons).toEqual(buttons);
+    expect(page.text).toContain(
+      standing.holds === "team"
+        ? "Current plan: Team"
+        : "Current plan: Sandbox",
+    );
+    expect(page.text).toContain("₹3,999 a month for 250 cases a month.");
+
+    // Only an admin who signed in lately gets a button that changes it, or the link.
+    for (const who of ["member", "off", "guest", "stale"] as const) {
+      const theirs = render(standing, { who });
+      expect(theirs.said).toBe(said);
+      expect(theirs.html).not.toContain(link);
+      expect(theirs.buttons).toEqual(
+        who === "stale" ? buttons.filter((b) => b === "Ask again") : [],
+      );
+      expect(theirs.text.includes("To change the plan, sign in again.")).toBe(
+        who === "stale" && buttons.length > 0,
+      );
+    }
+    // Nothing to press before Razorpay has answered, and nothing it would change.
+    const early = render(standing, { asked: "asking" });
+    expect(early.said).toBe("Asking Razorpay…");
+    expect(early.buttons).toEqual([]);
+    expect(early.html).not.toContain(link);
+  });
+
+  test("the way to pay", () => {
+    const { html, text } = render(other("created"));
+    expect(html).toMatch(
+      new RegExp(
+        `<a [^>]*href="${link}"[^>]*target="_blank"[^>]*rel="noopener noreferrer"`,
+      ),
+    );
+    for (const said of [
+      "4718 6091 0820 4366",
+      "Pay at Razorpay (opens in a new tab)",
+      "When Razorpay says the payment went through, come back here.",
+    ])
+      expect(text).toContain(said);
+    // Nobody pays for one that is not waiting for it.
+    expect(render(other("halted")).html).not.toContain(link);
+    expect(render(other("authenticated")).html).not.toContain(link);
+  });
+
+  test("what ending does", () => {
+    expect(render(team()).text).toContain(
+      `Ending it keeps Team to the end of the paid month. After that the plan is Sandbox, and ${about}`,
+    );
+    expect(render(team({ status: "pending" })).text).toContain(
+      `This month isn't paid, so ending it takes Team away at once. ${about}`,
+    );
+  });
+
+  test("Razorpay is silent: when it last answered, and the state as it was then", () => {
+    const { said, buttons } = render(team(), { asked: "silent" });
+    expect(said).toBe(
+      "Razorpay didn't answer. This is what it said on 24 December, 13:05 (UTC). Paid until 26 Jan 2027 (UTC), then charged again each month.",
+    );
+    expect(buttons).toEqual(["Ask again", "End Team"]);
+  });
+
+  test("silent for too long: Sandbox, why, and nothing to start or to end", () => {
+    const fallen = team({ holds: "sandbox" });
+    const { said, text, buttons } = render(fallen, { asked: "silent" });
+    expect(said).toBe(
+      "Razorpay last answered on 24 December, 13:05 (UTC). Team was on then, but nobody can tell whether it still is. So the plan is Sandbox until Razorpay answers.",
+    );
+    expect(text).toContain("12 of 50 cases used");
+    expect(buttons).toEqual(["Ask again"]);
+    const stale = render(fallen, { asked: "silent", who: "stale" });
+    expect(stale.text).not.toContain("sign in again");
+  });
+
+  test.each([
+    ["guest", "A guest shop stays on Sandbox."],
+    ["member", "Only an admin can change the plan."],
+    ["off", "Plans can't be changed on this copy of Shepley."],
+  ] as const)("%s: why there is no button", (who, said) => {
+    expect(render(none, { who }).text).toContain(said);
+    expect(render(none).text).not.toContain(said);
+  });
+
+  test("what is used, as words and as the meter that has them for its label", () => {
+    const { html, text } = render(none);
+    expect(text).toContain("12 of 50 cases used in December (UTC)");
+    expect(text).toContain(
+      "A case counts when it closes without a person taking it over. Samples don't count. Cases open now count too, whenever they came.",
+    );
+    const [, id] = html.match(/<p id="([^"]+)"[^>]*>12 of 50/) ?? [];
+    expect(html).toMatch(new RegExp(`<meter [^>]*aria-labelledby="${id}"`));
+    expect(html).toMatch(/<meter [^>]*max="50" value="12"/);
+    expect(text).not.toContain("New tickets");
+  });
+
+  test("all of it used, and more", () => {
+    const full = render(none, { used: { closed: 49, open: 1 } });
+    expect(full.text).toContain("50 of 50 cases used");
+    expect(full.text).toContain(
+      "This workspace has used the 50 cases of its plan for December. New tickets are taken again from 1 January (UTC), or on a larger plan.",
+    );
+    const over = render(none, { used: { closed: 120, open: 0 } });
+    expect(over.text).toContain("120 of 50 cases used");
+    expect(over.html).toMatch(/<meter [^>]*max="50" value="50"/);
+    expect(render(team(), { used: { closed: 120, open: 0 } }).text).toMatch(
+      /120 of 250 cases used(?!.*New tickets)/,
+    );
+  });
+});

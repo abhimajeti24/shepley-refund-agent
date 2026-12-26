@@ -17,6 +17,11 @@ import { BillingDown, billing, Refused, type Remote } from "./razorpay";
 /** What our own row says of a workspace's plan. */
 export type Standing = {
   plan: PlanName;
+  /**
+   * The plan that holds: this one, or Sandbox once Razorpay has not answered for
+   * too long. What `planNow` gives, but nobody is asked for it.
+   */
+  holds: PlanName;
   /** Razorpay's word, or null when there never was a subscription. */
   status: string | null;
   /** The end of the paid month, while the plan is Team. */
@@ -43,6 +48,16 @@ const goesOn = notInArray(subscription.status, ENDED);
 const planOf = (status: string | undefined): PlanName =>
   status === "active" || status === "pending" ? "team" : "sandbox";
 
+type Row = typeof subscription.$inferSelect;
+const old = (row: Row, now: Date) => +now - +row.checkedAt > HOUR;
+const endOf = (row: Row, now: Date) =>
+  row.currentEnd ?? (planOf(row.status) === "team" ? row.checkedAt : now);
+/** The plan by what stands in the row, with the three days of grace. */
+const held = (row: Row | undefined, now: Date): PlanName =>
+  row && +now - +endOf(row, now) > GRACE && old(row, now)
+    ? "sandbox"
+    : planOf(row?.status);
+
 /** The newest. One that goes on always is: no other can start before it ends. */
 async function latest(workspaceId: string) {
   const [row] = await authDb
@@ -61,12 +76,16 @@ async function current(workspaceId: string) {
   return row && !ENDED.includes(row.status) ? row : undefined;
 }
 
-export async function standing(workspaceId: string): Promise<Standing> {
+export async function standing(
+  workspaceId: string,
+  now = new Date(),
+): Promise<Standing> {
   const row = await latest(workspaceId);
   const plan = planOf(row?.status);
   const team = plan === "team";
   return {
     plan,
+    holds: held(row, now),
     status: row?.status ?? null,
     until: team ? row.currentEnd : null,
     ending: team && row.cancelAskedAt !== null,
@@ -128,6 +147,22 @@ export async function sync(id: string): Promise<"ok" | "unknown"> {
   return said ? "ok" : "unknown";
 }
 
+/**
+ * The same for whoever looks at a workspace's plan, about the one that goes on
+ * there, if there is one. False when Razorpay gave no answer.
+ */
+export async function syncHere(workspaceId: string): Promise<boolean> {
+  const row = await current(workspaceId);
+  try {
+    if (row) await sync(row.id);
+    return true;
+  } catch (e) {
+    if (!(e instanceof BillingDown)) throw e;
+    logError("asking about a plan", e);
+    return false;
+  }
+}
+
 /** When `planNow` last asked about a subscription, and that call. */
 const lookedAt = new Map<string, { at: number; done: Promise<unknown> }>();
 
@@ -155,21 +190,17 @@ export async function planNow(
   workspaceId: string,
   now: Date,
 ): Promise<PlanName> {
-  const old = (at: Date) => +now - +at > HOUR;
-  const endOf = (r: typeof subscription.$inferSelect) =>
-    r.currentEnd ?? (planOf(r.status) === "team" ? r.checkedAt : now);
   let row = await latest(workspaceId);
   if (
     row &&
-    endOf(row) < now &&
-    old(row.checkedAt) &&
+    endOf(row, now) < now &&
+    old(row, now) &&
     !ENDED.includes(row.status)
   ) {
     await syncOnce(row.id, +now);
     row = await latest(workspaceId);
   }
-  if (row && +now - +endOf(row) > GRACE && old(row.checkedAt)) return "sandbox";
-  return planOf(row?.status);
+  return held(row, now);
 }
 
 /** What goes on here: one entry for each workspace and what was pressed. */
@@ -317,7 +348,7 @@ export async function cancelPlan(
  * down, whatever stood there before: nobody is told of an end that may not come.
  */
 async function endWithMonth(
-  { id, organizationId, cancelAskedAt }: typeof subscription.$inferSelect,
+  { id, organizationId, cancelAskedAt }: Row,
   asked: string,
 ): Promise<"ok"> {
   const mark = (set: {

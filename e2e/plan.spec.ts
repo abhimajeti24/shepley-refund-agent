@@ -1,0 +1,517 @@
+import type { Page } from "@playwright/test";
+import {
+  askForLink,
+  changePlan,
+  colleague,
+  expect,
+  followLink,
+  linkFor,
+  nameWorkspace,
+  openCases,
+  setRole,
+  signedInADayAgo,
+  signInAsNewPerson,
+  test,
+} from "./fixtures";
+import { inspect } from "./inspect";
+import type { Told } from "./razorpay-stand-in";
+
+// Each test has its own shop, and with it its own subscription.
+test.describe.configure({ timeout: 120_000 });
+
+const razorpay = process.env.RAZORPAY_API as string;
+const main = (page: Page) => page.getByRole("main");
+const button = (page: Page, name: string) =>
+  main(page).getByRole("button", { name, exact: true });
+const link = (page: Page) =>
+  main(page).getByRole("link", { name: /^Pay at Razorpay/ });
+const plan = (page: Page) =>
+  main(page).getByRole("heading", { name: /^Current plan: / });
+const team = (page: Page) =>
+  main(page).getByRole("region", { name: "Team", exact: true });
+const teamHeading = (page: Page) =>
+  main(page).getByRole("heading", { name: "Team", exact: true });
+/** What Razorpay said of Team. */
+const state = (page: Page) => team(page).getByRole("status").first();
+const said = (page: Page) => team(page).getByRole("alert");
+
+const UNPAID = "Team isn't paid yet, so the plan is Sandbox.";
+const PAID =
+  /^Paid until \d+ \w+ \d{4} \(UTC\), then charged again each month\.$/;
+const ENDS =
+  /^Paid until \d+ \w+ \d{4} \(UTC\), and not charged again\. After that the plan is Sandbox, and Team can be started again\.$/;
+const SILENT =
+  /^Razorpay didn't answer\. This is what it said on \d+ \w+, \d\d:\d\d \(UTC\)\./;
+const NOT_THROUGH = "It didn't go through, as far as we know. Press again.";
+const LOST =
+  "No reply came back, so this may or may not have gone through. Reload the page to see.";
+const ELSEWHERE =
+  "You are signed in to another workspace now. Reload the page to see its plan.";
+const OLD = "To change the plan, sign in again. It has been more than a day.";
+
+async function newShop(page: Page) {
+  const email = await signInAsNewPerson(page);
+  await nameWorkspace(page);
+  await page.goto("/plan");
+  return email;
+}
+/** Tells the stand-in what to answer about this one, and gives what it has. */
+async function tell(id: string, told: Partial<Told> = {}): Promise<Told> {
+  const res = await fetch(`${razorpay}/told/${id}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(told),
+  });
+  return (await res.json()) as Told;
+}
+/** Starts Team without paying. Gives the subscription's id. */
+async function startTeam(page: Page) {
+  await button(page, "Start Team").click();
+  await expect(state(page)).toHaveText(UNPAID);
+  const to = (await link(page).getAttribute("href")) as string;
+  expect(to).toMatch(/^http:\/\/localhost:3101\/pay\/sub_\w+$/);
+  return to.split("/").at(-1) as string;
+}
+const inAMonth = () => Math.floor(Date.now() / 1_000) + 30 * 24 * 3_600;
+/** A shop on Team. */
+async function onTeam(page: Page) {
+  const email = await newShop(page);
+  const id = await startTeam(page);
+  await tell(id, { status: "active", current_end: inAMonth() });
+  await page.reload();
+  await expect(state(page)).toHaveText(PAID);
+  return { email, id };
+}
+/** What a browser says when a person leaves the tab, and when they return. */
+const turn = (page: Page, to: "hidden" | "visible") =>
+  page.evaluate((to) => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => to,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, to);
+/** Counts what the page sends at a press. */
+function countSent(page: Page) {
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.headers()["next-action"]) sent.push(r.url());
+  });
+  return sent;
+}
+
+test("an admin starts Team, pays at Razorpay, comes back, and ends it", async ({
+  page,
+  context,
+}) => {
+  await page.clock.install();
+  const outside: string[] = [];
+  page.on("request", (r) => {
+    if (!r.url().startsWith("http://localhost:3100/")) outside.push(r.url());
+  });
+  await newShop(page);
+  await expect(main(page)).toContainText(
+    "This is a test. Razorpay runs in test mode, and no money moves.",
+  );
+  await expect(plan(page)).toHaveText("Current plan: Sandbox");
+  await expect(page.getByRole("meter")).toHaveAccessibleName(
+    /^0 of 50 cases used in \w+ \(UTC\)$/,
+  );
+  await expect(state(page)).toHaveText("");
+  await inspect(page, "Sandbox");
+
+  const id = await startTeam(page);
+  await expect(teamHeading(page)).toBeFocused();
+  await expect(link(page)).toHaveAccessibleName(
+    "Pay at Razorpay (opens in a new tab)",
+  );
+  await expect(link(page)).toHaveAttribute("target", "_blank");
+  await expect(link(page)).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(team(page)).toContainText("4718 6091 0820 4366");
+  await inspect(page, "not paid");
+
+  const opened = context.waitForEvent("page");
+  await link(page).click();
+  const there = await opened;
+  await there.getByRole("button", { name: "Pay" }).click();
+  await expect(there.getByRole("heading")).toHaveText("Payment went through");
+  await there.close();
+
+  // Seen again too soon, nothing is asked. Later it is, once, and by itself.
+  await turn(page, "hidden");
+  const before = (await tell(id)).calls.length;
+  await turn(page, "visible");
+  await page.waitForTimeout(500);
+  expect((await tell(id)).calls).toHaveLength(before);
+  await turn(page, "hidden");
+  await page.clock.fastForward(5_000);
+  await turn(page, "visible");
+  await expect(plan(page)).toHaveText("Current plan: Team");
+  await expect(state(page)).toHaveText(PAID);
+  await expect(page.getByRole("meter")).toHaveAccessibleName(/^0 of 250 cases/);
+  expect((await tell(id)).calls).toHaveLength(before + 1);
+  await expect(link(page)).toHaveCount(0);
+  // The link had the focus, and is gone.
+  await expect(teamHeading(page)).toBeFocused();
+  await inspect(page, "Team");
+  // A page left open asks for nothing.
+  await page.clock.fastForward(3_600_000);
+  await page.waitForTimeout(500);
+  expect((await tell(id)).calls).toHaveLength(before + 1);
+
+  // The account's page knows it.
+  await page.goto("/account");
+  await expect(main(page)).toContainText("Team ends at once too.");
+  await page.goto("/plan");
+
+  await button(page, "End Team").click();
+  await expect(button(page, "Not now")).toBeFocused();
+  await inspect(page, "about to end Team");
+  await button(page, "Not now").click();
+  await expect(button(page, "End Team")).toBeFocused();
+  await button(page, "End Team").click();
+  await button(page, "End it").click();
+  await expect(state(page)).toHaveText(ENDS);
+  await expect(plan(page)).toHaveText("Current plan: Team");
+  await expect(teamHeading(page)).toBeFocused();
+  await expect(team(page).getByRole("button")).toHaveCount(0);
+  await inspect(page, "Team that ends");
+  // The stand-in was asked, and nobody else can have been.
+  expect((await tell(id)).calls.filter((c) => c !== "read")).toEqual([
+    "create",
+    "cancel at_end",
+  ]);
+
+  // Its last day.
+  await tell(id, { status: "cancelled" });
+  await page.reload();
+  await expect(plan(page)).toHaveText("Current plan: Sandbox");
+  await expect(state(page)).toHaveText("");
+  expect(await startTeam(page)).not.toBe(id);
+
+  expect(outside).toEqual([]);
+  const policy = (await page.reload())?.headers()["content-security-policy"];
+  expect(policy).toContain("default-src 'self'");
+  expect(policy).not.toMatch(/https?:|\*/);
+});
+
+test("someone who doesn't pay stays on Sandbox, and the link is dead", async ({
+  page,
+}) => {
+  await newShop(page);
+  const id = await startTeam(page);
+  await button(page, "Ask again").click();
+  await expect(team(page)).toContainText("Razorpay says it isn't paid yet.");
+  await expect(button(page, "Ask again")).toBeFocused();
+  await button(page, "Stay on Sandbox").click();
+  await expect(button(page, "Start Team")).toBeVisible();
+  await expect(teamHeading(page)).toBeFocused();
+  await expect(link(page)).toHaveCount(0);
+  expect((await tell(id)).status).toBe("cancelled");
+});
+
+test("while Razorpay takes its time, the rest is there", async ({ page }) => {
+  const { id } = await onTeam(page);
+  await tell(id, { answers: "waits" });
+  // Not when the time for an answer is over.
+  await page.goto("/plan", { waitUntil: "commit", timeout: 5_000 });
+  await expect(state(page)).toHaveText("Asking Razorpay…");
+  await expect(plan(page)).toHaveText("Current plan: Team");
+  await expect(page.getByRole("meter")).toBeVisible();
+  await expect(team(page).getByRole("button")).toHaveCount(0);
+  await inspect(page, "asking");
+  // Nobody waits for longer than 8 seconds.
+  await expect(state(page)).toHaveText(SILENT, { timeout: 12_000 });
+  await expect(state(page)).toContainText("Paid until");
+  await expect(plan(page)).toHaveText("Current plan: Team");
+  await inspect(page, "no answer");
+
+  // What was there stays until there is something new.
+  await button(page, "Ask again").click();
+  await expect(button(page, "Asking Razorpay…")).toBeFocused();
+  await expect(state(page)).toHaveText(SILENT);
+  await tell(id, { answers: "breaks" });
+  await expect(team(page)).toContainText("Still no answer.");
+  await expect(button(page, "Ask again")).toBeFocused();
+  await tell(id, { answers: "yes" });
+  await button(page, "Ask again").click();
+  await expect(state(page)).toHaveText(PAID);
+  await expect(button(page, "Ask again")).toHaveCount(0);
+  await expect(teamHeading(page)).toBeFocused();
+});
+
+test("an end that nobody confirmed is not promised, and can be asked for again", async ({
+  page,
+}) => {
+  const { id } = await onTeam(page);
+  const end = async (first: string) => {
+    await button(page, first).click();
+    await button(page, "End it").click();
+  };
+  // Not even reached.
+  await tell(id, { answers: "breaks" });
+  await end("End Team");
+  await expect(said(page)).toHaveText(NOT_THROUGH);
+  await expect(state(page)).toHaveText(SILENT);
+  await inspect(page, "an end that did not go through");
+  await tell(id, { answers: "yes" });
+  await page.reload();
+  await expect(state(page)).toHaveText(PAID);
+
+  // Done, and the answer lost.
+  await tell(id, { loses: true });
+  await end("End Team");
+  await expect(state(page)).toHaveText(
+    /^Paid until .* \(UTC\)\. We asked Razorpay to end Team, but it didn't confirm\. Ask again\.$/,
+  );
+  await inspect(page, "an end nobody confirmed");
+  await end("Ask again to end Team");
+  await expect(state(page)).toHaveText(ENDS);
+});
+
+test("a charge that is tried again, given up, and Team started anew", async ({
+  page,
+}) => {
+  const { id } = await onTeam(page);
+  await tell(id, { status: "pending" });
+  await page.reload();
+  await expect(state(page)).toHaveText(
+    "Razorpay couldn't take this month's payment and is trying again. Team stays on meanwhile.",
+  );
+  await expect(plan(page)).toHaveText("Current plan: Team");
+  await expect(button(page, "End Team")).toHaveAccessibleDescription(
+    "This month isn't paid, so ending it takes Team away at once. Team can be started again.",
+  );
+  await inspect(page, "a charge that is tried again");
+  await tell(id, { status: "halted" });
+  await page.reload();
+  await expect(state(page)).toHaveText(
+    "Razorpay gave up on this month's payment, so the plan is Sandbox.",
+  );
+  await expect(plan(page)).toHaveText("Current plan: Sandbox");
+  await inspect(page, "a charge given up");
+  expect(await startTeam(page)).not.toBe(id);
+  expect((await tell(id)).status).toBe("cancelled");
+});
+
+test("more used than the plan covers, and three days without Razorpay", async ({
+  page,
+}) => {
+  const { email, id } = await onTeam(page);
+  await openCases(email, 120);
+  await tell(id, { answers: "breaks" });
+  await changePlan(
+    email,
+    "current_end = now() - interval '4 days', checked_at = now() - interval '4 days'",
+  );
+  await page.reload();
+  await expect(state(page)).toHaveText(
+    /^Razorpay last answered on \d+ \w+, \d\d:\d\d \(UTC\)\. Team was on then, but nobody can tell whether it still is\. So the plan is Sandbox until Razorpay answers\.$/,
+  );
+  await expect(plan(page)).toHaveText("Current plan: Sandbox");
+  await expect(page.getByRole("meter")).toHaveAccessibleName(
+    /^120 of 50 cases used in /,
+  );
+  await expect(main(page)).toContainText(
+    "This workspace has 120 open cases, and its plan covers 50 in a month. New tickets are taken again",
+  );
+  // Neither would work, as nobody can say what there is.
+  await expect(button(page, "Start Team")).toHaveCount(0);
+  await expect(button(page, "End Team")).toHaveCount(0);
+  await inspect(page, "fallen to Sandbox");
+  await tell(id, { answers: "yes" });
+  await button(page, "Ask again").click();
+  await expect(plan(page)).toHaveText("Current plan: Team");
+  await expect(main(page)).not.toContainText("New tickets");
+});
+
+test("a guest's shop stays on Sandbox", async ({ page }) => {
+  await page.goto("/sign-in");
+  await page.getByRole("button", { name: "Open a guest shop" }).click();
+  await expect(page).toHaveURL(/\/asks$/, { timeout: 30_000 });
+  await page.goto("/plan");
+  await expect(team(page)).toContainText("A guest shop stays on Sandbox.");
+  await expect(plan(page)).toHaveText("Current plan: Sandbox");
+  await expect(main(page).getByRole("button")).toHaveCount(0);
+  await inspect(page, "a guest's plan");
+});
+
+test("others see the same without a button or the link, also when the role changed since", async ({
+  page,
+  browser,
+}) => {
+  const owner = await newShop(page);
+  await startTeam(page);
+  const other = await colleague(browser, owner, "viewer");
+  await other.goto("/plan");
+  await expect(state(other)).toHaveText(UNPAID);
+  await expect(team(other)).toContainText("Only an admin can change the plan.");
+  await expect(main(other).getByRole("button")).toHaveCount(0);
+  const source = await (await other.request.get("/plan")).text();
+  expect(source).toContain(UNPAID.slice(-20));
+  expect(source).not.toContain("sub_");
+  await inspect(other, "a viewer's plan");
+  await other.context().close();
+
+  await setRole(owner, "approver");
+  await button(page, "Stay on Sandbox").click();
+  await expect(said(page)).toHaveText("Only an admin can change the plan.");
+  await page.reload();
+  await expect(main(page).getByRole("button")).toHaveCount(0);
+  await expect(link(page)).toHaveCount(0);
+});
+
+test("a sign-in from a day ago signs in again first, and comes back", async ({
+  page,
+}) => {
+  const email = await newShop(page);
+  await signedInADayAgo(email);
+  // The page was open before the day was over.
+  await button(page, "Start Team").click();
+  await expect(said(page)).toContainText(OLD);
+  await page.reload();
+  await expect(team(page)).toContainText(OLD);
+  await expect(button(page, "Start Team")).toHaveCount(0);
+  await inspect(page, "a sign-in from a day ago");
+  await main(page).getByRole("link", { name: "Sign in again" }).click();
+  await expect(page).toHaveURL(/\/sign-in\?next=%2Fplan&again=1$/);
+  await askForLink(page, email);
+  await followLink(page, await linkFor(email));
+  await expect(page).toHaveURL(/\/plan$/);
+  await startTeam(page);
+});
+
+test("a double press sends one, and two tabs share one subscription", async ({
+  page,
+  context,
+}) => {
+  await newShop(page);
+  const other = await context.newPage();
+  await other.goto("/plan");
+  await expect(button(other, "Start Team")).toBeVisible();
+  const sent = countSent(page);
+  await button(page, "Start Team").dblclick();
+  await expect(state(page)).toHaveText(UNPAID);
+  expect(sent).toHaveLength(1);
+  const to = await link(page).getAttribute("href");
+  const id = to?.split("/").at(-1) as string;
+  await startTeam(other);
+  await expect(link(other)).toHaveAttribute("href", to as string);
+
+  // Dropped here, it is gone there too, and a press there says so.
+  await button(page, "Stay on Sandbox").click();
+  await expect(button(page, "Start Team")).toBeVisible();
+  await button(other, "Stay on Sandbox").click();
+  await expect(button(other, "Start Team")).toBeVisible();
+  expect((await tell(id)).calls.filter((c) => c !== "read")).toEqual([
+    "create",
+    "cancel now",
+  ]);
+});
+
+test("Team that was started and paid in another tab is shown at a press", async ({
+  page,
+  context,
+}) => {
+  await newShop(page);
+  const other = await context.newPage();
+  await other.goto("/plan");
+  const id = await startTeam(other);
+  await tell(id, { status: "active", current_end: inAMonth() });
+  await other.reload();
+  await expect(state(other)).toHaveText(PAID);
+  await button(page, "Start Team").click();
+  await expect(plan(page)).toHaveText("Current plan: Team");
+  await expect(state(page)).toHaveText(PAID);
+});
+
+test("a screen of one workspace changes nothing in another", async ({
+  page,
+  context,
+}) => {
+  await newShop(page);
+  const id = await startTeam(page);
+  // Someone else's, in the same browser.
+  await context.clearCookies();
+  const other = await context.newPage();
+  await newShop(other);
+  const theirs = await startTeam(other);
+  await button(page, "Stay on Sandbox").click();
+  await expect(said(page)).toHaveText(ELSEWHERE);
+  for (const one of [id, theirs])
+    expect((await tell(one)).status).toBe("created");
+  // Up to date, it is the other's, and shows nothing of the first.
+  await page.getByRole("button", { name: "Stop all runs" }).click();
+  await expect(link(page)).toHaveAttribute("href", new RegExp(`${theirs}$`));
+  await expect(said(page)).toHaveCount(0);
+});
+
+test("the way back in the browser asks again too", async ({ page }) => {
+  await newShop(page);
+  const id = await startTeam(page);
+  await page.getByRole("link", { name: "Limits", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Limits");
+  await tell(id, { status: "active", current_end: inAMonth() });
+  await page.goBack();
+  await expect(plan(page)).toHaveText("Current plan: Team");
+});
+
+test("a reply that is lost is not told as nothing", async ({ page }) => {
+  await newShop(page);
+  await page.route("**/plan", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await route.fetch();
+    await route.abort();
+  });
+  await button(page, "Start Team").click();
+  await expect(said(page)).toHaveText(LOST);
+  await page.unroute("**/plan");
+  await page.reload();
+  await expect(state(page)).toHaveText(UNPAID);
+});
+
+test("signed out in another tab, a press leads to sign-in", async ({
+  page,
+  context,
+}) => {
+  await newShop(page);
+  await context.clearCookies();
+  await button(page, "Start Team").click();
+  await expect(page).toHaveURL(/\/sign-in$/);
+});
+
+test("by keyboard alone, on a phone's width in the dark", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await newShop(page);
+  const focused = (name: string) =>
+    expect(page.locator(":focus")).toHaveAccessibleName(name);
+  const tab = async (...names: string[]) => {
+    for (const name of names) {
+      await page.keyboard.press("Tab");
+      await focused(name);
+    }
+  };
+  await button(page, "Start Team").focus();
+  await page.keyboard.press("Enter");
+  await focused("Team");
+  await tab(
+    "Pay at Razorpay (opens in a new tab)",
+    "Ask again",
+    "Stay on Sandbox",
+  );
+  const id = (await link(page).getAttribute("href"))?.split("/").at(-1);
+  await tell(id as string, { status: "active", current_end: inAMonth() });
+  await page.keyboard.press("Shift+Tab");
+  await focused("Ask again");
+  await page.keyboard.press("Enter");
+  await expect(plan(page)).toHaveText("Current plan: Team");
+  await focused("Team");
+  await tab("End Team");
+  await page.keyboard.press("Enter");
+  await focused("Not now");
+  await tab("End it");
+  await page.keyboard.press("Enter");
+  await expect(state(page)).toHaveText(ENDS);
+  await focused("Team");
+});

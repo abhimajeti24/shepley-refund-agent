@@ -293,6 +293,22 @@ describe("the screens", () => {
   const ADMIN = "An admin of this workspace can delete it.";
   const LABEL = "Type the workspace’s name to delete it: ";
 
+  test.each([
+    ["active", 1],
+    ["pending", 1],
+    ["created", 0],
+    ["cancelled", 0],
+  ])("a subscription that is %s: whether Team ends too", async (status, times) => {
+    const { ws } = await signedIn();
+    await owner.query(
+      `insert into auth.subscription (id, organization_id, status, url)
+       values ('sub_' || replace(gen_random_uuid()::text, '-', ''), $1, $2, 'https://rzp.io/rzp/x')`,
+      [ws, status],
+    );
+    const said = "and keeps their account. Team ends at once too. This can’t";
+    expect((await page(Account)).split(said)).toHaveLength(times + 1);
+  });
+
   test("an admin finds it last, with the name as it is", async () => {
     await signedIn();
     const shown = await page(Account);
@@ -306,6 +322,7 @@ describe("the screens", () => {
     );
     expect(part).toMatch(/<h3[^>]*>Delete this account and workspace<\/h3>/);
     expect(part).toContain(WARNING);
+    expect(part).not.toContain("Team");
     expect(part.replace(/<[^>]+>/g, "")).toContain(`${LABEL}${NAME}`);
     // Two spaces look like one otherwise.
     expect(part).toMatch(new RegExp(`whitespace-pre-wrap[^>]*>${NAME}<`));

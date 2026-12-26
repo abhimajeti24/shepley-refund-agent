@@ -199,6 +199,22 @@ export const changeAnswer = (owner: string, set: string) =>
     owner,
   ]);
 
+/** Changes the one subscription of this person's shop, as `set` says. */
+export const changePlan = (owner: string, set: string) =>
+  changeOne(
+    `update auth.subscription set ${set} where organization_id = (${shopOf})`,
+    [owner],
+  );
+/** Opens cases in this person's shop that wait for someone, with no run. */
+export const openCases = (owner: string, count: number) =>
+  changeRows(
+    count,
+    `insert into cases (workspace_id, id, from_email, subject, message, state)
+     select (${shopOf}), gen_random_uuid(), 'kim@example.com', 'Hat', 'Torn.', 'waiting'
+     from generate_series(1, $2::int)`,
+    [owner, count],
+  );
+
 export const setRole = (email: string, role: string) =>
   changeOne(
     `update auth.member set role = $2

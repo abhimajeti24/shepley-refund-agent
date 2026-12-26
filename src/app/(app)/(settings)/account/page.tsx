@@ -10,6 +10,7 @@ import {
 } from "@/auth/page";
 import { hasRole, type Role } from "@/auth/roles";
 import { auth } from "@/auth/server";
+import { standing } from "@/billing/subscription";
 import { SignOut } from "@/components/sign-out";
 import { day } from "@/lib/format";
 import { dropData } from "@/lib/log";
@@ -113,6 +114,7 @@ export default async function Account() {
               <Leave
                 userId={member.userId}
                 workspace={workspace?.name ?? ""}
+                team={(await standing(member.workspaceId)).plan === "team"}
                 fresh={await signedInLately()}
               />
             ) : (

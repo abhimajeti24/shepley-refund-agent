@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { signInAgain } from "@/lib/return-path";
-import { named, type Setting } from "./setting";
+import { named } from "./setting";
 
 const toDo = {
   limits: `change ${named.limits}`,
   policy: `change ${named.policy}`,
   keys: "make a key",
   account: "delete it",
+  plan: "change the plan",
 };
 
 /** What an admin cannot do now with a sign-in this old, and the way to. */
@@ -18,7 +19,7 @@ export const SignInAgain = ({
   newTab = false,
 }: {
   /** The page to come back to. */
-  what: Setting | "keys" | "account";
+  what: keyof typeof toDo;
   /** Beside a form, whose values would be lost by leaving the page. */
   newTab?: boolean;
 }) => (

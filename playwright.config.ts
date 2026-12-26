@@ -50,11 +50,19 @@ export default defineConfig({
       workers: 1,
     },
   ],
-  webServer: {
-    command: "pnpm build && pnpm start --port 3100",
-    url: `${origin}/api/health`,
-    timeout: 180_000,
-    stdout: "ignore",
-    stderr: "pipe",
-  },
+  webServer: [
+    {
+      command:
+        "node --experimental-strip-types --no-warnings e2e/razorpay-stand-in.ts",
+      url: process.env.RAZORPAY_API,
+      stderr: "pipe",
+    },
+    {
+      command: "pnpm build && pnpm start --port 3100",
+      url: `${origin}/api/health`,
+      timeout: 180_000,
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+  ],
 });

@@ -6,6 +6,8 @@ import {
   daysLate,
   dollars,
   leftAsIs,
+  moment,
+  rupees,
   whenInWords,
 } from "@/lib/format";
 import { any, lateYes } from "./helpers/answers";
@@ -13,6 +15,17 @@ import { any, lateYes } from "./helpers/answers";
 test("money keeps its cents", () => {
   expect(dollars(8400)).toBe("$84.00");
   expect(dollars(123456)).toBe("$1,234.56");
+});
+
+test("rupees have no paise", () => expect(rupees(399_900)).toBe("₹3,999"));
+
+test("a moment says the day, the time and whose time it is", () => {
+  expect(moment(new Date("2026-12-24T13:05:59Z"))).toBe(
+    "24 December, 13:05 (UTC)",
+  );
+  expect(moment(new Date("2027-01-01T00:00:00Z"))).toBe(
+    "1 January, 00:00 (UTC)",
+  );
 });
 
 test.each([
