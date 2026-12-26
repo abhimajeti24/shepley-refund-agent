@@ -43,6 +43,22 @@ const allFills = (page: Page) =>
 /** The two sections of the demo. */
 const fills = async (page: Page) => (await allFills(page)).slice(0, 2);
 
+/**
+ * The page has stopped gliding. Playwright scrolls a page itself when a button
+ * still moves, and clicks in the same frame. Then the browser drops the scroll
+ * that the click starts. A press 16 ms later is safe, and no visitor is faster.
+ */
+const still = (page: Page) =>
+  expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const before = scrollY;
+        await new Promise((done) => setTimeout(done, 100));
+        return scrollY - before;
+      }),
+    )
+    .toBe(0);
+
 /** What the demo says and shows once its last press decided something. */
 async function decided(
   page: Page,
@@ -56,12 +72,14 @@ async function decided(
   await expect(heading(page, title)).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("status")).toHaveText(said);
   await expect.poll(() => fills(page)).toEqual(colours);
+  await still(page);
 }
 
 const waiting = "Same question. What happens here depends on your answer.";
 const replayed = "This case is replayed from a real run too.";
 
 async function approve(page: Page) {
+  await still(page);
   await button(page, "Approve refund of $95.00").click();
   await decided(page, {
     title: "The refund went out",
@@ -76,6 +94,7 @@ async function approve(page: Page) {
 /** From an open offer: the next case closes with what was just saved. */
 async function save(page: Page) {
   await expect(first(page)).toContainText(demo.offer.when);
+  await still(page);
   await button(page, "Save this answer").click();
   await decided(page, {
     title: "The next case closed by itself",
