@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import type { Tx } from "@/db/client";
 import { executions, proposals, shopActions, shopOrders } from "@/db/schema";
+import { isTestKey } from "@/lib/env";
 import type { StoredProposal } from "./actions";
 import { type Provider, recordInShop } from "./provider";
 
@@ -15,6 +16,17 @@ function idOf({ id }: Refund): string {
   return id;
 }
 
+/** What Razorpay answered. An error never shows the answer: it may name a person. */
+async function answerOf<T>(res: Response, what: string): Promise<T> {
+  if (!res.ok) throw new Error(`Razorpay ${what} failed: ${res.status}`);
+  try {
+    return (await res.json()) as T;
+  } catch {
+    // The error of json() quotes the beginning of what it could not read.
+    throw new Error(`Razorpay ${what} failed: the answer could not be read`);
+  }
+}
+
 /**
  * Refunds through Razorpay's test mode. The execution id is both the
  * idempotency key and a note on the refund, so a retry can find what an
@@ -27,6 +39,7 @@ export function razorpayProvider(
     const keyId = opts.keyId ?? process.env.RAZORPAY_KEY_ID;
     const keySecret = opts.keySecret ?? process.env.RAZORPAY_KEY_SECRET;
     if (!keyId || !keySecret) throw new Error("Razorpay keys are not set");
+    if (!isTestKey(keyId)) throw new Error("RAZORPAY_KEY_ID is not a test key");
     return fetch(`${api}${path}`, {
       ...init,
       headers: {
@@ -67,11 +80,7 @@ export function razorpayProvider(
           }),
         },
       );
-      if (!res.ok)
-        throw new Error(
-          `Razorpay refund failed: ${res.status} ${await res.text()}`,
-        );
-      const refund = (await res.json()) as Refund;
+      const refund = await answerOf<Refund>(res, "refund");
       return recordInShop(tx, key, p, idOf(refund));
     },
 
@@ -97,12 +106,8 @@ export function razorpayProvider(
         `/payments/${encodeURIComponent(payment)}/refunds?count=100`,
         { method: "GET" },
       );
-      if (!res.ok)
-        throw new Error(
-          `Razorpay lookup failed: ${res.status} ${await res.text()}`,
-        );
       // ponytail: the newest 100 refunds on one payment; a payment refunded more often needs paging
-      const { items } = (await res.json()) as { items: Refund[] };
+      const { items } = await answerOf<{ items: Refund[] }>(res, "lookup");
       const found = items.find(
         (r) => !Array.isArray(r.notes) && r.notes?.execution_id === key,
       );

@@ -20,3 +20,9 @@ export function pointAtTestDatabase(database: string) {
   // reads .env.local by itself, for what is not set.
   process.env.LIVE_MODEL = "off";
 }
+
+/** Only pnpm test:razorpay may reach Razorpay: no other test has a key for it. */
+export function forgetRazorpay() {
+  for (const name of Object.keys(process.env))
+    if (name.startsWith("RAZORPAY_")) delete process.env[name];
+}

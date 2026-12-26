@@ -1,5 +1,14 @@
 import { z } from "zod";
 
+/** The only keys Shepley talks to Razorpay with: no real money moves with these. */
+export const isTestKey = (keyId: string) => keyId.startsWith("rzp_test_");
+
+/** An empty one counts as not set, as in a copy of .env.example. */
+const setting = z
+  .string()
+  .optional()
+  .transform((value) => value || undefined);
+
 const schema = z
   .object({
     DATABASE_URL: z.string().min(1),
@@ -12,9 +21,38 @@ const schema = z
     MAIL_FROM: z.string().min(1).optional(),
     /** Whether a case without a recording may ask the model, which costs money. */
     LIVE_MODEL: z.enum(["off", "on"]).default("off"),
+    /** The two keys may stand alone, for the refund tests. Plans need all four. */
+    RAZORPAY_KEY_ID: setting,
+    RAZORPAY_KEY_SECRET: setting,
+    RAZORPAY_WEBHOOK_SECRET: setting,
+    RAZORPAY_TEAM_PLAN: setting,
+    /** Stands in for Razorpay in the browser tests. */
+    RAZORPAY_API: setting,
     VERCEL_ENV: z.string().optional(),
   })
   .superRefine((e, ctx) => {
+    const refuse = (name: keyof typeof e, message: string) =>
+      ctx.addIssue({ code: "custom", path: [name], message });
+    const keys = ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET"] as const;
+    const plan = ["RAZORPAY_WEBHOOK_SECRET", "RAZORPAY_TEAM_PLAN"] as const;
+    const all = [...keys, ...plan];
+    const set = all.filter((name) => e[name]);
+    if (set.length)
+      for (const name of plan.some((n) => e[n]) ? all : keys)
+        if (!e[name]) refuse(name, `needed with ${set.join(" and ")}`);
+    if (e.RAZORPAY_KEY_ID && !isTestKey(e.RAZORPAY_KEY_ID))
+      refuse("RAZORPAY_KEY_ID", "must begin with rzp_test_");
+    if (e.RAZORPAY_WEBHOOK_SECRET && e.RAZORPAY_WEBHOOK_SECRET.length < 32)
+      refuse("RAZORPAY_WEBHOOK_SECRET", "must have 32 characters or more");
+    if (e.RAZORPAY_TEAM_PLAN && !/^plan_\w+$/.test(e.RAZORPAY_TEAM_PLAN))
+      refuse("RAZORPAY_TEAM_PLAN", "must begin with plan_");
+    if (e.RAZORPAY_API) {
+      // To the end: http://localhost:1@example.com is an address at example.com.
+      if (!/^http:\/\/localhost:\d+$/.test(e.RAZORPAY_API))
+        refuse("RAZORPAY_API", "must be http://localhost: and a port");
+      if (e.VERCEL_ENV) refuse("RAZORPAY_API", "must not be set on Vercel");
+    }
+
     // Better Auth marks the session cookie Secure only on an https address.
     if (
       e.VERCEL_ENV === "production" &&

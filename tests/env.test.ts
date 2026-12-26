@@ -57,3 +57,97 @@ test("the model is off until someone turns it on", () => {
   // A word it does not know stops the app. It must not count as either.
   expect(() => loadEnv({ ...ok, LIVE_MODEL: "true" })).toThrow(/LIVE_MODEL/);
 });
+
+const keys = {
+  RAZORPAY_KEY_ID: "rzp_test_MadeUp",
+  RAZORPAY_KEY_SECRET: "made-up-secret",
+};
+const plan = {
+  RAZORPAY_WEBHOOK_SECRET: "w".repeat(32),
+  RAZORPAY_TEAM_PLAN: "plan_MadeUp",
+};
+const messageOf = (more: Record<string, string>) => {
+  try {
+    loadEnv({ ...ok, ...more });
+  } catch (error) {
+    return (error as Error).message;
+  }
+  return "accepted";
+};
+
+test("Razorpay may be left out, have its two keys, or have all four", () => {
+  for (const more of [{}, keys, { ...keys, ...plan }])
+    expect(loadEnv({ ...ok, ...more })).toMatchObject(more);
+});
+
+test("an empty setting of Razorpay counts as not set", () => {
+  const none = Object.fromEntries(
+    Object.keys({ ...keys, ...plan, RAZORPAY_API: "" }).map((n) => [n, ""]),
+  );
+  expect(loadEnv({ ...ok, ...none }).RAZORPAY_KEY_ID).toBeUndefined();
+  expect(loadEnv({ ...ok, ...none, ...keys })).toMatchObject(keys);
+});
+
+test("any other part of the four is refused with the names that are missing", () => {
+  const all = { ...keys, ...plan };
+  const names = Object.keys(all) as (keyof typeof all)[];
+  // Every choice of the four but none, the two keys, and all.
+  for (let bits = 1; bits < 15; bits++) {
+    const set = names.filter((_, i) => bits & (1 << i));
+    if (bits === 3) continue;
+    const message = messageOf(
+      Object.fromEntries(set.map((name) => [name, all[name]])),
+    );
+    const needed = set.some((name) => name in plan) ? names : names.slice(0, 2);
+    for (const name of names)
+      expect(message.includes(`${name}: `), `${name}, with ${set}`).toBe(
+        needed.includes(name) && !set.includes(name),
+      );
+    for (const value of Object.values(all))
+      expect(message).not.toContain(value);
+  }
+});
+
+test("a live key of Razorpay is refused, and not printed", () => {
+  for (const id of ["rzp_live_MadeUp", "MadeUp", " rzp_test_MadeUp"]) {
+    const message = messageOf({ ...keys, RAZORPAY_KEY_ID: id });
+    expect(message).toMatch(/RAZORPAY_KEY_ID: must begin with rzp_test_/);
+    expect(message).not.toContain("MadeUp");
+  }
+});
+
+test("a short webhook secret and a plan of another form are refused, and not printed", () => {
+  const message = messageOf({
+    ...keys,
+    RAZORPAY_WEBHOOK_SECRET: "v".repeat(31),
+    RAZORPAY_TEAM_PLAN: "sub_MadeUp",
+  });
+  expect(message).toMatch(/RAZORPAY_WEBHOOK_SECRET: /);
+  expect(message).toMatch(/RAZORPAY_TEAM_PLAN: /);
+  expect(message).not.toMatch(/vvv|MadeUp/);
+});
+
+test("Razorpay's address can only be replaced by one on this computer", () => {
+  const local = { RAZORPAY_API: "http://localhost:3101" };
+  expect(loadEnv({ ...ok, ...local })).toMatchObject(local);
+  for (const other of [
+    "https://api.razorpay.com",
+    "https://localhost:3101",
+    "http://localhost.example.com:3101",
+    // Each of these begins like the right one and goes elsewhere.
+    "http://localhost:3101@example.com",
+    "http://localhost:@example.com",
+    "http://localhost:3101/@example.com",
+  ]) {
+    const message = messageOf({ RAZORPAY_API: other });
+    expect(message, other).toMatch(/RAZORPAY_API: /);
+    expect(message).not.toContain(other);
+  }
+});
+
+test("Razorpay's address is never replaced on Vercel", () => {
+  for (const VERCEL_ENV of ["production", "preview", "development"])
+    expect(
+      messageOf({ RAZORPAY_API: "http://localhost:3101", VERCEL_ENV }),
+    ).toMatch(/RAZORPAY_API: /);
+});

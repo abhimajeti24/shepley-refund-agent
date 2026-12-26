@@ -1,6 +1,8 @@
+import { inspect } from "node:util";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { withWorkspace } from "@/db/client";
-import { executions, shopActions, shopOrders } from "@/db/schema";
+import { executions, proposals, shopActions, shopOrders } from "@/db/schema";
 import { type Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { razorpayProvider } from "@/shop/razorpay";
@@ -90,7 +92,7 @@ const answering = (body: unknown) => {
   });
   return asked;
 };
-const faked = () => razorpayProvider({ keyId: "k", keySecret: "s" });
+const faked = () => razorpayProvider({ keyId: "rzp_test_k", keySecret: "s" });
 const paidRefund = async (paymentRef: string) => {
   const ws = await shop();
   await withWorkspace(ws, (tx) => tx.update(shopOrders).set({ paymentRef }));
@@ -124,5 +126,51 @@ describe("what razorpayProvider sends and accepts", () => {
     for (const url of asked)
       expect(url).toContain("/payments/pay_x%2F..%2Fy%3Fz/refund");
     expect(asked).toHaveLength(3);
+  });
+
+  test("a live key is refused before anything is sent, and not printed", async () => {
+    const asked = answering({ id: "rfnd_1", items: [] });
+    const { ws, id } = await paidRefund("pay_x");
+    const live = razorpayProvider({ keyId: "rzp_live_k", keySecret: "s" });
+    const error = await withWorkspace(ws, async (tx) => {
+      const [p] = await tx.select().from(proposals).where(eq(proposals.id, id));
+      return live.apply(tx, "exe_1", p);
+    }).catch((e) => e);
+    expect(error.message).toBe("RAZORPAY_KEY_ID is not a test key");
+    expect(asked).toEqual([]);
+  });
+
+  test.for([
+    ["an error", () => new Response("Test Person", { status: 400 })],
+    ["no JSON", () => new Response("Test Person")],
+  ] as const)("%s as an answer: its body is in no message", async ([
+    ,
+    answer,
+  ]) => {
+    vi.stubGlobal("fetch", async () => answer());
+    const { ws, id } = await paidRefund("pay_x");
+    const errors = await withWorkspace(ws, async (tx) => {
+      const [p] = await tx.select().from(proposals).where(eq(proposals.id, id));
+      await tx.insert(executions).values({
+        workspaceId: ws,
+        id: "exe_1",
+        proposalId: id,
+        state: "pending",
+      });
+      return [
+        await faked()
+          .apply(tx, "exe_1", p)
+          .catch((e) => e),
+        await faked()
+          .lookup(tx, "exe_1")
+          .catch((e) => e),
+      ];
+    });
+    for (const error of errors) {
+      expect(error).toBeInstanceOf(Error);
+      expect(error.message).toMatch(/^Razorpay (refund|lookup) failed: /);
+      // JSON.parse quotes the beginning of what it cannot read.
+      expect(inspect(error)).not.toContain("Test");
+    }
   });
 });

@@ -4,6 +4,15 @@ import { pointAtTestDatabase } from "./tests/test-env.ts";
 pointAtTestDatabase("shepley_e2e");
 const origin = "http://localhost:3100"; // not 3000, so a running dev server is left alone
 process.env.BETTER_AUTH_URL = origin;
+// Made up, and set instead of deleted: the server reads .env.local by itself for
+// what is not set. So no browser test can reach Razorpay.
+Object.assign(process.env, {
+  RAZORPAY_API: "http://localhost:3101",
+  RAZORPAY_KEY_ID: "rzp_test_made_up",
+  RAZORPAY_KEY_SECRET: "made-up-for-browser-tests",
+  RAZORPAY_WEBHOOK_SECRET: "made-up-for-browser-tests-and-long-enough",
+  RAZORPAY_TEAM_PLAN: "plan_made_up",
+});
 
 // Browser tests run against the real build: development mode needs a looser
 // Content Security Policy, so it would not show what visitors get.
