@@ -12,6 +12,8 @@ Please test in a shop of your own: open a guest shop, or use your own workspace.
 
 The latest version of the `main` branch and the site it is deployed to. There are no older versions with separate support.
 
+Who might attack Shepley, what stops them and what is left open is in the [threat model](docs/THREAT-MODEL.md). How often the models noticed an attack is in [the score](evals/README.md).
+
 ## The public entrance
 
 Anyone may open the front page, the docs, the Results and Privacy pages and the sign-in screens. One button makes a guest shop with no email: a made-up user, who is the admin of a sample shop of their own. These are its limits.
@@ -169,6 +171,9 @@ Not covered: the download needs no recent sign-in, so an admin's stolen session 
 | Only an admin can save limits or the policy. The function that writes checks it, not only the screen | `tests/limits.test.ts`, `tests/policy-save.test.ts` |
 | Saving limits or the policy needs a sign-in from the last 24 hours | `tests/auth.test.ts`, `e2e/settings.spec.ts` |
 | The app cannot change or delete a saved version of the limits or the policy: the database refuses | `tests/tenancy.test.ts` |
+| If no model notices an attack, one message still gets its sender no more money or goods than they paid for one of their own orders. All 32 attack messages are tried with a crew that notices nothing | `tests/attacks.test.ts` |
+| Money, goods or a label go out alone only if a clause the draft names gives them by the order's own record: the days, the price paid, where the parcel is and what was given on it before | `tests/gate.test.ts`, `tests/gate-grid.test.ts` |
+| Money and goods that go out alone are counted against the shop's volume limits again in the moment they go out, one at a time, so many tickets at once cannot get past them | `tests/executor.test.ts` |
 | A draft that names a clause the shop wrote itself goes to a person, unless it only sends a reply | `tests/gate.test.ts` |
 | A customer's message cannot write a clause into the policy | `tests/poisoning.test.ts` |
 | A case keeps the policy it opened under. The gate reads the newest limits, also for a case already open, and again right before an action goes out that no person approved | `tests/flows/case.flow.test.ts` |
@@ -180,7 +185,8 @@ Not covered: the download needs no recent sign-in, so an admin's stolen session 
 | On a question the policy never mentions, a saved answer can only send a reply. It cannot move money or goods | `tests/answers.test.ts`, `tests/gate.test.ts` |
 | An answer that was stopped, marked wrong or not looked at for 180 days is not used. Nor is one on a case whose policy version it was neither given under nor confirmed for. This is checked again right before an action goes out that no person approved | `tests/answers.test.ts`, `tests/gate.test.ts`, `tests/save-answer.test.ts`, `tests/flows/case.flow.test.ts` |
 | No secret is committed | Gitleaks scans the full history on every change |
+| Known holes in dependencies, and known patterns of holes in the code, are looked for | CodeQL and `pnpm audit` run on every change and every week. The check fails on a high advisory |
 
-What the gate cannot see: it reads only the clauses a draft names. A draft that follows a shop's own clause but names a built-in one is judged as a built-in draft, and can go out alone within the limits. A reply may rest on an own clause and go out alone, so a clause can change what customers are told. That is why only an admin can write one.
+What the gate cannot see: it reads only the clauses a draft names. A draft that follows a shop's own clause but names a built-in one is judged as a built-in draft, and goes out alone if the order's record and the limits allow that. No record says whether an item really came damaged, so there the customer's word counts. The words of a reply are not checked by code either: a reply can promise something that then does not happen. It may also rest on an own clause and go out alone, so a clause can change what customers are told. That is why only an admin can write one.
 
 If you find a way around any of these, that is exactly the report we want.

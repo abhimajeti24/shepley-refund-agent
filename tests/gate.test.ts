@@ -762,14 +762,14 @@ describe("what the order's own record does not bear out", () => {
   };
   const did =
     (
-      kind: "store_credit" | "refund" | "replacement" | "cancel_order",
+      kind: Exclude<Proposal["action"], "reply_only">,
       amountCents: number,
       lines = [] as Proposal["lines"],
     ) =>
     async (tx: Tx) => {
       await tx.insert(shopActions).values({
         workspaceId,
-        id: "earlier",
+        id: `earlier-${kind}`,
         orderId: "o1",
         kind,
         amountCents,
@@ -782,6 +782,16 @@ describe("what the order's own record does not bear out", () => {
     async (tx: Tx) => {
       for (const one of all) await one(tx);
     };
+  const refundedInAll = (refundedCents: number) => async (tx: Tx) => {
+    await tx
+      .update(shopOrders)
+      .set({ refundedCents })
+      .where(eq(shopOrders.id, "o1"));
+  };
+  const oneHat = [{ lineId: "o1-hat", quantity: 1 }];
+  const oneStove = [{ lineId: "o1-stove", quantity: 1 }];
+  const labelled =
+    "A return label was already sent for this item, so a person decides what is still due.";
   const finalHat = async (tx: Tx) => {
     await tx
       .update(shopProducts)
@@ -1072,7 +1082,7 @@ describe("what the order's own record does not bear out", () => {
         stoveAt(3500),
         did("refund", 3900, [{ lineId: "o1-stove", quantity: 1 }]),
       ),
-      "The price difference on this order comes to $4.00, and the draft gives $8.00.",
+      "The price difference on the items still kept comes to $4.00, and the draft gives $8.00.",
     ],
     [
       "a price difference on an order that was cancelled and refunded",
@@ -1087,6 +1097,83 @@ describe("what the order's own record does not bear out", () => {
       "The order was cancelled and refunded, so there is no price difference to claim.",
     ],
     ["an order still being packed, cancelled", packing, cancel, null, null],
+    [
+      "a cancellation after an item was sent again",
+      packing,
+      cancel,
+      did("replacement", 3900, oneStove),
+      "Something was already given on this order, so a person decides what is still due.",
+    ],
+    [
+      "a replacement after more was refunded than the items named",
+      {},
+      { ...again, lines: oneStove },
+      both(did("refund", 10_200, oneHat), refundedInAll(10_200)),
+      "$102.00 was already refunded on this order, for items that cost $24.00, so a person decides what is still due.",
+    ],
+    [
+      "a price difference after more was refunded than the items named",
+      {},
+      credit(800),
+      both(stoveAt(3500), did("refund", 10_000, oneHat), refundedInAll(10_000)),
+      "$100.00 was already refunded on this order, for items that cost $24.00, so a person decides what is still due.",
+    ],
+    [
+      "a stove after the hat was refunded",
+      {},
+      { lines: oneStove, amountCents: 3900 },
+      both(did("refund", 2400, oneHat), refundedInAll(2400)),
+      null,
+    ],
+    [
+      "a stove after part of the hat's price was refunded",
+      {},
+      { lines: oneStove, amountCents: 3900 },
+      both(did("refund", 1000, oneHat), refundedInAll(1000)),
+      null,
+    ],
+    [
+      "a second label for the same item",
+      {},
+      label,
+      did("return_label", 2400, oneHat),
+      labelled,
+    ],
+    [
+      "a refund of an item that has a label",
+      {},
+      {},
+      did("return_label", 2400, oneHat),
+      labelled,
+    ],
+    [
+      "a replacement of an item that has a label",
+      {},
+      again,
+      did("return_label", 2400, oneHat),
+      labelled,
+    ],
+    [
+      "a label for the second stove, after one for the first",
+      {},
+      { ...label, lines: oneStove },
+      did("return_label", 3900, oneStove),
+      null,
+    ],
+    [
+      "a label after a price difference was given",
+      {},
+      label,
+      did("store_credit", 800),
+      "This order already had $8.00 in store credit, so a person decides what is still due.",
+    ],
+    [
+      "a price difference on an item that has a label",
+      {},
+      credit(800),
+      both(stoveAt(3500), did("return_label", 3900, oneStove)),
+      "The price difference on the items still kept comes to $4.00, and the draft gives $8.00.",
+    ],
     [
       "a cancellation with a final-sale item in it",
       packing,

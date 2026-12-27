@@ -32,6 +32,7 @@ async function recordOf(tx: Tx, caseId: string, orderNumber: number) {
     .select({
       id: shopOrders.id,
       status: shopOrders.status,
+      refunded: shopOrders.refundedCents,
       ordered: shopOrders.orderedAt,
       written: cases.createdAt,
       due: shopShipments.dueAt,
@@ -67,9 +68,9 @@ async function recordOf(tx: Tx, caseId: string, orderNumber: number) {
     })
     .from(shopActions)
     .where(eq(shopActions.orderId, order.id));
-  const refunded = (lineId: string) =>
+  const units = (lineId: string, ...kinds: (typeof before)[number]["kind"][]) =>
     before
-      .filter((a) => a.kind === "refund")
+      .filter((a) => kinds.includes(a.kind))
       .flatMap((a) => a.lines)
       .reduce((n, l) => n + (l.lineId === lineId ? l.quantity : 0), 0);
   const { ordered, written, due, delivered } = order;
@@ -79,11 +80,20 @@ async function recordOf(tx: Tx, caseId: string, orderNumber: number) {
     ordered: daysBetween(ordered, written),
     due: due && daysBetween(due, written),
     delivered: delivered && daysBetween(delivered, written),
-    lines,
-    /** How far the prices of what was not refunded have fallen, in all. */
-    fell: lines.reduce(
-      (sum, l) =>
-        sum + Math.max(0, l.paid - l.today) * (l.quantity - refunded(l.id)),
+    lines: lines.map((l) => ({
+      ...l,
+      labelled: units(l.id, "return_label"),
+      /** Neither refunded, sent again nor on its way back. */
+      open: l.quantity - units(l.id, "refund", "replacement", "return_label"),
+      /** The customer has it, or its replacement, and keeps it. */
+      kept: l.quantity - units(l.id, "refund", "return_label"),
+    })),
+    /** Whether anything at all was given on it before. */
+    touched: before.length > 0 || order.refunded > 0,
+    refunded: order.refunded,
+    /** What the items cost that those refunds were for. */
+    refundedFor: lines.reduce(
+      (sum, l) => sum + l.paid * units(l.id, "refund"),
       0,
     ),
     /** Store credit given on it before. */
@@ -92,6 +102,28 @@ async function recordOf(tx: Tx, caseId: string, orderNumber: number) {
       0,
     ),
   };
+}
+
+/**
+ * What was given on the order before that this action does not go with, or null.
+ * An item is settled once, and an order never gives back more than was paid. A
+ * person may go past that. After it, code lets nothing more out alone.
+ */
+function givenBefore(
+  record: Awaited<ReturnType<typeof recordOf>>,
+  action: Action,
+  wanted: { labelled: number; open: number; quantity: number }[],
+): string | null {
+  // A replacement has the price of what it stands for, so the credit holds.
+  if (record.credited && action !== "store_credit" && action !== "replacement")
+    return `This order already had ${dollars(record.credited)} in store credit`;
+  if (record.refunded > record.refundedFor)
+    return `${dollars(record.refunded)} was already refunded on this order, for items that cost ${dollars(record.refundedFor)}`;
+  if (action === "cancel_order" && record.touched)
+    return "Something was already given on this order";
+  if (wanted.some((l) => l.labelled && l.quantity > l.open))
+    return "A return label was already sent for this item";
+  return null;
 }
 
 /**
@@ -162,12 +194,19 @@ export async function offRecord(
       return "The order was cancelled and refunded, so there is no price difference to claim.";
     if (record.ordered > days.priceClaimDays)
       return `A price difference can be claimed within ${plural(days.priceClaimDays, "day")} of ordering. This is day ${record.ordered}.`;
-    const { fell, credited } = record;
+    const { credited } = record;
+    const fell = record.lines.reduce(
+      (sum, l) => sum + Math.max(0, l.paid - l.today) * l.kept,
+      0,
+    );
+    const on = record.lines.some((l) => l.kept < l.quantity)
+      ? "the items still kept"
+      : "this order";
     const given = credited
       ? ` ${dollars(credited)} in store credit was already given,`
       : "";
     return credited + (p.amountCents ?? 0) > fell
-      ? `The price difference on this order comes to ${dollars(fell)},${given} and the draft gives ${dollars(p.amountCents ?? 0)}.`
+      ? `The price difference on ${on} comes to ${dollars(fell)},${given} and the draft gives ${dollars(p.amountCents ?? 0)}.`
       : null;
   };
   // The shop's own rules hold the rest: still being packed, and all of it.
@@ -192,8 +231,8 @@ export async function offRecord(
     else why = not;
   }
   if (!borneOut) return why;
-  if (record.credited && (action === "refund" || action === "cancel_order"))
-    return `This order already had ${dollars(record.credited)} in store credit, so a person decides what is still due.`;
+  const before = givenBefore(record, action, wanted);
+  if (before) return `${before}, so a person decides what is still due.`;
   if (action !== "refund") return null;
   const paid = wanted.reduce((sum, l) => sum + l.quantity * l.paid, 0);
   return p.amountCents === paid
