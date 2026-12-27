@@ -594,7 +594,7 @@ test("the files have the mails of a day as the code has them", () => {
   const { aDay, forCases, linksToOne } = mailLimits;
   const said = {
     "README.md": [
-      `gets ${MOST_A_DAY} a day at most. The whole site sends ${forCases} at most.`,
+      `gets ${MOST_A_DAY} a day at most. Of the ${aDay} mails that the whole site may send in a day, at most ${forCases} are of this kind.`,
     ],
     "SECURITY.md": [
       `The whole site sends ${aDay} at most`,

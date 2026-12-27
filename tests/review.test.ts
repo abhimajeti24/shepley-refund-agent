@@ -538,4 +538,10 @@ test("the script makes a pair that the login takes, and keeps nothing", async ()
   expect(right.status).toBe(200);
   const other = await login({ username, password: two.word });
   expect(other.status).toBe(401);
+  // It has nothing that could write to a file or send something away.
+  const code = readFileSync("scripts/review-login.mjs", "utf8");
+  expect(code.match(/^import .*$/gm)).toEqual([
+    'import { createHash, randomBytes } from "node:crypto";',
+  ]);
+  expect(code).not.toMatch(/import\(|require|process|fetch|WebSocket/);
 });

@@ -4,7 +4,7 @@ import { type AddressInfo, createServer } from "node:net";
 import { inspect } from "node:util";
 import { count, sql } from "drizzle-orm";
 import pg from "pg";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { requireMember } from "@/auth/guard";
 import { currentUser, currentWorkspace, pageMember } from "@/auth/page";
 import { authTransaction, withWorkspace } from "@/db/client";
@@ -70,21 +70,30 @@ describe("lost database connections", () => {
   });
 
   // `pg` tells of it as an event too, and one that nobody hears ends the program.
-  test("halfway through the migrations is an error like any other", async () => {
-    // Lets anyone in, and hangs up at the first query.
+  // Drizzle then tries to roll back, and that fails for a reason of its own.
+  test("halfway through the migrations, and the error says so", async () => {
+    // Lets anyone in, says yes to everything up to `begin`, and then hangs up.
     const server = createServer((socket) => {
+      const ready = "Z\0\0\0\x05I";
+      let begun = false;
       socket.on("error", () => {});
       socket.once("data", () => {
-        socket.write("R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I");
-        socket.once("data", () => socket.destroy());
+        socket.write(`R\0\0\0\x08\0\0\0\0${ready}`);
+        socket.on("data", (query) => {
+          if (begun) return socket.end();
+          begun = query.includes("begin");
+          socket.write(`C\0\0\0\x07OK\0${ready}`);
+        });
       });
+    });
+    onTestFinished(() => {
+      server.close();
     });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     const { port } = server.address() as AddressInfo;
     await expect(
       runMigrations(`postgres://u:p@127.0.0.1:${port}/db`),
-    ).rejects.toThrow();
-    server.close();
+    ).rejects.toThrow(/^Connection terminated unexpectedly$/);
   });
 });
 

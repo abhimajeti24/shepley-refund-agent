@@ -2,14 +2,24 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 
-async function asOwner<T>(url: string, fn: (client: pg.Client) => Promise<T>) {
+/** Runs `fn` on a connection of its own, and closes it. */
+export async function withClient<T>(
+  url: string,
+  fn: (client: pg.Client) => Promise<T>,
+) {
   const client = new pg.Client({ connectionString: url });
   // A lost connection fails the query, and comes as an event as well. With
   // nobody listening, that one stops the program, and Node prints all of it.
-  client.on("error", () => {});
+  let lost: Error | undefined;
+  client.on("error", (e) => {
+    lost ??= e;
+  });
   await client.connect();
   try {
     return await fn(client);
+  } catch (e) {
+    // A rollback that is tried after it fails too, and would hide the reason.
+    throw lost ?? e;
   } finally {
     await client.end();
   }
@@ -55,7 +65,7 @@ export function ensureRoles(
   ownerUrl: string,
   passwords: { app: string; auth: string },
 ): Promise<void> {
-  return asOwner(ownerUrl, async (client) => {
+  return withClient(ownerUrl, async (client) => {
     for (const [role, password] of [
       ["shepley_app", passwords.app],
       ["shepley_auth", passwords.auth],
@@ -73,7 +83,7 @@ export function ensureRoles(
 }
 
 export function runMigrations(ownerUrl: string): Promise<void> {
-  return asOwner(ownerUrl, (client) =>
+  return withClient(ownerUrl, (client) =>
     migrate(drizzle(client), { migrationsFolder: "drizzle" }),
   );
 }

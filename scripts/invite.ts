@@ -5,8 +5,9 @@
 // Reads .env.local unless AUTH_DATABASE_URL is already set.
 import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
-import pg from "pg";
+import type pg from "pg";
 import { z } from "zod";
+import { withClient } from "../src/db/setup.ts";
 import { isWhole } from "../src/db/url.ts";
 import { logError } from "../src/lib/log.ts";
 
@@ -32,17 +33,13 @@ async function run() {
     throw new Error(
       "AUTH_DATABASE_URL is not a whole address. See .env.example. Nothing was changed.",
     );
-  const client = new pg.Client({ connectionString });
-  await client.connect();
-  try {
+  await withClient(connectionString, async (client) => {
     // Before anything is changed: is it the real one, or the one for trying things?
     console.log(`Database: ${client.database} on ${client.host}`);
     if (!email) await list(client);
     else if (values.remove) await remove(client, email);
     else await add(client, email);
-  } finally {
-    await client.end();
-  }
+  });
 }
 
 async function add(client: pg.Client, email: string) {
