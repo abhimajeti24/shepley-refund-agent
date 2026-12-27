@@ -4,7 +4,7 @@
 
 Please report it privately: open the **Security** tab of this repository and choose **Report a vulnerability**. Do not open a public issue.
 
-Say what you did, what happened and what you expected. A request or a short script that shows the problem helps most. You can expect a first reply within a week. This is a project by one person, and there is no bounty.
+Say what you did, what happened and what you expected. A request or a short script that shows the problem helps most. You can expect a first reply within 3 working days. This is a project by one person, and there is no bounty.
 
 Please test in a shop of your own: open a guest shop, or use your own workspace. Do not read other people's data, and do not flood the service or its email.
 
@@ -16,7 +16,7 @@ Who might attack Shepley, what stops them and what is left open is in the [threa
 
 ## The public entrance
 
-Anyone may open the front page, the docs, the Results and Privacy pages, the page on how it was built and the sign-in screens. One button makes a guest shop with no email: a made-up user, who is the admin of a sample shop of their own. These are its limits.
+Anyone may open the front page, the docs, the Results page, the page on how it was built, the About, Contact, Pricing, Terms, Refunds and Privacy pages, and the sign-in screens. One button makes a guest shop with no email: a made-up user, who is the admin of a sample shop of their own. These are its limits.
 
 | Limit | Where it is checked |
 |---|---|
@@ -51,6 +51,36 @@ Anyone may open the front page, the docs, the Results and Privacy pages, the pag
 | What is still written down an hour later is tried again when the next guest shop is opened, five at a time | `tests/flows/guest.flow.test.ts` |
 
 Not covered: the 5 tries are counted by IP address, so an office shares them, and someone with many addresses gets round them. Then the 100 open shops are the wall, and someone who fills them shuts other guests out until those shops close. There is no bot check. Lost runs are looked for only when someone opens a guest shop. Until then a shop can outlive its 24 hours, and what is written down waits.
+
+## Signing in
+
+Nobody can sign up by themselves. The site's owner invites an address, and that sends no mail. Whoever has the address can then ask for a sign-in link. With `MAIL_TRANSPORT=file`, which production refuses, every address gets one: it goes into a file and reaches nobody.
+
+| Who gets a link | Where it is checked |
+|---|---|
+| Only an address that is invited or has an account. A guest's made-up address gets none | `tests/invite.test.ts` |
+| Whoever asks gets the same answer for every address. It waits neither for the lookup nor for the mail, and a mail that fails does not change it | `tests/invite.test.ts` |
+| When the lookup, the count or the mail fails, the log says why in one line, without the address | `tests/invite.test.ts` |
+
+| The mails of one day | Where it is checked |
+|---|---|
+| The whole site sends 100 at most, sign-in links and mails about cases together | `tests/mail.test.ts` |
+| Mails about cases stop at 70, so the last 30 are kept for sign-in links | `tests/mail.test.ts` |
+| One address gets 10 links. They are counted under a code made from the address, not under the address itself | `tests/mail.test.ts` |
+| Asking for an address that gets no link takes no place among the 100 | `tests/invite.test.ts` |
+| When several mails want the last place at the same moment, one gets it | `tests/counted.test.ts` |
+
+While Razorpay, the payment company, looks at the site, its reviewers can share one login with a username and a password. It opens one sample shop, which they share too. Nobody else has a password.
+
+| The reviewers' login | Where it is checked |
+|---|---|
+| It is there only while one setting is. Without it the page and the call answer 404, and whoever used the login is signed out | `tests/review.test.ts` |
+| The setting is a hash. The password has 24 random characters, and the script that makes it stores nothing | `tests/review.test.ts` |
+| A wrong name and a wrong password get the same answer. There are five tries in 15 minutes for the whole site | `tests/review.test.ts` |
+| Neither the name nor the password that was typed reaches a log | `tests/review.test.ts` |
+| A reviewer can add no passkey and invite nobody, and nobody gets a sign-in link for that account | `tests/review.test.ts` |
+
+Not covered: whoever can read a mailbox can sign in with the links sent to it. Taking an invitation back closes no account, and a link sent before that works for the rest of its ten minutes. Whoever knows the address of someone with an account can use up that person's 10 links of a day, and ten such addresses use up the 100 mails. Until midnight UTC a passkey is then the only way in. Five wrong tries by a stranger make the reviewers wait too, for 15 minutes at most. An API key that a reviewer made works until their shop is deleted, also when the setting is gone. A new password does not sign out those who used the old one. So the shop has to be deleted before the setting is changed or taken away, and no code checks that.
 
 ## API keys
 
@@ -96,10 +126,11 @@ Shepley mails the people of a shop when a question has waited, after 5 minutes, 
 | Each of the two arrives once at most for each person, also when its step runs twice: every try has the same key for Resend | `tests/ask-mail.test.ts`, `tests/flows/case.flow.test.ts` |
 | None is sent once the question is answered or the shop is deleted | `tests/ask-mail.test.ts`, `tests/flows/case.flow.test.ts` |
 | One person gets 20 mails about cases a day at most, also when many cases wait at once | `tests/ask-mail.test.ts` |
+| The whole site sends 70 of them a day at most. One that is refused for this is not sent later, and its case waits in the app | `tests/mail.test.ts`, `tests/ask-mail.test.ts` |
 | A mail that fails does not hold up the case, and its address is not in the logs | `tests/ask-mail.test.ts`, `tests/flows/case.flow.test.ts` |
 | Each person can turn only their own mails on or off | `tests/ask-mail.test.ts` |
 
-Not covered: whoever can read the mailbox learns that a case waits, the action and the amount. A mail that failed counts among the 20. Resend keeps sent mail for 30 days, also after the account is deleted.
+Not covered: whoever can read the mailbox learns that a case waits, the action and the amount. A mail that failed counts among the 20 and among the 70. Resend keeps sent mail for 30 days, also after the account is deleted.
 
 ## Plans and payment
 

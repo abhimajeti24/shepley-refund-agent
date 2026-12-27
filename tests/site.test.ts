@@ -17,6 +17,7 @@ import { askMails, shopProducts } from "@/db/schema";
 import { gate } from "@/gate/gate";
 import { atLimit, defaultLimits } from "@/gate/limits";
 import { dollars, rupees } from "@/lib/format";
+import { mailLimits } from "@/lib/mail";
 import { product } from "@/lib/product";
 import { execute } from "@/shop/executor";
 import { builtIn, clauseText, limits } from "@/shop/policy";
@@ -587,6 +588,37 @@ describe("README.md and SECURITY.md", () => {
       `gets a mail after ${minutes} minutes, and one more ${remindAfterHours} hours later`,
     );
   });
+});
+
+test("the files have the mails of a day as the code has them", () => {
+  const { aDay, forCases, linksToOne } = mailLimits;
+  const said = {
+    "README.md": [
+      `gets ${MOST_A_DAY} a day at most. The whole site sends ${forCases} at most.`,
+    ],
+    "SECURITY.md": [
+      `The whole site sends ${aDay} at most`,
+      `Mails about cases stop at ${forCases}, so the last ${aDay - forCases} are kept for sign-in links`,
+      `One address gets ${linksToOne} links.`,
+      `The whole site sends ${forCases} of them a day at most.`,
+      `counts among the ${MOST_A_DAY} and among the ${forCases}.`,
+    ],
+    "docs/PLAN.md": [
+      `The whole site sends ${aDay} mails a day at most. Those about cases stop at ${forCases}, and one address gets ${linksToOne} sign-in links`,
+    ],
+  };
+  for (const [file, all] of Object.entries(said))
+    for (const one of all) expect(readFileSync(file, "utf8")).toContain(one);
+});
+
+test("a security report is answered as soon as any other mail", () => {
+  const days = "within 3 working days";
+  expect(readFileSync("SECURITY.md", "utf8")).toContain(
+    `You can expect a first reply ${days}.`,
+  );
+  expect(readFileSync("src/app/(site)/contact/page.tsx", "utf8")).toContain(
+    days,
+  );
 });
 
 describe("what the files say of the plans", () => {

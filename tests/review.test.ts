@@ -453,10 +453,30 @@ describe("the pages", () => {
     expect(JSON.stringify(robots())).not.toContain("review");
     const page = await shown(ReviewPage(query({ next: "/plan" })));
     expect(page).toContain(`>${LINK}</h1>`);
-    expect(page).toContain('href="/sign-in?next=%2Fplan"');
     // Also for someone who is signed in: they may have to do it once more.
     asking = await reviewer();
     expect(await shown(ReviewPage(query()))).toContain(`>${LINK}</h1>`);
+  });
+
+  test("its other ways lead to a sign-in once more, not into the app", async () => {
+    const other = async (search?: Record<string, string>) =>
+      (await shown(ReviewPage(query(search)))).match(
+        /href="([^"]+)"[^>]*>Other ways to sign in</,
+      )?.[1];
+    expect(await other()).toBe("/sign-in?next=%2Fasks&amp;again=1");
+    expect(await other({ next: "/plan" })).toBe(
+      "/sign-in?next=%2Fplan&amp;again=1",
+    );
+    const there = query({ next: "/plan", again: "1" });
+    // For a stranger it is the page it always is.
+    expect(await shown(SignIn(there))).toContain("Open a guest shop");
+    // Someone who signed in more than a day ago stays there to do it once more.
+    asking = await reviewer();
+    await owner.query(
+      "update auth.session set created_at = $2 where user_id = $1",
+      [REVIEW, new Date(Date.now() - 25 * 3_600_000)],
+    );
+    expect(await shown(SignIn(there))).toContain("Send link");
   });
 
   test("the sign-in page leads there, and keeps where they were going", async () => {

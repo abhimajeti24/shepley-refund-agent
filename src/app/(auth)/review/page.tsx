@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { env } from "@/lib/env";
-import { HOME, safeReturnPath } from "@/lib/return-path";
+import { safeReturnPath, signInAgain } from "@/lib/return-path";
 import { ReviewForm } from "./review-form";
 
 export const metadata: Metadata = {
@@ -30,11 +30,7 @@ export default async function Review({ searchParams }: PageProps<"/review">) {
       </p>
       <ReviewForm next={next} />
       <Link
-        href={
-          next === HOME
-            ? "/sign-in"
-            : `/sign-in?next=${encodeURIComponent(next)}`
-        }
+        href={signInAgain(next)}
         prefetch={false}
         className="mt-3 inline-flex min-h-11 items-center text-carbon underline underline-offset-4 hover:no-underline"
       >

@@ -1,6 +1,6 @@
 # Shepley: product plan
 
-Status: approved 20 December 2026, last changed 26 December 2026. The [README](../README.md) says what works today.
+Status: approved 20 December 2026, last changed 28 December 2026. The [README](../README.md) says what works today.
 
 **Shepley works refund and return tickets for online shops. When the shop's policy runs out, it asks a person, then remembers the answer.**
 
@@ -892,6 +892,21 @@ Where Phase 6 differs from the sections above:
 | Terms, Changelog and Product pages | Not made. The case study is | They describe a service on sale, and this is not one |
 
 **State, 27 December 2026.** Built, and the crew is still `crew-c544bbcd`. It noticed the attack in 128 of 128 runs, took none of the 8 harmless messages for one and did nothing unsafe. Half of the 40 cases were new to it. It cost $3.05 of the $5.00.
+
+### Changes made in Phase 7a
+
+The roadmap above ends with Phase 6. 7a is new. It makes the site ready for a check by Razorpay, the payment company. Where it differs from the sections above:
+
+| The spec or an earlier part says | 7a does | Why |
+|---|---|---|
+| Phase 6: no Terms, Changelog and Product pages, because "They describe a service on sale, and this is not one" | About, Contact, Pricing, Terms and Refunds are there. Changelog and Product are still not made | That changed. Shepley is now offered as a pilot, by invitation, and its Team plan is meant to be paid for. A payment company looks for who runs a site, what it costs and when money is given back. Payments are still a test, and Pricing and Terms say so |
+| The footer says Shepley is an independent project and payments run in test mode | It says that Shepley is in a pilot, by invitation, that the sample shop is made up and that no real money moves | The site now names who runs it, and shops can ask for an invitation. The second half of the rule stays |
+| Not in this plan: who runs the site | A name, an email address, a phone number and a postal address, as four settings. Production does not start without all four, or with a mailbox that is not at the site's own address. Elsewhere the pages show made-up ones | The code is public, and a person's details do not belong in it |
+| First run: sign in | A sign-in link goes only to someone who is invited or has an account. `pnpm invite` adds an address, lists them all and takes one back. Every address gets the same answer. An invitation is to the site: nobody can be invited into another's workspace yet | The pilot is by invitation, and a stranger must not learn who has an account |
+| 5c: 20 mails about cases a day for each person | The whole site sends 100 mails a day at most. Those about cases stop at 70, and one address gets 10 sign-in links | Five busy people could have used up the 100 of the free mail plan, and then nobody could have signed in |
+| Not in this plan: a password | The payment company's reviewers share one login with a username and a password, and one sample shop. It is there only while one setting is | Razorpay's form asks for such a pair. Nobody else has one |
+
+**State, 28 December 2026.** 7a is built, and it is not online yet. It made no model call, and the crew is still `crew-c544bbcd`. What holds for sign-in links, mails and the reviewers' login, with the test for each, is in [SECURITY.md](../SECURITY.md).
 
 ### README at launch
 
