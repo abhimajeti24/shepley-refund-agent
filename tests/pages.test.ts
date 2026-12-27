@@ -46,6 +46,22 @@ test("Pricing and Terms have the plans as the code has them", () => {
   expect(terms).toContain(`${rupees(plans.team.paise)} a month`);
 });
 
+test("Pricing says that a case the staff answer counts, and one they take over does not", () => {
+  // tests/usage.test.ts holds the code to it.
+  expect(pricing).toContain(
+    "A ticket counts as a case while it is open, and when it has closed without a person taking it over. So one that your staff answer counts, and one that they take over does not.",
+  );
+});
+
+test("Pricing and About say that no store can be connected yet", () => {
+  expect(pricing).toContain(
+    "You cannot connect your own store yet. A workspace comes with a sample shop.",
+  );
+  expect(about).toContain(
+    "Shepley does not work with real stores yet. Each workspace has a sample shop with made-up orders.",
+  );
+});
+
 test("Refunds promises what was agreed, and what the code does", () => {
   for (const said of [
     "within 7 days",
@@ -58,8 +74,10 @@ test("Refunds promises what was agreed, and what the code does", () => {
   const plan = readFileSync("src/app/(app)/(settings)/plan/shown.tsx", "utf8");
   expect(plan).toContain("Ending it keeps Team to the end of the paid month");
   expect(refunds).toContain(
-    "You can end Team on the Plan page at any time. It stays to the end of the paid month and is not charged again.",
+    "You can end Team on the Plan page, under Settings, at any time. It stays to the end of the paid month and is not charged again.",
   );
+  // The word that people look for.
+  expect(html(Refunds)).toContain(">Ending or cancelling Team</h2>");
 });
 
 test("Terms promises what was agreed", () => {
@@ -97,12 +115,14 @@ test("Terms and Refunds say what deleting the workspace does to Team", () => {
       "That ends Team at once. Deleting gives no money back by itself",
     );
   // Terms promises both, and that neither has to wait.
-  expect(terms).toContain("You can end Team on the Plan page at any time.");
   expect(terms).toContain(
-    "You can also delete your workspace on the Account page at any time.",
+    "You can end Team on the Plan page, under Settings, at any time.",
+  );
+  expect(terms).toContain(
+    "You can also delete your workspace on the Account page, under Settings, at any time.",
   );
   expect(refunds).toContain(
-    "You can also delete your workspace on the Account page.",
+    "You can also delete your workspace on the Account page, under Settings.",
   );
   // Whoever deletes it can still ask, as for the first payment.
   expect(refunds).toContain("and the cases below still count.");
@@ -117,7 +137,7 @@ test("Terms and Refunds say what deleting the workspace does to Team", () => {
 test("Terms and Refunds say who offers the plan, and when they last changed", () => {
   expect(terms).toContain(contact.name);
   for (const page of [terms, refunds])
-    expect(page).toMatch(/Last changed on \d{1,2} [A-Z][a-z]+ \d{4}\.$/);
+    expect(page).toMatch(/Last changed on 28 December 2026\.$/);
 });
 
 test("Contact shows all four details", () => {

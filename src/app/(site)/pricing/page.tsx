@@ -17,7 +17,8 @@ export default function Pricing() {
       <h1 className="text-3xl font-semibold">Pricing</h1>
       <p className="mt-3 mb-6">
         {product.name} is in a pilot, by invitation. For now payments are a
-        test, and no money moves.
+        test, and no money moves. You cannot connect your own store yet. A
+        workspace comes with a sample shop.
       </p>
       <Numbers
         head={["Plan", "Price a month", "Cases a month"]}
@@ -34,7 +35,8 @@ export default function Pricing() {
       <Part title="What counts as a case">
         <p>
           A ticket counts as a case while it is open, and when it has closed
-          without a person taking it over.{" "}
+          without a person taking it over. So one that your staff answer counts,
+          and one that they take over does not.{" "}
           <Link href="/docs/plans#counts" prefetch={false} className={link}>
             What counts, and what does not
           </Link>

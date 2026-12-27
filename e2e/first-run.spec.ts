@@ -164,8 +164,11 @@ test("a new person reaches a full shop", async ({ page }) => {
     `If ${email} is invited or has an account, a sign-in link is on its way. It works once, for 10 minutes.`,
   );
   await expect(page.getByRole("main")).toContainText(
-    "Nothing there after a few minutes? Look in spam, or send it again.",
+    "Nothing there after a few minutes? Look in spam, or send it again. Still nothing? Write to hello@example.com.",
   );
+  await expect(
+    page.getByRole("main").getByRole("link", { name: "hello@example.com" }),
+  ).toHaveAttribute("href", "mailto:hello@example.com");
   await followLink(page, await linkFor(email));
   await nameWorkspace(page);
   await expect(page.getByText("No asks yet.")).toBeVisible();

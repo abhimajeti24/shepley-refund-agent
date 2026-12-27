@@ -330,6 +330,7 @@ test("the sign-in screen says who gets a link", async () => {
       again: true,
       guest: false,
       linkFailed: false,
+      writeTo: "hello@example.com",
     }),
   );
   expect(again).toContain(`${once}</p>`);

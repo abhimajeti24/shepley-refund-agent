@@ -47,6 +47,10 @@ export default function About() {
           </a>
           .
         </p>
+        <p>
+          {product.name} does not work with real stores yet. Each workspace has
+          a sample shop with made-up orders.
+        </p>
       </Part>
 
       <Part title="Read more">

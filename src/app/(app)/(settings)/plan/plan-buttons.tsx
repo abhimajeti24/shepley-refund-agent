@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   type ReactNode,
@@ -18,6 +19,9 @@ import { endAction, startAction } from "./actions";
 import type { Change } from "./shown";
 
 type Came = Awaited<ReturnType<typeof startAction | typeof endAction>>;
+/** A link in a sentence. As high as its row, which makes 44 px. */
+const inLine =
+  "-my-2.5 inline-block py-2.5 text-carbon underline underline-offset-4 hover:no-underline";
 /** Why a press changed nothing. For the others the page shows what holds now. */
 const cannot: Partial<Record<Came, ReactNode>> = {
   stale: <SignInAgain what="plan" />,
@@ -176,7 +180,20 @@ export function PlanButtons({
         </>
       )}
       {change === "start" && (
-        <p className="mt-4">You pay at Razorpay, with a test card.</p>
+        <>
+          <p className="mt-4">You pay at Razorpay, with a test card.</p>
+          <p className="mt-2">
+            By starting Team you agree to the{" "}
+            <Link href="/terms" prefetch={false} className={inLine}>
+              Terms
+            </Link>
+            .{" "}
+            <Link href="/refunds" prefetch={false} className={inLine}>
+              Refunds
+            </Link>{" "}
+            says when you get money back.
+          </p>
+        </>
       )}
       {(canAsk || change === "start" || change === "drop") && (
         <div className="mt-4 flex flex-wrap items-center gap-3">

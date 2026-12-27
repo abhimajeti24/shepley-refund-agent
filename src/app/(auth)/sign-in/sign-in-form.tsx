@@ -23,6 +23,7 @@ export function SignInForm({
   again,
   guest,
   linkFailed,
+  writeTo,
 }: {
   next: string;
   /** Signed in already, too long ago. A link that failed leads back to this. */
@@ -30,6 +31,8 @@ export function SignInForm({
   /** They have a guest shop open. */
   guest: boolean;
   linkFailed: boolean;
+  /** The address of whoever runs the site. */
+  writeTo: string;
 }) {
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState(0); // how many links were asked for
@@ -74,6 +77,7 @@ export function SignInForm({
       <Sent
         key={sent}
         email={email}
+        writeTo={writeTo}
         busy={busy === "link"}
         problem={problem}
         onResend={send}
@@ -153,12 +157,14 @@ export function SignInForm({
 
 function Sent({
   email,
+  writeTo,
   busy,
   problem,
   onResend,
   onChange,
 }: {
   email: string;
+  writeTo: string;
   busy: boolean;
   problem: string;
   onResend: () => void;
@@ -194,7 +200,15 @@ function Sent({
         for 10 minutes.
       </p>
       <p className="mt-2 text-slate">
-        Nothing there after a few minutes? Look in spam, or send it again.
+        Nothing there after a few minutes? Look in spam, or send it again. Still
+        nothing? Write to{" "}
+        <a
+          href={`mailto:${writeTo}`}
+          className="-my-2.5 inline-block py-2.5 break-words text-carbon underline underline-offset-4 hover:no-underline"
+        >
+          {writeTo}
+        </a>
+        .
       </p>
       <Button
         busy={busy || wait > 0}

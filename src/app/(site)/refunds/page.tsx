@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 };
 
 /** Change it with the text. */
-const changed = "27 December 2026";
+const changed = "28 December 2026";
 
 // What is promised here is for the site's owner to decide. Change none of it alone.
 export default function Refunds() {
@@ -25,15 +25,15 @@ export default function Refunds() {
         from a shop that uses {product.name}, ask that shop.
       </p>
 
-      <Part title={`Ending ${name}`}>
+      <Part title={`Ending or cancelling ${name}`}>
         <p>
-          You can end {name} on the Plan page at any time. It stays to the end
-          of the paid month and is not charged again.
+          You can end {name} on the Plan page, under Settings, at any time. It
+          stays to the end of the paid month and is not charged again.
         </p>
         <p>
-          You can also delete your workspace on the Account page. That ends{" "}
-          {name} at once. Deleting gives no money back by itself, and the cases
-          below still count.
+          You can also delete your workspace on the Account page, under
+          Settings. That ends {name} at once. Deleting gives no money back by
+          itself, and the cases below still count.
         </p>
       </Part>
 

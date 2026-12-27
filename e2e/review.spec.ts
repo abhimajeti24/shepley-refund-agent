@@ -9,7 +9,7 @@ test.describe.configure({ mode: "serial", timeout: 120_000 });
 // Made up. playwright.config.ts has their hash.
 const USERNAME = "shepley-review";
 const PASSWORD = "made-up-for-browser-tests";
-const LINK = "Sign in with a username and password";
+const LINK = "For reviewers: sign in with a username and password";
 const WRONG = "That name or password isn't right.";
 
 const main = (page: Page) => page.getByRole("main");
@@ -31,7 +31,9 @@ test("from Sign in to a paid plan and back, the form by keyboard alone", async (
   await tabTo(page, main(page).getByRole("link", { name: LINK }));
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/review$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(LINK);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Sign in with a username and password",
+  );
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute(
     "content",
     "noindex",

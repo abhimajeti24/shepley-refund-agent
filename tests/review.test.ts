@@ -143,7 +143,9 @@ const sentTo = (page: Promise<unknown>) =>
     () => "nowhere",
     (e) => e.digest,
   );
-const LINK = "Sign in with a username and password";
+const TITLE = "Sign in with a username and password";
+/** Others who are invited see it too, so it says whom it is for. */
+const LINK = "For reviewers: sign in with a username and password";
 /** Whoever this is signed in more than a day ago. */
 const aDayAgo = (userId: string) =>
   owner.query("update auth.session set created_at = $2 where user_id = $1", [
@@ -461,10 +463,10 @@ describe("the pages", () => {
     expect(metadata.robots).toEqual({ index: false });
     expect(JSON.stringify(robots())).not.toContain("review");
     const page = await shown(ReviewPage(query({ next: "/plan" })));
-    expect(page).toContain(`>${LINK}</h1>`);
+    expect(page).toContain(`>${TITLE}</h1>`);
     // Also for someone who is signed in: they may have to do it once more.
     asking = await reviewer();
-    expect(await shown(ReviewPage(query()))).toContain(`>${LINK}</h1>`);
+    expect(await shown(ReviewPage(query()))).toContain(`>${TITLE}</h1>`);
   });
 
   test("its other ways lead to a sign-in once more, not into the app", async () => {

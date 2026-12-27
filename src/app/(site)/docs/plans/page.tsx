@@ -50,8 +50,12 @@ export default function Plans() {
           body: (
             <>
               <p>
-                A case counts when it closes without a person taking it over. It
-                counts in the month in which its action or reply was carried
+                A case counts when it closes without a person taking it over. So
+                one that your staff answer counts, and one that they take over
+                does not.
+              </p>
+              <p>
+                It counts in the month in which its action or reply was carried
                 out. A month begins and ends at midnight UTC.
               </p>
               <p>

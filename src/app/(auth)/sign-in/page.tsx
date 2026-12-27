@@ -8,6 +8,7 @@ import { guestLimits } from "@/guest/limits";
 import { env } from "@/lib/env";
 import { HOME, safeReturnPath } from "@/lib/return-path";
 import { REVIEW } from "@/review/plugin";
+import { contact } from "@/site/contact";
 import { SignInForm } from "./sign-in-form";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -37,6 +38,7 @@ export default async function SignIn({ searchParams }: PageProps<"/sign-in">) {
         again={again}
         guest={guest}
         linkFailed={query.error !== undefined}
+        writeTo={contact.email}
       />
       {env.REVIEW_LOGIN && (
         <Link
@@ -44,7 +46,7 @@ export default async function SignIn({ searchParams }: PageProps<"/sign-in">) {
           prefetch={false}
           className="mt-3 inline-flex min-h-11 items-center text-carbon underline underline-offset-4 hover:no-underline"
         >
-          Sign in with a username and password
+          For reviewers: sign in with a username and password
         </Link>
       )}
       {guest && (

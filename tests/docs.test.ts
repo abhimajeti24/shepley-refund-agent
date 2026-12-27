@@ -598,6 +598,9 @@ describe("the plans", () => {
       expect(plan).toContain(said);
       expect(page).toContain(said);
     }
+    expect(page).toContain(
+      "So one that your staff answer counts, and one that they take over does not.",
+    );
   });
 
   test("a guest's shop is held by its own number", () => {

@@ -443,6 +443,26 @@ describe("what the page says", () => {
     expect(render(none).text).not.toContain(said);
   });
 
+  test("what starting Team agrees to stands before its button, and nowhere else", () => {
+    const { html, text } = render(none);
+    expect(text).toMatch(
+      /By starting Team you agree to the Terms \. Refunds says when you get money back\. Start Team/,
+    );
+    for (const [name, href] of [
+      ["Terms", "/terms"],
+      ["Refunds", "/refunds"],
+    ])
+      expect(html).toMatch(
+        new RegExp(`<a [^>]*href="${href}"[^>]*>${name}</a>`),
+      );
+    for (const other of [
+      render(team()),
+      render(none, { who: "member" }),
+      render(none, { who: "guest" }),
+    ])
+      expect(other.text).not.toContain("agree");
+  });
+
   test("what is used, as words and as the meter that has them for its label", () => {
     const { html, text } = render(none);
     expect(text).toContain("12 of 50 cases used in December (UTC)");

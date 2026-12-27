@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 };
 
 /** Change it with the text. */
-const changed = "27 December 2026";
+const changed = "28 December 2026";
 
 // What is promised here is for the site's owner to decide. Change none of it alone.
 export default function Terms() {
@@ -87,13 +87,13 @@ export default function Terms() {
 
       <Part title="Ending it">
         <p>
-          You can end {name} on the Plan page at any time. It then stays to the
-          end of the paid month.
+          You can end {name} on the Plan page, under Settings, at any time. It
+          then stays to the end of the paid month.
         </p>
         <p>
-          You can also delete your workspace on the Account page at any time.
-          That ends {name} at once. Deleting gives no money back by itself, and
-          the cases on{" "}
+          You can also delete your workspace on the Account page, under
+          Settings, at any time. That ends {name} at once. Deleting gives no
+          money back by itself, and the cases on{" "}
           <Link href="/refunds" prefetch={false} className={link}>
             Refunds
           </Link>{" "}
