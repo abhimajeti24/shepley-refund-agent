@@ -26,6 +26,7 @@ import {
   proposals,
   shopActions,
   shopOrders,
+  shopProducts,
 } from "@/db/schema";
 import { caseFlow } from "@/flows/case";
 import { answerAsk, stopAll, undo } from "@/flows/start";
@@ -126,8 +127,17 @@ const creditInstead = {
   ...refundHat,
   action: "store_credit",
   lines: [],
+  clauses: ["7.1"],
   reply: "Here is store credit instead.",
 };
+/** What makes that credit due: both stoves cost $12 less today. */
+const cheaperStoves = (ws: string) =>
+  withWorkspace(ws, (tx) =>
+    tx
+      .update(shopProducts)
+      .set({ priceCents: 2700 })
+      .where(eq(shopProducts.id, "stove")),
+  );
 
 /** One recorded answer for one of the crew's roles. */
 const answered = (
@@ -428,6 +438,7 @@ describe.concurrent("a case as a durable run", () => {
     const ws = await replayed([...crew(refundHat), ...drafted(creditInstead)], {
       refundLimit: 1000,
     });
+    await cheaperStoves(ws);
     const run = await begin(ws);
     const askId = await asked(run, ws);
     expect(
@@ -471,6 +482,7 @@ describe.concurrent("a case as a durable run", () => {
       [turn("propose", refundHat), turn("propose", creditInstead)],
       { refundLimit: 1000 },
     );
+    await cheaperStoves(ws);
     await withWorkspace(ws, (tx) =>
       tx.update(cases).set({ agentVersion: "solo-aa68a193" }),
     );

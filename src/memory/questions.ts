@@ -55,7 +55,7 @@ export type OpenQuestion = {
 
 const DAY = 86_400_000;
 /** Whole calendar days from a to b, in UTC. */
-const daysBetween = (a: Date, b: Date) =>
+export const daysBetween = (a: Date, b: Date) =>
   Math.round(
     (Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate()) -
       Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate())) /

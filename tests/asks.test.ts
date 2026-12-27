@@ -30,7 +30,11 @@ import { Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { setStopped, stopped } from "@/shop/stop";
 import { owner } from "./helpers/db";
-import { now, type Setup, shop } from "./helpers/shop";
+import { shop as anyShop, now, type Setup } from "./helpers/shop";
+
+/** An order of today with no parcel on record, whose facts are written out below. */
+const shop = (setup: Setup = {}) =>
+  anyShop({ ordered: now, due: null, ...setup });
 
 /** Drizzle wraps database errors, so the Postgres message sits on `cause`. */
 const reason = async (run: Promise<unknown>) =>

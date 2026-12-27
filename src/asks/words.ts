@@ -20,6 +20,7 @@ export const gateRules = new Set([
   "final_sale_damage",
   "person_decides",
   "answer_misused",
+  "off_record",
   "declined",
 ]);
 export const reasonWords: Record<string, string> = {

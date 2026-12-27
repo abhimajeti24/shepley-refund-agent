@@ -21,8 +21,9 @@ export type Setup = {
   /** Null for a sender who matches no customer. */
   customerId?: string | null;
   ordered?: Date;
-  due?: Date;
-  delivered?: Date;
+  /** Null for no parcel on record. */
+  due?: Date | null;
+  delivered?: Date | null;
   message?: string;
 };
 
@@ -36,16 +37,18 @@ export function parcel(orderedDaysAgo: number, daysLate: number) {
 
 /**
  * Two customers. c1 has order 10001: two stoves at $39 and a $24 hat, $102 in
- * all. c2 has order 10002. The case belongs to c1.
+ * all. It came five days ago, on time. c2 has order 10002. The case belongs to
+ * c1.
  */
 export async function shop({
   status = "delivered",
   refundedCents = 0,
   state = "working",
   customerId = "c1",
-  ordered = now,
-  due,
-  delivered,
+  // Recent whenever the tests run: the gate counts the days to today.
+  ordered = new Date(Date.now() - 12 * DAY),
+  due = new Date(+ordered + 7 * DAY),
+  delivered = status === "delivered" ? due : undefined,
   message = "Please help.",
 }: Setup = {}) {
   const ws = await bareWorkspace();
@@ -103,7 +106,7 @@ export async function shop({
         },
       ]),
     );
-    if (due)
+    if (due && status !== "processing")
       await tx.insert(shopShipments).values({
         workspaceId: ws,
         id: "s1",

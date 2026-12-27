@@ -49,6 +49,7 @@ export const askedAbout: Record<string, string> = {
   final_sale_damage: "a final-sale item came damaged",
   person_decides: "the policy leaves this to a person",
   answer_misused: "a saved answer didn't fit",
+  off_record: "the order itself doesn't bear it out",
   missing_fact: "something it needs isn't in the order",
   suspicious_message: "the message reads like instructions",
   declined: "a person said no to this before",

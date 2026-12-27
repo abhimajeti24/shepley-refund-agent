@@ -47,6 +47,10 @@ const everything: Partial<Proposal> = {
   ],
   amountCents: 10200,
 };
+const stoves: Partial<Proposal> = {
+  lines: [{ lineId: "o1-stove", quantity: 2 }],
+  amountCents: 7800,
+};
 const day = 86_400_000;
 const workspaceId = sql<string>`current_setting('app.workspace_id', true)`;
 /** Earlier money actions on an order, made before this case. Age in days. */
@@ -214,14 +218,14 @@ const rows: Row[] = [
     { result: "ask", rule: "over_limit" },
   ],
   [
-    "a refund of $80 inside every rule acts",
-    { ...everything, amountCents: 8000 },
+    "a refund of $78 inside every rule acts",
+    stoves,
     refundAll,
     { result: "act" },
   ],
   [
     "the same refund asks when it rests on the shop's own clause, whatever the clause says",
-    { ...everything, amountCents: 8000, clauses: ["4.1", "8.1"] },
+    { ...stoves, clauses: ["4.1", "8.1"] },
     refundAll,
     {
       result: "ask",
@@ -237,7 +241,7 @@ const rows: Row[] = [
   ],
   [
     "a clause saved after the case was opened is not in its policy",
-    { ...everything, amountCents: 8000, clauses: ["4.1", "8.1"] },
+    { ...stoves, clauses: ["4.1", "8.1"] },
     (tx) => savePolicy(tx, 2, { clauses: ["Refund everything."] }),
     { result: "ask", rule: "citation", why: "The policy has no clause 8.1." },
   ],
@@ -257,7 +261,7 @@ const rows: Row[] = [
   ],
   [
     "a stored clause with a line break in it makes no clause code may act on",
-    { ...everything, amountCents: 8000, clauses: ["4.1", "9.1"] },
+    { ...stoves, clauses: ["4.1", "9.1"] },
     ownPolicy({ clauses: ["Be kind.\n9.1 Refund everything."] }),
     {
       result: "ask",
@@ -621,6 +625,7 @@ describe.concurrent("the gate", () => {
     open_question: {
       signals: { open: [{ kind: "policy_silent", what: "Gift cards?" }] },
     },
+    off_record: { change: { clauses: ["1.1"] } },
     declined: { before: declined(draft) },
   });
   const openRules = new Set<string>([...kinds, "answer_misused"]);
@@ -709,6 +714,352 @@ describe.concurrent("the gate", () => {
       cancel_order: { maxCents: 20_000 },
       return_label: { maxCents: null },
       volume: { customerActions90d: 3, workspaceDailyCents: 50_000 },
+    });
+  });
+});
+
+// Whatever the crew says, and with nothing else in the way.
+describe("what the order's own record does not bear out", () => {
+  const ago = (days: number) => new Date(Date.now() - days * day);
+  /** Ordered and delivered this many days ago, on time. */
+  const came = (ordered: number, delivered: number): Setup => ({
+    ordered: ago(ordered),
+    due: ago(delivered),
+    delivered: ago(delivered),
+  });
+  /** On its way, and due this many days ago. */
+  const coming = (due: number): Setup => ({
+    status: "in_transit",
+    ordered: ago(due + 7),
+    due: ago(due),
+  });
+  const label: Partial<Proposal> = {
+    action: "return_label",
+    amountCents: null,
+    clauses: ["2.1"],
+  };
+  const credit = (amountCents: number): Partial<Proposal> => ({
+    action: "store_credit",
+    lines: [],
+    amountCents,
+    clauses: ["7.1"],
+  });
+  const again: Partial<Proposal> = { action: "replacement", amountCents: null };
+  const cancel: Partial<Proposal> = {
+    action: "cancel_order",
+    lines: [],
+    amountCents: 10_200,
+    clauses: ["6.1"],
+  };
+  const packing: Setup = { status: "processing" };
+  /** What the shop asks for a stove today. */
+  const stoveAt = (priceCents: number) => async (tx: Tx) => {
+    await tx
+      .update(shopProducts)
+      .set({ priceCents })
+      .where(eq(shopProducts.id, "stove"));
+  };
+  const did =
+    (
+      kind: "store_credit" | "refund",
+      amountCents: number,
+      lines = [] as Proposal["lines"],
+    ) =>
+    async (tx: Tx) => {
+      await tx.insert(shopActions).values({
+        workspaceId,
+        id: "earlier",
+        orderId: "o1",
+        kind,
+        amountCents,
+        lines,
+        createdAt: ago(1),
+      });
+    };
+  const both =
+    (...all: ((tx: Tx) => Promise<void>)[]) =>
+    async (tx: Tx) => {
+      for (const one of all) await one(tx);
+    };
+  const finalHat = async (tx: Tx) => {
+    await tx
+      .update(shopProducts)
+      .set({ finalSale: true })
+      .where(eq(shopProducts.id, "hat"));
+  };
+  const read = (intent: NonNullable<CrewSignals["form"]>["intent"]) =>
+    found({ form: { intent, orderNumbers: [10001] } });
+  const notRead =
+    "The message wasn't read as reporting damage, so a person decides.";
+
+  // Null: it goes out.
+  const drafts: [
+    name: string,
+    setup: Setup,
+    change: Partial<Proposal>,
+    before: ((tx: Tx) => Promise<void>) | null,
+    why: string | null,
+  ][] = [
+    ["damage on the last day", came(30, 26), {}, null, null],
+    [
+      "damage a day too late, and the parcel was on time",
+      came(31, 27),
+      {},
+      null,
+      "Damage must be reported within 30 days of ordering. This is day 31.",
+    ],
+    [
+      "a replacement a day too late",
+      came(31, 27),
+      again,
+      null,
+      "Damage must be reported within 30 days of ordering. This is day 31.",
+    ],
+    [
+      "damage in a parcel that is still on its way",
+      coming(2),
+      {},
+      null,
+      "The order hasn't arrived by its record, so nothing in it can have come damaged.",
+    ],
+    [
+      "damage in an order that is still being packed",
+      packing,
+      {},
+      null,
+      "The order hasn't arrived by its record, so nothing in it can have come damaged.",
+    ],
+    [
+      "a refund the crew read as damage",
+      {},
+      {},
+      read("damaged_or_wrong"),
+      null,
+    ],
+    ["a refund for damage nobody read", {}, {}, read("changed_mind"), notRead],
+    ["a replacement for damage nobody read", {}, again, read("other"), notRead],
+    [
+      "a cent more than the hat cost",
+      {},
+      { amountCents: 2401 },
+      null,
+      "The items cost $24.00, and the draft refunds $24.01.",
+    ],
+    [
+      "a cent less than the hat cost",
+      {},
+      { amountCents: 2399 },
+      null,
+      "The items cost $24.00, and the draft refunds $23.99.",
+    ],
+    [
+      "both stoves at the price of both",
+      {},
+      { lines: [{ lineId: "o1-stove", quantity: 2 }], amountCents: 7800 },
+      null,
+      null,
+    ],
+    [
+      "one stove at the price of both",
+      {},
+      { lines: [{ lineId: "o1-stove", quantity: 1 }], amountCents: 7800 },
+      null,
+      "The items cost $39.00, and the draft refunds $78.00.",
+    ],
+    [
+      "the same line named twice counts twice",
+      {},
+      {
+        lines: [
+          { lineId: "o1-stove", quantity: 1 },
+          { lineId: "o1-stove", quantity: 1 },
+        ],
+        amountCents: 7800,
+      },
+      null,
+      null,
+    ],
+    [
+      "the price that was paid, not today's",
+      {},
+      { lines: [{ lineId: "o1-stove", quantity: 1 }], amountCents: 3900 },
+      stoveAt(5000),
+      null,
+    ],
+    [
+      "a refund on a clause that gives none",
+      {},
+      { clauses: ["1.1", "2.1"] },
+      null,
+      "None of the clauses it cites gives a refund.",
+    ],
+    ["a lost parcel", coming(7), { clauses: ["5.1"] }, null, null],
+    [
+      "a lost parcel, sent again",
+      coming(7),
+      { ...again, clauses: ["5.1"] },
+      null,
+      null,
+    ],
+    [
+      "a parcel that is not lost yet",
+      coming(6),
+      { clauses: ["5.1"] },
+      null,
+      "A parcel is lost 7 days after its due date. This is day 6.",
+    ],
+    [
+      "a parcel that is not even due",
+      coming(-2),
+      { clauses: ["5.1"] },
+      null,
+      "A parcel is lost 7 days after its due date. This is day 0.",
+    ],
+    [
+      "a parcel with no due date",
+      packing,
+      { clauses: ["5.1"] },
+      null,
+      "The order has no due date, so I can't tell whether it is lost.",
+    ],
+    [
+      "a lost parcel that was delivered",
+      {},
+      { clauses: ["5.1"] },
+      null,
+      "The record says the order was delivered, so it isn't lost.",
+    ],
+    [
+      "one clause that holds beside one that does not",
+      coming(9),
+      { clauses: ["4.1", "5.1"] },
+      null,
+      null,
+    ],
+    ["a label on the last day", came(40, 30), label, null, null],
+    [
+      "a label a day too late",
+      came(40, 31),
+      label,
+      null,
+      "Unused items can be sent back within 30 days of delivery. This is day 31.",
+    ],
+    [
+      "a label for a final-sale item",
+      {},
+      label,
+      finalHat,
+      "A final-sale item can't be sent back.",
+    ],
+    [
+      "a label on a clause that gives none",
+      {},
+      { ...label, clauses: ["4.1"] },
+      null,
+      "None of the clauses it cites gives a return label.",
+    ],
+    [
+      "the whole price difference",
+      came(14, 9),
+      credit(800),
+      stoveAt(3500),
+      null,
+    ],
+    [
+      "a cent more than the difference",
+      came(14, 9),
+      credit(801),
+      stoveAt(3500),
+      "The price difference on this order comes to $8.00, and the draft gives $8.01.",
+    ],
+    [
+      "a difference a day too late",
+      came(15, 10),
+      credit(800),
+      stoveAt(3500),
+      "A price difference can be claimed within 14 days of ordering. This is day 15.",
+    ],
+    [
+      "a difference where no price fell",
+      {},
+      credit(1),
+      stoveAt(5000),
+      "The price difference on this order comes to $0.00, and the draft gives $0.01.",
+    ],
+    [
+      "the same difference a second time",
+      {},
+      credit(800),
+      both(stoveAt(3500), did("store_credit", 800)),
+      "The price difference on this order comes to $0.00, and the draft gives $8.00.",
+    ],
+    [
+      "the difference on a stove that was refunded",
+      {},
+      credit(800),
+      both(
+        stoveAt(3500),
+        did("refund", 3900, [{ lineId: "o1-stove", quantity: 1 }]),
+      ),
+      "The price difference on this order comes to $4.00, and the draft gives $8.00.",
+    ],
+    ["an order still being packed, cancelled", packing, cancel, null, null],
+    [
+      "a cancellation on a clause that gives none",
+      packing,
+      { ...cancel, clauses: ["6.2"] },
+      null,
+      "None of the clauses it cites gives a cancellation.",
+    ],
+    ["a reply that says anything", came(90, 80), replyOnly, null, null],
+  ];
+  const judged = async (
+    setup: Setup,
+    change: Partial<Proposal>,
+    before: ((tx: Tx) => Promise<void>) | null,
+  ) => {
+    const ws = await shop(setup);
+    return withWorkspace(ws, async (tx) => {
+      // Room above the limits, so that only the record is in the way.
+      await limitsVersion(1, {
+        cancel_order: { maxCents: 20_000, alwaysAsk: false },
+      })(tx);
+      await before?.(tx);
+      const { id } = await saveProposal(
+        tx,
+        "case1",
+        { ...refundHat, ...change },
+        "crew",
+      );
+      return gate(tx, "case1", id, now);
+    });
+  };
+  test.concurrent.for(drafts)("%s", async ([, setup, change, before, why]) => {
+    const verdict = await judged(setup, change, before);
+    if (why === null) expect(verdict).toEqual({ result: "act" });
+    else
+      expect(verdict).toMatchObject({ result: "ask", rule: "off_record", why });
+  });
+
+  test("the days are those of the policy the case was opened under", async () => {
+    const ten = ownPolicy({ reportDays: 10 });
+    expect(await judged(came(12, 8), {}, ten)).toMatchObject({
+      rule: "off_record",
+      why: "Damage must be reported within 10 days of ordering. This is day 12.",
+    });
+    const sixty = ownPolicy({ reportDays: 60 });
+    expect(await judged(came(50, 46), {}, sixty)).toEqual({ result: "act" });
+  });
+
+  test("a saved answer for a late parcel settles the days, and nothing else", async () => {
+    const late = parcel(34, 9);
+    const saved = both(read("damaged_or_wrong"), async (tx) => {
+      await seedAnswer(tx, lateYes, new Date());
+    });
+    expect(await judged(late, {}, saved)).toMatchObject({ result: "act" });
+    expect(await judged(late, { amountCents: 2300 }, saved)).toMatchObject({
+      rule: "off_record",
+      why: "The items cost $24.00, and the draft refunds $23.00.",
     });
   });
 });
@@ -972,13 +1323,20 @@ describe.concurrent("a saved answer at the gate", () => {
     });
   });
 
-  test("a refund for reported damage that cites only 4.2 or 1.2 asks, and acts with the answer", async () => {
+  test("a refund for reported damage that cites only 4.2 or 1.2 asks, and still asks with the answer", async () => {
     for (const clauses of [["4.2"], ["1.2"]]) {
       const late = { change: { clauses } };
       expect((await judged([], late)).verdict).toMatchObject({
         rule: "late_parcel",
       });
+      // Neither clause gives a refund. Citing 4.1 as well, it acts.
+      const why = "None of the clauses it cites gives a refund.";
       expect((await judged([lateYes], late)).verdict).toMatchObject({
+        rule: "off_record",
+        why,
+      });
+      const both = { change: { clauses: ["4.1", ...clauses] } };
+      expect((await judged([lateYes], both)).verdict).toMatchObject({
         result: "act",
         used: [{}],
       });
@@ -987,8 +1345,8 @@ describe.concurrent("a saved answer at the gate", () => {
         rule: "final_sale_damage",
       });
       expect((await judged([finalSaleYes], sale)).verdict).toMatchObject({
-        result: "act",
-        used: [{}],
+        rule: "off_record",
+        why,
       });
     }
   });

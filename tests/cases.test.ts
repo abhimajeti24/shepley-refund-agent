@@ -2,9 +2,11 @@ import { describe, expect, test } from "vitest";
 import { openCase, readCase } from "@/agent/cases";
 import { withWorkspace } from "@/db/client";
 import { shopCustomers } from "@/db/schema";
+import { offRecord } from "@/gate/record";
+import { openQuestions } from "@/memory/questions";
 import { checkProposal, type Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
-import { limits } from "@/shop/policy";
+import { builtInDays, limits } from "@/shop/policy";
 import { buildSampleShop } from "@/shop/sample";
 import { cases } from "../evals/cases";
 import { buildCase, type EvalCase, evalNow } from "../evals/fixture";
@@ -158,6 +160,10 @@ test.concurrent.for(
   const input = rightAnswer(c).input as Proposal;
   const saved = await withWorkspace(ws, async (tx) => {
     expect(await checkProposal(tx, caseId, input)).toEqual({ ok: true });
+    // One of the clauses that give an action must give this one.
+    const p = { ...input, clauses: ["2.1", "4.1", "5.1", "6.1", "7.1"] };
+    const open = await openQuestions(tx, caseId, p, null, builtInDays);
+    expect(await offRecord(tx, caseId, p, null, open, builtInDays)).toBeNull();
     return saveProposal(tx, caseId, input, "agent");
   });
   expect(await execute(ws, saved.id)).toBe("done");

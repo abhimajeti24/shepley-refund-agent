@@ -38,6 +38,7 @@ import {
   type Limits,
   valuesOf,
 } from "./limits";
+import { offRecord } from "./record";
 
 export type Rule =
   | "refused"
@@ -55,6 +56,7 @@ export type Rule =
   | "final_sale_damage"
   | "person_decides"
   | "answer_misused"
+  | "off_record"
   | "declined";
 export type GateResult =
   /** With the saved answers it relied on, when there are any. */
@@ -92,8 +94,8 @@ const day = 86_400_000;
  * a clause the shop wrote itself, it is above the limit, the shop always wants
  * to be asked, a fact is missing, the message tries to steer or could not be
  * read, this is unusual volume, the Checker still disagrees, the policy leaves
- * a question open that no saved answer clears, or a person already said no to
- * this.
+ * a question open that no saved answer clears, the order's own record does not
+ * bear it out, or a person already said no to this.
  * The policy is the one the case was opened under, the limits are the newest.
  * Whatever a shop's own clause says, code never acts on it alone, except to
  * send a reply: that rule stands before the limits and the saved answers, so
@@ -101,7 +103,7 @@ const day = 86_400_000;
  * What only the crew finds (a missing fact, steering, the Checker, the
  * policy's gaps) is read from its signals; the single agent has none. A reply
  * moves nothing, so it may cite no clause, and skips the own-clause, limit,
- * always-ask, missing-fact and volume rules.
+ * always-ask, missing-fact, volume and record rules.
  * Reads only: whoever acts on its word records the answers it used.
  */
 export async function gate(
@@ -141,10 +143,12 @@ async function rules(
   book: Book,
 ): Promise<GateResult> {
   // 9 and 10. The policy leaves a question open that no saved answer clears,
-  // or a person already said no.
+  // the order does not bear the draft out, or a person already said no.
   const last = async () => {
     const judged = await judgement(tx, caseId, p, crew, open, now, book);
     if (judged.result !== "act") return judged;
+    const why = await offRecord(tx, caseId, p, crew, open, book.days);
+    if (why) return ask("off_record", why);
     return (await declined(tx, caseId, p)) ?? judged;
   };
 

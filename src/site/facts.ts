@@ -74,6 +74,12 @@ export const gateRules: {
     on: "every draft",
   },
   {
+    rule: "off_record",
+    stops:
+      "The order itself does not bear it out: the days have passed, the amount is not what was paid, or the parcel is not where the draft needs it to be.",
+    on: "all but replies",
+  },
+  {
     rule: "declined",
     stops: "A person already said no to the same thing on this case.",
     on: "every draft",

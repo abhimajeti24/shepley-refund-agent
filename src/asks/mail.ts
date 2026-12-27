@@ -103,6 +103,7 @@ const reasons: Record<
   final_sale_damage: "a final-sale item was reported as damaged.",
   person_decides: "the policy leaves this to a person.",
   answer_misused: "a saved answer did not fit.",
+  off_record: "the order itself does not bear the draft out.",
   declined: "a person said no to this before.",
   undone: "a person stopped this before it went out.",
   unable: "the shop could not carry this out.",

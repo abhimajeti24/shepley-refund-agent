@@ -347,11 +347,9 @@ describe("what a change would have meant", () => {
     const verdict = await withWorkspace(ws, (tx) =>
       gate(tx, "case1", id, new Date()),
     );
-    expect(verdict.result).toBe(stopped ? "ask" : "act");
-    if (stopped)
-      expect(["over_limit", "always_ask"]).toContain(
-        "rule" in verdict && verdict.rule,
-      );
+    // Other rules may stop these made-up amounts. The preview counts limits only.
+    const rule = "rule" in verdict ? verdict.rule : "none";
+    expect(["over_limit", "always_ask"].includes(rule)).toBe(stopped);
   });
 });
 
