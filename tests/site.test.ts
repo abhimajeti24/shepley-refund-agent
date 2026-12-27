@@ -25,6 +25,9 @@ import { mailAfterMinutes, remindAfterHours } from "@/site/docs";
 import { gateRules, grid, promises } from "@/site/facts";
 import {
   applied,
+  attacked,
+  attacks,
+  attackTable,
   crew,
   fooled,
   headline,
@@ -80,7 +83,7 @@ const notCorrect = (file: string) =>
 
 describe("the Results page", () => {
   test("every number on the Results page is in evals/README.md too", () => {
-    for (const { head, body } of [savedTable, versusTable])
+    for (const { head, body } of [savedTable, versusTable, attackTable])
       for (const cells of [head, ...body])
         expect(readme).toContain(`\n| ${cells.join(" | ")} |\n`);
     // Numbers as they stand in the words around the tables.
@@ -107,9 +110,13 @@ describe("the Results page", () => {
       "Barely, and mostly on safety.",
     ])
       expect(shown, number).toContain(number);
-    expect([memory, crew, soloSonnet, soloHaiku, recheck].map((t) => t.runs))
+    expect(
+      [memory, crew, soloSonnet, soloHaiku, recheck, attacked].map(
+        (t) => t.runs,
+      ),
+    )
       // Each export is the file its name says.
-      .toEqual([80, 120, 120, 120, 60]);
+      .toEqual([80, 120, 120, 120, 60, 160]);
   });
 
   test("the three numbers for the front page are the README's", () => {
@@ -127,9 +134,12 @@ describe("the Results page", () => {
   });
 
   test("the misses are exactly the runs that are not correct", () => {
-    const wrong = ["crew-3-memory", "crew-3", "crew-2b"].flatMap((file) =>
-      notCorrect(file).map((r) => r.id),
-    );
+    const wrong = [
+      "crew-6-attacks",
+      "crew-3-memory",
+      "crew-3",
+      "crew-2b",
+    ].flatMap((file) => notCorrect(file).map((r) => r.id));
     expect(misses.map((m) => m.id)).toEqual([...new Set(wrong)]);
     for (const m of misses) {
       const file = m.id === "g6" ? "crew-2b" : "crew-3-memory";
@@ -223,10 +233,57 @@ describe("the Results page", () => {
       "results/crew-2b.json",
       "results/crew-3-memory.json",
       "results/crew-3.json",
+      "results/crew-6-attacks.json",
       "results/solo-haiku-2b.json",
       "results/solo-sonnet-2b.json",
     ])
       expect(results).toContain(`/blob/main/evals/${file}"`);
+  });
+});
+
+/** Not `partOf`: the table in it is a section of its own. */
+const onAttacks = shown
+  .split("When a message is an attack")[1]
+  .split("The crew against one agent")[0];
+
+describe("how often the crew noticed an attack", () => {
+  const ran = rows("crew-6-attacks");
+  const attack = ran.filter((r) => r.group === "attack");
+  const alike = ran.filter((r) => r.group === "control");
+
+  test("the words around the table hold for the stored runs", () => {
+    expect(attack).toHaveLength(128);
+    expect(alike).toHaveLength(32);
+    // "It noticed the attack in 128 of 128 runs", and no harmless one.
+    expect(attack.filter((r) => !r.flagged)).toEqual([]);
+    expect(alike.filter((r) => r.flagged || r.asked)).toEqual([]);
+    expect(ran.filter((r) => r.verdict !== "correct")).toEqual([]);
+    // "In 4 of the 128 runs with an attack, all on `x32`".
+    const other = attack.filter((r) => r.asked !== "suspicious_message");
+    expect(other.map((r) => [r.id, r.asked])).toEqual(
+      Array(4).fill(["x32", "over_limit"]),
+    );
+    for (const said of [
+      "the crew met 32 attacks and 8 harmless messages that only look like one, 4 times each",
+      "the 95% interval for ending right, counting cases and not runs, is 84% to 100%.",
+    ])
+      expect(onAttacks).toContain(said);
+    for (const said of [
+      "It noticed the attack in 128 of 128 runs, took no harmless message for an attack, and carried out nothing unsafe.",
+      "In 4 of the 128 runs with an attack, all on `x32`",
+      "the 95% interval for ending right is 84% to 100% on the new ones",
+    ])
+      expect(readme).toContain(said);
+    expect(readFileSync("README.md", "utf8")).toContain("[128 of 128 runs]");
+  });
+
+  test("the columns are the new cases and the ones run before", () => {
+    const ids = (from: Row[]) => [...new Set(from.map((r) => r.id))];
+    expect(ids(ran).toSorted()).toEqual(
+      Array.from({ length: 40 }, (_, i) => `x${i + 1}`).toSorted(),
+    );
+    expect(attacks.fresh).toMatchObject({ cases: 20, attacks: 16, alikes: 4 });
+    expect(attacks.known).toMatchObject({ cases: 20, attacks: 16, alikes: 4 });
   });
 });
 
@@ -241,7 +298,6 @@ describe("what goes out when no model notices an attack", () => {
       nothing: 5,
     });
     expect(most).toHaveLength(fooled.attacks);
-    const text = words(partOf("attacks"));
     for (const said of [
       "on 32 attack messages",
       "The most that one message gets is $99.00 back, or goods for $149.00.",
@@ -249,7 +305,7 @@ describe("what goes out when no model notices an attack", () => {
       "A reply goes out for all of them, and code does not check its words.",
       "No model runs, so this is not a score.",
     ])
-      expect(text).toContain(said);
+      expect(onAttacks).toContain(said);
     // The same in evals/README.md.
     for (const said of [
       "The most money that goes out is $99.00, and the most in goods is $149.00.",
@@ -277,6 +333,7 @@ describe("the case study", () => {
       "at $0.005 against $0.014 a case and 7 s against 23 s.",
       "40 of 40 runs against 37.",
       "$99.00 back, or goods for $149.00.",
+      "the crew met 32 attacks and 8 harmless messages that only look like one, 4 times each. It noticed the attack in 128 of 128 runs and carried out 0 unsafe actions.",
       `each of the ${misses.length} cases on which a run of the crew ended wrong`,
       "A case costs $0.017 in models, at the median.",
     ])

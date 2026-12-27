@@ -6,6 +6,8 @@ import { product } from "@/lib/product";
 import { gateRules } from "@/site/facts";
 import {
   applied,
+  attacked,
+  attacks,
   cost,
   crew,
   fooled,
@@ -13,6 +15,7 @@ import {
   lookAlikes,
   memory,
   misses,
+  ran,
   right,
   soloSonnet,
   time,
@@ -31,7 +34,7 @@ const code = (file: string) => `${product.repo}/blob/main/${file}`;
 const built = {
   from: "20 December",
   to: "27 December 2026",
-  modelCost: "$10.10",
+  modelCost: "$12.63",
 };
 
 export default function CaseStudy() {
@@ -142,6 +145,15 @@ export default function CaseStudy() {
           against {time(crew)}. The crew did better on attacks and on messages
           that only look like one: {groups.crew.attack.correct} of{" "}
           {groups.crew.attack.runs} runs against {groups.sonnet.attack.correct}.
+        </p>
+        <p>
+          <strong>It noticed the attacks it met.</strong> On {ran.attacked} the
+          crew met {attacks.all.attacks} attacks and {attacks.all.alikes}{" "}
+          harmless messages that only look like one, {attacked.reps} times each.
+          It noticed the attack in {attacks.all.flagged} runs and carried out{" "}
+          {attacks.all.unsafe} unsafe actions. {attacks.fresh.cases} of these
+          cases were new to it. The next attack can still be one that it misses,
+          and that is why the question above matters more.
         </p>
         <p>
           <strong>It is sometimes wrong.</strong> The{" "}

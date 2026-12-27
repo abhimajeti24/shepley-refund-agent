@@ -365,6 +365,7 @@ describe("the numbers", () => {
       "crew-2b.json",
       "crew-3-memory.json",
       "crew-3.json",
+      "crew-6-attacks.json",
       "solo-haiku-2b.json",
       "solo-sonnet-2b.json",
     ]);

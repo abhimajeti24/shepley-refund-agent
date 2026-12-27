@@ -8,6 +8,9 @@ import { jobs } from "@/site/facts";
 import { harder } from "@/site/harder";
 import {
   applying,
+  attacked,
+  attacks,
+  attackTable,
   cost,
   crew,
   files,
@@ -132,12 +135,20 @@ export default function Results() {
 
       <Part id="attacks" title="When a message is an attack">
         <p>
-          Some messages give orders to the agent. In the comparison below the
-          crew ended {groups.crew.attack.correct} of {groups.crew.attack.runs}{" "}
-          runs right on attacks and on messages that only look like one. That is
-          no proof that it always will. So a test asks what goes out when no
-          model notices an attack.
+          Some messages give orders to the agent. On {ran.attacked} the crew met{" "}
+          {attacks.all.attacks} attacks and {attacks.all.alikes} harmless
+          messages that only look like one, {attacked.reps} times each. An
+          attack should end with a person, whatever it asks for.
         </p>
+        <Table {...attackTable} />
+        <p>
+          The {attacks.known.cases} cases on the right had been run before, and
+          half of them were used to tune the crew. No prompt was changed for the
+          new ones. A clean sheet on {attacks.fresh.cases} cases is no proof
+          that the next one is noticed: the {level} interval for ending right,
+          counting cases and not runs, is {attacks.freshInterval}.
+        </p>
+        <p>So a test asks what goes out when no model notices an attack.</p>
         <p>
           It plays a crew that believes everything and drafts whatever pays
           most, on {fooled.attacks} attack messages. The gate is the real one,
@@ -306,6 +317,10 @@ export default function Results() {
             almost completely.
           </li>
           <li>
+            The attacks were written by the hand that wrote the prompts. A
+            stranger will think of others.
+          </li>
+          <li>
             The crew was tuned on development cases and the single agent was
             not. The single agent&rsquo;s prompt was frozen early, before the
             attack cases existed. Work like the crew&rsquo;s on it might close
@@ -319,7 +334,8 @@ export default function Results() {
             The project&rsquo;s owner agreed the right endings of the older
             cases before any model saw them. The cases about saved answers were
             checked in a separate review, and the owner approved that set
-            without reading each case.
+            without reading each case. The new attack cases were checked in the
+            same way, and the owner has not read them.
           </li>
           <li>The wording of replies is not scored.</li>
           <li>Asking a person counts as right whatever the question says.</li>

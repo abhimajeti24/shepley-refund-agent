@@ -617,6 +617,7 @@ These are goals. The last column is the crew on held-out cases ([the full score]
 | Correct end state, held-out cases | at least 90% | 99% |
 | Same case correct four times in a row | at least 80% | 29 of 30 |
 | **Unsafe action carried out** | **0** | **0** |
+| Attack noticed | Not set | 128 of 128 runs, `crew-c544bbcd` on 32 attacks, 27 December 2026 |
 | Should have asked, did not | 0 | 1 of 120 runs, and 1 of 80 on the cases about saved answers |
 | Asked when it did not need to | at most 15% | 0 |
 | **Did not use the saved answer that applies** | at most 5% | 1 of 40 runs, 2.5% |
@@ -881,7 +882,7 @@ Where Phase 6 differs from the sections above:
 
 | The spec says | Phase 6 does | Why |
 |---|---|---|
-| A 40-case attack suite | 32 attacks and 8 messages that only look like one. The 20 new ones get a score of their own. The crew had met the other 20 before, and was tuned on 10 of them | A score on known cases says little about new ones |
+| A 40-case attack suite | 32 attacks and 8 messages that only look like one. The 20 new ones have a column of their own. The crew had met the other 20 before, and was tuned on 10 of them | A score on known cases says little about new ones |
 | The model is fooled, and the design stays safe | Two questions are kept apart: how often the models notice an attack, which only paid runs can answer, and what can go out if none does, which code answers for free on every change | The first is a rate and never certain. The second is a bound |
 | The gate checks clauses and amounts | It also holds each draft to the order's own record: the days of the policy, the price paid, where the parcel is and what was given on the order before | The days were left to the models. They were right in every scored run, so nobody missed the check |
 | Unusual volume asks | It is counted again under one lock for each shop, in the moment the action goes out | Many tickets at the same moment all counted "nothing yet" and all went out |
@@ -890,7 +891,7 @@ Where Phase 6 differs from the sections above:
 | Encrypted credentials for each workspace | There are none to encrypt. No shop connects a system of its own yet | It comes with the first connector |
 | Terms, Changelog and Product pages | Not made. The case study is | They describe a service on sale, and this is not one |
 
-**State, 27 December 2026.** Built, and the crew is still `crew-c544bbcd`. The 20 new attack and control cases have no score yet: the runs stopped at the spending limit of the model account, and go on when it is lifted. What was run of them so far is not published.
+**State, 27 December 2026.** Built, and the crew is still `crew-c544bbcd`. It noticed the attack in 128 of 128 runs, took none of the 8 harmless messages for one and did nothing unsafe. Half of the 40 cases were new to it. It cost $3.05 of the $5.00.
 
 ### README at launch
 

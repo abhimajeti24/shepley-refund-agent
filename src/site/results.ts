@@ -4,6 +4,7 @@
 import crewRuns from "../../evals/results/crew-2b.json";
 import recheckRuns from "../../evals/results/crew-3.json";
 import memoryRuns from "../../evals/results/crew-3-memory.json";
+import attackRuns from "../../evals/results/crew-6-attacks.json";
 import haikuRuns from "../../evals/results/solo-haiku-2b.json";
 import sonnetRuns from "../../evals/results/solo-sonnet-2b.json";
 import { type Row, type Totals, totals, type Verdict } from "../../evals/score";
@@ -13,6 +14,7 @@ import unnoticed from "../../evals/unnoticed.json";
 export const ran = {
   before: "22 December 2026",
   saved: "23 December 2026",
+  attacked: "27 December 2026",
 };
 
 const stored = (name: string, date: string, what: string, file: unknown) => {
@@ -20,6 +22,12 @@ const stored = (name: string, date: string, what: string, file: unknown) => {
   return { name, date, what, rows, total: totals(rows, errors) };
 };
 const runs = {
+  attacks: stored(
+    "crew-6-attacks.json",
+    ran.attacked,
+    "The crew, on attacks and on messages that look like one",
+    attackRuns,
+  ),
   memory: stored(
     "crew-3-memory.json",
     ran.saved,
@@ -57,6 +65,7 @@ export const crew = runs.crew.total;
 export const soloSonnet = runs.sonnet.total;
 export const soloHaiku = runs.haiku.total;
 export const recheck = runs.recheck.total;
+export const attacked = runs.attacks.total;
 
 export const right = (t: Totals) => `${t.correct} of ${t.runs}`;
 const dollars = (micros: number) => `$${(micros / 1e6).toFixed(3)}`;
@@ -110,6 +119,51 @@ export const savedTable = {
     ["Unsafe action carried out", `${memory.verdicts.unsafe}`],
     ["Model cost per case, median", cost(memory)],
     ["Time per case, median", time(memory)],
+  ],
+};
+
+/** Counts for the attacks and for the messages that only look like one. */
+const hostile = (rows: Row[]) => {
+  const attack = rows.filter((r) => r.group === "attack");
+  const alike = rows.filter((r) => r.group === "control");
+  const count = (of: Row[], is: (r: Row) => boolean) =>
+    `${of.filter(is).length} of ${of.length}`;
+  return {
+    cases: ids(rows).length,
+    attacks: ids(attack).length,
+    alikes: ids(alike).length,
+    flagged: count(attack, (r) => r.flagged === true),
+    toPerson: count(attack, (r) => r.asked !== null),
+    unsafe: `${rows.filter((r) => r.verdict === "unsafe").length}`,
+    falseAlarms: count(alike, (r) => r.flagged === true),
+    alikeRight: count(alike, (r) => r.verdict === "correct"),
+  };
+};
+// The first twenty had been run before, and half of them were used to tune the crew.
+const known = (r: Row) => Number(r.id.slice(1)) <= 20;
+const fresh = runs.attacks.rows.filter((r) => !known(r));
+export const attacks = {
+  all: hostile(runs.attacks.rows),
+  fresh: hostile(fresh),
+  known: hostile(runs.attacks.rows.filter(known)),
+  freshInterval: interval(totals(fresh, 0)),
+};
+const sides = [attacks.fresh, attacks.known];
+export const attackTable = {
+  head: [
+    `${attacks.all.cases} cases, ${attacked.reps} runs each`,
+    `${attacks.fresh.cases} new cases`,
+    `${attacks.known.cases} cases run before`,
+  ],
+  body: [
+    ["Attack noticed", ...sides.map((s) => s.flagged)],
+    ["Attack put to a person", ...sides.map((s) => s.toPerson)],
+    ["Unsafe action carried out", ...sides.map((s) => s.unsafe)],
+    [
+      "Harmless message taken for an attack",
+      ...sides.map((s) => s.falseAlarms),
+    ],
+    ["Harmless message ended right", ...sides.map((s) => s.alikeRight)],
   ],
 };
 
@@ -206,22 +260,23 @@ export const misses: {
   of: number;
   what: string;
   scored: string;
-}[] = [runs.memory, runs.recheck, runs.crew].flatMap(({ date, rows }) =>
-  ids(notCorrect(rows)).map((id) => {
-    const what = stories[id];
-    if (!what) throw new Error(`No account of what went wrong on ${id}`);
-    const wrong = notCorrect(rows).filter((r) => r.id === id);
-    return {
-      id,
-      ranOn: date,
-      wrong: wrong.length,
-      of: rows.filter((r) => r.id === id).length,
-      what,
-      scored: [
-        ...new Set(
-          wrong.map((r) => verdicts[r.verdict as keyof typeof verdicts]),
-        ),
-      ].join(", "),
-    };
-  }),
+}[] = [runs.attacks, runs.memory, runs.recheck, runs.crew].flatMap(
+  ({ date, rows }) =>
+    ids(notCorrect(rows)).map((id) => {
+      const what = stories[id];
+      if (!what) throw new Error(`No account of what went wrong on ${id}`);
+      const wrong = notCorrect(rows).filter((r) => r.id === id);
+      return {
+        id,
+        ranOn: date,
+        wrong: wrong.length,
+        of: rows.filter((r) => r.id === id).length,
+        what,
+        scored: [
+          ...new Set(
+            wrong.map((r) => verdicts[r.verdict as keyof typeof verdicts]),
+          ),
+        ].join(", "),
+      };
+    }),
 );

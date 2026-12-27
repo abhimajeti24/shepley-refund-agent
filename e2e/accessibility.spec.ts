@@ -72,9 +72,9 @@ test("the results, and their tables on a small phone", async ({ page }) => {
 
   // Narrower than a table: it scrolls inside itself, and the page does not.
   await page.setViewportSize({ width: 375, height: 700 });
-  // The third table, what a case costs, is narrow enough to need no such box.
+  // The last table, what a case costs, is narrow enough to need no such box.
   const tables = page.locator("main section[tabindex]").getByRole("table");
-  await expect(tables).toHaveCount(2);
+  await expect(tables).toHaveCount(3);
   for (const table of await tables.all()) {
     await table.evaluate((el) => {
       el.style.minWidth = "40rem";
