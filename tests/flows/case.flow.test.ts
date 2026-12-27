@@ -1519,9 +1519,11 @@ describe.concurrent("a case as a durable run", () => {
       [first, second]: { run: Run<unknown>; caseId: string }[],
       inBetween = async () => {},
     ) {
+      // Side by side: the second one's pause would be over by itself while the
+      // test is busy with the first.
+      await Promise.all([letItGo(first.run), letItGo(second.run)]);
       const ids = [];
       for (const { run, caseId } of [first, second]) {
-        await letItGo(run);
         const id = await draftOf(ws, caseId);
         await waitForHook(run, { token: `resume:${id}` });
         // It looks once more before it waits, and must still find the stop.
