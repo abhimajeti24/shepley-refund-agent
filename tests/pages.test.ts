@@ -94,12 +94,15 @@ test("Terms and Refunds say what deleting the workspace does to Team", () => {
   );
   for (const page of [terms, refunds])
     expect(page).toContain(
-      "You can also delete your workspace on the Account page. That ends Team at once and gives no money back for the rest of the month.",
+      "You can also delete your workspace on the Account page. That ends Team at once. Deleting gives no money back by itself",
     );
+  // Whoever deletes it can still ask, as for the first payment.
+  expect(refunds).toContain("and the cases below still count.");
+  expect(terms).toContain("and the cases on Refunds still count.");
   // Not everything goes: Privacy says what others keep.
   expect(terms).not.toContain("delete everything");
   expect(terms).toContain(
-    "The hosts, the mail service and Razorpay keep some records after that.",
+    "The hosts, the mail service and Razorpay keep some records after you delete your workspace.",
   );
 });
 

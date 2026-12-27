@@ -32,7 +32,8 @@ export default function Refunds() {
         </p>
         <p>
           You can also delete your workspace on the Account page. That ends{" "}
-          {name} at once and gives no money back for the rest of the month.
+          {name} at once. Deleting gives no money back by itself, and the cases
+          below still count.
         </p>
       </Part>
 

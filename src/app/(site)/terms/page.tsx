@@ -92,8 +92,16 @@ export default function Terms() {
         </p>
         <p>
           You can also delete your workspace on the Account page. That ends{" "}
-          {name} at once and gives no money back for the rest of the month. The
-          hosts, the mail service and Razorpay keep some records after that.{" "}
+          {name} at once. Deleting gives no money back by itself, and the cases
+          on{" "}
+          <Link href="/refunds" prefetch={false} className={link}>
+            Refunds
+          </Link>{" "}
+          still count.
+        </p>
+        <p>
+          The hosts, the mail service and Razorpay keep some records after you
+          delete your workspace.{" "}
           <Link href="/privacy" prefetch={false} className={link}>
             What they keep
           </Link>
