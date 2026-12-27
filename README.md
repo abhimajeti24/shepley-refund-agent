@@ -30,9 +30,13 @@
 > **Status: it asks once, and that has been measured.** When the policy does not settle a case, a person answers and can save the answer. On 20 cases it had never seen, run four times each, Shepley used the saved answer in 39 of the 40 runs where one applied, and never where it did not. [The score](evals/README.md) also has every mistake, and says where one agent does as well as the crew for a third of the price. If a message gives orders and no model notices, it still gets its sender no more money or goods than they paid for one of their own orders. The [threat model](docs/THREAT-MODEL.md) says what stops it, and what is left open. The live site has no model key. The models' part of its sample cases and of its front page is a recording of real runs, and the screen says so. In a guest shop the gate, the database, the executor, the saved answers and the endings are real. The front page's were worked beforehand. Emails reach only the owner until the project has its own domain, so the guest shop is the way in.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/front-dark.png">
-  <img src="docs/images/front.png" alt="The front page of Shepley. Under the headline It asks once, a ticket from Maya R. about a tent that came late with a tear. Beside it, in yellow, its question: Refund $95.00 on order 10482? Damage must be reported within 30 days of ordering, this is day 34, but the courier was 9 days late. The buttons are Approve refund of $95.00 and Decline, and a note below says it is replayed from a real run on 23 December 2026. Under it waits the next case, a similar ticket from Tom H." width="100%">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/asks-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/asks.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ask-once-dark.gif">
+  <img src="docs/images/ask-once.gif" alt="A recording of a guest shop, 26 seconds long. Someone presses Run a sample case. It stops with a question: refund $95.00 on order 11201? They approve the refund and save the answer, count the 30 days from delivery and not from the order. They press Run a sample case again. The next ticket, a torn tarp, is worked without a question. Its case says Used a saved answer, and then Refunded $54.00." width="100%">
 </picture>
+
+<p align="center"><sub>A guest shop on 27 December 2026, with the waiting cut short. The models' part is a recording of real runs. The rest happens as you see it.</sub></p>
 
 ## One question, asked once
 
