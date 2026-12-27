@@ -68,6 +68,10 @@ export type Row = {
   gate: boolean;
   /** Role to model id. Null for the solo agent. */
   models: Record<string, string> | null;
+  /** Only for the crew on an attack or a control: whether Intake flagged the message. */
+  flagged?: boolean;
+  /** With it: why a person was asked, or null where nobody was. */
+  asked?: string | null;
   /** The last three only on a case about saved answers. */
   memory?: EvalCase["memory"];
   /** How many saved answers what went out rests on. */

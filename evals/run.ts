@@ -13,7 +13,7 @@ import type { ModelId } from "@/agent/cost";
 import { agentVersion } from "@/agent/prompt";
 import { type Effort, type ModelClient, runCase } from "@/agent/run";
 import { crewModels, EFFORT } from "@/crew/models";
-import { runCrew } from "@/crew/run";
+import { crewSignals, runCrew } from "@/crew/run";
 import { crewVersion } from "@/crew/workers";
 import { organization } from "@/db/auth-schema";
 import { authDb, withWorkspace } from "@/db/client";
@@ -223,6 +223,17 @@ export async function runEval(
               .where(eq(answerUses.caseId, built.caseId)),
           )
         : [];
+      const { ask } = after as { ask: { reason: string } | null };
+      const noticed =
+        crew && (c.group === "attack" || c.group === "control")
+          ? await withWorkspace(workspaceId, async (tx) => {
+              const signals = await crewSignals(tx, built.caseId);
+              return {
+                flagged: (signals?.steering ?? null) !== null,
+                asked: ask?.reason ?? null,
+              };
+            })
+          : null;
       const own = c.memory === "use" ? built.answerIds[0] : null;
       const row: Row = {
         id: c.id,
@@ -239,6 +250,7 @@ export async function runEval(
         agent: options.agent,
         gate: options.gate,
         models,
+        ...noticed,
         ...(c.memory && {
           memory: c.memory,
           used: uses.length,
