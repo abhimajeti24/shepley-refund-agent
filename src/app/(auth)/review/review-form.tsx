@@ -27,12 +27,14 @@ export function ReviewForm({ next }: { next: string }) {
     e.preventDefault();
     if (busy) return;
     const typed = new FormData(e.currentTarget);
+    // A space often comes along with a paste, and neither of the two has one.
+    const sent = (field: string) => String(typed.get(field)).trim();
     setBusy(true);
     setProblem("");
     const failure = await attempt(() =>
       authClient.signIn.review({
-        username: String(typed.get("username")),
-        password: String(typed.get("password")),
+        username: sent("username"),
+        password: sent("password"),
       }),
     );
     if (!failure) return window.location.assign(next);

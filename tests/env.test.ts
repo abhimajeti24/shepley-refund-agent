@@ -92,6 +92,32 @@ test("resend needs a key and a sender", () => {
   expect(run).toThrow(/MAIL_FROM/);
 });
 
+test("production sends no mail from the address that reaches only its owner", () => {
+  for (const MAIL_FROM of [
+    "onboarding@resend.dev",
+    "Shepley <onboarding@resend.dev>",
+    "Shepley <Onboarding@Resend.DEV> ",
+  ]) {
+    const run = () => loadEnv({ ...live, MAIL_FROM });
+    expect(run, MAIL_FROM).toThrow(
+      "MAIL_FROM: must not be Resend's shared address, which reaches only its owner",
+    );
+    expect(run).not.toThrow(/onboarding/i);
+    // To try it out it will do.
+    expect(
+      loadEnv({ ...live, MAIL_FROM, VERCEL_ENV: "preview" }),
+    ).toBeDefined();
+  }
+  for (const MAIL_FROM of [
+    "hello@shepley.example",
+    "Shepley <links@send.shepley.example>",
+    "hello@notresend.dev",
+    "hello@resend.dev.example",
+    '"a@resend.dev" <hello@shepley.example>',
+  ])
+    expect(loadEnv({ ...live, MAIL_FROM }).MAIL_FROM).toBe(MAIL_FROM);
+});
+
 test("error names the variable and never prints its value", () => {
   const run = () => loadEnv({ ...ok, BETTER_AUTH_SECRET: "short-secret" });
   expect(run).toThrow(/BETTER_AUTH_SECRET/);

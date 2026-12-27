@@ -1,7 +1,14 @@
 import type { Page } from "@playwright/test";
 import pg from "pg";
 import { closesAt, guestLimits } from "../src/guest/limits";
-import { expect, test } from "./fixtures";
+import {
+  askForLink,
+  expect,
+  followLink,
+  linkFor,
+  newEmail,
+  test,
+} from "./fixtures";
 import { inspect } from "./inspect";
 
 // Each test opens its own shop.
@@ -230,6 +237,47 @@ test("a guest sees no passkey, no email and no sign-out", async ({ page }) => {
   await expect(main(page)).not.toContainText(/passkey|email|guest\.invalid/i);
   await expect(button(page, "Sign out")).toHaveCount(0);
   await expect(button(page, "Close this shop now")).toBeVisible();
+});
+
+test("from a guest shop to the sign-in form, back again, and in with a mailed link", async ({
+  page,
+}) => {
+  await openShop(page);
+  const id = (await who(page))?.user.id ?? "";
+  const toForm = page
+    .getByText("Have an account?")
+    .getByRole("link", { name: "Sign in" });
+  await toForm.click();
+  await expect(page).toHaveURL(toSignIn);
+  const leaves =
+    "Your guest shop closes by itself after 24 hours. Signing in here leaves it.";
+  await expect(main(page)).toContainText(leaves);
+  await inspect(page, "a guest on /sign-in");
+  await main(page)
+    .getByRole("link", { name: "Back to your guest shop" })
+    .click();
+  await expect(page).toHaveURL(/\/asks$/);
+  expect((await who(page))?.user.id).toBe(id);
+
+  // A link that was used or is too old says so, and does not drop them there.
+  await followLink(
+    page,
+    "/sign-in/link?token=used&callbackURL=%2Fasks&errorCallbackURL=%2Fsign-in",
+  );
+  await expect(page).toHaveURL(/\/sign-in\?error=INVALID_TOKEN$/);
+  await expect(main(page)).toContainText(
+    "This link has expired or was already used. Send a new one.",
+  );
+  const email = newEmail();
+  await askForLink(page, email);
+  await page.goto(await linkFor(email));
+  await expect(main(page)).toContainText(leaves);
+  await inspect(page, "the mailed link, for a guest");
+  await button(page, "Sign in to Shepley").click();
+  await expect(page).toHaveURL(/\/welcome$/);
+  expect((await who(page))?.user.id).not.toBe(id);
+  // As was said: the shop is still there, until its time is up.
+  await deleteShop(id);
 });
 
 test("close now: back on the front page, and the old address leads to sign-in", async ({

@@ -7,6 +7,7 @@ import { Button } from "@/components/button";
 import { TextField } from "@/components/text-field";
 import { useBeforeScripts } from "@/components/use-before-scripts";
 import { HOME } from "@/lib/return-path";
+import { LeavesShop } from "../leaves-shop";
 
 const RESEND_AFTER = 60;
 
@@ -20,11 +21,14 @@ const linkProblem = (status: number | undefined) =>
 export function SignInForm({
   next,
   again,
+  guest,
   linkFailed,
 }: {
   next: string;
   /** Signed in already, too long ago. A link that failed leads back to this. */
   again: boolean;
+  /** They have a guest shop open. */
+  guest: boolean;
   linkFailed: boolean;
 }) {
   const [email, setEmail] = useState("");
@@ -88,6 +92,7 @@ export function SignInForm({
           To change this, sign in again. It has been more than a day.
         </p>
       )}
+      {guest && <LeavesShop />}
       {linkFailed && (
         // The sign-in library gives used and expired links the same code.
         <p className="mt-3 text-red">
@@ -109,7 +114,7 @@ export function SignInForm({
           hint={
             again
               ? "We'll send a link that signs you in."
-              : "For people who are invited or have an account. Everyone else can open a guest shop below."
+              : `For people who are invited or have an account.${guest ? "" : " Everyone else can open a guest shop below."}`
           }
           problem={problem}
           value={email}

@@ -18,8 +18,8 @@ const button = (page: Page, name: string) =>
 const name = (page: Page) => main(page).getByLabel("Username");
 const word = (page: Page) => main(page).getByLabel("Password");
 const said = (page: Page) => main(page).getByRole("alert");
-async function signIn(page: Page, password = PASSWORD) {
-  await name(page).fill(USERNAME);
+async function signIn(page: Page, password = PASSWORD, username = USERNAME) {
+  await name(page).fill(username);
   await word(page).fill(password);
   await button(page, "Sign in").click();
 }
@@ -111,6 +111,32 @@ test("each reason to wait or to try again is told as what it is", async ({
   await expect(page).toHaveURL(/\/review$/);
 });
 
+test("a space that came along with the name or the password does no harm", async ({
+  page,
+}) => {
+  await page.goto("/review");
+  await signIn(page, `${PASSWORD} `, ` ${USERNAME} `);
+  await expect(page).toHaveURL(/\/asks$/, { timeout: 30_000 });
+});
+
+test("someone who opened a guest shop first gets from there to the reviewers' shop", async ({
+  page,
+}) => {
+  await page.goto("/sign-in");
+  await button(page, "Open a guest shop").click();
+  await expect(page).toHaveURL(/\/asks$/, { timeout: 30_000 });
+  await page.getByRole("link", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(/\/sign-in$/);
+  await main(page).getByRole("link", { name: LINK }).click();
+  await expect(page).toHaveURL(/\/review$/);
+  await expect(main(page)).toContainText("Signing in here leaves it.");
+  await inspect(page, "a guest on /review");
+  await signIn(page);
+  await expect(page).toHaveURL(/\/asks$/, { timeout: 30_000 });
+  await expect(page.getByRole("banner")).toContainText("Review shop");
+  await expect(page.getByText("Guest shop.")).toHaveCount(0);
+});
+
 test("signed in a day ago, a reviewer does it once more and comes back to delete the shop", async ({
   page,
 }) => {
@@ -130,8 +156,9 @@ test("signed in a day ago, a reviewer does it once more and comes back to delete
   );
   await owner.end();
   await page.reload();
+  // No link by mail can reach a reviewer, so this leads to their own form.
   await main(page).getByRole("link", { name: "Sign in again" }).click();
-  await main(page).getByRole("link", { name: LINK }).click();
+  await expect(page).toHaveURL(/\/review\?next=%2Faccount$/);
   await signIn(page);
   await expect(page).toHaveURL(/\/account$/, { timeout: 30_000 });
 

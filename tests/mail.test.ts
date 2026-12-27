@@ -328,6 +328,7 @@ test("the sign-in screen says who gets a link", async () => {
     createElement(SignInForm, {
       next: "/limits",
       again: true,
+      guest: false,
       linkFailed: false,
     }),
   );

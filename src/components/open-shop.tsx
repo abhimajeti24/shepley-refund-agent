@@ -24,14 +24,17 @@ const someoneIsIn = () => {
 /**
  * The way in. `check` asks after load whether someone is signed in, and then
  * links to their shop. Plain fetch: the sign-in library's client would cost a
- * public page more script than it may have.
+ * public page more script than it may have. `theirs` is for a page that knows
+ * already that they have a guest shop open.
  */
 export function OpenShop({
   kind = "primary",
   check = false,
+  theirs = false,
 }: {
   kind?: "primary" | "secondary";
   check?: boolean;
+  theirs?: boolean;
 }) {
   const [signedIn, setSignedIn] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -73,14 +76,15 @@ export function OpenShop({
     );
   }
 
-  if (signedIn)
+  // A link and not the button: a press of that counts as one of the day's tries.
+  if (signedIn || theirs)
     return (
       <Link
         href="/asks"
         prefetch={false}
         className={`block w-full text-center leading-11 ${buttonLook(kind)}`}
       >
-        Open Shepley
+        {theirs ? "Back to your guest shop" : "Open Shepley"}
       </Link>
     );
 

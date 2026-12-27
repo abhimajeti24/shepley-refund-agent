@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useSyncExternalStore } from "react";
 
 const never = () => () => {};
@@ -30,7 +31,15 @@ export function GuestLine({ closes, now }: { closes: Date; now: number }) {
     <p className="mx-auto max-w-5xl px-4 pt-3 text-sm text-slate sm:px-6">
       Guest shop. Closes at <time dateTime={closes.toISOString()}>{at}</time>.
       The agent&rsquo;s answers here are recorded; everything after them is
-      real.
+      real. Have an account?{" "}
+      {/* 44 px to press, and the line stays as high as it is. */}
+      <Link
+        href="/sign-in"
+        prefetch={false}
+        className="-my-3 inline-block py-3 text-carbon underline underline-offset-4 hover:no-underline"
+      >
+        Sign in
+      </Link>
     </p>
   );
 }

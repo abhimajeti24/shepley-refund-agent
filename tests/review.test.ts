@@ -12,12 +12,15 @@ import {
   beforeEach,
   describe,
   expect,
+  onTestFinished,
   test,
   vi,
 } from "vitest";
 import Account from "@/app/(app)/(settings)/account/page";
 import ReviewPage, { metadata } from "@/app/(auth)/review/page";
+import SignInLink from "@/app/(auth)/sign-in/link/page";
 import SignIn from "@/app/(auth)/sign-in/page";
+import Welcome from "@/app/(auth)/welcome/page";
 import Privacy from "@/app/(site)/privacy/page";
 import robots from "@/app/robots";
 import { requireMember } from "@/auth/guard";
@@ -141,6 +144,12 @@ const sentTo = (page: Promise<unknown>) =>
     (e) => e.digest,
   );
 const LINK = "Sign in with a username and password";
+/** Whoever this is signed in more than a day ago. */
+const aDayAgo = (userId: string) =>
+  owner.query("update auth.session set created_at = $2 where user_id = $1", [
+    userId,
+    new Date(Date.now() - 25 * 3_600_000),
+  ]);
 
 test("without the setting there is no login and no reviewer", async () => {
   env.REVIEW_LOGIN = undefined;
@@ -471,12 +480,12 @@ describe("the pages", () => {
     // For a stranger it is the page it always is.
     expect(await shown(SignIn(there))).toContain("Open a guest shop");
     // Someone who signed in more than a day ago stays there to do it once more.
-    asking = await reviewer();
-    await owner.query(
-      "update auth.session set created_at = $2 where user_id = $1",
-      [REVIEW, new Date(Date.now() - 25 * 3_600_000)],
-    );
+    asking = await signIn(newEmail());
+    await aDayAgo((await currentUser())?.id ?? "");
     expect(await shown(SignIn(there))).toContain("Send link");
+    // A reviewer has no other way, and is offered none.
+    asking = await reviewer();
+    expect(await other()).toBeUndefined();
   });
 
   test("the sign-in page leads there, and keeps where they were going", async () => {
@@ -488,15 +497,6 @@ describe("the pages", () => {
     expect(await link({ next: "/plan" })).toBe("/review?next=%2Fplan");
     // Never to another site.
     expect(await link({ next: "//evil.example" })).toBe("/review");
-    // Also for one who signed in more than a day ago.
-    asking = await reviewer();
-    await owner.query(
-      "update auth.session set created_at = $2 where user_id = $1",
-      [REVIEW, new Date(Date.now() - 25 * 3_600_000)],
-    );
-    expect(await link({ next: "/account", again: "1" })).toBe(
-      "/review?next=%2Faccount",
-    );
   });
 
   test("the privacy page says who shares that shop, and what becomes of it", () => {
@@ -513,6 +513,163 @@ describe("the pages", () => {
       expect(page).toContain(said);
     for (const none of ["Passkey", "passkey", "Email", "review.invalid"])
       expect(page).not.toContain(none);
+  });
+});
+
+describe("whoever comes finds a way in, and nobody is sent round in circles", () => {
+  const pages: Record<string, (props: never) => Promise<React.ReactNode>> = {
+    "/sign-in": SignIn,
+    "/sign-in/link": SignInLink,
+    "/review": ReviewPage,
+    "/welcome": Welcome,
+  };
+  /** Opens an address as a browser does: the addresses it went to, and what it ends on. */
+  async function visit(address: string) {
+    const way = [address];
+    for (;;) {
+      const url = new URL(way.at(-1) ?? "", env.BETTER_AUTH_URL);
+      const page = pages[url.pathname];
+      try {
+        const html = page
+          ? await shown(page(query(Object.fromEntries(url.searchParams))))
+          : `the app of ${(await pageMember(url.pathname)).userId}`;
+        return { way, html };
+      } catch (e) {
+        const to = (e as { digest?: string }).digest?.match(
+          /^NEXT_REDIRECT;\w+;([^;]+);/,
+        )?.[1];
+        if (!to) throw e;
+        expect(way).not.toContain(to);
+        way.push(to);
+      }
+    }
+  }
+  /** Signs someone in here. A shop with no orders is enough. */
+  async function someone(workspace?: string) {
+    asking = await signIn(newEmail());
+    vi.mocked(seedSampleShop).mockResolvedValueOnce(undefined as never);
+    if (workspace) await createWorkspace(asking, workspace);
+    vi.mocked(seedSampleShop).mockReset();
+    return (await currentUser())?.id ?? "";
+  }
+  const LEAVES =
+    "Your guest shop closes by itself after 24 hours. Signing in here leaves it.";
+  const EXPIRED = "This link has expired or was already used.";
+  const token = "/sign-in/link?token=abc";
+
+  test("nobody signed in", async () => {
+    for (const [address, ...then] of [
+      ["/sign-in"],
+      ["/sign-in?next=%2Fplan&again=1"],
+      ["/sign-in/link", "/sign-in?error=INVALID_TOKEN"],
+      ["/welcome", "/sign-in?next=%2Fwelcome"],
+      ["/asks", "/sign-in?next=%2Fasks"],
+    ]) {
+      const { way, html } = await visit(address);
+      expect(way).toEqual([address, ...then]);
+      for (const said of ["Send link", 'href="/review', "Open a guest shop"])
+        expect(html, address).toContain(said);
+      expect(html).not.toContain(LEAVES);
+      expect(html.includes(EXPIRED)).toBe(address === "/sign-in/link");
+    }
+    for (const address of ["/review", token]) {
+      const { way, html } = await visit(address);
+      expect(way).toEqual([address]);
+      expect(html).not.toContain(LEAVES);
+    }
+  });
+
+  test("a guest reaches every form, is told what becomes of the shop, and finds back", async () => {
+    const id = await someone("Guest shop");
+    const guest = (to: boolean) =>
+      owner.query(`update auth."user" set guest = $2 where id = $1`, [id, to]);
+    await guest(true);
+    // Guests are counted, and other tests share this database.
+    onTestFinished(async () => void (await guest(false)));
+    for (const [address, ...then] of [
+      ["/sign-in"],
+      ["/sign-in?next=%2Fplan"],
+      // From "Other ways to sign in".
+      ["/sign-in?next=%2Fasks&again=1"],
+      // Where a mailed link leads that was used or is too old.
+      ["/sign-in?error=INVALID_TOKEN"],
+      ["/sign-in/link", "/sign-in?error=INVALID_TOKEN"],
+    ]) {
+      const { way, html } = await visit(address);
+      expect(way).toEqual([address, ...then]);
+      for (const said of [
+        "Send link",
+        "Use a passkey",
+        'href="/review',
+        LEAVES,
+      ])
+        expect(html, address).toContain(said);
+      expect(html).toMatch(/href="\/asks"[^>]*>Back to your guest shop</);
+      expect(html).toContain(
+        "For people who are invited or have an account.</p>",
+      );
+      expect(html).not.toContain("Open a guest shop");
+      expect(html).not.toContain("more than a day");
+      expect(html.includes(EXPIRED)).toBe(way.at(-1)?.includes("error"));
+    }
+    for (const address of ["/review", token]) {
+      const { way, html } = await visit(address);
+      expect(way).toEqual([address]);
+      expect(html, address).toContain(LEAVES);
+    }
+    expect(await visit("/welcome")).toEqual({
+      way: ["/welcome", "/asks"],
+      html: `the app of ${id}`,
+    });
+    // Also late in its last hour, or when nothing has closed it yet.
+    await aDayAgo(id);
+    expect((await visit("/sign-in?next=%2Fasks&again=1")).way).toHaveLength(1);
+  });
+
+  test("a member, lately and long ago", async () => {
+    const id = await someone("Tarn");
+    const inside = { way: ["/sign-in", "/asks"], html: `the app of ${id}` };
+    const again = "/sign-in?next=%2Fplan&again=1";
+    expect(await visit("/sign-in")).toEqual(inside);
+    expect((await visit(again)).way).toEqual([again, "/plan"]);
+    expect((await visit("/welcome")).way).toEqual(["/welcome", "/asks"]);
+    for (const address of ["/review", token])
+      expect((await visit(address)).html).not.toContain(LEAVES);
+    await aDayAgo(id);
+    expect(await visit("/sign-in")).toEqual(inside);
+    const { way, html } = await visit(again);
+    expect(way).toEqual([again]);
+    expect(html).toContain("It has been more than a day.");
+    expect(html).toContain("Send link");
+    for (const none of [LEAVES, "guest shop"]) expect(html).not.toContain(none);
+  });
+
+  test("someone who has no workspace yet", async () => {
+    await someone();
+    const { way, html } = await visit("/sign-in");
+    expect(way).toEqual(["/sign-in", "/asks", "/welcome"]);
+    expect(html).toContain("Name your workspace");
+  });
+
+  test("a reviewer, lately and after a day", async () => {
+    asking = await reviewer();
+    const inside = { way: ["/sign-in", "/asks"], html: "the app of review" };
+    expect(await visit("/sign-in")).toEqual(inside);
+    expect((await visit("/review")).way).toEqual(["/review"]);
+    expect((await visit("/welcome")).way).toEqual(["/welcome", "/asks"]);
+    await aDayAgo(REVIEW);
+    expect(await visit("/sign-in")).toEqual(inside);
+    // No mail can reach them, so they do it once more where they can.
+    for (const [address, form] of [
+      ["/sign-in?next=%2Faccount&again=1", "/review?next=%2Faccount"],
+      ["/sign-in?next=%2Fasks&again=1", "/review"],
+      ["/sign-in?next=%2F%2Fevil.example&again=1", "/review"],
+    ]) {
+      const { way, html } = await visit(address);
+      expect(way).toEqual([address, form]);
+      expect(html).toContain('type="password"');
+      expect(html).not.toContain("Other ways to sign in");
+    }
   });
 });
 

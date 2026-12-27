@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { currentUser } from "@/auth/page";
 import { product } from "@/lib/product";
+import { LeavesShop } from "../../leaves-shop";
 import { LinkForm } from "./link-form";
 
 export const metadata: Metadata = { title: "Finish signing in" };
@@ -25,6 +27,7 @@ export default async function SignInLink({
         One more step, so that a mail program that opens links can't use yours
         up before you do.
       </p>
+      {(await currentUser())?.guest && <LeavesShop />}
       <LinkForm fields={fields} name={product.name} />
     </>
   );

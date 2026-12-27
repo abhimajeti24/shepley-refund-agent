@@ -108,6 +108,16 @@ const schema = z
     if (e.MAIL_TRANSPORT === "resend") {
       need("RESEND_API_KEY");
       need("MAIL_FROM");
+      // The owner's own mails would arrive, and nobody else's: that looks fine
+      // until someone who was invited waits for a link.
+      if (
+        e.VERCEL_ENV === "production" &&
+        /@resend\.dev\s*>?\s*$/i.test(e.MAIL_FROM ?? "")
+      )
+        refuse(
+          "MAIL_FROM",
+          "must not be Resend's shared address, which reaches only its owner",
+        );
     } else {
       need("MAIL_FILE");
       if (e.VERCEL_ENV === "production")
