@@ -3,11 +3,11 @@ import { z } from "zod";
 /** The only keys Shepley talks to Razorpay with: no real money moves with these. */
 export const isTestKey = (keyId: string) => keyId.startsWith("rzp_test_");
 
-/** An empty one counts as not set, as in a copy of .env.example. */
+/** An empty one counts as not set, as in a copy of .env.example. So do spaces. */
 const setting = z
   .string()
   .optional()
-  .transform((value) => value || undefined);
+  .transform((value) => (value?.trim() ? value : undefined));
 
 const schema = z
   .object({
@@ -72,7 +72,10 @@ const schema = z
         ? new URL(e.BETTER_AUTH_URL).hostname
         : "";
       const [, host] = e.CONTACT_EMAIL?.match(/^[^\s@]+@([^\s@]+)$/) ?? [];
-      if (e.CONTACT_EMAIL && !(host && `.${site}`.endsWith(`.${host}`)))
+      if (
+        e.CONTACT_EMAIL &&
+        !(host && `.${site}`.endsWith(`.${host.toLowerCase()}`))
+      )
         refuse("CONTACT_EMAIL", "must be a mailbox at the site's own address");
     }
 

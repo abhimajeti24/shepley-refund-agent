@@ -30,6 +30,10 @@ export default function Refunds() {
           You can end {name} on the Plan page at any time. It stays to the end
           of the paid month and is not charged again.
         </p>
+        <p>
+          You can also delete your workspace on the Account page. That ends{" "}
+          {name} at once and gives no money back for the rest of the month.
+        </p>
       </Part>
 
       <Part title="When you get money back">

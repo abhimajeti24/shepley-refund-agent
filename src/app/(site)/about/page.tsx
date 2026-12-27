@@ -21,6 +21,13 @@ export default function About() {
         draft one action with a reply. Plain code then lets the draft go out or
         asks a person, who can save the answer for the next ticket like it.
       </p>
+      <p className="mt-3">
+        No AI model is connected on this site yet, so for now every ticket that
+        a shop sends goes to its own staff.{" "}
+        <Link href="/docs/recorded" prefetch={false} className={link}>
+          What is real and what is recorded
+        </Link>
+      </p>
 
       <Part title="Who runs it">
         <p>

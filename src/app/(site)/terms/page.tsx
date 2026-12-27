@@ -42,6 +42,11 @@ export default function Terms() {
         </p>
         <p>
           When no AI is available, a ticket goes to the shop&rsquo;s own staff.
+          No AI model is connected on this site yet, so for now every ticket you
+          send goes to them.{" "}
+          <Link href="/docs/recorded" prefetch={false} className={link}>
+            What is real and what is recorded
+          </Link>
         </p>
       </Part>
 
@@ -69,19 +74,29 @@ export default function Terms() {
       <Part title="Paying">
         <p>
           {name} costs {rupees(paise)} a month. You pay each month in rupees,
-          through Razorpay. It is renewed every month until it is ended.
+          through Razorpay. It is renewed every month until it is ended. For now
+          payments are a test, and no money moves.
         </p>
         <p>
           <Link href="/refunds" prefetch={false} className={link}>
-            When you get money back
-          </Link>
+            Refunds
+          </Link>{" "}
+          says when you get money back.
         </p>
       </Part>
 
       <Part title="Ending it">
         <p>
-          You can end {name} on the Plan page, or delete everything on the
-          Account page, at any time.
+          You can end {name} on the Plan page at any time. It then stays to the
+          end of the paid month.
+        </p>
+        <p>
+          You can also delete your workspace on the Account page. That ends{" "}
+          {name} at once and gives no money back for the rest of the month. The
+          hosts, the mail service and Razorpay keep some records after that.{" "}
+          <Link href="/privacy" prefetch={false} className={link}>
+            What they keep
+          </Link>
         </p>
         <p>
           We can end your use of {product.name} with 30 days&rsquo; notice, or

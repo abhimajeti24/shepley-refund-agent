@@ -46,7 +46,14 @@ export default function Pricing() {
       </Part>
 
       <Part title="When no AI is available">
-        <p>A ticket then goes to the shop&rsquo;s own staff.</p>
+        <p>
+          A ticket then goes to the shop&rsquo;s own staff. No AI model is
+          connected on this site yet, so for now every ticket you send goes to
+          them.{" "}
+          <Link href="/docs/recorded" prefetch={false} className={link}>
+            What is real and what is recorded
+          </Link>
+        </p>
       </Part>
     </div>
   );

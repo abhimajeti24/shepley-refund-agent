@@ -72,6 +72,37 @@ test("Terms promises what was agreed", () => {
     expect(terms).toContain(said);
 });
 
+test("Pricing, Terms and About say that no AI model is connected yet", () => {
+  for (const page of [Pricing, Terms, About]) {
+    expect(words(html(page))).toContain(
+      "No AI model is connected on this site yet, so for now every ticket",
+    );
+    expect(html(page)).toContain('href="/docs/recorded"');
+  }
+});
+
+test("Terms says that payments are a test for now", () =>
+  expect(terms).toContain("For now payments are a test, and no money moves."));
+
+test("Terms and Refunds say what deleting the workspace does to Team", () => {
+  // As the screen says it, and as Razorpay is told.
+  expect(
+    readFileSync("src/app/(app)/(settings)/account/leave.tsx", "utf8"),
+  ).toContain("Team ends at once too.");
+  expect(readFileSync("src/leaving/close.ts", "utf8")).toContain(
+    '.cancel(left.subscriptionId, "now")',
+  );
+  for (const page of [terms, refunds])
+    expect(page).toContain(
+      "You can also delete your workspace on the Account page. That ends Team at once and gives no money back for the rest of the month.",
+    );
+  // Not everything goes: Privacy says what others keep.
+  expect(terms).not.toContain("delete everything");
+  expect(terms).toContain(
+    "The hosts, the mail service and Razorpay keep some records after that.",
+  );
+});
+
 test("Terms and Refunds say who offers the plan, and when they last changed", () => {
   expect(terms).toContain(contact.name);
   for (const page of [terms, refunds])

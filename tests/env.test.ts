@@ -45,6 +45,11 @@ test("production needs the public details, all four", () => {
     "CONTACT_ADDRESS",
   ])
     expect(() => loadEnv({ ...live, [name]: "" })).toThrow(new RegExp(name));
+  // Only spaces would stand on the page as nothing.
+  expect(() => loadEnv({ ...live, CONTACT_PHONE: "  " })).toThrow(
+    /CONTACT_PHONE: needed/,
+  );
+  expect(loadEnv({ ...ok, CONTACT_NAME: " " }).CONTACT_NAME).toBeUndefined();
   expect(loadEnv(ok).CONTACT_NAME).toBeUndefined();
 });
 
@@ -62,7 +67,14 @@ test("the public mailbox belongs to the site's own address", () => {
     // It may be a private one, and an error ends up in a log.
     expect(run).not.toThrow(other);
   }
-  expect(loadEnv(live).CONTACT_EMAIL).toBe("hello@shepley.example");
+  // Capitals make no other host.
+  for (const CONTACT_EMAIL of [
+    "hello@shepley.example",
+    "Hello@Shepley.Example",
+  ])
+    expect(loadEnv({ ...live, CONTACT_EMAIL }).CONTACT_EMAIL).toBe(
+      CONTACT_EMAIL,
+    );
   const below = { ...live, BETTER_AUTH_URL: "https://app.shepley.example" };
   expect(loadEnv(below).CONTACT_EMAIL).toBe("hello@shepley.example");
   // An address that is none is told as that, and stops nothing here.
