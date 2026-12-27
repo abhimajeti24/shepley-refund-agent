@@ -85,6 +85,9 @@ test("the examples do what the page says they do", async ({ page }) => {
     .getByRole("link", { name: "Priya N." })
     .click();
   const ask = page.getByRole("article");
+  // The first ask is on screen already. A press before the link has opened it
+  // anew would be lost.
+  await expect(ask.getByRole("heading", { level: 1 })).toBeFocused();
   const field = (name: string) => ask.getByLabel(name, { exact: true });
   await ask.getByRole("button", { name: "Finish it yourself" }).click();
   await field("Action").selectOption("Refund");
