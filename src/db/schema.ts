@@ -480,6 +480,49 @@ export const workspaceSettings = pgTable(
   (t) => [check("workspace_settings_workspace", sql`${t.workspaceId} <> ''`)],
 );
 
+/**
+ * The Shopify store of a workspace. A row here makes it one for a real shop,
+ * for life: it never gets the sample shop. Only the sign-in role reads and
+ * writes the tokens and the state of a connection that was begun. The app reads
+ * the rest, and changes nothing but who confirmed the policy.
+ */
+export const stores = pgTable(
+  "stores",
+  {
+    workspaceId: workspaceId().primaryKey(),
+    /** As Shopify names it, like example-store.myshopify.com. */
+    address: text("address").notNull().unique("stores_once"),
+    /** Null until it was connected. */
+    currency: text("currency", { enum: ["USD", "INR"] }),
+    /** Both encrypted. */
+    accessToken: text("access_token"),
+    refreshToken: text("refresh_token"),
+    accessUntil: at("access_until"),
+    refreshUntil: at("refresh_until"),
+    connectedAt: at("connected_at"),
+    /** When Shopify said that the access is gone for good. */
+    lostAt: at("lost_at"),
+    /** When the app was removed in Shopify. */
+    removedAt: at("removed_at"),
+    /** The connection that was begun last: its hash, who began it, and its end. */
+    stateHash: text("state_hash"),
+    stateBy: text("state_by"),
+    stateUntil: at("state_until"),
+    policyConfirmedBy: text("policy_confirmed_by"),
+    policyConfirmedAt: at("policy_confirmed_at"),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check("stores_workspace", sql`${t.workspaceId} <> ''`),
+    // One spelling of an address, the one it is looked up in.
+    check(
+      "stores_address",
+      sql`${t.address} = lower(${t.address}) and ${t.address} like '%.myshopify.com'`,
+    ),
+    check("stores_currency", sql`${t.currency} in ('USD', 'INR')`),
+  ],
+);
+
 /** What was done in the shop. The app can add to it, never change it. */
 export const shopActions = pgTable(
   "shop_actions",

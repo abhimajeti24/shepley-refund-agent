@@ -33,12 +33,13 @@ export function AskList({
   asks,
   current,
   level,
-  approver,
+  samples,
 }: {
   asks: OpenAsk[];
   current?: string;
   level: 1 | 2;
-  approver: boolean;
+  /** Whether this person can run a sample case here. */
+  samples: boolean;
 }) {
   const H = level === 1 ? "h1" : "h2";
   return (
@@ -81,7 +82,7 @@ export function AskList({
           <LastChecked />
         </p>
       )}
-      {approver && <RunSample />}
+      {samples && <RunSample />}
     </>
   );
 }
@@ -229,9 +230,12 @@ const Fact = ({ children }: { children: ReactNode }) => <li>{children}</li>;
 export function Nothing({
   ever,
   approver,
+  samples,
 }: {
   ever: boolean;
   approver: boolean;
+  /** Whether this workspace has a sample shop. One of a store has none. */
+  samples: boolean;
 }) {
   return (
     <>
@@ -246,21 +250,22 @@ export function Nothing({
               <p className="mt-1 text-slate">
                 <LastChecked />
               </p>
-              {approver && <RunSample />}
+              {approver && samples && <RunSample />}
             </>
           ) : (
             <>
               <p className="text-lg font-semibold">No asks yet.</p>
               <p className="mt-1 max-w-prose text-slate">
-                When a case needs a person, it waits here. The sample case shows
-                how: a torn tent that came late, and a policy that doesn't say
-                how that counts.
+                When a case needs a person, it waits here.
+                {samples &&
+                  " The sample case shows how: a torn tent that came late, and a policy that doesn't say how that counts."}
               </p>
-              {approver ? (
-                <RunSample primary />
-              ) : (
-                <p className="mt-4">An approver can run a sample case.</p>
-              )}
+              {samples &&
+                (approver ? (
+                  <RunSample primary />
+                ) : (
+                  <p className="mt-4">An approver can run a sample case.</p>
+                ))}
             </>
           )}
         </div>

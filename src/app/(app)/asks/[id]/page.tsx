@@ -6,6 +6,7 @@ import { pageMember } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
 import { afterApproval } from "@/memory/save";
+import { storeOf } from "@/shop/store";
 import { AskList, AskView, Panes } from "../screen";
 
 export const metadata: Metadata = { title: "Ask" };
@@ -14,7 +15,7 @@ export default async function Ask({ params }: PageProps<"/asks/[id]">) {
   const { id } = await params;
   const member = await pageMember(`/asks/${id}`);
   const approver = hasRole(member.role, "approver");
-  const { open, detail, after } = await withWorkspace(
+  const { open, detail, after, store } = await withWorkspace(
     member.workspaceId,
     async (tx) => {
       const detail = await askDetail(tx, id, approver);
@@ -23,6 +24,7 @@ export default async function Ask({ params }: PageProps<"/asks/[id]">) {
         detail,
         after:
           approver && detail?.decision ? await afterApproval(tx, id) : null,
+        store: await storeOf(tx),
       };
     },
   );
@@ -42,7 +44,12 @@ export default async function Ask({ params }: PageProps<"/asks/[id]">) {
       <Panes
         phone="ask"
         list={
-          <AskList asks={open} current={id} level={2} approver={approver} />
+          <AskList
+            asks={open}
+            current={id}
+            level={2}
+            samples={approver && !store}
+          />
         }
         ask={
           <AskView

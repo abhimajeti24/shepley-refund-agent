@@ -140,17 +140,28 @@ export const invitation = auth.table(
 );
 
 /**
- * Who may get a sign-in link without having an account yet. Only `pnpm invite`
- * writes here. The library's `invitation` above never says who may.
+ * Who may get a sign-in link without having an account yet, and for some also
+ * the Shopify store whose workspace they open or join, and as what. Only
+ * `pnpm invite` writes here. The library's `invitation` above never says who may.
  */
 export const invite = auth.table(
   "invite",
   {
     email: text("email").primaryKey(),
+    store: text("store"),
+    role: role(),
     createdAt: at("created_at").notNull().defaultNow(),
   },
   // One spelling of an address, the one it is looked up in.
-  (t) => [check("invite_lower", sql`${t.email} = lower(${t.email})`)],
+  (t) => [
+    check("invite_lower", sql`${t.email} = lower(${t.email})`),
+    check(
+      "invite_store",
+      sql`${t.store} = lower(${t.store}) and ${t.store} like '%.myshopify.com'`,
+    ),
+    check("invite_role", sql`${t.role} in ('viewer', 'approver', 'admin')`),
+    check("invite_whole", sql`(${t.store} is null) = (${t.role} is null)`),
+  ],
 );
 
 export const passkey = auth.table(

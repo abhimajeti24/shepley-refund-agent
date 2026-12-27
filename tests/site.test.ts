@@ -454,9 +454,11 @@ describe("the Privacy page", () => {
     expect(Object.keys(getTableColumns(invite)).sort()).toEqual([
       "createdAt",
       "email",
+      "role",
+      "store",
     ]);
     for (const said of [
-      "If you are invited, the site keeps your address and when you were invited, until you delete your account or the invitation is taken back.",
+      "If you are invited, the site keeps your address and when you were invited, until you delete your account or the invitation is taken back. If you are invited to work for a store, it also keeps which store and your role.",
       "Asking for a sign-in link stores your address in our database at once, even if you are not invited or never use the link.",
       "Only someone who is invited or has an account is sent one. Resend sends it, so it gets your address too.",
       "The site also counts the sign-in links sent to one email address in a day, under a code made from that address. An old count is removed when someone tries again after about a day, so it can stay longer.",

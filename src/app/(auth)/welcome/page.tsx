@@ -1,20 +1,34 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { cache } from "react";
 import { leaveAction } from "@/app/(app)/(settings)/account/actions";
 import { AskOnceMore } from "@/app/(app)/(settings)/account/ask-once-more";
 import { currentUser, currentWorkspace } from "@/auth/page";
+import { invitedFor } from "@/auth/store-invite";
 import { SignOut } from "@/components/sign-out";
+import { OpenStore } from "./open-store";
 import { WelcomeForm } from "./welcome-form";
 
-export const metadata: Metadata = { title: "Name your workspace" };
+/** The store whoever is looking is invited for. The title and the page both ask. */
+const theirStore = cache(async () => {
+  const user = await currentUser();
+  return user && (await invitedFor(user.email))?.store;
+});
+
+export async function generateMetadata(): Promise<Metadata> {
+  return {
+    title: (await theirStore()) ? "Open your workspace" : "Name your workspace",
+  };
+}
 
 export default async function Welcome() {
   const user = await currentUser();
   if (!user) redirect("/sign-in?next=%2Fwelcome");
   if (await currentWorkspace()) redirect("/asks");
+  const store = await theirStore();
   return (
     <>
-      <WelcomeForm />
+      {store ? <OpenStore store={store} /> : <WelcomeForm />}
       <div className="mt-8 border-t border-line pt-6">
         <p className="text-sm break-words text-slate">
           Signed in as {user.email}

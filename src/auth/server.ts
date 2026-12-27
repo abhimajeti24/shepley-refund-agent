@@ -14,6 +14,7 @@ import { review } from "@/review/plugin";
 import { seedSampleShop } from "@/shop/seed";
 import { LINK_MINUTES, mailLink } from "./link-mail";
 import { ac, workspaceRoles } from "./roles";
+import { invitedFor } from "./store-invite";
 
 const DAY = 60 * 60 * 24;
 
@@ -77,7 +78,10 @@ export const auth = betterAuth({
       // table holds this too, for two requests at the same moment.
       organizationLimit: 1,
       organizationHooks: {
-        beforeCreateOrganization: async ({ organization }) => {
+        beforeCreateOrganization: async ({ organization, user }) => {
+          // Theirs is made by openStore. This way would give them a sample shop.
+          if (await invitedFor(user.email))
+            throw new APIError("FORBIDDEN", { code: "STORE" });
           const name = organization.name?.trim() ?? "";
           if (!name || name.length > 60)
             throw new APIError("BAD_REQUEST", { message: "name: 1 to 60" });
