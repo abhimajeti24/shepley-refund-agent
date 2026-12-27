@@ -7,19 +7,8 @@ import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import pg from "pg";
 import { z } from "zod";
+import { isWhole } from "../src/db/url.ts";
 import { logError } from "../src/lib/log.ts";
-
-/**
- * Name, password, host and database, each in its place. `pg` guesses at an
- * address where one is missing, and may take the password for a part of the
- * host's or the database's name. Those are printed here, and stand in its errors.
- */
-function isWhole(address: string) {
-  if (!/^postgres(ql)?:\/\//.test(address) || !URL.canParse(address))
-    return false;
-  const { username, password, hostname, pathname } = new URL(address);
-  return !!(username && password && hostname) && /^\/[^/:@]+$/.test(pathname);
-}
 
 async function run() {
   const { values, positionals } = parseArgs({

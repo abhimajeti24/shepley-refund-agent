@@ -4,6 +4,9 @@ import pg from "pg";
 
 async function asOwner<T>(url: string, fn: (client: pg.Client) => Promise<T>) {
   const client = new pg.Client({ connectionString: url });
+  // A lost connection fails the query, and comes as an event as well. With
+  // nobody listening, that one stops the program, and Node prints all of it.
+  client.on("error", () => {});
   await client.connect();
   try {
     return await fn(client);

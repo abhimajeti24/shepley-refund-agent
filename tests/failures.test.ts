@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { type AddressInfo, createServer } from "node:net";
 import { inspect } from "node:util";
 import { count, sql } from "drizzle-orm";
 import pg from "pg";
@@ -8,6 +9,7 @@ import { requireMember } from "@/auth/guard";
 import { currentUser, currentWorkspace, pageMember } from "@/auth/page";
 import { authTransaction, withWorkspace } from "@/db/client";
 import { shopCustomers } from "@/db/schema";
+import { runMigrations } from "@/db/setup";
 import { getSession, newEmail, post, signIn } from "./helpers/auth";
 import { bareWorkspace } from "./helpers/db";
 
@@ -65,6 +67,24 @@ describe("lost database connections", () => {
     for (let i = 0; i < 6; i++) await expect(c.use(ws)).rejects.toThrow();
     spy.mockRestore();
     expect(await c.use(ws)).toBe(0);
+  });
+
+  // `pg` tells of it as an event too, and one that nobody hears ends the program.
+  test("halfway through the migrations is an error like any other", async () => {
+    // Lets anyone in, and hangs up at the first query.
+    const server = createServer((socket) => {
+      socket.on("error", () => {});
+      socket.once("data", () => {
+        socket.write("R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I");
+        socket.once("data", () => socket.destroy());
+      });
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const { port } = server.address() as AddressInfo;
+    await expect(
+      runMigrations(`postgres://u:p@127.0.0.1:${port}/db`),
+    ).rejects.toThrow();
+    server.close();
   });
 });
 

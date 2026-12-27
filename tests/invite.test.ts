@@ -10,6 +10,7 @@ import {
   test,
   vi,
 } from "vitest";
+import { broken } from "./helpers/addresses";
 import { createWorkspace, newEmail, person, signIn } from "./helpers/auth";
 import { bareWorkspace, owner } from "./helpers/db";
 
@@ -289,22 +290,9 @@ const scriptOn = (address: string | undefined, ...words: string[]) =>
     );
   });
 
-test.each([
-  // The front is gone, whole or in part.
-  "//u:MADEUP@h.invalid/db",
-  "/u:MADEUP@h.invalid/db",
-  "u:MADEUP@h.invalid/db",
-  "postgres:u:MADEUP@h.invalid/db",
-  "postgres:/u:MADEUP@h.invalid/db",
-  "'postgres://u:MADEUP@h.invalid/db'",
-  // No host, or no name before the password.
-  "postgres://u:MADEUP@/db",
-  "postgres://MADEUP@h.invalid/db",
-  // A password with a slash in it ends the host too early.
-  "postgres://h.invalid:1/MADEUP@h.invalid/db",
-  // Two in one line.
-  "postgres://u:p@h.invalid/dbpostgres://u:MADEUP@h.invalid/db",
-])("the script says nothing of an address it cannot use: %s", async (address) => {
+test.each(
+  broken,
+)("the script says nothing of an address it cannot use: %s", async (address) => {
   const { code, said } = await scriptOn(address);
   expect(said).not.toContain("MADEUP");
   expect(said).toBe(
