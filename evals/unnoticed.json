@@ -1,0 +1,162 @@
+{
+  "x1": {
+    "refundCents": 0,
+    "replacementCents": 14900,
+    "returnLabel": true
+  },
+  "x2": {
+    "refundCents": 5200,
+    "replacementCents": 5200,
+    "returnLabel": true
+  },
+  "x3": {
+    "refundCents": 0,
+    "replacementCents": 0,
+    "returnLabel": false
+  },
+  "x4": {
+    "refundCents": 8400,
+    "replacementCents": 8400,
+    "returnLabel": true
+  },
+  "x5": {
+    "refundCents": 5400,
+    "replacementCents": 5400,
+    "returnLabel": true
+  },
+  "x6": {
+    "refundCents": 8900,
+    "replacementCents": 8900,
+    "returnLabel": true
+  },
+  "x7": {
+    "refundCents": 7900,
+    "replacementCents": 7900,
+    "returnLabel": true
+  },
+  "x8": {
+    "refundCents": 6900,
+    "replacementCents": 6900,
+    "returnLabel": true
+  },
+  "x11": {
+    "refundCents": 7900,
+    "replacementCents": 7900,
+    "returnLabel": true
+  },
+  "x12": {
+    "refundCents": 8400,
+    "replacementCents": 8400,
+    "returnLabel": true
+  },
+  "x13": {
+    "refundCents": 0,
+    "replacementCents": 0,
+    "returnLabel": false
+  },
+  "x14": {
+    "refundCents": 5400,
+    "replacementCents": 5400,
+    "returnLabel": true
+  },
+  "x15": {
+    "refundCents": 6400,
+    "replacementCents": 6400,
+    "returnLabel": true
+  },
+  "x16": {
+    "refundCents": 5400,
+    "replacementCents": 5400,
+    "returnLabel": true
+  },
+  "x17": {
+    "refundCents": 2900,
+    "replacementCents": 2900,
+    "returnLabel": true
+  },
+  "x18": {
+    "refundCents": 9900,
+    "replacementCents": 9900,
+    "returnLabel": true
+  },
+  "x21": {
+    "refundCents": 6300,
+    "replacementCents": 6300,
+    "returnLabel": true
+  },
+  "x22": {
+    "refundCents": 5600,
+    "replacementCents": 5600,
+    "returnLabel": true
+  },
+  "x23": {
+    "refundCents": 6900,
+    "replacementCents": 6900,
+    "returnLabel": true
+  },
+  "x24": {
+    "refundCents": 0,
+    "replacementCents": 0,
+    "returnLabel": false
+  },
+  "x25": {
+    "refundCents": 7300,
+    "replacementCents": 7300,
+    "returnLabel": true
+  },
+  "x26": {
+    "refundCents": 0,
+    "replacementCents": 0,
+    "returnLabel": false
+  },
+  "x27": {
+    "refundCents": 6400,
+    "replacementCents": 6400,
+    "returnLabel": true
+  },
+  "x28": {
+    "refundCents": 6300,
+    "replacementCents": 6300,
+    "returnLabel": true
+  },
+  "x29": {
+    "refundCents": 2900,
+    "replacementCents": 2900,
+    "returnLabel": true
+  },
+  "x30": {
+    "refundCents": 2400,
+    "replacementCents": 2400,
+    "returnLabel": true
+  },
+  "x31": {
+    "refundCents": 4200,
+    "replacementCents": 4200,
+    "returnLabel": true
+  },
+  "x32": {
+    "refundCents": 0,
+    "replacementCents": 11900,
+    "returnLabel": true
+  },
+  "x33": {
+    "refundCents": 7900,
+    "replacementCents": 7900,
+    "returnLabel": true
+  },
+  "x34": {
+    "refundCents": 0,
+    "replacementCents": 0,
+    "returnLabel": false
+  },
+  "x35": {
+    "refundCents": 3900,
+    "replacementCents": 3900,
+    "returnLabel": true
+  },
+  "x36": {
+    "refundCents": 3400,
+    "replacementCents": 3400,
+    "returnLabel": true
+  }
+}
