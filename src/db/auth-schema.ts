@@ -142,7 +142,8 @@ export const invitation = auth.table(
 /**
  * Who may get a sign-in link without having an account yet, and for some also
  * the Shopify store whose workspace they open or join, and as what. Only
- * `pnpm invite` writes here. The library's `invitation` above never says who may.
+ * `pnpm invite` adds to it, and `openStore` deletes the one it lets in. The
+ * library's `invitation` above never says who may.
  */
 export const invite = auth.table(
   "invite",

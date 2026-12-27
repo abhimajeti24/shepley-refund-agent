@@ -232,10 +232,12 @@ test("an invitation of the sign-in library gives nobody a link", async () => {
   expect(sentTo()).toEqual([]);
 });
 
-// Both look the address up, so an admin could tell by time who has an account.
+// The first two look the address up, so an admin could tell by time who has an
+// account. The third is in tests/store-invite.test.ts, with what it was good for.
 test.each([
   "/organization/invite-member",
   "/organization/remove-member",
+  "/organization/leave",
 ])("%s is off for an admin too, however it is written", async (path) => {
   const { workspaceId, headers } = await createWorkspace(
     await signIn(newEmail()),
@@ -262,14 +264,19 @@ test.each([
     path.replace("/organization", "/organization/"),
     path.replace("organization", "Organization"),
     path.replace("n/", "n%2F"),
-    path.replace("member", "%6Dember"),
+    path.replace("e", "%65"),
     `/sign-in/..${path}`,
     `/sign-in/%2e%2e${path}`,
   ])
     for (const address of [email, stranger]) {
       const res = await live.post(
         written,
-        { email: address, role: "viewer", memberIdOrEmail: address },
+        {
+          email: address,
+          role: "viewer",
+          memberIdOrEmail: address,
+          organizationId: workspaceId,
+        },
         headers,
       );
       expect([written, res.status]).toEqual([written, 404]);
@@ -374,7 +381,7 @@ describe("the script invites for a store", () => {
   const NO_ADMIN =
     "This store has no admin yet, and only an admin can connect it. Invite one too.";
   const NOTHING =
-    "They have a workspace already, so this invitation changes nothing for them.";
+    "They have a workspace already. This invitation does nothing as long as they are in it.";
   /** One that no other test uses. */
   const newStore = () => `example-store-${randomUUID()}.myshopify.com`;
   /** What it said, line by line, without the one that names the database. */
@@ -438,6 +445,35 @@ describe("the script invites for a store", () => {
     expect(
       await lines(email, "--store", newStore(), "--role", "admin"),
     ).toContain(NOTHING);
+  });
+
+  test("taking an invitation back says who keeps their place in a store", async () => {
+    const [store, ws] = [newStore(), await bareWorkspace()];
+    await owner.query(
+      "insert into stores (workspace_id, address) values ($1, $2)",
+      [ws, store],
+    );
+    const { email } = await person(ws, "approver");
+    const stays = [
+      "They have an account, and it stays. They can still get a link.",
+      `They are approver in the workspace of ${store}. Removing the invitation does not take that away.`,
+    ];
+    await invite(email);
+    expect(await lines("--remove", email)).toEqual([
+      `No longer invited: ${email}`,
+      ...stays,
+    ]);
+    // As after they opened the workspace, which uses the invitation up.
+    expect(await lines("--remove", email)).toEqual([
+      `Was not invited: ${email}`,
+      ...stays,
+    ]);
+    // Another workspace is no store's.
+    const other = await person(await bareWorkspace(), "approver");
+    expect(await lines("--remove", other.email)).toEqual([
+      `Was not invited: ${other.email}`,
+      stays[0],
+    ]);
   });
 
   test("an invitation that is there stays, and it says what it holds", async () => {

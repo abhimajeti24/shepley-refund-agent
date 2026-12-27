@@ -1,9 +1,10 @@
 // Who may get a sign-in link without having an account yet. Sends no mail.
 //   pnpm invite ADDRESS            invites someone
 //   pnpm invite ADDRESS --store example-store.myshopify.com --role admin
-//                                  the same, into the workspace of this store
+//                                  the same, into the workspace of this store.
+//                                  It works once, and is deleted when used
 //   pnpm invite --remove ADDRESS   takes it back
-//   pnpm invite                    lists everyone who is invited
+//   pnpm invite                    lists every invitation there is
 // Reads .env.local unless AUTH_DATABASE_URL is already set.
 import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -120,7 +121,7 @@ async function warn(client: pg.Client, email: string, store: string) {
     );
   if (settled)
     console.log(
-      "They have a workspace already, so this invitation changes nothing for them.",
+      "They have a workspace already. This invitation does nothing as long as they are in it.",
     );
 }
 
@@ -132,13 +133,19 @@ async function remove(client: pg.Client, email: string) {
   console.log(
     `${rowCount ? "No longer invited" : "Was not invited"}: ${email}`,
   );
-  const account = await client.query(
-    `select from auth."user" where email = $1 and not guest`,
+  const { rows } = await client.query<For>(
+    `select s.address as store, m.role from auth."user" u
+     left join auth.member m on m.user_id = u.id
+     left join stores s on s.workspace_id = m.organization_id
+     where u.email = $1 and not u.guest`,
     [email],
   );
-  if (account.rowCount)
+  if (!rows.length) return;
+  console.log("They have an account, and it stays. They can still get a link.");
+  const [{ store, role }] = rows;
+  if (store)
     console.log(
-      "They have an account, and it stays. They can still get a link.",
+      `They are ${role} in the workspace of ${store}. Removing the invitation does not take that away.`,
     );
 }
 

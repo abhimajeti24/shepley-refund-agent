@@ -134,7 +134,7 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 
 **A new API route cannot skip the isolation test.** [`tests/route-isolation.test.ts`](tests/route-isolation.test.ts) finds every route file by itself, signs in as one shop and asks for another shop's records. Add a route without listing it there and the suite fails.
 
-**Sign-in has its own database role.** It can reach the sign-in tables and nothing else. The app's role can reach the shop tables, and cannot read sessions or tokens.
+**Sign-in has its own database role.** It can reach the sign-in tables, and the table that says which Shopify store a workspace is for. The app's role can reach the shop tables, and cannot read sessions or tokens.
 
 **Opening the sign-in link does not sign you in.** Mail scanners open every link before you do, which would use up one that works once. The link leads to a page, and its button does the work.
 

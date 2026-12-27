@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { invite, member, organization } from "@/db/auth-schema";
 import { type AuthTx, authDb, authTransaction } from "@/db/client";
 import { stores } from "@/db/schema";
 import { dropData } from "@/lib/log";
 import type { Role } from "./roles";
 
-/** The store this person is invited for, and as what. Null for everyone else. */
+/**
+ * The store this person is invited for, and as what. Null for everyone else,
+ * and once they have opened its workspace.
+ */
 export async function invitedFor(
   email: string,
   db: typeof authDb | AuthTx = authDb,
@@ -25,26 +28,39 @@ export async function invitedFor(
 /**
  * Lets someone who is invited for a store into its workspace, and makes that
  * one for whoever comes first. The invitation alone says which store and which
- * role.
+ * role, and works once: from then on their membership says what they may do.
+ * Whoever is taken out or gets another role cannot undo that with it.
  */
 export const openStore = (user: {
   id: string;
   email: string;
 }): Promise<"opened" | "not_invited" | "has_workspace"> =>
   authTransaction(async (tx) => {
-    const invited = await invitedFor(user.email, tx);
-    if (!invited) return "not_invited";
-    const { store: address, role } = invited;
+    const address = (await invitedFor(user.email, tx))?.store;
     // One at a time, or two who come first would each make a workspace for it.
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtext('store:' || ${address}))`,
-    );
-    // After the wait, as it may have been for their own first press.
+    if (address)
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('store:' || ${address}))`,
+      );
+    // After the wait, as it may have been for their own first press. Also for
+    // someone without an invitation: that press has used it up.
     const [already] = await tx
       .select({ id: member.id })
       .from(member)
       .where(eq(member.userId, user.id));
     if (already) return "has_workspace";
+    if (!address) return "not_invited";
+    // It may have been taken back during the wait, or be for another store now.
+    const [used] = await tx
+      .delete(invite)
+      .where(
+        and(
+          eq(invite.email, user.email.toLowerCase()),
+          eq(invite.store, address),
+        ),
+      )
+      .returning({ role: invite.role });
+    if (!used?.role) return "not_invited";
     const [found] = await tx
       .select({ id: stores.workspaceId })
       .from(stores)
@@ -64,7 +80,7 @@ export const openStore = (user: {
       id: randomUUID(),
       organizationId: id,
       userId: user.id,
-      role,
+      role: used.role,
       createdAt,
     });
     return "opened";
