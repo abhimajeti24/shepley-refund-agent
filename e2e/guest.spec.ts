@@ -413,6 +413,7 @@ test("a public page says where one is, and links to a shop already open", async 
   expect(await links("contentinfo")).toEqual([
     ["Results", "/results"],
     ["Docs", "/docs"],
+    ["How it was built", "/case-study"],
     ["Privacy", "/privacy"],
     ["GitHub", github],
     ["Sign in", "/sign-in"],
