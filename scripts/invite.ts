@@ -121,7 +121,7 @@ async function warn(client: pg.Client, email: string, store: string) {
     );
   if (settled)
     console.log(
-      "They have a workspace already. This invitation does nothing as long as they are in it.",
+      "They have a workspace already. This invitation does nothing as long as they are in it. Deleting their account deletes the invitation too.",
     );
 }
 
@@ -131,7 +131,7 @@ async function remove(client: pg.Client, email: string) {
     [email],
   );
   console.log(
-    `${rowCount ? "No longer invited" : "Was not invited"}: ${email}`,
+    rowCount ? `No longer invited: ${email}` : `No invitation for ${email}`,
   );
   const { rows } = await client.query<For>(
     `select s.address as store, m.role from auth."user" u

@@ -52,9 +52,9 @@ export const auth = betterAuth({
   },
   // The app uses none of them. The first two look for someone with the address
   // they are given, so an admin could tell by the time they take who has an
-  // account. The third would let someone whose role was lowered leave, to come
-  // back in with a better one. This refuses requests only: a call from our own
-  // code would still get through.
+  // account. The third would let someone whose role was lowered leave, and come
+  // back with a better one if they hold a second invitation that was never used.
+  // This refuses requests only: a call from our own code would still get through.
   disabledPaths: [
     "/organization/invite-member",
     "/organization/remove-member",

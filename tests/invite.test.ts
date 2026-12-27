@@ -344,7 +344,7 @@ test("the script adds, lists and removes, and refuses what is no address", async
   });
   expect(await live.link.mayGetLink(email)).toBe(false);
   expect((await script("--remove", email)).said).toBe(
-    `${database}Was not invited: ${email}\n`,
+    `${database}No invitation for ${email}\n`,
   );
 
   for (const words of [
@@ -381,7 +381,7 @@ describe("the script invites for a store", () => {
   const NO_ADMIN =
     "This store has no admin yet, and only an admin can connect it. Invite one too.";
   const NOTHING =
-    "They have a workspace already. This invitation does nothing as long as they are in it.";
+    "They have a workspace already. This invitation does nothing as long as they are in it. Deleting their account deletes the invitation too.";
   /** One that no other test uses. */
   const newStore = () => `example-store-${randomUUID()}.myshopify.com`;
   /** What it said, line by line, without the one that names the database. */
@@ -465,13 +465,13 @@ describe("the script invites for a store", () => {
     ]);
     // As after they opened the workspace, which uses the invitation up.
     expect(await lines("--remove", email)).toEqual([
-      `Was not invited: ${email}`,
+      `No invitation for ${email}`,
       ...stays,
     ]);
     // Another workspace is no store's.
     const other = await person(await bareWorkspace(), "approver");
     expect(await lines("--remove", other.email)).toEqual([
-      `Was not invited: ${other.email}`,
+      `No invitation for ${other.email}`,
       stays[0],
     ]);
   });
