@@ -12,13 +12,11 @@ async function invite(...words: string[]) {
   const [, ...given] = scripts.invite.split(" ");
   await promisify(execFile)(process.execPath, [...given, ...words]);
 }
+/** One store has one workspace, and each test needs its own. */
+const newStore = () => `example-store-${randomUUID()}.myshopify.com`;
 /** Someone signed in who is invited for a store of their own, on the welcome screen. */
 async function invited(page: Page, role = "admin") {
-  const [email, store] = [
-    newEmail(),
-    // One store has one workspace, and each test needs its own.
-    `example-store-${randomUUID()}.myshopify.com`,
-  ];
+  const [email, store] = [newEmail(), newStore()];
   await invite(email, "--store", store, "--role", role);
   await signInAsNewPerson(page, email);
   return { email, store };
@@ -74,6 +72,20 @@ test.describe("on a phone, by keyboard alone", () => {
     await page.goto("/welcome");
     await expect(page).toHaveURL(/\/asks$/);
   });
+});
+
+test("someone invited for a store while they name a workspace gets the button", async ({
+  page,
+}) => {
+  const [email, store] = [await signInAsNewPerson(page), newStore()];
+  await page.getByLabel("Workspace name").fill("Tarn");
+  await invite(email, "--store", store, "--role", "admin");
+  await page.getByRole("button", { name: "Create workspace" }).click();
+  await expect(main(page)).toContainText(
+    `You are invited to work on the tickets of ${store}.`,
+  );
+  await page.getByRole("button", { name: "Open workspace" }).click();
+  await expect(page).toHaveURL(/\/asks$/);
 });
 
 test("the button works before any script has loaded", async ({

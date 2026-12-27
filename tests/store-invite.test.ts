@@ -11,6 +11,7 @@ import {
 } from "vitest";
 import { openStoreAction } from "@/app/(auth)/welcome/actions";
 import Welcome, { generateMetadata } from "@/app/(auth)/welcome/page";
+import { mayGetLink } from "@/auth/link-mail";
 import type { Role } from "@/auth/roles";
 import { invitedFor, openStore } from "@/auth/store-invite";
 import { authTransaction, withWorkspace } from "@/db/client";
@@ -78,6 +79,39 @@ const workspacesOf = async (store: string) =>
 const memberships = async ({ id }: { id: string }) =>
   (await owner.query("select from auth.member where user_id = $1", [id]))
     .rowCount;
+/**
+ * Starts these while the lock of this store is held, and lets go once they all
+ * wait for it and this is done.
+ */
+async function atTheDoor<T>(
+  store: string,
+  start: () => Promise<T>[],
+  meanwhile: () => Promise<unknown> = async () => {},
+): Promise<T[]> {
+  const door = await owner.connect();
+  const letGo = () => door.query("rollback");
+  onTestFinished(() => letGo().then(() => door.release()));
+  await door.query("begin");
+  const { rows } = await door.query(
+    `select pg_backend_pid() pid,
+       pg_advisory_xact_lock(hashtext('store:' || $1::text))`,
+    [store],
+  );
+  const started = start();
+  const all = Promise.all(started);
+  await vi.waitFor(async () => {
+    const { rowCount } = await owner.query(
+      "select from pg_stat_activity where $1 = any(pg_blocking_pids(pid))",
+      [rows[0].pid],
+    );
+    expect(rowCount).toBe(started.length);
+  }, 10_000);
+  await meanwhile();
+  await letGo();
+  return all;
+}
+const takeBack = (email: string) =>
+  owner.query("delete from auth.invite where email = $1", [email]);
 /** A workspace of a store, with one person of this role in it. */
 async function storeWorkspace(role: Role = "admin") {
   const store = newStore();
@@ -86,6 +120,14 @@ async function storeWorkspace(role: Role = "admin") {
   const [{ id }] = await workspacesOf(store);
   return { ...user, store, ws: id };
 }
+
+/** Where a press of the button leads, or what it says. */
+const press = () =>
+  openStoreAction().catch((e: { digest?: string }) => {
+    const [what, , to] = e.digest?.split(";") ?? [];
+    if (what !== "NEXT_REDIRECT") throw e;
+    return `to ${to}`;
+  });
 
 describe("opening the workspace of a store", () => {
   test("the first person gets a new one, with no order and no case", async () => {
@@ -131,26 +173,10 @@ describe("opening the workspace of a store", () => {
       someone(store),
       someone(store, "viewer"),
     ]);
-    // Until it is let go, neither gets past the lock of this store.
-    const door = await owner.connect();
-    const letGo = () => door.query("rollback");
-    onTestFinished(() => letGo().then(() => door.release()));
-    await door.query("begin");
-    const { rows } = await door.query(
-      `select pg_backend_pid() pid,
-         pg_advisory_xact_lock(hashtext('store:' || $1::text))`,
-      [store],
-    );
-    const both = Promise.all([openStore(a), openStore(b)]);
-    await vi.waitFor(async () => {
-      const { rowCount } = await owner.query(
-        "select from pg_stat_activity where $1 = any(pg_blocking_pids(pid))",
-        [rows[0].pid],
-      );
-      expect(rowCount).toBe(2);
-    }, 10_000);
-    await letGo();
-    expect(await both).toEqual(["opened", "opened"]);
+    expect(await atTheDoor(store, () => [openStore(a), openStore(b)])).toEqual([
+      "opened",
+      "opened",
+    ]);
     const found = await workspacesOf(store);
     expect(found).toHaveLength(1);
     expect(found[0].people).toEqual({ [a.id]: "admin", [b.id]: "viewer" });
@@ -159,9 +185,52 @@ describe("opening the workspace of a store", () => {
   test("one person who presses twice is in it once", async () => {
     const store = newStore();
     const user = await someone(store);
-    const came = await Promise.all([openStore(user), openStore(user)]);
+    const came = await atTheDoor(store, () => [
+      openStore(user),
+      openStore(user),
+    ]);
     expect(came.sort()).toEqual(["has_workspace", "opened"]);
+    // And once more later, from another tab: their invitation is gone by now.
+    expect(await invitedFor(user.email)).toBeNull();
+    expect(await openStore(user)).toBe("has_workspace");
     expect(await workspacesOf(store)).toHaveLength(1);
+    expect(await memberships(user)).toBe(1);
+  });
+
+  test("an invitation taken back during the wait opens nothing", async () => {
+    const store = newStore();
+    const user = await someone(store);
+    const came = await atTheDoor(
+      store,
+      () => [openStore(user)],
+      () => takeBack(user.email),
+    );
+    expect(came).toEqual(["not_invited"]);
+    expect(await workspacesOf(store)).toEqual([]);
+    expect(await memberships(user)).toBe(0);
+  });
+
+  test("another one in its place during the wait: its role counts, and its store has to be asked for", async () => {
+    const [store, other] = [newStore(), newStore()];
+    const [role, moved] = [await someone(store), await someone(store)];
+    const came = await atTheDoor(
+      store,
+      () => [openStore(role), openStore(moved)],
+      async () => {
+        for (const { email } of [role, moved]) await takeBack(email);
+        await invite(role.email, store, "viewer");
+        await invite(moved.email, other, "admin");
+      },
+    );
+    expect(came).toEqual(["opened", "not_invited"]);
+    expect(await workspacesOf(store)).toMatchObject([
+      { people: { [role.id]: "viewer" } },
+    ]);
+    // Not used up: the page comes again and names the other store.
+    expect(await openStore(moved)).toBe("opened");
+    expect(await workspacesOf(other)).toMatchObject([
+      { people: { [moved.id]: "admin" } },
+    ]);
   });
 
   test("two stores have two workspaces", async () => {
@@ -171,12 +240,14 @@ describe("opening the workspace of a store", () => {
 
   test("without an invitation for a store nothing is made", async () => {
     const [plain, none] = await Promise.all([someone(null), someone(null)]);
-    await owner.query("delete from auth.invite where email = $1", [none.email]);
+    await takeBack(none.email);
     for (const user of [plain, none]) {
       expect(await openStore(user)).toBe("not_invited");
       expect(await invitedFor(user.email)).toBeNull();
       expect(await memberships(user)).toBe(0);
     }
+    // One for the site alone is not used up by asking.
+    expect(await mayGetLink(plain.email)).toBe(true);
   });
 
   test("someone who has a workspace stays in it, and the store gets none", async () => {
@@ -206,6 +277,74 @@ describe("opening the workspace of a store", () => {
       store,
       role: "approver",
     });
+  });
+});
+
+describe("a role that was lowered stays lowered", () => {
+  /** Two admins of one store. The first has made the second a viewer. */
+  async function lowered() {
+    const [store, first, email] = [newStore(), newEmail(), newEmail("mara")];
+    const [admin, headers] = await Promise.all(
+      [first, email].map(async (to) => {
+        await invite(to, store, "admin");
+        return signIn(to);
+      }),
+    );
+    for (asking of [admin, headers]) expect(await press()).toBe("to /asks");
+    const [{ id: ws }] = await workspacesOf(store);
+    const { rows } = await owner.query<{ id: string; member: string }>(
+      `select u.id, m.id member from auth.member m
+       join auth."user" u on u.id = m.user_id where u.email = $1`,
+      [email],
+    );
+    const res = await post(
+      "/organization/update-member-role",
+      { memberId: rows[0].member, role: "viewer", organizationId: ws },
+      admin,
+    );
+    expect(res.status).toBe(200);
+    return { store, ws, email, id: rows[0].id, headers };
+  }
+
+  test("nobody gets out of a workspace to come back as before", async () => {
+    const { store, ws, id, headers } = await lowered();
+    const res = await post(
+      "/organization/leave",
+      { organizationId: ws },
+      headers,
+    );
+    expect(res.status).toBe(404);
+    // Their screen still has the button of the welcome page.
+    asking = headers;
+    expect(await press()).toBe("to /asks");
+    expect((await workspacesOf(store))[0].people).toHaveProperty(id, "viewer");
+  });
+
+  test("an invitation that was used lets nobody in again, also after they were taken out", async () => {
+    const { store, id, email, headers } = await lowered();
+    await owner.query("delete from auth.member where user_id = $1", [id]);
+    expect(await openStore({ id, email })).toBe("not_invited");
+    asking = headers;
+    expect(await press()).toBe("");
+    expect((await workspacesOf(store))[0].people).not.toHaveProperty(id);
+  });
+
+  // On its Account page a viewer cannot delete theirs, so they ask for it.
+  test("nor with a new account for the same address", async () => {
+    const { store, ws, id, email } = await lowered();
+    expect(await leave(id, ws)).toBe("forbidden");
+    await owner.query(`delete from auth."user" where id = $1`, [id]);
+    expect(await mayGetLink(email)).toBe(false);
+    asking = await signIn(email);
+    expect(await press()).toBe("");
+    const [{ people }] = await workspacesOf(store);
+    expect(Object.values(people)).toEqual(["admin"]);
+    // Only a new invitation does, with the role it names.
+    await invite(email, store, "viewer");
+    expect(await press()).toBe("to /asks");
+    expect(Object.values((await workspacesOf(store))[0].people).sort()).toEqual(
+      ["admin", "viewer"],
+    );
   });
 });
 
@@ -288,13 +427,6 @@ describe("the sample shop stays out", () => {
 
 describe("the welcome page of someone invited for a store", () => {
   const shown = async () => renderToStaticMarkup(await Welcome());
-  /** Where a press leads, or what it says. */
-  const press = () =>
-    openStoreAction().catch((e: { digest?: string }) => {
-      const [what, , to] = e.digest?.split(";") ?? [];
-      if (what !== "NEXT_REDIRECT") throw e;
-      return `to ${to}`;
-    });
   async function invited() {
     const [store, email] = [newStore(), newEmail()];
     await invite(email, store, "admin");
@@ -339,7 +471,7 @@ describe("the welcome page of someone invited for a store", () => {
 
   test("an invitation that was taken back opens nothing", async () => {
     const { store, email } = await invited();
-    await owner.query("delete from auth.invite where email = $1", [email]);
+    await takeBack(email);
     expect(await press()).toBe("");
     expect(await workspacesOf(store)).toEqual([]);
     expect(await shown()).toContain("Name your workspace");

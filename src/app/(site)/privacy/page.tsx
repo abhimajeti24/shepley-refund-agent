@@ -69,7 +69,7 @@ export default function Privacy() {
           If you are invited, the site keeps your address and when you were
           invited, until you delete your account or the invitation is taken
           back. If you are invited to work for a store, it also keeps which
-          store and your role.
+          store and your role, until you open its workspace.
         </p>
         <p>
           Asking for a sign-in link stores your address in our database at once,

@@ -955,7 +955,7 @@ describe("what a guest may not do", () => {
     expect(await auth.api.listPasskeys({ headers: real.headers })).toEqual([]);
     // These are off for everyone, admins too. See tests/invite.test.ts.
     const off: string[] = auth.options.disabledPaths;
-    expect(off).toHaveLength(2);
+    expect(off).toHaveLength(3);
     const refused: string[] = [];
     let revoking = false;
     for (const endpoint of listed) {
@@ -992,6 +992,7 @@ describe("what a guest may not do", () => {
       expect.arrayContaining([
         "GET /passkey/generate-register-options",
         "POST /organization/invite-member",
+        "POST /organization/leave",
         "POST /organization/remove-member",
         "POST /organization/update",
         "POST /organization/delete",

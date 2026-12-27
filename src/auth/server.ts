@@ -50,10 +50,16 @@ export const auth = betterAuth({
       "/guest": { window: DAY, max: guestLimits.perDay },
     },
   },
-  // Both look for someone with the address they are given, so an admin could
-  // tell by the time they take who has an account. The app uses neither. This
-  // refuses requests only: a call from our own code would still get through.
-  disabledPaths: ["/organization/invite-member", "/organization/remove-member"],
+  // The app uses none of them. The first two look for someone with the address
+  // they are given, so an admin could tell by the time they take who has an
+  // account. The third would let someone whose role was lowered leave, to come
+  // back in with a better one. This refuses requests only: a call from our own
+  // code would still get through.
+  disabledPaths: [
+    "/organization/invite-member",
+    "/organization/remove-member",
+    "/organization/leave",
+  ],
   telemetry: { enabled: false },
   // Its own messages include whole queries, with session tokens and emails.
   logger: {
