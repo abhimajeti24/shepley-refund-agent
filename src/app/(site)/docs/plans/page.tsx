@@ -15,8 +15,8 @@ export default function Plans() {
       lead={
         <p>
           A plan says how many cases a workspace can have in a month.{" "}
-          {product.name} is a resume project, and its plans are a test: Razorpay
-          runs in test mode, and no money moves.
+          {product.name} is in a pilot, by invitation, and its plans are still a
+          test: Razorpay runs in test mode, and no money moves.
         </p>
       }
       parts={[

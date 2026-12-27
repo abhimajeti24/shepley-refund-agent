@@ -46,6 +46,9 @@ import {
   volumeDays,
 } from "@/site/docs";
 import { gateRules } from "@/site/facts";
+import About from "../src/app/(site)/about/page";
+import CaseStudy from "../src/app/(site)/case-study/page";
+import Contact from "../src/app/(site)/contact/page";
 import Api from "../src/app/(site)/docs/api/page";
 import Decides from "../src/app/(site)/docs/decides/page";
 import Limits from "../src/app/(site)/docs/limits/page";
@@ -54,8 +57,11 @@ import Plans from "../src/app/(site)/docs/plans/page";
 import Recorded from "../src/app/(site)/docs/recorded/page";
 import Security from "../src/app/(site)/docs/security/page";
 import Front from "../src/app/(site)/page";
+import Pricing from "../src/app/(site)/pricing/page";
 import Privacy from "../src/app/(site)/privacy/page";
+import Refunds from "../src/app/(site)/refunds/page";
 import Results from "../src/app/(site)/results/page";
+import Terms from "../src/app/(site)/terms/page";
 import { shop } from "./helpers/shop";
 
 // There is no request here. The front page asks for its nonce.
@@ -564,7 +570,9 @@ describe("the plans", () => {
       expect(page).toContain(
         ` ${name} ${paise ? rupees(paise) : "Free"} ${covered} `,
       );
-    expect(page).toContain("Razorpay runs in test mode, and no money moves.");
+    expect(page).toContain(
+      "Shepley is in a pilot, by invitation, and its plans are still a test: Razorpay runs in test mode, and no money moves.",
+    );
   });
 
   test("what counts is said as the Plan page says it", () => {
@@ -690,16 +698,26 @@ describe("all of them", () => {
     }
   });
 
-  test("every link leads somewhere", async () => {
-    const all: Record<string, string> = {
+  test("every link leads somewhere, also on the pages about the plan", async () => {
+    const checked: Record<string, string> = {
       ...html,
+      "/pricing": render(Pricing),
+      "/about": render(About),
+      "/contact": render(Contact),
+      "/terms": render(Terms),
+      "/refunds": render(Refunds),
+    };
+    const all: Record<string, string> = {
+      ...checked,
       "/": renderToStaticMarkup(await Front()),
       "/results": render(Results),
+      "/case-study": render(CaseStudy),
       "/privacy": render(Privacy),
     };
-    for (const [from, markup] of Object.entries(html))
+    for (const [from, markup] of Object.entries(checked))
       for (const [, to] of markup.matchAll(/href="([^"]+)"/g)) {
-        if (to === product.repo) continue;
+        if ([product.repo, `${product.repo}/security`].includes(to)) continue;
+        if (/^(mailto|tel):/.test(to)) continue;
         const file = to.split(`${product.repo}/blob/main/`)[1];
         if (file) {
           expect(existsSync(file), to).toBe(true);

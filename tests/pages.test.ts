@@ -1,0 +1,115 @@
+import { readFileSync } from "node:fs";
+import { createElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, test } from "vitest";
+import { plans } from "@/billing/plans";
+import { rupees } from "@/lib/format";
+import { product } from "@/lib/product";
+import { contact } from "@/site/contact";
+import AuthLayout from "../src/app/(auth)/layout";
+import About from "../src/app/(site)/about/page";
+import Contact from "../src/app/(site)/contact/page";
+import Pricing from "../src/app/(site)/pricing/page";
+import Privacy from "../src/app/(site)/privacy/page";
+import Refunds from "../src/app/(site)/refunds/page";
+import Terms from "../src/app/(site)/terms/page";
+
+const words = (html: string) =>
+  html
+    .replace(/<[^>]*>/g, " ")
+    .replaceAll("&#x27;", "'")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&")
+    .replace(/\s+/g, " ")
+    .trim();
+const html = (page: () => ReactNode) =>
+  renderToStaticMarkup(createElement(page));
+const [about, contactPage, pricing, terms, refunds, privacy] = [
+  About,
+  Contact,
+  Pricing,
+  Terms,
+  Refunds,
+  Privacy,
+].map((page) => words(html(page)));
+
+test("Pricing and Terms have the plans as the code has them", () => {
+  for (const { name, paise, cases } of Object.values(plans))
+    expect(pricing).toContain(
+      `${name} ${paise ? rupees(paise) : "Free"} ${cases}`,
+    );
+  expect(pricing).toContain("no money moves");
+  expect(pricing).toContain("by invitation");
+  expect(terms).toContain(`${plans.team.cases} cases a month`);
+  expect(terms).toContain(`${rupees(plans.team.paise)} a month`);
+});
+
+test("Refunds promises what was agreed, and what the code does", () => {
+  for (const said of [
+    "within 7 days",
+    "more than 24 hours in a row",
+    "within 3 working days",
+    "5 to 7 working days",
+  ])
+    expect(refunds).toContain(said);
+  // What the Plan page says of its own button.
+  const plan = readFileSync("src/app/(app)/(settings)/plan/shown.tsx", "utf8");
+  expect(plan).toContain("Ending it keeps Team to the end of the paid month");
+  expect(refunds).toContain(
+    "You can end Team on the Plan page at any time. It stays to the end of the paid month and is not charged again.",
+  );
+});
+
+test("Terms promises what was agreed", () => {
+  for (const said of [
+    "30 days\u2019 notice",
+    "what you paid us in the last 12 months",
+    "by email 14 days before",
+    "Indian law applies.",
+  ])
+    expect(terms).toContain(said);
+});
+
+test("Terms and Refunds say who offers the plan, and when they last changed", () => {
+  expect(terms).toContain(contact.name);
+  for (const page of [terms, refunds])
+    expect(page).toMatch(/Last changed on \d{1,2} [A-Z][a-z]+ \d{4}\.$/);
+});
+
+test("Contact shows all four details", () => {
+  for (const detail of Object.values(contact))
+    expect(contactPage).toContain(detail);
+  expect(html(Contact)).toContain(`href="mailto:${contact.email}"`);
+  // As a phone dials it.
+  expect(html(Contact)).toMatch(/href="tel:\+\d+"/);
+});
+
+test("a private question goes by mail, and a security problem to GitHub", () => {
+  for (const page of [About, Refunds, Privacy])
+    expect(html(page)).toContain(`href="mailto:${contact.email}"`);
+  expect(privacy).not.toContain("GitHub");
+  expect(html(Contact)).toContain(`href="${product.repo}/security"`);
+});
+
+test("Privacy says who runs the site, and that no store is connected", () => {
+  expect(privacy).toContain("Who is behind this");
+  expect(privacy).toContain(contact.name);
+  expect(html(Privacy)).toContain('href="/contact"');
+  expect(privacy).toContain("No store is connected yet");
+});
+
+test("the sign-in screens say what the footer says", () => {
+  const layout = renderToStaticMarkup(
+    AuthLayout({ children: null, params: Promise.resolve({}) }),
+  );
+  expect(words(layout)).toContain(
+    `${product.name} is in a pilot, by invitation. The sample shop is made up, and no real money moves.`,
+  );
+});
+
+test("no page has a dash, a semicolon or an exclamation mark", () => {
+  for (const page of [about, contactPage, pricing, terms, refunds])
+    expect(page).not.toMatch(/[—–;!]/);
+});

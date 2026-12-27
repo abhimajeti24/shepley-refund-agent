@@ -1,0 +1,53 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { plans } from "@/billing/plans";
+import { rupees } from "@/lib/format";
+import { product } from "@/lib/product";
+import { Numbers } from "../docs/parts";
+import { link, Part } from "../part";
+
+export const metadata: Metadata = {
+  title: "Pricing",
+  description: `What ${product.name} costs a month, and what counts as a case.`,
+};
+
+export default function Pricing() {
+  return (
+    <div className="max-w-prose tabular-nums">
+      <h1 className="text-3xl font-semibold">Pricing</h1>
+      <p className="mt-3 mb-6">
+        {product.name} is in a pilot, by invitation. For now payments are a
+        test, and no money moves.
+      </p>
+      <Numbers
+        head={["Plan", "Price a month", "Cases a month"]}
+        rows={Object.values(plans).map(({ name, paise, cases }) => [
+          name,
+          paise ? rupees(paise) : "Free",
+          String(cases),
+        ])}
+      />
+      <p className="mt-3">
+        The price is the whole amount. No tax is added to it.
+      </p>
+
+      <Part title="What counts as a case">
+        <p>
+          A ticket counts as a case while it is open, and when it has closed
+          without a person taking it over.{" "}
+          <Link href="/docs/plans#counts" prefetch={false} className={link}>
+            What counts, and what does not
+          </Link>
+        </p>
+        <p>
+          Nobody is charged for extra cases. Once a plan is used up, new tickets
+          are refused until there is room again.
+        </p>
+      </Part>
+
+      <Part title="When no AI is available">
+        <p>A ticket then goes to the shop&rsquo;s own staff.</p>
+      </Part>
+    </div>
+  );
+}

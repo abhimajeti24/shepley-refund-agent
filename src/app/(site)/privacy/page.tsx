@@ -1,16 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import type { ReactNode } from "react";
 import { keyLimits } from "@/api/facts";
 import { guestLimits } from "@/guest/limits";
 import { product } from "@/lib/product";
+import { contact } from "@/site/contact";
+import { link, Part } from "../part";
 
 export const metadata: Metadata = {
   title: "Privacy",
   description: "What this site keeps about you, and for how long.",
 };
 
-const link = "text-carbon underline underline-offset-4 hover:no-underline";
 // As on the guest button.
 const tries = ({ 5: "five" } as const)[guestLimits.perDay];
 
@@ -24,6 +24,23 @@ export default function Privacy() {
         customers, orders and messages too. A ticket sent with an API key is
         whatever its sender puts in it.
       </p>
+
+      <Part title="Who is behind this">
+        <p>
+          This site is run by {contact.name}.{" "}
+          <Link href="/contact" prefetch={false} className={link}>
+            Contact
+          </Link>{" "}
+          has the address, the phone number and the email address.
+        </p>
+      </Part>
+
+      <Part title="Real shops">
+        <p>
+          No store is connected yet, so the site gets no orders or customers
+          from one.
+        </p>
+      </Part>
 
       <Part title="A guest shop">
         <p>Opening one asks for no name and no email address.</p>
@@ -82,11 +99,11 @@ export default function Privacy() {
         </p>
         <p>
           If you cannot sign in, or are not an admin of your workspace, ask for
-          the deletion. To ask privately you need a GitHub account: open the{" "}
-          <a href={`${product.repo}/security`} className={link}>
-            Security tab on GitHub
-          </a>{" "}
-          and choose Report a vulnerability.
+          the deletion. Write to{" "}
+          <a href={`mailto:${contact.email}`} className={link}>
+            {contact.email}
+          </a>
+          .
         </p>
       </Part>
 
@@ -238,19 +255,3 @@ export default function Privacy() {
     </div>
   );
 }
-
-const Part = ({
-  id,
-  title,
-  children,
-}: {
-  /** Where another page leads to it. */
-  id?: string;
-  title: string;
-  children: ReactNode;
-}) => (
-  <section id={id} className="mt-10 scroll-mt-6">
-    <h2 className="text-xl font-semibold">{title}</h2>
-    <div className="mt-2 space-y-3">{children}</div>
-  </section>
-);

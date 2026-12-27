@@ -1148,6 +1148,11 @@ test.describe("Moss", () => {
       "/",
       "/results",
       "/case-study",
+      "/pricing",
+      "/about",
+      "/contact",
+      "/terms",
+      "/refunds",
       "/privacy",
       "/sign-in",
     ]) {

@@ -22,6 +22,17 @@ const GitHub = () => (
   </a>
 );
 
+/** In the footer only. */
+const pages = [
+  ["How it was built", "/case-study"],
+  ["Pricing", "/pricing"],
+  ["About", "/about"],
+  ["Contact", "/contact"],
+  ["Terms", "/terms"],
+  ["Refunds", "/refunds"],
+  ["Privacy", "/privacy"],
+];
+
 /** The public pages. Nothing here may reach the database. */
 export default function SiteLayout({ children }: LayoutProps<"/">) {
   return (
@@ -52,20 +63,22 @@ export default function SiteLayout({ children }: LayoutProps<"/">) {
         {children}
       </main>
       <footer className="border-t border-line">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-6 text-sm sm:px-6">
+        <div className="mx-auto max-w-5xl px-4 py-6 text-sm sm:px-6">
           <p className="text-slate">
-            {product.name} is an independent project. The sample shop is made
+            {product.name} is in a pilot, by invitation. The sample shop is made
             up, and no real money moves.
           </p>
-          <nav aria-label="Footer" className="flex flex-wrap gap-x-6">
+          <nav
+            aria-label="Footer"
+            className="mt-2 grid grid-cols-2 gap-x-6 sm:flex sm:flex-wrap"
+          >
             <Results />
             <Docs />
-            <Link href="/case-study" prefetch={false} className={link}>
-              How it was built
-            </Link>
-            <Link href="/privacy" prefetch={false} className={link}>
-              Privacy
-            </Link>
+            {pages.map(([name, href]) => (
+              <Link key={href} href={href} prefetch={false} className={link}>
+                {name}
+              </Link>
+            ))}
             <GitHub />
             <Link href="/sign-in" prefetch={false} className={link}>
               Sign in

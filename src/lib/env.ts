@@ -28,6 +28,11 @@ const schema = z
     RAZORPAY_TEAM_PLAN: setting,
     /** Stands in for Razorpay in the browser tests. */
     RAZORPAY_API: setting,
+    /** Who runs the site, for everyone to read. Production needs all four. */
+    CONTACT_NAME: setting,
+    CONTACT_EMAIL: setting,
+    CONTACT_PHONE: setting,
+    CONTACT_ADDRESS: setting,
     VERCEL_ENV: z.string().optional(),
   })
   .superRefine((e, ctx) => {
@@ -51,6 +56,24 @@ const schema = z
       if (!/^http:\/\/localhost:\d+$/.test(e.RAZORPAY_API))
         refuse("RAZORPAY_API", "must be http://localhost: and a port");
       if (e.VERCEL_ENV) refuse("RAZORPAY_API", "must not be set on Vercel");
+    }
+
+    if (e.VERCEL_ENV === "production") {
+      for (const name of [
+        "CONTACT_NAME",
+        "CONTACT_EMAIL",
+        "CONTACT_PHONE",
+        "CONTACT_ADDRESS",
+      ] as const)
+        if (!e[name]) refuse(name, "needed in production");
+      // The site's own host or a parent of it, so that no private mailbox is
+      // shown by accident. An address that is no URL was refused above.
+      const site = URL.canParse(e.BETTER_AUTH_URL)
+        ? new URL(e.BETTER_AUTH_URL).hostname
+        : "";
+      const [, host] = e.CONTACT_EMAIL?.match(/^[^\s@]+@([^\s@]+)$/) ?? [];
+      if (e.CONTACT_EMAIL && !(host && `.${site}`.endsWith(`.${host}`)))
+        refuse("CONTACT_EMAIL", "must be a mailbox at the site's own address");
     }
 
     // Better Auth marks the session cookie Secure only on an https address.

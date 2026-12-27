@@ -29,6 +29,20 @@ test("signed-out screens and welcome", async ({ page }) => {
   await inspect(page, "welcome");
 });
 
+test("the pages about the plan and who offers it", async ({ page }) => {
+  for (const [path, heading] of [
+    ["/pricing", "Pricing"],
+    ["/about", "About Shepley"],
+    ["/contact", "Contact"],
+    ["/terms", "Terms"],
+    ["/refunds", "Refunds"],
+  ]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(heading);
+    await inspect(page, path);
+  }
+});
+
 test("a guest's screens", async ({ page }) => {
   await page.goto("/sign-in");
   await page.getByRole("button", { name: "Open a guest shop" }).click();

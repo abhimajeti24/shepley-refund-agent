@@ -16,8 +16,8 @@ export default function AuthLayout({ children }: LayoutProps<"/">) {
           </p>
         </div>
         <p className="hidden max-w-md text-sm text-slate lg:block">
-          An independent project, still being built. The sample shop is made up,
-          and no real money moves.
+          {product.name} is in a pilot, by invitation. The sample shop is made
+          up, and no real money moves.
         </p>
       </div>
       <main className="flex-1 border-t border-line bg-paper px-5 py-10 sm:px-10 lg:flex lg:items-center lg:border-t-0 lg:border-l lg:p-14">

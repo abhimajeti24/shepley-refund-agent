@@ -9,6 +9,19 @@ const ok = {
   MAIL_TRANSPORT: "file",
   MAIL_FILE: ".local/outbox.jsonl",
 };
+/** All that production needs. */
+const live = {
+  ...ok,
+  VERCEL_ENV: "production",
+  BETTER_AUTH_URL: "https://shepley.example",
+  MAIL_TRANSPORT: "resend",
+  RESEND_API_KEY: "re_test",
+  MAIL_FROM: "hello@example.com",
+  CONTACT_NAME: "Example Traders",
+  CONTACT_EMAIL: "hello@shepley.example",
+  CONTACT_PHONE: "+91 00000 00000",
+  CONTACT_ADDRESS: "1 Example Street, Example Town",
+};
 
 test("accepts a complete development environment", () =>
   expect(loadEnv(ok).MAIL_TRANSPORT).toBe("file"));
@@ -19,16 +32,43 @@ test("refuses file mail in production", () =>
   ));
 
 test("refuses an http address in production", () => {
-  const live = {
-    ...ok,
-    VERCEL_ENV: "production",
-    MAIL_TRANSPORT: "resend",
-    RESEND_API_KEY: "re_test",
-    MAIL_FROM: "hello@example.com",
-  };
-  expect(() => loadEnv(live)).toThrow(/BETTER_AUTH_URL/);
-  const https = { ...live, BETTER_AUTH_URL: "https://shepley.example" };
-  expect(loadEnv(https).BETTER_AUTH_URL).toBe("https://shepley.example");
+  const http = { ...live, BETTER_AUTH_URL: "http://shepley.example" };
+  expect(() => loadEnv(http)).toThrow(/BETTER_AUTH_URL/);
+  expect(loadEnv(live).BETTER_AUTH_URL).toBe("https://shepley.example");
+});
+
+test("production needs the public details, all four", () => {
+  for (const name of [
+    "CONTACT_NAME",
+    "CONTACT_EMAIL",
+    "CONTACT_PHONE",
+    "CONTACT_ADDRESS",
+  ])
+    expect(() => loadEnv({ ...live, [name]: "" })).toThrow(new RegExp(name));
+  expect(loadEnv(ok).CONTACT_NAME).toBeUndefined();
+});
+
+test("the public mailbox belongs to the site's own address", () => {
+  for (const other of [
+    "someone@mail.example",
+    "hello@notshepley.example",
+    "hello@epley.example",
+    "hello@app.shepley.example",
+    "someone@mail.example, hello@shepley.example",
+    "shepley.example",
+  ]) {
+    const run = () => loadEnv({ ...live, CONTACT_EMAIL: other });
+    expect(run, other).toThrow(/CONTACT_EMAIL: /);
+    // It may be a private one, and an error ends up in a log.
+    expect(run).not.toThrow(other);
+  }
+  expect(loadEnv(live).CONTACT_EMAIL).toBe("hello@shepley.example");
+  const below = { ...live, BETTER_AUTH_URL: "https://app.shepley.example" };
+  expect(loadEnv(below).CONTACT_EMAIL).toBe("hello@shepley.example");
+  // An address that is none is told as that, and stops nothing here.
+  expect(() => loadEnv({ ...live, BETTER_AUTH_URL: "none" })).toThrow(
+    /BETTER_AUTH_URL: /,
+  );
 });
 
 test("file mail needs a file", () =>
