@@ -11,7 +11,7 @@ import {
 } from "@/db/schema";
 import { plural } from "@/lib/format";
 import { daysBetween, type OpenQuestion } from "@/memory/questions";
-import { type Proposal, settledLines } from "@/shop/actions";
+import type { Proposal } from "@/shop/actions";
 import type { Days } from "@/shop/policy";
 import { dollars } from "./limits";
 
@@ -59,39 +59,38 @@ async function recordOf(tx: Tx, caseId: string, orderNumber: number) {
     .from(shopOrderLines)
     .innerJoin(shopProducts, eq(shopProducts.id, shopOrderLines.productId))
     .where(eq(shopOrderLines.orderId, order.id));
+  const before = await tx
+    .select({
+      kind: shopActions.kind,
+      cents: shopActions.amountCents,
+      lines: shopActions.lines,
+    })
+    .from(shopActions)
+    .where(eq(shopActions.orderId, order.id));
+  const refunded = (lineId: string) =>
+    before
+      .filter((a) => a.kind === "refund")
+      .flatMap((a) => a.lines)
+      .reduce((n, l) => n + (l.lineId === lineId ? l.quantity : 0), 0);
   const { ordered, written, due, delivered } = order;
   return {
-    id: order.id,
     here: order.status === "delivered",
     ordered: daysBetween(ordered, written),
     due: due && daysBetween(due, written),
     delivered: delivered && daysBetween(delivered, written),
     lines,
+    /** How far the prices of what was not refunded have fallen, in all. */
+    fell: lines.reduce(
+      (sum, l) =>
+        sum + Math.max(0, l.paid - l.today) * (l.quantity - refunded(l.id)),
+      0,
+    ),
+    /** Store credit given on it before. */
+    credited: before.reduce(
+      (sum, a) => sum + (a.kind === "store_credit" ? (a.cents ?? 0) : 0),
+      0,
+    ),
   };
-}
-
-/** What a price claim on the order still comes to: the prices that fell, less the credit given before. */
-async function difference(
-  tx: Tx,
-  { id, lines }: Awaited<ReturnType<typeof recordOf>>,
-) {
-  const settled = await settledLines(tx, id);
-  const credits = await tx
-    .select({ cents: shopActions.amountCents })
-    .from(shopActions)
-    .where(
-      and(eq(shopActions.orderId, id), eq(shopActions.kind, "store_credit")),
-    );
-  const fell = lines.reduce(
-    (sum, l) =>
-      sum +
-      Math.max(0, l.paid - l.today) * (l.quantity - (settled.get(l.id) ?? 0)),
-    0,
-  );
-  return Math.max(
-    0,
-    fell - credits.reduce((sum, c) => sum + (c.cents ?? 0), 0),
-  );
 }
 
 /**
@@ -117,6 +116,11 @@ export async function offRecord(
     const line = record.lines.find((l) => l.id === lineId);
     return line ? [{ ...line, quantity }] : [];
   });
+  // Final sale against another clause is a conflict in the policy. Once a saved
+  // answer has settled that, it is not asked about again.
+  const against31 = (lines: { finalSale: boolean }[]) =>
+    lines.some((l) => l.finalSale) &&
+    !open.some((q) => q.kind === "policy_conflict");
 
   /** By clause and action: null when the record bears it out, or why not. */
   const damaged = () => {
@@ -124,6 +128,8 @@ export async function offRecord(
       return UNREAD_AS_DAMAGE;
     if (!record.here)
       return "The order hasn't arrived by its record, so nothing in it can have come damaged.";
+    if (record.delivered !== null && record.delivered < 0)
+      return "The order arrived after the customer wrote, so nothing in it can have come damaged by then.";
     // Then the days are the open question itself, and it has been settled.
     if (open.some((q) => q.kind === "late_parcel")) return null;
     return record.ordered > days.reportDays
@@ -135,8 +141,11 @@ export async function offRecord(
       return "The record says the order was delivered, so it isn't lost.";
     if (record.due === null)
       return "The order has no due date, so I can't tell whether it is lost.";
-    return record.due < days.lostAfterDays
-      ? `A parcel is lost ${plural(days.lostAfterDays, "day")} after its due date. This is day ${Math.max(0, record.due)}.`
+    if (record.due < 0) return "The parcel isn't due yet, so it isn't lost.";
+    if (record.due < days.lostAfterDays)
+      return `A parcel is lost ${plural(days.lostAfterDays, "day")} after its due date. This is day ${record.due}.`;
+    return against31(wanted)
+      ? "This final-sale item is lost. Clause 3.1 says no refund, and clause 5.1 says refund it or send it again."
       : null;
   };
   const unused = () => {
@@ -148,33 +157,41 @@ export async function offRecord(
       ? `Unused items can be sent back within ${plural(days.returnDays, "day")} of delivery. This is day ${record.delivered}.`
       : null;
   };
-  const cheaper = async () => {
+  const cheaper = () => {
     if (record.ordered > days.priceClaimDays)
       return `A price difference can be claimed within ${plural(days.priceClaimDays, "day")} of ordering. This is day ${record.ordered}.`;
-    const most = await difference(tx, record);
-    return (p.amountCents ?? 0) > most
-      ? `The price difference on this order comes to ${dollars(most)}, and the draft gives ${dollars(p.amountCents ?? 0)}.`
+    const { fell, credited } = record;
+    const given = credited
+      ? ` ${dollars(credited)} in store credit was already given,`
+      : "";
+    return credited + (p.amountCents ?? 0) > fell
+      ? `The price difference on this order comes to ${dollars(fell)},${given} and the draft gives ${dollars(p.amountCents ?? 0)}.`
       : null;
   };
-  type Check = () => string | null | Promise<string | null>;
-  const gives: Record<Action, Record<string, Check>> = {
+  // The shop's own rules hold the rest: still being packed, and all of it.
+  const unsent = () =>
+    against31(record.lines)
+      ? "This order has a final-sale item. Clause 3.1 says no refund, and clause 6.1 says a full one."
+      : null;
+  const gives: Record<Action, Record<string, () => string | null>> = {
     refund: { "4.1": damaged, "5.1": lost },
     replacement: { "4.1": damaged, "5.1": lost },
     return_label: { "2.1": unused },
     store_credit: { "7.1": cheaper },
-    // The shop's own rules hold the rest: still being packed, and all of it.
-    cancel_order: { "6.1": () => null },
+    cancel_order: { "6.1": unsent },
   };
 
   let why = `None of the clauses it cites gives ${given[action]}.`;
   let borneOut = false;
   for (const [clause, check] of Object.entries(gives[action])) {
     if (!p.clauses.includes(clause)) continue;
-    const not = await check();
+    const not = check();
     if (not === null) borneOut = true;
     else why = not;
   }
   if (!borneOut) return why;
+  if (record.credited && (action === "refund" || action === "cancel_order"))
+    return `This order already had ${dollars(record.credited)} in store credit, so a person decides what is still due.`;
   if (action !== "refund") return null;
   const paid = wanted.reduce((sum, l) => sum + l.quantity * l.paid, 0);
   return p.amountCents === paid

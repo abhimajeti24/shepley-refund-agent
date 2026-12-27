@@ -62,7 +62,7 @@ const earlier =
         workspaceId,
         id: `old_${i}`,
         orderId,
-        kind: "store_credit",
+        kind: "refund",
         amountCents: age < 1 ? 50_000 : 100,
         lines: [],
         createdAt: new Date(now.getTime() - age * day),
@@ -761,7 +761,7 @@ describe("what the order's own record does not bear out", () => {
   };
   const did =
     (
-      kind: "store_credit" | "refund",
+      kind: "store_credit" | "refund" | "replacement",
       amountCents: number,
       lines = [] as Proposal["lines"],
     ) =>
@@ -913,7 +913,7 @@ describe("what the order's own record does not bear out", () => {
       coming(-2),
       { clauses: ["5.1"] },
       null,
-      "A parcel is lost 7 days after its due date. This is day 0.",
+      "The parcel isn't due yet, so it isn't lost.",
     ],
     [
       "a parcel with no due date",
@@ -934,6 +934,59 @@ describe("what the order's own record does not bear out", () => {
       coming(9),
       { clauses: ["4.1", "5.1"] },
       null,
+      null,
+    ],
+    [
+      "a lost final-sale item",
+      coming(7),
+      { clauses: ["5.1"] },
+      finalHat,
+      "This final-sale item is lost. Clause 3.1 says no refund, and clause 5.1 says refund it or send it again.",
+    ],
+    [
+      "a lost final-sale item, sent again",
+      coming(7),
+      { ...again, clauses: ["5.1"] },
+      finalHat,
+      "This final-sale item is lost. Clause 3.1 says no refund, and clause 5.1 says refund it or send it again.",
+    ],
+    [
+      "a lost stove from an order with a final-sale hat",
+      coming(7),
+      {
+        lines: [{ lineId: "o1-stove", quantity: 1 }],
+        amountCents: 3900,
+        clauses: ["5.1"],
+      },
+      finalHat,
+      null,
+    ],
+    [
+      "damage in a parcel that came after the message",
+      came(9, -1),
+      {},
+      null,
+      "The order arrived after the customer wrote, so nothing in it can have come damaged by then.",
+    ],
+    [
+      "the full price after a price difference was given",
+      {},
+      { lines: [{ lineId: "o1-stove", quantity: 1 }], amountCents: 3900 },
+      did("store_credit", 800),
+      "This order already had $8.00 in store credit, so a person decides what is still due.",
+    ],
+    [
+      "a cancellation after a price difference was given",
+      packing,
+      cancel,
+      did("store_credit", 800),
+      "This order already had $8.00 in store credit, so a person decides what is still due.",
+    ],
+    [
+      "a replacement after a price difference was given",
+      {},
+      again,
+      did("store_credit", 800),
       null,
     ],
     ["a label on the last day", came(40, 30), label, null, null],
@@ -991,7 +1044,24 @@ describe("what the order's own record does not bear out", () => {
       {},
       credit(800),
       both(stoveAt(3500), did("store_credit", 800)),
-      "The price difference on this order comes to $0.00, and the draft gives $8.00.",
+      "The price difference on this order comes to $8.00, $8.00 in store credit was already given, and the draft gives $8.00.",
+    ],
+    [
+      "the rest of a difference that was given in part",
+      {},
+      credit(500),
+      both(stoveAt(3500), did("store_credit", 300)),
+      null,
+    ],
+    [
+      "the difference on a stove that was sent again",
+      {},
+      credit(800),
+      both(
+        stoveAt(3500),
+        did("replacement", 3900, [{ lineId: "o1-stove", quantity: 1 }]),
+      ),
+      null,
     ],
     [
       "the difference on a stove that was refunded",
@@ -1004,6 +1074,13 @@ describe("what the order's own record does not bear out", () => {
       "The price difference on this order comes to $4.00, and the draft gives $8.00.",
     ],
     ["an order still being packed, cancelled", packing, cancel, null, null],
+    [
+      "a cancellation with a final-sale item in it",
+      packing,
+      cancel,
+      finalHat,
+      "This order has a final-sale item. Clause 3.1 says no refund, and clause 6.1 says a full one.",
+    ],
     [
       "a cancellation on a clause that gives none",
       packing,

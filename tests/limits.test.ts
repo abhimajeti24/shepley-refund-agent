@@ -347,9 +347,11 @@ describe("what a change would have meant", () => {
     const verdict = await withWorkspace(ws, (tx) =>
       gate(tx, "case1", id, new Date()),
     );
-    // Other rules may stop these made-up amounts. The preview counts limits only.
+    // These amounts are made up, so the order's record stops what a limit lets by.
     const rule = "rule" in verdict ? verdict.rule : "none";
-    expect(["over_limit", "always_ask"].includes(rule)).toBe(stopped);
+    expect(
+      stopped ? ["over_limit", "always_ask"] : ["none", "off_record"],
+    ).toContain(rule);
   });
 });
 
