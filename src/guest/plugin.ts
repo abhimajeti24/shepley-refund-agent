@@ -13,12 +13,15 @@ import { member, organization, user } from "@/db/auth-schema";
 import { authTransaction } from "@/db/client";
 import { closeFlow, closeShop, sweep } from "@/leaving/close";
 import { logError } from "@/lib/log";
+import { loginIsGone, REVIEW } from "@/review/plugin";
 import { seedSampleShop } from "@/shop/seed";
 import { closesAt, guestLimits } from "./limits";
 
 /**
  * The sign-in calls a guest may make, and every one under /sign-in. Any other,
- * and any the library adds later, is refused to them.
+ * and any the library adds later, is refused to them. The same holds for the
+ * payment company's reviewers, so that no passkey and nobody they invited is
+ * left when their login is gone.
  */
 const forGuests = new Set([
   "/get-session",
@@ -56,8 +59,11 @@ export const guest = () =>
           matcher: ({ path = "" }) =>
             !forGuests.has(path) && !path.startsWith("/sign-in/"),
           handler: createAuthMiddleware(async (ctx) => {
-            if ((await sessionOf(ctx))?.user.guest)
-              throw new APIError("FORBIDDEN", { code: "GUEST" });
+            const who = (await sessionOf(ctx))?.user;
+            if (who?.guest) throw new APIError("FORBIDDEN", { code: "GUEST" });
+            // Also once their login is gone, as the cookie may still be there.
+            if (who?.id === REVIEW)
+              throw new APIError("FORBIDDEN", { code: "REVIEW" });
           }),
         },
       ],
@@ -67,7 +73,9 @@ export const guest = () =>
         "/guest",
         { method: "POST", use: [formCsrfMiddleware] },
         async (ctx) => {
-          if (await sessionOf(ctx)) return ctx.json({ ok: true });
+          const who = (await sessionOf(ctx))?.user;
+          // The app would send a reviewer whose login is gone back to sign-in.
+          if (who && !loginIsGone(who.id)) return ctx.json({ ok: true });
           await sweep(new Date()).catch((e) => logError("guest sweep", e));
           const made = await makeShop();
           if (!made)

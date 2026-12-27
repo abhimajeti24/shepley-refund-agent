@@ -5,9 +5,8 @@ import { refresh } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { setAskMail } from "@/asks/mail";
-import { AuthError, requireMember } from "@/auth/guard";
+import { AuthError, openSession, requireMember } from "@/auth/guard";
 import { turnAway } from "@/auth/page";
-import { auth } from "@/auth/server";
 import { organization, user } from "@/db/auth-schema";
 import { authDb } from "@/db/client";
 import { closeShop, leave } from "@/leaving/close";
@@ -23,10 +22,8 @@ import { noReply } from "../../answers/no-reply";
  */
 export async function closeShopAction(): Promise<{ problem: string } | "left"> {
   const cookie = await headers();
-  const session = () =>
-    auth.api.getSession({ headers: cookie }).catch(dropData);
   try {
-    const current = await session();
+    const current = await openSession(cookie);
     // Signed out already, by another tab or by the shop's own time running out.
     if (current) {
       if (!current.user.guest)
@@ -38,7 +35,7 @@ export async function closeShopAction(): Promise<{ problem: string } | "left"> {
     // The session goes with the shop. Without one it is closed, and only its
     // runs have not heard: that is written down, and done later. When this look
     // fails too, nobody knows.
-    const still = await session().catch(() => "unknown" as const);
+    const still = await openSession(cookie).catch(() => "unknown" as const);
     if (still === "unknown") return { problem: noReply };
     if (still) return { problem: "The shop didn't close. Try again." };
   }
@@ -75,9 +72,7 @@ export async function leaveAction(
   const forbidden = { problem: "An admin of this workspace can delete it." };
   try {
     const cookie = await headers();
-    const current = await auth.api
-      .getSession({ headers: cookie })
-      .catch(dropData);
+    const current = await openSession(cookie);
     if (!current) throw new AuthError("signed_out");
     if (current.user.id !== userId) return elsewhere;
     if (current.user.guest)

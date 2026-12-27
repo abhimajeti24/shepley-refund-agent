@@ -203,3 +203,26 @@ test("Razorpay's address is never replaced on Vercel", () => {
       messageOf({ RAZORPAY_API: "http://localhost:3101", VERCEL_ENV }),
     ).toMatch(/RAZORPAY_API: /);
 });
+
+test("the reviewers' login may be left out, and is 64 hex digits", () => {
+  const hash = "0123456789abcdef".repeat(4);
+  expect(loadEnv(ok).REVIEW_LOGIN).toBeUndefined();
+  expect(loadEnv({ ...ok, REVIEW_LOGIN: "" }).REVIEW_LOGIN).toBeUndefined();
+  // Production does not need it either.
+  expect(loadEnv(live).REVIEW_LOGIN).toBeUndefined();
+  expect(loadEnv({ ...live, REVIEW_LOGIN: hash }).REVIEW_LOGIN).toBe(hash);
+  for (const other of [
+    "made-up-password",
+    hash.slice(1),
+    `${hash}0`,
+    `${hash}\n`,
+    ` ${hash}`,
+    `REVIEW_LOGIN=${hash}`,
+    hash.replace("a", "g"),
+  ]) {
+    const message = messageOf({ REVIEW_LOGIN: other });
+    expect(message, other).toMatch(/REVIEW_LOGIN: must be 64 hex digits/);
+    // It may be the password itself, put in the wrong place.
+    expect(message).not.toContain(other);
+  }
+});

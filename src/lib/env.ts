@@ -33,6 +33,11 @@ const schema = z
     CONTACT_EMAIL: setting,
     CONTACT_PHONE: setting,
     CONTACT_ADDRESS: setting,
+    /**
+     * The hash of the username and password for the payment company's reviewers.
+     * Without it there is no such login, and whoever used it is signed out.
+     */
+    REVIEW_LOGIN: setting,
     VERCEL_ENV: z.string().optional(),
   })
   .superRefine((e, ctx) => {
@@ -57,6 +62,9 @@ const schema = z
         refuse("RAZORPAY_API", "must be http://localhost: and a port");
       if (e.VERCEL_ENV) refuse("RAZORPAY_API", "must not be set on Vercel");
     }
+
+    if (e.REVIEW_LOGIN && !/^[\da-f]{64}$/i.test(e.REVIEW_LOGIN))
+      refuse("REVIEW_LOGIN", "must be 64 hex digits");
 
     if (e.VERCEL_ENV === "production") {
       for (const name of [

@@ -14,6 +14,7 @@ import { standing } from "@/billing/subscription";
 import { SignOut } from "@/components/sign-out";
 import { day } from "@/lib/format";
 import { dropData } from "@/lib/log";
+import { REVIEW } from "@/review/plugin";
 import { closeShopAction } from "./actions";
 import { AskMail } from "./ask-mail";
 import { AskOnceMore } from "./ask-once-more";
@@ -30,20 +31,22 @@ const roleWords: Record<Role, string> = {
 
 export default async function Account() {
   const member = await pageMember("/account");
+  // They log in with a password, and no mail can reach their made-up address.
+  const reviewer = member.userId === REVIEW;
   const [user, workspace, passkeys, askMail] = await Promise.all([
     currentUser(),
     currentWorkspace(),
-    // Refused to a guest, who can have none.
-    member.guest
-      ? []
+    // Refused to a guest and to a reviewer, who can have none.
+    member.guest || reviewer
+      ? null
       : auth.api.listPasskeys({ headers: await headers() }).catch(dropData),
-    wantsMail(member),
+    reviewer ? null : wantsMail(member),
   ]);
   return (
     <div className="max-w-xl">
       <h1 className="text-2xl font-semibold">Account</h1>
       <dl className="mt-6 space-y-3">
-        {!member.guest && <Row name="Email">{user?.email}</Row>}
+        {!member.guest && !reviewer && <Row name="Email">{user?.email}</Row>}
         <Row name="Workspace">{workspace?.name}</Row>
         <Row name="Role">{roleWords[member.role]}</Row>
       </dl>
@@ -79,24 +82,26 @@ export default async function Account() {
               </p>
             </section>
           )}
-          <section
-            aria-labelledby="passkeys"
-            className="mt-10 border-t border-line pt-8"
-          >
-            <h2 id="passkeys" className="text-xl font-semibold">
-              Passkeys
-            </h2>
-            <p className="mt-2">
-              Sign in with your fingerprint, face or device PIN. No email
-              needed.
-            </p>
-            <Passkeys
-              items={passkeys.map(({ id, createdAt }) => ({
-                id,
-                added: day(new Date(createdAt)),
-              }))}
-            />
-          </section>
+          {passkeys && (
+            <section
+              aria-labelledby="passkeys"
+              className="mt-10 border-t border-line pt-8"
+            >
+              <h2 id="passkeys" className="text-xl font-semibold">
+                Passkeys
+              </h2>
+              <p className="mt-2">
+                Sign in with your fingerprint, face or device PIN. No email
+                needed.
+              </p>
+              <Passkeys
+                items={passkeys.map(({ id, createdAt }) => ({
+                  id,
+                  added: day(new Date(createdAt)),
+                }))}
+              />
+            </section>
+          )}
           <div className="mt-10 border-t border-line pt-8">
             <SignOut />
           </div>

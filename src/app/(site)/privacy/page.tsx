@@ -201,6 +201,12 @@ export default function Privacy() {
           </a>{" "}
           covers that.
         </p>
+        <p>
+          While Razorpay looks at the site, its reviewers share one username,
+          one password and one shop. Each sign-in records the IP address and the
+          browser&rsquo;s name. Afterwards that shop is deleted, and these
+          records with it.
+        </p>
       </Part>
 
       <Part title="Cookies and counting">

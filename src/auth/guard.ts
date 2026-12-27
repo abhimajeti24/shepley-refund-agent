@@ -2,6 +2,7 @@ import { asc, desc, eq, sql } from "drizzle-orm";
 import { member } from "@/db/auth-schema";
 import { authDb } from "@/db/client";
 import { dropData } from "@/lib/log";
+import { loginIsGone } from "@/review/plugin";
 import { hasRole, type Role } from "./roles";
 import { auth } from "./server";
 
@@ -38,6 +39,15 @@ export const isFresh = (session: { createdAt: Date | string }) =>
   Date.now() - new Date(session.createdAt).getTime() < 24 * 3_600_000;
 
 /**
+ * Who is signed in, or null. The one place that asks the library: a reviewer
+ * is nobody once their login is gone, whatever cookie they still have.
+ */
+export async function openSession(headers: Headers) {
+  const current = await auth.api.getSession({ headers }).catch(dropData);
+  return current && !loginIsGone(current.user.id) ? current : null;
+}
+
+/**
  * Who is asking, and for which workspace. The membership row is read on every
  * call, so removing someone or changing their role applies to their next request.
  * The session only says which workspace they prefer; membership decides.
@@ -48,7 +58,7 @@ export async function requireMember(
   min: Role = "viewer",
   { fresh = false }: { fresh?: boolean } = {},
 ): Promise<Member> {
-  const current = await auth.api.getSession({ headers }).catch(dropData);
+  const current = await openSession(headers);
   if (!current) throw new AuthError("signed_out");
   const preferred = current.session.activeOrganizationId ?? "";
   const [row] = await authDb

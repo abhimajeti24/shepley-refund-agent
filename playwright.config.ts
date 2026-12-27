@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { defineConfig, devices } from "@playwright/test";
 import { pointAtTestDatabase } from "./tests/test-env.ts";
 
@@ -12,6 +13,10 @@ Object.assign(process.env, {
   RAZORPAY_KEY_SECRET: "made-up-for-browser-tests",
   RAZORPAY_WEBHOOK_SECRET: "made-up-for-browser-tests-and-long-enough",
   RAZORPAY_TEAM_PLAN: "plan_made_up",
+  // The pair that e2e/review.spec.ts types.
+  REVIEW_LOGIN: createHash("sha256")
+    .update("shepley-review:made-up-for-browser-tests")
+    .digest("hex"),
 });
 
 // Browser tests run against the real build: development mode needs a looser

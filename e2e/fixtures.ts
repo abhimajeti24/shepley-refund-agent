@@ -7,6 +7,7 @@ import {
   type Browser,
   test as base,
   expect,
+  type Locator,
   type Page,
 } from "@playwright/test";
 import pg from "pg";
@@ -41,6 +42,15 @@ export const test = base.extend({
     expect(problems).toEqual([]);
   },
 });
+
+/** Presses Tab until this has the focus. */
+export async function tabTo(page: Page, target: Locator) {
+  for (let i = 0; i < 15; i++) {
+    if (await target.evaluate((el) => el === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  throw new Error(`Tab never reached ${target}`);
+}
 
 export async function linkFor(email: string): Promise<string> {
   const file = process.env.MAIL_FILE as string;

@@ -1,6 +1,15 @@
+import { createHash } from "node:crypto";
 import { waitForHook, waitForSleep } from "@workflow/vitest";
 import { eq, sql } from "drizzle-orm";
-import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import {
   deleteRuns,
   getHookByToken,
@@ -251,6 +260,30 @@ describe("opening a guest shop", () => {
     const first = await open();
     await closeShop(first.member.userId);
     const { member } = await open(first.headers);
+    expect(member.guest).toBe(true);
+    expect(await guests()).toEqual([member.userId]);
+  });
+
+  test("a reviewer whose login is gone can open one, though their cookie is still there", async () => {
+    // Made up, for this test alone.
+    env.REVIEW_LOGIN = createHash("sha256")
+      .update("shepley-review:x")
+      .digest("hex");
+    onTestFinished(async () => {
+      env.REVIEW_LOGIN = undefined;
+      await owner.query("delete from auth.organization where id = 'review'");
+      await owner.query(`delete from auth."user" where id = 'review'`);
+    });
+    const res = await post("/sign-in/review", {
+      username: "shepley-review",
+      password: "x",
+    });
+    const reviewer = sessionOf(res);
+    // While it is there they are someone signed in, like any other.
+    await post("/guest", {}, reviewer);
+    expect(await guests()).toEqual([]);
+    env.REVIEW_LOGIN = undefined;
+    const { member } = await open(reviewer);
     expect(member.guest).toBe(true);
     expect(await guests()).toEqual([member.userId]);
   });

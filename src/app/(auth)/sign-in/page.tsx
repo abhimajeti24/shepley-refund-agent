@@ -5,7 +5,8 @@ import { currentUser, signedInLately } from "@/auth/page";
 import { Moss } from "@/components/moss";
 import { OpenShop } from "@/components/open-shop";
 import { guestLimits } from "@/guest/limits";
-import { safeReturnPath } from "@/lib/return-path";
+import { env } from "@/lib/env";
+import { HOME, safeReturnPath } from "@/lib/return-path";
 import { SignInForm } from "./sign-in-form";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -25,6 +26,19 @@ export default async function SignIn({ searchParams }: PageProps<"/sign-in">) {
         again={again}
         linkFailed={query.error !== undefined}
       />
+      {env.REVIEW_LOGIN && (
+        <Link
+          href={
+            next === HOME
+              ? "/review"
+              : `/review?next=${encodeURIComponent(next)}`
+          }
+          prefetch={false}
+          className="mt-3 inline-flex min-h-11 items-center text-carbon underline underline-offset-4 hover:no-underline"
+        >
+          Sign in with a username and password
+        </Link>
+      )}
       {!again && (
         <div className="group mt-8 border-t border-line pt-8">
           <OpenShop kind="secondary" />

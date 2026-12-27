@@ -10,6 +10,7 @@ import { guest } from "@/guest/plugin";
 import { env } from "@/lib/env";
 import { logError } from "@/lib/log";
 import { product } from "@/lib/product";
+import { review } from "@/review/plugin";
 import { seedSampleShop } from "@/shop/seed";
 import { LINK_MINUTES, mailLink } from "./link-mail";
 import { ac, workspaceRoles } from "./roles";
@@ -96,5 +97,6 @@ export const auth = betterAuth({
       origin: new URL(env.BETTER_AUTH_URL).origin,
     }),
     guest(),
+    review(),
   ],
 });

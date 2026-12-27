@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import pg from "pg";
 import {
   ACCOUNT,
@@ -9,6 +9,7 @@ import {
   nameWorkspace,
   newEmail,
   signInAsNewPerson,
+  tabTo,
   test,
 } from "./fixtures";
 import { inspect } from "./inspect";
@@ -325,13 +326,14 @@ test("a passkey can be added, used to sign in, and removed", async ({
 
 // Sent by the browser itself, a form puts what was typed into the address, and
 // so into the host's logs. Scripts that are off stand for scripts not yet ready.
-test("before scripts run, a press sends nothing from sign-in or welcome", async ({
+test("before scripts run, a press sends nothing from sign-in, review or welcome", async ({
   page,
   browser,
 }) => {
   await signInAsNewPerson(page);
   for (const [path, field, send, storageState] of [
     ["/sign-in", "Email", "Send link", undefined],
+    ["/review", "Password", "Sign in", undefined],
     [
       "/welcome",
       "Workspace name",
@@ -358,14 +360,6 @@ test("before scripts run, a press sends nothing from sign-in or welcome", async 
     await context.close();
   }
 });
-
-async function tabTo(page: Page, target: Locator) {
-  for (let i = 0; i < 15; i++) {
-    if (await target.evaluate((el) => el === document.activeElement)) return;
-    await page.keyboard.press("Tab");
-  }
-  throw new Error(`Tab never reached ${target}`);
-}
 
 test("the whole first run works by keyboard alone", async ({ page }) => {
   const email = newEmail();

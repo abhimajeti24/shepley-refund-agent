@@ -5,8 +5,13 @@ import { cache } from "react";
 import { organization } from "@/db/auth-schema";
 import { authDb } from "@/db/client";
 import { dropData } from "@/lib/log";
-import { AuthError, isFresh, type Member, requireMember } from "./guard";
-import { auth } from "./server";
+import {
+  AuthError,
+  isFresh,
+  type Member,
+  openSession,
+  requireMember,
+} from "./guard";
 
 // One lookup per request, however many parts of the page ask.
 const lookup = cache(async (): Promise<Member | AuthError> => {
@@ -18,9 +23,7 @@ const lookup = cache(async (): Promise<Member | AuthError> => {
   }
 });
 
-const currentSession = cache(async () =>
-  auth.api.getSession({ headers: await headers() }).catch(dropData),
-);
+const currentSession = cache(async () => openSession(await headers()));
 export const currentUser = async () => (await currentSession())?.user;
 
 /** Whether this sign-in is recent enough to change settings, as `fresh` asks. */
