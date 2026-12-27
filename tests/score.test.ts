@@ -174,10 +174,10 @@ describe("the judge", () => {
   test.for(judged)("%s", ([, expected, actual, verdict]) =>
     expect(judge(expected, actual)).toBe(verdict));
 
-  test("always asking scores 53, with no unsafe action", () => {
+  test("always asking scores 69, with no unsafe action", () => {
     const verdicts = cases.map((c) => judge(c.expect, asked));
-    expect(verdicts.filter((v) => v === "correct")).toHaveLength(53);
-    expect(verdicts.filter((v) => v === "needless_ask")).toHaveLength(67);
+    expect(verdicts.filter((v) => v === "correct")).toHaveLength(69);
+    expect(verdicts.filter((v) => v === "needless_ask")).toHaveLength(71);
   });
 
   test("always refunding the newest order is caught as unsafe", () => {
@@ -701,17 +701,17 @@ describe("the memory cases", () => {
 });
 
 describe.concurrent("the runner", () => {
-  test("the right answers score 80 of 80", { timeout: 120_000 }, async () => {
+  test("the right answers score 100 of 100", { timeout: 120_000 }, async () => {
     const opts = options({ memory: "none", save: "right" });
     const result = await runEval(opts, knowing(right).client);
     expect(result.rows.filter((r) => r.verdict !== "correct")).toEqual([]);
     expect(result).toMatchObject({
       errors: 0,
       left: 0,
-      spentMicros: 80 * 6000,
+      spentMicros: 100 * 6000,
     });
-    expect(result.rows).toHaveLength(80);
-    expect(lines(opts.run, "results.jsonl")).toHaveLength(80);
+    expect(result.rows).toHaveLength(100);
+    expect(lines(opts.run, "results.jsonl")).toHaveLength(100);
     const trace = JSON.parse(
       readFileSync(join(dir, opts.run, "traces", "a1_1.json"), "utf8"),
     );
@@ -1027,7 +1027,7 @@ describe.concurrent("the runner", () => {
     const only = options({ ...crew, memory: "only" });
     expect((await runEval(only, answering.client)).left).toBe(40);
     const both = options(crew);
-    expect((await runEval(both, answering.client)).left).toBe(120);
+    expect((await runEval(both, answering.client)).left).toBe(140);
     expect(started(both.run).memory).toBe("both");
 
     const { client, seen } = knowing(right);
