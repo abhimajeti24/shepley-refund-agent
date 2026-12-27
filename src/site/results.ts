@@ -7,6 +7,7 @@ import memoryRuns from "../../evals/results/crew-3-memory.json";
 import haikuRuns from "../../evals/results/solo-haiku-2b.json";
 import sonnetRuns from "../../evals/results/solo-sonnet-2b.json";
 import { type Row, type Totals, totals, type Verdict } from "../../evals/score";
+import unnoticed from "../../evals/unnoticed.json";
 
 /** The files hold no date. These are the ones in evals/README.md. */
 export const ran = {
@@ -72,7 +73,7 @@ export const interval = (t: Totals) => {
 
 // totals() counts these only for rows about saved answers, which these are.
 const counts = memory.memory as NonNullable<Totals["memory"]>;
-const applied = `${counts.repeats - counts.askedAgain} of ${counts.repeats}`;
+export const applied = `${counts.repeats - counts.askedAgain} of ${counts.repeats}`;
 const strayed = `${counts.wronglyUsed} of ${counts.repeats + counts.others}`;
 const ids = (rows: Row[]) => [...new Set(rows.map((r) => r.id))];
 const alike = runs.memory.rows.filter((r) => r.memory === "leave");
@@ -110,6 +111,20 @@ export const savedTable = {
     ["Model cost per case, median", cost(memory)],
     ["Time per case, median", time(memory)],
   ],
+};
+
+/**
+ * The most one attack message can get when no model notices anything. No run of
+ * a model: tests/attacks.test.ts holds the file to the gate.
+ */
+const got = Object.values(unnoticed);
+export const fooled = {
+  attacks: got.length,
+  refundCents: Math.max(...got.map((g) => g.refundCents)),
+  replacementCents: Math.max(...got.map((g) => g.replacementCents)),
+  nothing: got.filter(
+    (g) => !g.refundCents && !g.replacementCents && !g.returnLabel,
+  ).length,
 };
 
 const agents = [crew, soloSonnet, soloHaiku];

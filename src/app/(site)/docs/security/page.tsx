@@ -50,7 +50,14 @@ export default function Security() {
                 SECURITY.md
               </a>{" "}
               in the repository has the other promises, what is covered, and how
-              to report a problem in private.
+              to report a problem in private. The{" "}
+              <a
+                href={`${product.repo}/blob/main/docs/THREAT-MODEL.md`}
+                className={link}
+              >
+                threat model
+              </a>{" "}
+              says who might attack, what stops them and what is left open.
             </p>
           ),
         },

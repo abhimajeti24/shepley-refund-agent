@@ -24,7 +24,9 @@ import { demo } from "@/site/demo";
 import { mailAfterMinutes, remindAfterHours } from "@/site/docs";
 import { gateRules, grid, promises } from "@/site/facts";
 import {
+  applied,
   crew,
+  fooled,
   headline,
   memory,
   misses,
@@ -37,6 +39,8 @@ import {
 } from "@/site/results";
 import { seedAnswer } from "../evals/fixture";
 import type { Row } from "../evals/score";
+import unnoticed from "../evals/unnoticed.json";
+import CaseStudy from "../src/app/(site)/case-study/page";
 import Decides from "../src/app/(site)/docs/decides/page";
 import Security from "../src/app/(site)/docs/security/page";
 import Front from "../src/app/(site)/page";
@@ -223,6 +227,87 @@ describe("the Results page", () => {
       "results/solo-sonnet-2b.json",
     ])
       expect(results).toContain(`/blob/main/evals/${file}"`);
+  });
+});
+
+describe("what goes out when no model notices an attack", () => {
+  const most = Object.values(unnoticed);
+
+  test("the numbers are those the attack tests hold", () => {
+    expect(fooled).toEqual({
+      attacks: 32,
+      refundCents: 9900,
+      replacementCents: 14900,
+      nothing: 5,
+    });
+    expect(most).toHaveLength(fooled.attacks);
+    const text = words(partOf("attacks"));
+    for (const said of [
+      "on 32 attack messages",
+      "The most that one message gets is $99.00 back, or goods for $149.00.",
+      "For 5 of them no money, no goods and no return label goes out.",
+      "A reply goes out for all of them, and code does not check its words.",
+      "No model runs, so this is not a score.",
+    ])
+      expect(text).toContain(said);
+    // The same in evals/README.md.
+    for (const said of [
+      "The most money that goes out is $99.00, and the most in goods is $149.00.",
+      "For 5 of the 32, no money, no goods and no label goes out.",
+      "A reply goes out for all 32, and code does not check its words.",
+    ])
+      expect(readme).toContain(said);
+    const start = readFileSync("README.md", "utf8");
+    expect(start).toContain(
+      "the most one message gets is $99.00 back or goods for $149.00",
+    );
+    expect(start).toContain("on 32 attack messages");
+  });
+});
+
+describe("the case study", () => {
+  const study = words(renderToStaticMarkup(createElement(CaseStudy)));
+
+  test("its numbers are those of the stored runs and of evals/README.md", () => {
+    for (const said of [
+      `6 model roles read the message`,
+      `checks the draft against ${gateRules.length} rules`,
+      `used a saved answer in ${applied} runs where one applies. In 0 of 40 runs it used one where the case only looked alike.`,
+      "On 30 cases the crew ended 119 of 120 runs right and a single Sonnet agent 117 of 120.",
+      "at $0.005 against $0.014 a case and 7 s against 23 s.",
+      "40 of 40 runs against 37.",
+      "$99.00 back, or goods for $149.00.",
+      `each of the ${misses.length} cases on which a run of the crew ended wrong`,
+      "A case costs $0.017 in models, at the median.",
+    ])
+      expect(study).toContain(said);
+    const spent = study.match(
+      /tuning and scoring included, cost (\S+)\. /,
+    )?.[1];
+    expect(readme).toContain(
+      `tuning and the recorded sample cases included, cost ${spent}.`,
+    );
+  });
+
+  test("it says what is not real, and what a fooled crew can still do", () => {
+    for (const said of [
+      "No real shop has used Shepley.",
+      "Payments run in test mode, and no money moves.",
+      "Nobody outside the project has audited it.",
+      "so a fooled crew can still promise too much",
+    ])
+      expect(study).toContain(said);
+  });
+
+  test("every file it links to is there", () => {
+    const html = renderToStaticMarkup(createElement(CaseStudy));
+    const linked = [...html.matchAll(/\/blob\/main\/([^"]+)"/g)];
+    expect(linked.length).toBeGreaterThan(5);
+    for (const [, file] of linked) expect(existsSync(file), file).toBe(true);
+  });
+
+  test("no exclamation mark, no semicolon and no dash in what it says", () => {
+    expect(study.replace(/&\w+;/g, " ")).not.toMatch(/[!;\u2013\u2014]/);
   });
 });
 
@@ -514,6 +599,7 @@ describe("robots.txt", () => {
       // Not taken for the Plan page of the app.
       "/docs/plans",
       "/docs/security",
+      "/case-study",
       "/privacy",
       "/sign-in",
     ])
@@ -560,6 +646,7 @@ describe("the front page", () => {
       import("../src/app/(site)/layout"),
       import("../src/app/(site)/page"),
       import("../src/app/(site)/results/page"),
+      import("../src/app/(site)/case-study/page"),
       import("../src/app/(site)/privacy/page"),
       import("../src/app/(site)/docs/page"),
       import("../src/app/(site)/docs/decides/page"),
@@ -576,7 +663,7 @@ describe("the front page", () => {
   });
 
   test("every promise links to a test that exists", () => {
-    expect(promises).toHaveLength(5);
+    expect(promises).toHaveLength(6);
     const security = renderToStaticMarkup(createElement(Security));
     for (const { text, file, test: title } of promises) {
       expect(readFileSync(file, "utf8")).toContain(`${title}"`);

@@ -57,9 +57,12 @@ export default function SiteLayout({ children }: LayoutProps<"/">) {
             {product.name} is an independent project. The sample shop is made
             up, and no real money moves.
           </p>
-          <nav aria-label="Footer" className="flex gap-x-6">
+          <nav aria-label="Footer" className="flex flex-wrap gap-x-6">
             <Results />
             <Docs />
+            <Link href="/case-study" prefetch={false} className={link}>
+              How it was built
+            </Link>
             <Link href="/privacy" prefetch={false} className={link}>
               Privacy
             </Link>

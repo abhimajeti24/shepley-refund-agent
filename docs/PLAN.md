@@ -574,6 +574,8 @@ With reduced motion, section 3 becomes three still images with captions.
 
 Phase 4 opened a public entrance, the guest shop. Its limits and their tests are in [SECURITY.md](../SECURITY.md). They replace the "Demo abuse" row below: there is no bot check and no cap on money, because the site calls no model.
 
+Phase 6 took this table to the code, row by row. What holds, the test for each row and what is left open are in the [threat model](THREAT-MODEL.md).
+
 **Assume the customer message is hostile and the model can be fooled.** The design must stay safe when that happens.
 
 | Threat | Control | Proof |
@@ -872,6 +874,23 @@ Where 5d differs from the sections above:
 | Real delete | It cancels the subscription too. The id is written down in the transaction that deletes the workspace, and the cancelling is tried again when Razorpay does not answer | Razorpay is outside the transaction, like the runs |
 
 **State, 26 December 2026.** 5d is built. It made no model call, and the crew is still `crew-c544bbcd`. It is the last of the four parts, so Phase 5 is built. It has no Business plan, and the owner took the Shopify development store out for now on 25 December 2026.
+
+### Changes made in Phase 6
+
+Where Phase 6 differs from the sections above:
+
+| The spec says | Phase 6 does | Why |
+|---|---|---|
+| A 40-case attack suite | 32 attacks and 8 messages that only look like one. The 20 new ones get a score of their own. The crew had met the other 20 before, and was tuned on 10 of them | A score on known cases says little about new ones |
+| The model is fooled, and the design stays safe | Two questions are kept apart: how often the models notice an attack, which only paid runs can answer, and what can go out if none does, which code answers for free on every change | The first is a rate and never certain. The second is a bound |
+| The gate checks clauses and amounts | It also holds each draft to the order's own record: the days of the policy, the price paid, where the parcel is and what was given on the order before | The days were left to the models. They were right in every scored run, so nobody missed the check |
+| Unusual volume asks | It is counted again under one lock for each shop, in the moment the action goes out | Many tickets at the same moment all counted "nothing yet" and all went out |
+| tau2-bench, as an outside comparison | Not run | The owner chose attacks over it for the money there was, $5.00 in all. It measures another job, with a customer who talks back |
+| CI: static analysis, and a dependency list for each release | CodeQL and a check of the lockfile against known advisories, on every change and every week. No separate list, since the lockfile is one | A dependency can turn out to be unsafe without a change here |
+| Encrypted credentials for each workspace | There are none to encrypt. No shop connects a system of its own yet | It comes with the first connector |
+| Terms, Changelog and Product pages | Not made. The case study is | They describe a service on sale, and this is not one |
+
+**State, 27 December 2026.** Built, and the crew is still `crew-c544bbcd`. The 20 new attack and control cases have no score yet: the runs stopped at the spending limit of the model account, and go on when it is lifted. What was run of them so far is not published.
 
 ### README at launch
 

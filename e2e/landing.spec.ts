@@ -1144,7 +1144,13 @@ test.describe("Moss", () => {
   }) => {
     const told = (name: string) =>
       page.locator(`meta[property="${name}"], meta[name="${name}"]`);
-    for (const path of ["/", "/results", "/privacy", "/sign-in"]) {
+    for (const path of [
+      "/",
+      "/results",
+      "/case-study",
+      "/privacy",
+      "/sign-in",
+    ]) {
       await page.goto(path);
       await expect(told("og:title")).toHaveAttribute(
         "content",

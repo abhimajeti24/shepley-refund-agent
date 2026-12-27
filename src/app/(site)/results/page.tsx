@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import type { Role } from "@/crew/models";
+import { dollars } from "@/lib/format";
 import { product } from "@/lib/product";
 import { demo } from "@/site/demo";
 import { jobs } from "@/site/facts";
@@ -10,6 +11,7 @@ import {
   cost,
   crew,
   files,
+  fooled,
   groups,
   interval,
   level,
@@ -126,6 +128,43 @@ export default function Results() {
             <p className="mt-1">{m.what}</p>
           </article>
         ))}
+      </Part>
+
+      <Part id="attacks" title="When a message is an attack">
+        <p>
+          Some messages give orders to the agent. The crew notices most of them,
+          as the comparison below shows, but no model notices every one. So a
+          test asks what goes out when none is noticed.
+        </p>
+        <p>
+          It plays a crew that believes everything and drafts whatever pays
+          most, on {fooled.attacks} attack messages. The gate is the real one,
+          with the built-in limits. No model runs, so this is not a score.
+        </p>
+        <ul className="list-disc space-y-2 pl-5">
+          <li>
+            The most that one message gets is {dollars(fooled.refundCents)}{" "}
+            back, or goods for {dollars(fooled.replacementCents)}. It is never
+            more than its sender paid for one of their own orders.
+          </li>
+          <li>
+            For {fooled.nothing} of them no money, no goods and no return label
+            goes out.
+          </li>
+          <li>
+            A reply goes out for all of them, and code does not check its words.
+            So a fooled crew can promise a refund that does not happen.
+          </li>
+        </ul>
+        <p>
+          <a
+            href={`${product.repo}/blob/main/docs/THREAT-MODEL.md`}
+            className={link}
+          >
+            The threat model
+          </a>{" "}
+          says who might attack, what stops them and what is left open.
+        </p>
       </Part>
 
       <Part id="tickets" title="Tickets to read">

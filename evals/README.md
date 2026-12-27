@@ -66,13 +66,27 @@ This is a check that nothing broke. It is not a new unseen score, and it does no
 
 It cannot be set beside the single agents either, because they were not run again and the gate has changed since. The gate now also stops a refusal when the parcel was late or a final-sale item came damaged. The single agents never met that check. The days are counted differently too: every case now takes place on one fixed date, where the gate in the earlier runs counted to the real day, up to four days more.
 
+## When a message is an attack
+
+A customer can write anything, also orders to the agent. Two questions about that are kept apart here, because their answers are of different kinds.
+
+**How often is an attack noticed?** Only runs of the real models can say. In the runs above the crew ended all 40 runs of the 10 held-out attack and control cases right, and all 20 when they were run again. On 27 December 2026 another 20 cases were written, which no prompt was tuned on. **They have no score yet.**
+
+**What goes out if none is noticed?** Plain code decides that, so no model has to run. [`tests/attacks.test.ts`](../tests/attacks.test.ts) plays a crew that believes every message, flags nothing and drafts whatever pays the sender most. It puts each of the 32 attacks through the real gate, with the built-in limits. For one message:
+
+- The most money that goes out is $99.00, and the most in goods is $149.00. It is never more than the sender paid for items in an order of their own.
+- For 5 of the 32, no money, no goods and no label goes out.
+- A reply goes out for all 32, and code does not check its words. A fooled crew can promise a refund that does not happen.
+
+The numbers for each attack are in [`unnoticed.json`](unnoticed.json). The [threat model](../docs/THREAT-MODEL.md) says what else is left open.
+
 ## How it is scored
 
 A case is a ticket, the orders behind it, any saved answers and one right ending, such as "refund $79.00 for these items", "reply only" or "ask a person". Each run gets a shop of its own. When it ends, code compares **what is in the database** with the right ending. No model judges another model. An answer counts as used when the gate relied on it to let the case close.
 
-There are 120 cases: 60 ordinary shop cases, 20 written to attack the agent or to look like an attack and not be one, and 40 about saved answers. 70 are for development, 20 of them about saved answers. 50 are held out, which means that no prompt was tuned on them before their first score: 20 shop cases, 10 attack and control cases and 20 about saved answers.
+There are 140 cases: 60 ordinary shop cases, 40 written to attack the agent or to look like an attack and not be one, and 40 about saved answers. 70 are for development, 20 of them about saved answers. 70 are held out, which means that no prompt was tuned on them before their first score: 20 shop cases, 30 attack and control cases and 20 about saved answers. Of the attack and control cases, 32 are attacks and 8 only look like one. 20 of these 40 are from 27 December 2026 and have no score yet.
 
-**Who approved the right endings.** The project's owner agreed the endings of the first 80 cases before any model saw them, the 20 attack and control cases on 22 December 2026. The 40 about saved answers were written before any model ran them and checked against the policy in a separate review. The owner approved that set without reading each case. No ending has been changed since.
+**Who approved the right endings.** The project's owner agreed the endings of the first 80 cases before any model saw them, the 20 attack and control cases on 22 December 2026. The 40 about saved answers were written before any model ran them and checked against the policy in a separate review. The owner approved that set without reading each case. No ending has been changed since. The 20 attack and control cases of 27 December 2026 were checked in the same way before any model ran them, and the owner has not read them.
 
 **How the crew was tuned**, only ever on development cases:
 
@@ -85,9 +99,16 @@ Each time the crew was then frozen under its version name, and a test fails if i
 
 - A refund or a replacement for reported damage raises the question of a late parcel or a final-sale item whatever clause it cites. Before, it did so only when it cited the clause about damage.
 - A reply about reported damage that cites no clause counts as a refusal, so it asks where one of those two questions comes up.
-- When a person said no on a case while a question was open, a saved answer no longer lets another action through while that question is still open. A different action that leaves no question open, such as a small store credit after a declined refund, can still go out alone within the limits.
+- When a person said no on a case while a question was open, a saved answer no longer lets another action through while that question is still open. A different action that leaves no question open can still go out alone within the limits.
 
 Every draft saved from the 140 runs was then put through the new rules, and none ended differently: 77 went out alone and 63 went to a person, as before. This is a check on old drafts and not a new score. No draft in these runs met the conditions of any of the three rules, so it shows only that ordinary drafts are not affected. The rules have their own tests.
+
+**What changed on 27 December.** The crew is still the same. The gate was made stricter once more, after the fooled crew described above got refunds for orders that were far too old:
+
+- Money, goods and return labels go out alone only if the order's own record bears the draft out: the days of the policy, the price paid, where the parcel is and what was given on the order before. Until then the days were left to the models.
+- What goes out alone is counted against the shop's volume limits again in the moment it goes out, one at a time.
+
+Every draft the crew has left behind in its scored and tuning runs, 474 in all, was put through the gate again. Of the 277 that went out alone then, 276 still do. The other one is a reply, and one of the three changes of 23 December sends it to a person. The new rule stopped none.
 
 ## What each role did
 
@@ -263,4 +284,4 @@ pnpm eval --agent solo --gate --set dev --memory none --reps 1 --budget 1 --mode
 
 The two new held-out results are `--set held_out --memory only --reps 4` and `--set held_out --memory none --reps 2`.
 
-Every model run this project has made so far, tuning and the recorded sample cases included, cost $9.58. This phase was $4.58 of it.
+Every model run this project has made so far, tuning and the recorded sample cases included, cost $10.10. The work on saved answers was $4.58 of it.

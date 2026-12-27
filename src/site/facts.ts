@@ -144,6 +144,11 @@ export const promises: { text: string; file: string; test: string }[] = [
     test: "a flagged reply still asks, and shows the passage",
   },
   {
+    text: "Even when no model notices an attack, one message gets its sender no more money or goods than they paid for one of their own orders. A reply can still promise too much.",
+    file: "tests/attacks.test.ts",
+    test: "what can go out is what the policy gives anyone who reports damage",
+  },
+  {
     text: "No customer’s message can save an answer. Only a person who is allowed to approve can.",
     file: "tests/poisoning.test.ts",
     test: "saveAnswer without an approver's session is forbidden",

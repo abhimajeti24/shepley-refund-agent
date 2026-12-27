@@ -13,6 +13,11 @@ test("signed-out screens and welcome", async ({ page }) => {
   await page.goto("/privacy");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Privacy");
   await inspect(page, "/privacy");
+  await page.goto("/case-study");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "How Shepley was built",
+  );
+  await inspect(page, "/case-study");
   await page.goto("/sign-in?error=INVALID_TOKEN");
   await inspect(page, "sign-in with a message");
   const email = newEmail();

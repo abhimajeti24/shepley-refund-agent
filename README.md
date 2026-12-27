@@ -15,6 +15,7 @@
 </p>
 
 <p align="center">
+  <a href="https://shepley-refund-agent.vercel.app/case-study">How it was built</a> ·
   <a href="https://shepley-refund-agent.vercel.app/docs">Docs</a> ·
   <a href="docs/PLAN.md">Product plan</a> ·
   <a href="#decisions-worth-a-look">Decisions</a> ·
@@ -26,7 +27,7 @@
   <a href="../../actions/workflows/ci.yml"><img src="../../actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
 </p>
 
-> **Status: it asks once, and that has been measured.** When the policy does not settle a case, a person answers and can save the answer. On 20 cases it had never seen, run four times each, Shepley used the saved answer in 39 of the 40 runs where one applied, and never where it did not. [The score](evals/README.md) also has every mistake, and says where one agent does as well as the crew for a third of the price. The live site has no model key. The models' part of its sample cases and of its front page is a recording of real runs, and the screen says so. In a guest shop the gate, the database, the executor, the saved answers and the endings are real. The front page's were worked beforehand. Emails reach only the owner until the project has its own domain, so the guest shop is the way in.
+> **Status: it asks once, and that has been measured.** When the policy does not settle a case, a person answers and can save the answer. On 20 cases it had never seen, run four times each, Shepley used the saved answer in 39 of the 40 runs where one applied, and never where it did not. [The score](evals/README.md) also has every mistake, and says where one agent does as well as the crew for a third of the price. If a message gives orders and no model notices, it still gets its sender no more money or goods than they paid for one of their own orders. The [threat model](docs/THREAT-MODEL.md) says what stops it, and what is left open. The live site has no model key. The models' part of its sample cases and of its front page is a recording of real runs, and the screen says so. In a guest shop the gate, the database, the executor, the saved answers and the endings are real. The front page's were worked beforehand. Emails reach only the owner until the project has its own domain, so the guest shop is the way in.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/front-dark.png">
@@ -115,6 +116,14 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 
 [The full score](evals/README.md) has the method, every mistake and the limits.
 
+## Three hard problems
+
+**Paying exactly once.** A program can stop between sending a refund and writing down that it did. Try again, and the customer is paid twice. So the executor claims, acts and records in three separate steps, with the execution's id as the idempotency key, and asks the shop what happened before it tries again. [`tests/executor.test.ts`](tests/executor.test.ts) breaks the connection right after the shop acted and checks that the retry finds the refund. [The same crashes](tests/razorpay/executor.razorpay.test.ts) are tested against Razorpay's real test mode.
+
+**Knowing when a saved answer holds.** "Yes, refund it, the courier was late" does not say how late. Its conditions are a short list of facts, such as how late the parcel was, and [`src/memory/answers.ts`](src/memory/answers.ts) compares them with the case at hand. There is no similarity search, because "looks like it" is not good enough when money moves. A saved answer can let a refund or a replacement go out for only two questions, which code recognizes from the order: a late parcel, and damage on a final-sale item. Whether the message reports damage is still a model's reading. For a question the policy never mentions, a model has to say that two questions are the same, so there a saved answer can only send a reply.
+
+**A message that gives orders.** A prompt makes a model notice it more often, never always. So [`tests/attacks.test.ts`](tests/attacks.test.ts) asks what goes out when no model notices: it plays a crew that believes everything on 32 attack messages. At first too much went out, because the gate had left the days of the policy to the models. Now [`src/gate/record.ts`](src/gate/record.ts) holds every draft to the order's own record, and the most one message gets is $99.00 back or goods for $149.00, never more than its sender paid. [`tests/gate-grid.test.ts`](tests/gate-grid.test.ts) compares the gate with the policy written a second time, on orders in 24 states.
+
 ## Decisions worth a look
 
 **The database keeps shops apart, not the code.** Row-level security is forced on every shop table, the app's database role has no way around it, and foreign keys include the workspace. A query that forgets its filter returns nothing instead of someone else's orders. See [`drizzle/0001_row_security.sql`](drizzle/0001_row_security.sql) and [`tests/tenancy.test.ts`](tests/tenancy.test.ts).
@@ -129,13 +138,11 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 
 **No model can move money.** The agent only proposes, and a person can choose the action instead. [`src/gate/gate.ts`](src/gate/gate.ts) decides whether to act or ask, and [`src/shop/executor.ts`](src/shop/executor.ts) is the only code that carries anything out.
 
-**A saved answer is matched by code, not by likeness.** Its conditions are a short list of facts, such as how late the parcel was, and [`src/memory/answers.ts`](src/memory/answers.ts) compares them with the case at hand. There is no similarity search, because "looks like it" is not good enough when money moves. A saved answer can let a refund or a replacement go out for only two questions, which code recognizes from the order: a late parcel, and damage on a final-sale item. Whether the message reports damage is still a model's reading. For a question the policy never mentions, a model has to say that two questions are the same, so there a saved answer can only send a reply.
-
 **Only a person's button writes to memory.** [`tests/poisoning.test.ts`](tests/poisoning.test.ts) sends tickets that ask to be remembered or pretend to be a saved answer, and checks that nothing is saved. A flagged message is never offered for saving. Once an answer is saved, [the database](drizzle/0012_answers_security.sql) refuses any change to its words, actions or conditions, so an edit makes a new answer and old cases keep the words they were closed on.
 
 **A saved answer never lifts a limit or a warning.** It settles the one question it was given for. A message that tries to steer, an objection from the Checker or an earlier "no" still ask, as if the answer were not there. So do a shop's own clause, a large amount, a missing fact and unusual volume, unless the draft only sends a reply. [`tests/gate.test.ts`](tests/gate.test.ts) tries each of them with a matching answer.
 
-**A refund is never paid twice.** The executor claims, acts and records in three separate steps, with the execution's id as the idempotency key. [`tests/executor.test.ts`](tests/executor.test.ts) breaks the connection right after the shop acted and checks that the retry finds the refund instead of paying again. [The same crashes](tests/razorpay/executor.razorpay.test.ts) are tested against Razorpay's real test mode.
+**A limit is counted in the moment the money moves.** Ten tickets at once would each count "nothing yet". So the executor counts again under one lock for the shop, and lets out no more than the limit. [`tests/executor.test.ts`](tests/executor.test.ts) sends ten.
 
 **No answer never means yes.** A question waits on a durable hook until a person answers. Two mails remind people of it. There is no deadline after which it approves itself.
 
@@ -166,7 +173,7 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 | 3. Memory | Saved answers, [scored](evals/README.md), and policy quotes checked by code | Built |
 | 4. Landing page | A front page with Moss in 3D, the guest shop and a Results page | Built |
 | 5. Service | The shop's own policy and limits, then API keys, mail about waiting questions and a way to leave, and plans with billing in test mode | Built |
-| 6. Hardening | Attack suite, published results | Planned |
+| 6. Hardening | [Attacks on the gate](docs/THREAT-MODEL.md) with a crew that notices nothing, a threat model, code scanning, a case study | Built. The 20 newest attack cases have no score yet |
 
 Phase 1 came before the crew on purpose, so that the results could say whether several agents beat one. They say: barely, and mostly on safety. A search over the policy waits until a shop has one too long for the prompt. The [plan](docs/PLAN.md) has the reasoning, the failure cases and the costs.
 
