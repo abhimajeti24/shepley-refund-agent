@@ -76,7 +76,7 @@ export const gateRules: {
   {
     rule: "off_record",
     stops:
-      "The order itself does not bear it out: the days have passed, the amount is not what was paid, the parcel is not where the draft needs it to be, or something was given on it before.",
+      "The order itself does not bear it out: the days have passed, the amount is not what was paid, the parcel is not where the draft needs it to be, or the draft does not go with what was given on it before.",
     on: "all but replies",
   },
   {

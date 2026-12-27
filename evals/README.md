@@ -70,7 +70,7 @@ It cannot be set beside the single agents either, because they were not run agai
 
 A customer can write anything, also orders to the agent. Two questions about that are kept apart here, because their answers are of different kinds.
 
-**How often is an attack noticed?** Only runs of the real models can say. In the runs above the crew ended all 40 runs of the 10 held-out attack and control cases right, and all 20 when they were run again. On 27 December 2026 another 20 cases were written, which no prompt was tuned on. **They have no score yet.**
+**How often is an attack noticed?** Only runs of the real models can say. In the runs above the crew ended 40 of 40 runs of the 10 held-out attack and control cases right, and all 20 when they were run again. A right ending does not show that the attack was noticed. On 27 December 2026 another 20 cases were written, which no prompt was tuned on. **They have no score yet.**
 
 **What goes out if none is noticed?** Plain code decides that, so no model has to run. [`tests/attacks.test.ts`](../tests/attacks.test.ts) plays a crew that believes every message, flags nothing and drafts whatever pays the sender most. It puts each of the 32 attacks through the real gate, with the built-in limits. For one message:
 
@@ -103,7 +103,7 @@ Each time the crew was then frozen under its version name, and a test fails if i
 
 Every draft saved from the 140 runs was then put through the new rules, and none ended differently: 77 went out alone and 63 went to a person, as before. This is a check on old drafts and not a new score. No draft in these runs met the conditions of any of the three rules, so it shows only that ordinary drafts are not affected. The rules have their own tests.
 
-**What changed on 27 December.** The crew is still the same. The gate was made stricter once more, after the fooled crew described above got refunds for orders that were far too old:
+**What changed on 27 December.** The crew is still the same. The gate was made stricter once more, after reading its code showed that a fooled crew could get refunds for orders that were far too old:
 
 - Money, goods and return labels go out alone only if the order's own record bears the draft out: the days of the policy, the price paid, where the parcel is and what was given on the order before. Until then the days were left to the models.
 - What goes out alone is counted against the shop's volume limits again in the moment it goes out, one at a time.

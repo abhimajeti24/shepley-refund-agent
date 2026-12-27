@@ -50,7 +50,7 @@ All were found by reading and testing the code for this page, before any model w
 
 - **The gate did not hold the policy's own numbers.** It checked an amount against what was left on the order, not against what the items cost, and left the days to the models. A fooled crew could have refunded up to $100 on any order with that much left on it, however old. Now a draft goes out alone only if a clause it names gives it by the order's own record.
 - **The volume limits could be raced.** They were read a moment before the money moved, so ten tickets at once all read "nothing yet". In the test, 10 of 10 refunds went out past a limit of 3. Now 3 do.
-- **Something given twice.** The first fix looked at one draft and not at what the order had been given before. A refund went out after store credit, store credit after a full refund, a cancellation after a replacement, and a second label for the same item. A second reader found them, in three rounds. Now one rule holds for all: when something on the order was given before that the draft does not go with, a person decides.
+- **Something given twice.** The first fix took earlier store credit off a price claim, and looked at nothing else that the order had been given before. A refund went out after store credit, store credit after a full refund, a cancellation after a replacement, and a second label for the same item. Reviews found them, in three rounds. Now one rule holds for all: when something on the order was given before that the draft does not go with, a person decides. A fourth review still got a second label past it, by naming the same item on two lines of one draft. Now the lines of an item are added up first. The rule has a price: a credit does not say which item it was for, so after one an honest claim for another item of the same order goes to a person too.
 
 None was used by anyone, as far as we know: the shops on the site are samples, and no real money has moved.
 
@@ -62,6 +62,6 @@ None was used by anyone, as far as we know: the shops on the site are samples, a
 - Whoever takes over an approver's session can approve what waits, and with an admin's can download the shop's data. Neither asks for a recent sign-in.
 - The limits count each action. Three refunds just under the limit go out alone for one customer, if each is borne out by its order.
 - The sample shop is in the same database as Shepley. With a shop system outside it, an action on its way when the connection breaks could be done twice, if that system cannot say so. This has been tested against Razorpay's test mode only.
-- Attacks nobody here thought of. The 32 were written by the same people who built the agent.
+- Attacks nobody here thought of. The 32 were written by the same hand as the agent.
 - A person who approves without reading. The question shows the flagged passage and what would go out, and that is all it can do.
 - There has been no outside security audit, and there is no certificate of any kind.

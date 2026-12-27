@@ -178,10 +178,14 @@ function allowed(o: State & Order, p: Proposal): boolean {
     const item = all.find((i) => i.lineId === l.lineId) as Item;
     return { ...item, quantity: l.quantity };
   });
-  const enough = p.lines.every((l) => {
-    const item = all.find((i) => i.lineId === l.lineId) as Item;
-    return l.quantity <= item.quantity - settled(item);
-  });
+  // An item named on two lines counts with both.
+  const enough = all.every(
+    (item) =>
+      wanted
+        .filter((w) => w.lineId === item.lineId)
+        .reduce((n, w) => n + w.quantity, 0) <=
+      Math.max(0, item.quantity - settled(item)),
+  );
   if (!enough) return false;
   const final = wanted.some((i) => i.finalSale);
   const arrived = o.delivered !== undefined;
@@ -233,12 +237,13 @@ function allowed(o: State & Order, p: Proposal): boolean {
   }
 }
 
-/** Each action on each clause alone and on all, and amounts around the right one. */
+/** Each action on each clause alone and on all, amounts around the right one, and an item named twice. */
 function grid(o: Order): Proposal[] {
   const all = itemsOf(o);
   const [item] = all;
   const total = priceOf(all);
   const single = [{ ...item, quantity: 1 }];
+  const twice = [...single, ...single];
   const sets = [...giving.map((c) => [c]), giving];
   const fall = item.fell || 1;
   return [
@@ -257,6 +262,9 @@ function grid(o: Order): Proposal[] {
     draft(o, "replacement", [item], null),
     draft(o, "replacement", all, null),
     draft(o, "return_label", all, null),
+    draft(o, "refund", twice, priceOf(twice)),
+    draft(o, "replacement", twice, null),
+    draft(o, "return_label", twice, null),
     draft(o, "cancel_order", [], total - 1),
     draft(o, "store_credit", [], fall * item.quantity),
     draft(o, "store_credit", [], fall * item.quantity + 1),
@@ -305,21 +313,21 @@ describe.concurrent(
         {
           "a day before it is lost": 3,
           "cancelled and refunded": 0,
-          "delivered late, and reported late": 3,
-          "delivered, a day too late": 3,
+          "delivered late, and reported late": 4,
+          "delivered, a day too late": 4,
           "delivered, a label sent for one unit": 8,
           "delivered, a price fall above the limit": 10,
           "delivered, above the limit": 7,
           "delivered, all of the price refunded for one unit": 0,
           "delivered, final sale": 0,
-          "delivered, on the last day": 11,
-          "delivered, one of two items in final sale": 11,
+          "delivered, on the last day": 14,
+          "delivered, one of two items in final sale": 14,
           "delivered, one unit refunded": 8,
           "delivered, one unit sent again": 9,
-          "delivered, the last day of a price claim": 14,
-          "delivered, two kinds of item": 14,
-          "delivered, with a price difference given in part": 6,
-          "lost": 11,
+          "delivered, the last day of a price claim": 17,
+          "delivered, two kinds of item": 17,
+          "delivered, with a price difference given in part": 7,
+          "lost": 13,
           "lost, final sale": 0,
           "someone else's": 0,
           "still being packed": 5,

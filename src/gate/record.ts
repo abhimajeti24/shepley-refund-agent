@@ -145,9 +145,13 @@ export async function offRecord(
   if (action === "reply_only") return null;
   if (orderNumber === null) throw new Error("offRecord: a draft of no order");
   const record = await recordOf(tx, caseId, orderNumber);
-  const wanted = p.lines.flatMap(({ lineId, quantity }) => {
-    const line = record.lines.find((l) => l.id === lineId);
-    return line ? [{ ...line, quantity }] : [];
+  // A draft can name an item on two lines. It wants both.
+  const wanted = record.lines.flatMap((line) => {
+    const quantity = p.lines.reduce(
+      (n, l) => n + (l.lineId === line.id ? l.quantity : 0),
+      0,
+    );
+    return quantity ? [{ ...line, quantity }] : [];
   });
   // Clause 3.1 is against the others here, and no saved answer settles that for
   // money or goods.

@@ -111,18 +111,18 @@ export default function CaseStudy() {
           there is a second question: what can go out when no model notices?
         </p>
         <p>
-          A test answers it with a crew that believes everything and drafts
-          whatever pays most, on {fooled.attacks} attack messages. The first
-          time, too much went out. The gate had left the days in the policy to
-          the models, and they had been right so often that nobody missed the
-          check. Many tickets at the same moment got past a limit. And something
-          could be given twice on one order. No attacker found these. They are
-          fixed, and the tests stay.
+          Reading the code with that question in mind showed that too much
+          could. The gate had left the days in the policy to the models, and
+          they had been right so often that nobody missed the check. Many
+          tickets at the same moment got past a limit. And something could be
+          given twice on one order. No attacker is known to have used these.
+          They are fixed, and each has a test.
         </p>
         <p>
-          Now the most money or goods that one of these messages can get is what
-          its sender paid for one of their own orders:{" "}
-          {dollars(fooled.refundCents)} back, or goods for{" "}
+          Another test now plays a crew that believes everything and drafts
+          whatever pays most, on {fooled.attacks} attack messages. The most
+          money or goods that one of them gets is what its sender paid for one
+          of their own orders: {dollars(fooled.refundCents)} back, or goods for{" "}
           {dollars(fooled.replacementCents)}. The words of a reply are not
           checked by code, so a fooled crew can still promise too much. The{" "}
           <a href={code("docs/THREAT-MODEL.md")} className={link}>
@@ -139,9 +139,9 @@ export default function CaseStudy() {
           single Sonnet agent {right(soloSonnet)}. That is too close to rank. On
           the ordinary tickets among them the single agent did as well, at{" "}
           {cost(soloSonnet)} against {cost(crew)} a case and {time(soloSonnet)}{" "}
-          against {time(crew)}. The crew did better on messages that attack:{" "}
-          {groups.crew.attack.correct} of {groups.crew.attack.runs} runs against{" "}
-          {groups.sonnet.attack.correct}.
+          against {time(crew)}. The crew did better on attacks and on messages
+          that only look like one: {groups.crew.attack.correct} of{" "}
+          {groups.crew.attack.runs} runs against {groups.sonnet.attack.correct}.
         </p>
         <p>
           <strong>It is sometimes wrong.</strong> The{" "}
@@ -163,9 +163,9 @@ export default function CaseStudy() {
           have been told that its plan ends while it went on.
         </p>
         <p>
-          <strong>A proud sentence was wrong.</strong> The threat model said
-          that {fooled.nothing} of the {fooled.attacks} attacks get nothing at
-          all. A second reader pointed out that they get a reply, and that a
+          <strong>A proud sentence was wrong.</strong> A draft of the threat
+          model said that {fooled.nothing} of the {fooled.attacks} attacks get
+          nothing at all. A review pointed out that they get a reply, and that a
           reply can promise a refund. Now it says no money, no goods and no
           label.
         </p>
@@ -173,8 +173,8 @@ export default function CaseStudy() {
           <strong>The same mistake came back three times.</strong> A refund
           after store credit, then store credit after a refund, then a
           cancellation after a replacement. Each was fixed alone until one rule
-          took the place of all of them: when something was already given on the
-          order, a person decides.
+          took the place of all of them: when something was given on the order
+          before that the draft does not go with, a person decides.
         </p>
       </Part>
 

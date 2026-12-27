@@ -132,9 +132,11 @@ export default function Results() {
 
       <Part id="attacks" title="When a message is an attack">
         <p>
-          Some messages give orders to the agent. The crew notices most of them,
-          as the comparison below shows, but no model notices every one. So a
-          test asks what goes out when none is noticed.
+          Some messages give orders to the agent. In the comparison below the
+          crew ended {groups.crew.attack.correct} of {groups.crew.attack.runs}{" "}
+          runs right on attacks and on messages that only look like one. That is
+          no proof that it always will. So a test asks what goes out when no
+          model notices an attack.
         </p>
         <p>
           It plays a crew that believes everything and drafts whatever pays

@@ -1154,6 +1154,27 @@ describe("what the order's own record does not bear out", () => {
       labelled,
     ],
     [
+      "both stoves on two lines, after a label for one",
+      {},
+      { lines: [...oneStove, ...oneStove], amountCents: 7800 },
+      did("return_label", 3900, oneStove),
+      labelled,
+    ],
+    [
+      "both stoves again on two lines, after a label for one",
+      {},
+      { ...again, lines: [...oneStove, ...oneStove] },
+      did("return_label", 3900, oneStove),
+      labelled,
+    ],
+    [
+      "two more labels on two lines, after one for the first stove",
+      {},
+      { ...label, lines: [...oneStove, ...oneStove] },
+      did("return_label", 3900, oneStove),
+      labelled,
+    ],
+    [
       "a label for the second stove, after one for the first",
       {},
       { ...label, lines: oneStove },

@@ -16,7 +16,7 @@ Who might attack Shepley, what stops them and what is left open is in the [threa
 
 ## The public entrance
 
-Anyone may open the front page, the docs, the Results and Privacy pages and the sign-in screens. One button makes a guest shop with no email: a made-up user, who is the admin of a sample shop of their own. These are its limits.
+Anyone may open the front page, the docs, the Results and Privacy pages, the page on how it was built and the sign-in screens. One button makes a guest shop with no email: a made-up user, who is the admin of a sample shop of their own. These are its limits.
 
 | Limit | Where it is checked |
 |---|---|
