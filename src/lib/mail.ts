@@ -29,8 +29,12 @@ const mayWorkLater = new Set([
   "application_error",
   "internal_server_error",
 ]);
-/** How long a mail that can safely be repeated waits for its answer. */
-const KEYED_WAIT = 10_000;
+/**
+ * How long a mail waits for its answer. It may have gone out all the same. A
+ * try with the same key then sends no second, and one without a key is not
+ * tried again.
+ */
+const MAIL_WAIT = 10_000;
 
 /**
  * What the whole site sends in a UTC day. Resend's free plan takes 100. Mails
@@ -77,9 +81,7 @@ export async function sendMail({ about, ...mail }: Mail): Promise<void> {
   Reflect.set(resend, "debug", false);
   const { data, error } = await resend.emails.send(
     { from: env.MAIL_FROM as string, ...message },
-    key
-      ? { idempotencyKey: key, signal: AbortSignal.timeout(KEYED_WAIT) }
-      : undefined,
+    { idempotencyKey: key, signal: AbortSignal.timeout(MAIL_WAIT) },
   );
   // The second: an earlier try went out, with words from before a release.
   if (data || error?.name === "invalid_idempotent_request") return;

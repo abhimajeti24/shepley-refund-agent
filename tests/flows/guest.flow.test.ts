@@ -920,17 +920,28 @@ describe("what a guest may not do", () => {
         Number(b.path?.startsWith("/revoke")),
     );
     expect(await auth.api.listPasskeys({ headers: real.headers })).toEqual([]);
+    // These are off for everyone, admins too. See tests/invite.test.ts.
+    const off: string[] = auth.options.disabledPaths;
+    expect(off).toHaveLength(2);
     const refused: string[] = [];
     let revoking = false;
-    for (const { path, options } of listed) {
+    for (const endpoint of listed) {
+      const { path, options } = endpoint;
       const method = [options.method].flat()[0];
       const url = (path as string).replace(/:\w+/g, "x");
       const res = await web(method, url, guest.headers);
-      expect([path, res.status, await codeOf(res)]).toEqual([
-        path,
-        403,
-        "GUEST",
-      ]);
+      if (off.includes(path as string)) {
+        expect([path, res.status]).toEqual([path, 404]);
+        // Behind that the rule for guests holds as well.
+        await expect(
+          endpoint({ headers: guest.headers, body: {} }),
+        ).rejects.toMatchObject({ body: { code: "GUEST" } });
+      } else
+        expect([path, res.status, await codeOf(res)]).toEqual([
+          path,
+          403,
+          "GUEST",
+        ]);
       refused.push(`${method} ${path}`);
       // A session that had ended would not be told GUEST either.
       if (path?.startsWith("/revoke") && !revoking) {
@@ -948,6 +959,7 @@ describe("what a guest may not do", () => {
       expect.arrayContaining([
         "GET /passkey/generate-register-options",
         "POST /organization/invite-member",
+        "POST /organization/remove-member",
         "POST /organization/update",
         "POST /organization/delete",
         "POST /update-user",
@@ -980,6 +992,8 @@ describe("what a guest may not do", () => {
       method: "POST",
       path: "/organization/invite-member",
       body: () => ({ email: newEmail(), role: "viewer" }),
+      // Off for everyone.
+      answer: [404, undefined],
     },
     {
       name: "rename the shop",
@@ -993,11 +1007,11 @@ describe("what a guest may not do", () => {
       path: "/organization/delete",
       body: (m: Member) => ({ organizationId: m.workspaceId }),
     },
-  ])("$name", async ({ method, path, body }) => {
+  ])("$name", async ({ method, path, body, answer = [403, "GUEST"] }) => {
     const { member, headers } = await open();
     const before = await signInRows(member);
     const res = await web(method, path, headers, body(member));
-    expect([res.status, await codeOf(res)]).toEqual([403, "GUEST"]);
+    expect([res.status, await codeOf(res)]).toEqual(answer);
     expect(await signInRows(member)).toEqual(before);
   });
 

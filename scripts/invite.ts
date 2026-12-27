@@ -9,6 +9,18 @@ import pg from "pg";
 import { z } from "zod";
 import { logError } from "../src/lib/log.ts";
 
+/**
+ * Name, password, host and database, each in its place. `pg` guesses at an
+ * address where one is missing, and may take the password for a part of the
+ * host's or the database's name. Those are printed here, and stand in its errors.
+ */
+function isWhole(address: string) {
+  if (!/^postgres(ql)?:\/\//.test(address) || !URL.canParse(address))
+    return false;
+  const { username, password, hostname, pathname } = new URL(address);
+  return !!(username && password && hostname) && /^\/[^/:@]+$/.test(pathname);
+}
+
 async function run() {
   const { values, positionals } = parseArgs({
     options: { remove: { type: "boolean" } },
@@ -27,6 +39,10 @@ async function run() {
   const connectionString = process.env.AUTH_DATABASE_URL;
   if (!connectionString)
     throw new Error("Set AUTH_DATABASE_URL. See .env.example.");
+  if (!isWhole(connectionString))
+    throw new Error(
+      "AUTH_DATABASE_URL is not a whole address. See .env.example. Nothing was changed.",
+    );
   const client = new pg.Client({ connectionString });
   await client.connect();
   try {
@@ -75,8 +91,7 @@ async function list(client: pg.Client) {
   console.log(rows.map((r) => r.email).join("\n") || "Nobody is invited.");
 }
 
-// The reason alone: Node prints the whole of an AUTH_DATABASE_URL that it cannot
-// read, with the password in it.
+// One line that says why, instead of the whole error and where it came from.
 await run().catch((e) => {
   logError("invite", e);
   process.exitCode = 1;

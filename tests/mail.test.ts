@@ -2,7 +2,15 @@ import { createHmac } from "node:crypto";
 import { globSync, readFileSync } from "node:fs";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import { owner } from "./helpers/db";
 
 // There is no request here, so nobody is signed in.
@@ -49,11 +57,14 @@ test("a refused mail is an error, not a silent success", async () => {
 });
 
 /** What `sendMail` does when Resend answers like this. */
-async function answering(answer: () => Promise<Response>, key?: string) {
+async function answering(
+  answer: (asked: RequestInit) => Promise<Response>,
+  key?: string,
+) {
   vi.stubEnv("MAIL_TRANSPORT", "resend");
   vi.stubEnv("RESEND_API_KEY", "re_test");
   vi.stubEnv("MAIL_FROM", "hello@example.com");
-  const asked = vi.fn((_url: string, _init: RequestInit) => answer());
+  const asked = vi.fn((_url: string, init: RequestInit) => answer(init));
   vi.stubGlobal("fetch", asked);
   vi.resetModules();
   const { sendMail, MailRefused } = await import("@/lib/mail");
@@ -99,14 +110,13 @@ test.each<[string, () => Promise<Response>]>([
 ])("%s may be tried again", async (_name, answer) =>
   expect((await answering(answer, "k")).outcome).toBe("try again"));
 
-test("the key goes to Resend beside the mail, and only a mail with one is cut short", async () => {
+test("the key goes to Resend beside the mail", async () => {
   const yes = async () => Response.json({ id: "1" });
   const keyed = await answering(yes, "ask-mail/a/b/first");
   expect(keyed.outcome).toBe("sent");
   expect(new Headers(keyed.init.headers).get("idempotency-key")).toBe(
     "ask-mail/a/b/first",
   );
-  expect(keyed.init.signal).toBeInstanceOf(AbortSignal);
   expect(JSON.parse(keyed.init.body as string)).toEqual({
     from: "hello@example.com",
     to: "a@example.com",
@@ -115,7 +125,22 @@ test("the key goes to Resend beside the mail, and only a mail with one is cut sh
   });
   const plain = await answering(yes);
   expect(new Headers(plain.init.headers).has("idempotency-key")).toBe(false);
-  expect(plain.init.signal).toBeUndefined();
+});
+
+test.each([
+  ["a mail with a key", "k"],
+  ["a mail without one, such as a sign-in link", undefined],
+])("%s waits 10 seconds for its answer", async (_name, key) => {
+  const timeout = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockReturnValue(AbortSignal.abort());
+  onTestFinished(() => timeout.mockRestore());
+  const { outcome } = await answering(async ({ signal }) => {
+    signal?.throwIfAborted();
+    return Response.json({ id: "1" });
+  }, key);
+  expect(outcome).toBe("try again");
+  expect(timeout.mock.calls).toEqual([[10_000]]);
 });
 
 test("Resend's own code logs nothing, also when it is told to", async () => {

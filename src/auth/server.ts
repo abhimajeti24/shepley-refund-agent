@@ -48,6 +48,10 @@ export const auth = betterAuth({
       "/guest": { window: DAY, max: guestLimits.perDay },
     },
   },
+  // Both look for someone with the address they are given, so an admin could
+  // tell by the time they take who has an account. The app uses neither. This
+  // refuses requests only: a call from our own code would still get through.
+  disabledPaths: ["/organization/invite-member", "/organization/remove-member"],
   telemetry: { enabled: false },
   // Its own messages include whole queries, with session tokens and emails.
   logger: {

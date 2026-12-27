@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
   afterEach,
@@ -161,6 +162,17 @@ test.each<[string, (lost: Error) => unknown, string]>([
     (lost) => resend.mockRejectedValueOnce(lost),
     "mail was not accepted: application_error",
   ],
+  [
+    "waiting for an answer that never comes",
+    () => {
+      vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort());
+      resend.mockImplementationOnce(async (_url, { signal }) => {
+        signal?.throwIfAborted();
+        return new Promise(() => {});
+      });
+    },
+    "mail was not accepted: application_error",
+  ],
 ])("%s fails: one line in the log, without the address", async (_what, fail, why) => {
   const email = newEmail();
   await invite(email);
@@ -203,34 +215,109 @@ test("a guest's made-up address gets none", async () => {
   expect(sentTo()).toEqual([]);
 });
 
-test("an admin cannot invite someone through the library", async () => {
-  const { headers } = await createWorkspace(await signIn(newEmail()), "Tarn");
+test("an invitation of the sign-in library gives nobody a link", async () => {
+  const ws = await bareWorkspace();
+  const { userId } = await person(ws, "admin");
   const email = newEmail();
-  const res = await live.post(
-    "/organization/invite-member",
-    { email, role: "viewer" },
-    headers,
+  await owner.query(
+    `insert into auth.invitation
+       (id, organization_id, email, role, status, expires_at, inviter_id)
+     values ($1, $2, $3, 'viewer', 'pending', now() + interval '1 day', $4)`,
+    [randomUUID(), ws, email, userId],
   );
-  expect(res.status).toBe(200);
-  const { rows } = await owner.query(
-    "select status from auth.invitation where email = $1",
-    [email],
-  );
-  expect(rows).toEqual([{ status: "pending" }]);
   expect(await ask(email)).toMatchObject(YES);
   await settled();
   expect(sentTo()).toEqual([]);
 });
 
+// Both look the address up, so an admin could tell by time who has an account.
+test.each([
+  "/organization/invite-member",
+  "/organization/remove-member",
+])("%s is off for an admin too, however it is written", async (path) => {
+  const { workspaceId, headers } = await createWorkspace(
+    await signIn(newEmail()),
+    "Tarn",
+  );
+  const { email } = await person(workspaceId, "viewer");
+  const stranger = newEmail();
+  const rows = async () =>
+    (
+      await owner.query(
+        `select email from auth.invitation where organization_id = $1
+         union all
+         select u.email from auth.member m join auth."user" u on u.id = m.user_id
+         where m.organization_id = $1 order by email`,
+        [workspaceId],
+      )
+    ).rows;
+  const before = await rows();
+  for (const written of [
+    path,
+    `${path}/`,
+    `${path}?x=1`,
+    `/${path}`,
+    path.replace("/organization", "/organization/"),
+    path.replace("organization", "Organization"),
+    path.replace("n/", "n%2F"),
+    path.replace("member", "%6Dember"),
+    `/sign-in/..${path}`,
+    `/sign-in/%2e%2e${path}`,
+  ])
+    for (const address of [email, stranger]) {
+      const res = await live.post(
+        written,
+        { email: address, role: "viewer", memberIdOrEmail: address },
+        headers,
+      );
+      expect([written, res.status]).toEqual([written, 404]);
+    }
+  expect(await rows()).toEqual(before);
+});
+
 /** Runs `pnpm invite` with these words, without pnpm. */
-const script = (...words: string[]) =>
+const script = (...words: string[]) => scriptOn(undefined, ...words);
+/** The same with another address of the database. */
+const scriptOn = (address: string | undefined, ...words: string[]) =>
   new Promise<{ code: unknown; said: string }>((done) => {
     const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
     const [, ...given] = scripts.invite.split(" ");
-    execFile(process.execPath, [...given, ...words], (e, out, err) =>
+    const env = { ...process.env };
+    if (address) env.AUTH_DATABASE_URL = address;
+    execFile(process.execPath, [...given, ...words], { env }, (e, out, err) =>
       done({ code: e ? e.code : 0, said: out + err }),
     );
   });
+
+test.each([
+  // The front is gone, whole or in part.
+  "//u:MADEUP@h.invalid/db",
+  "/u:MADEUP@h.invalid/db",
+  "u:MADEUP@h.invalid/db",
+  "postgres:u:MADEUP@h.invalid/db",
+  "postgres:/u:MADEUP@h.invalid/db",
+  "'postgres://u:MADEUP@h.invalid/db'",
+  // No host, or no name before the password.
+  "postgres://u:MADEUP@/db",
+  "postgres://MADEUP@h.invalid/db",
+  // A password with a slash in it ends the host too early.
+  "postgres://h.invalid:1/MADEUP@h.invalid/db",
+  // Two in one line.
+  "postgres://u:p@h.invalid/dbpostgres://u:MADEUP@h.invalid/db",
+])("the script says nothing of an address it cannot use: %s", async (address) => {
+  const { code, said } = await scriptOn(address);
+  expect(said).not.toContain("MADEUP");
+  expect(said).toBe(
+    "invite: AUTH_DATABASE_URL is not a whole address. See .env.example. Nothing was changed.\n",
+  );
+  expect(code).toBe(1);
+});
+
+test("the script says why it got no connection, without the password", async () => {
+  const { code, said } = await scriptOn("postgresql://u:MADEUP@h.invalid/db");
+  expect(said).toMatch(/^invite: getaddrinfo \w+ h\.invalid\n$/);
+  expect(code).toBe(1);
+});
 
 test("the script adds, lists and removes, and refuses what is no address", async () => {
   const { hostname, pathname, password } = new URL(

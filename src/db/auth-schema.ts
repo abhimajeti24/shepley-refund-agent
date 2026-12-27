@@ -141,8 +141,7 @@ export const invitation = auth.table(
 
 /**
  * Who may get a sign-in link without having an account yet. Only `pnpm invite`
- * writes here. The library's `invitation` above never says who may: any admin
- * can write to that one.
+ * writes here. The library's `invitation` above never says who may.
  */
 export const invite = auth.table(
   "invite",
