@@ -65,6 +65,8 @@ export const mailAfterMinutes = 5;
 export const remindAfterHours = 24;
 /** How many of these mails one person gets in a day. */
 export const mailsADay = 20;
+/** How many of them the whole site sends in a day. */
+export const siteMailsADay = 70;
 /** How long ago a sign-in may be for a change of the settings. */
 export const signInHours = 24;
 /** The days in which one customer's actions are counted. */

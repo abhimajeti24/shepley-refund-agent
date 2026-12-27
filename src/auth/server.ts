@@ -64,6 +64,7 @@ export const auth = betterAuth({
       // the mail leads to a page whose button does it.
       sendMagicLink: ({ email, url }) =>
         sendMail({
+          about: "link",
           to: email,
           subject: `Your ${product.name} sign-in link`,
           text: [

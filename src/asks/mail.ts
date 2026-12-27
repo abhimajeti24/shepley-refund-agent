@@ -160,13 +160,11 @@ export function askMail(
 }
 
 /**
- * How many mails about asks one person gets in a UTC day. Sign-in links share
- * the host's 100. A mail that failed keeps its place, so after an outage a
- * person may get none for the rest of that day. The app still shows the case.
- * ponytail: this does not protect the sign-in links. Five busy people use up
- * all of the host's 100, and then nobody gets a link. It cannot happen while
- * mail reaches only the site's owner. Before a domain is set up, the whole site
- * needs a limit of its own.
+ * How many mails about asks one person gets in a UTC day. A mail that failed
+ * keeps its place, so after an outage a person may get none for the rest of
+ * that day. The app still shows the case. This does not protect the sign-in
+ * links from many busy people: `mailLimits` in src/lib/mail.ts does, for the
+ * whole site.
  */
 export const MOST_A_DAY = 20;
 const DAY = 86_400_000;
@@ -208,6 +206,7 @@ async function mailOne(
   const { rule, action, amountCents } = about;
   try {
     await sendMail({
+      about: "case",
       to: email,
       ...askMail({ id: askId, rule }, action && { action, amountCents }, kind),
       key: `ask-mail/${askId}/${userId}/${kind}`,

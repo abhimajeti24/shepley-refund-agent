@@ -6,6 +6,7 @@ import {
   mailAfterMinutes,
   mailsADay,
   remindAfterHours,
+  siteMailsADay,
   undoSeconds,
 } from "@/site/docs";
 import { gateRules, heldTo, jobs } from "@/site/facts";
@@ -200,8 +201,9 @@ export default function Decides() {
                 Each person can turn these mails off on their Account page, and
                 on again. Turned on again, they may leave out a case that
                 already waits. One person gets {mailsADay} of these mails a day
-                at most. A day starts at midnight UTC. Even if no mail arrives,
-                the case waits in the app.
+                at most. The whole site sends at most {siteMailsADay} of these
+                mails a day. A day starts at midnight UTC. Even if no mail
+                arrives, the case waits in the app.
               </p>
               <p>
                 A guest shop sends none. On this site, mail reaches only its
