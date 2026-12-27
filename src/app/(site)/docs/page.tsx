@@ -138,7 +138,7 @@ export default function Start() {
               <p>
                 If you have no workspace, the button is{" "}
                 <strong>Delete this account</strong>, on the page that asks you
-                to name one. In a guest shop the button is{" "}
+                to name or open one. In a guest shop the button is{" "}
                 <strong>Close this shop now</strong>, and there is none for the
                 download.
               </p>
