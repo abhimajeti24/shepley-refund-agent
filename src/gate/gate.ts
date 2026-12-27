@@ -77,7 +77,7 @@ const moneyActions = [
   "replacement",
   "cancel_order",
 ] as const;
-const movesMoney = (a: Action): a is (typeof moneyActions)[number] =>
+export const movesMoney = (a: Action): a is (typeof moneyActions)[number] =>
   (moneyActions as readonly string[]).includes(a);
 const list = new Intl.ListFormat("en-GB");
 const ask = (rule: Rule, why: string, found?: string[]): GateResult => ({

@@ -9,6 +9,8 @@ import {
   executions,
   proposals,
   shopActions,
+  shopCustomers,
+  shopOrderLines,
   shopOrders,
   workspaceSettings,
 } from "@/db/schema";
@@ -573,6 +575,116 @@ describe.concurrent("the order changed since the action was allowed", () => {
     expect(await execute(ws, id, undefined, askId)).toBe("done");
   });
 });
+
+/**
+ * Ten tickets, each about an order of its own with one hat, and what the gate
+ * let through on each when nothing had gone out yet.
+ */
+async function tenAllowed(customers: "one" | "ten", cents = 2400) {
+  const ws = await shop();
+  const each = Array.from({ length: 10 }, (_, i) => {
+    const customerId = customers === "one" ? "c1" : `many${i}`;
+    const email = `${customerId}@example.com`;
+    return { id: `many${i}`, number: 20_000 + i, customerId, email };
+  });
+  const now = new Date();
+  const allowed = await withWorkspace(ws, async (tx) => {
+    if (customers === "ten")
+      await tx.insert(shopCustomers).values(
+        each.map(({ customerId: id, email }) => ({
+          workspaceId: ws,
+          id,
+          name: id,
+          email,
+          createdAt: now,
+        })),
+      );
+    await tx.insert(shopOrders).values(
+      each.map(({ id, number, customerId }) => ({
+        workspaceId: ws,
+        id,
+        number,
+        customerId,
+        status: "delivered" as const,
+        totalCents: cents,
+        cardLast4: "4242",
+        orderedAt: now,
+      })),
+    );
+    await tx.insert(shopOrderLines).values(
+      each.map(({ id }) => ({
+        workspaceId: ws,
+        id: `${id}-hat`,
+        orderId: id,
+        productId: "hat",
+        quantity: 1,
+        unitCents: cents,
+      })),
+    );
+    await tx.insert(cases).values(
+      each.map(({ id, customerId, email }) => ({
+        workspaceId: ws,
+        id,
+        customerId,
+        fromEmail: email,
+        subject: "Help",
+        message: "Please help.",
+        state: "working" as const,
+      })),
+    );
+    const made = [];
+    for (const { id: caseId, number } of each) {
+      const { id } = await saveProposal(
+        tx,
+        caseId,
+        {
+          ...refundHat,
+          orderNumber: number,
+          lines: [{ lineId: `${caseId}-hat`, quantity: 1 }],
+          amountCents: cents,
+        },
+        "agent",
+      );
+      made.push({ id, caseId, facts: await factsOf(tx, number) });
+    }
+    return made;
+  });
+  return { ws, allowed };
+}
+
+// Ten at once share five connections, and wait for each other on purpose.
+describe.concurrent(
+  "many let through at the same moment",
+  { timeout: 60_000 },
+  () => {
+    test.each([
+      ["three money actions for one customer", "one", 2400, 3],
+      ["$500 a day for the shop", "ten", 10_000, 5],
+    ] as const)("no more than %s go out", async (_, customers, cents, most) => {
+      const { ws, allowed } = await tenAllowed(customers, cents);
+      const ended = await Promise.all(
+        allowed.map(({ id, facts }) => execute(ws, id, undefined, null, facts)),
+      );
+      expect(ended.filter((e) => e === "done")).toHaveLength(most);
+      expect(ended.filter((e) => e === "refused")).toHaveLength(10 - most);
+      const { actions } = await look(ws);
+      expect(actions).toHaveLength(most);
+    });
+
+    test("one that was held back goes out once a person approves it, past the limit", async () => {
+      const { ws, allowed } = await tenAllowed("one");
+      const ended = await Promise.all(
+        allowed.map(({ id, facts }) => execute(ws, id, undefined, null, facts)),
+      );
+      const { id, caseId, facts } = allowed[ended.indexOf("refused")];
+      // Tried again without a person it stays where it is.
+      expect(await execute(ws, id, undefined, null, facts)).toBe("refused");
+      const askId = await approved(ws, id, caseId);
+      expect(await execute(ws, id, undefined, askId)).toBe("done");
+      expect((await look(ws)).actions).toHaveLength(4);
+    });
+  },
+);
 
 describe("a proposal", () => {
   test("is stored with the hash of exactly what it would do", async () => {

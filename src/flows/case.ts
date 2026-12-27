@@ -235,7 +235,7 @@ async function carryOut(
       ask: await changedStep(workspaceId, caseId, proposalId, askId, facts),
     };
   if (outcome === "refused")
-    return { ask: await aboutStep(workspaceId, proposalId, "unable") };
+    return { ask: await aboutStep(workspaceId, proposalId, "unable", askId) };
   return outcome === "done" ? "closed" : "in_doubt";
 }
 
@@ -447,14 +447,26 @@ async function aboutStep(
   facts: Facts | null = null,
 ): Promise<Question> {
   "use step";
-  const { p, changes } = await withWorkspace(workspaceId, async (tx) => {
+  const { p, changes, held } = await withWorkspace(workspaceId, async (tx) => {
     const [p] = await tx
       .select()
       .from(proposals)
       .where(eq(proposals.id, proposalId));
+    if (rule === "unable") {
+      // What the gate let through alone may have come past the shop's volume
+      // since. Then the gate says so, and in its own words.
+      const verdict = askId
+        ? null
+        : await gate(tx, p.caseId, proposalId, new Date());
+      const held =
+        verdict?.result === "ask" ? questionFor(p, verdict, []) : null;
+      return { p, changes: [], held };
+    }
     const seen = await factsAllowed(tx, p.caseId, askId, facts);
-    return { p, changes: await changedSince(tx, seen, p.orderNumber) };
+    const changes = await changedSince(tx, seen, p.orderNumber);
+    return { p, changes, held: null };
   });
+  if (held) return held;
   return {
     proposalId,
     rule,

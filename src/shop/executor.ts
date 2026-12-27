@@ -10,6 +10,8 @@ import {
   proposals,
   workspaceSettings,
 } from "@/db/schema";
+import { atVolume, movesMoney } from "@/gate/gate";
+import { currentLimits } from "@/gate/limits";
 import { examine, type StoredProposal } from "./actions";
 import { type Provider, sampleShopProvider } from "./provider";
 
@@ -55,6 +57,27 @@ async function approvedSince(tx: Tx, executionId: string, askId: string) {
 }
 
 /**
+ * Whether the shop let as much through by itself as it does without a person.
+ * The gate counted too, but seconds before, and tickets that came together all
+ * counted the same. So whatever goes out alone counts again here, one at a time
+ * for each shop: who has the lock sees what went out before it, and holds it
+ * until its own action is stored.
+ */
+async function pastVolume(tx: Tx, caseId: string): Promise<boolean> {
+  // ponytail: one lock for a whole shop, held while the provider acts. With a
+  // slow provider and many tickets, count what is about to go out instead.
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext('volume:' || current_setting('app.workspace_id', true)))`,
+  );
+  const [c] = await tx
+    .select({ customerId: cases.customerId })
+    .from(cases)
+    .where(eq(cases.id, caseId));
+  const limits = await currentLimits(tx);
+  return (await atVolume(tx, limits, c.customerId, new Date())) !== null;
+}
+
+/**
  * Carries out one proposal at most once, in three short transactions: claim
  * it, act, record. If the process dies after the provider acted but before the
  * record, the next attempt asks the provider before acting again. When even
@@ -63,6 +86,7 @@ async function approvedSince(tx: Tx, executionId: string, askId: string) {
  * nothing a person approved on askId and then undid ever goes out.
  * Nor does anything whose order is not as it was when the action was allowed:
  * as the person saw it, or as in `facts` where the gate let it through alone.
+ * What the gate let through alone is also refused past the shop's volume.
  * What did not go out stays so until a person approves it again.
  * Throws when the action surely did not happen, so the caller may try again.
  */
@@ -186,7 +210,14 @@ export async function execute(
       const changed =
         p.action !== "reply_only" &&
         (await changedSince(tx, seen, p.orderNumber)).length > 0;
-      if (!checked.ok || changed) {
+      const past =
+        checked.ok &&
+        !changed &&
+        askId === null &&
+        facts !== null &&
+        movesMoney(p.action) &&
+        (await pastVolume(tx, p.caseId));
+      if (!checked.ok || changed || past) {
         // Perhaps because an overlapping attempt has acted since the claim.
         const found = fresh ? await provider.lookup(tx, id) : null;
         if (found) return found;

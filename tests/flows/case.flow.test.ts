@@ -434,6 +434,26 @@ describe.concurrent("a case as a durable run", () => {
     });
   });
 
+  test("decline: store credit that no price fall makes due is asked about too", async () => {
+    const ws = await replayed([...crew(refundHat), ...drafted(creditInstead)], {
+      refundLimit: 1000,
+    });
+    const run = await begin(ws);
+    const first = await asked(run, ws);
+    await answer(ws, first, {
+      choice: "decline",
+      reason: "Store credit only, please.",
+    });
+    const second = await asked(run, ws);
+    const [ask] = await withWorkspace(ws, (tx) =>
+      tx.select().from(asks).where(eq(asks.id, second)),
+    );
+    expect(ask).toMatchObject({ rule: "off_record" });
+    expect(await approve(ws, second)).toEqual({ ok: true });
+    await letItGo(run);
+    expect(await run.returnValue).toBe("closed");
+  });
+
   test("decline: the agent tries again", async () => {
     const ws = await replayed([...crew(refundHat), ...drafted(creditInstead)], {
       refundLimit: 1000,
@@ -1372,6 +1392,44 @@ describe.concurrent("a case as a durable run", () => {
       ]),
     });
     expect(after).toMatchObject({ state: "waiting", executions: [] });
+  });
+
+  test("others use up the day between the gate's last look and the shop: it asks, and a yes sends it", async () => {
+    const ws = await replayed(crew(refundHat));
+    const run = await begin(ws);
+    await withWorkspace(ws, async (tx) => {
+      // The lock the executor counts under, held until the other has gone out.
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('volume:' || current_setting('app.workspace_id', true)))`,
+      );
+      await letItGo(run);
+      await until(async () =>
+        expect(
+          await withWorkspace(ws, (other) => other.select().from(executions)),
+        ).toMatchObject([{ state: "pending" }]),
+      );
+      await tx.insert(shopActions).values({
+        workspaceId: ws,
+        id: "act_other",
+        caseId: null,
+        orderId: "o2",
+        kind: "refund",
+        amountCents: 50_000,
+        lines: [],
+      });
+    });
+    const askId = await asked(run, ws);
+    const actions = () =>
+      withWorkspace(ws, (tx) => tx.select().from(shopActions));
+    expect(await actions()).toHaveLength(1);
+    const [ask] = await withWorkspace(ws, (tx) => tx.select().from(asks));
+    expect(ask).toMatchObject({ id: askId, rule: "volume" });
+    expect(ask.found.join()).toContain("has already gone out today");
+
+    expect(await approve(ws, askId)).toEqual({ ok: true });
+    await letItGo(run);
+    expect(await run.returnValue).toBe("closed");
+    expect(await actions()).toHaveLength(2);
   });
 
   describe("two tickets about one order", () => {
