@@ -11,7 +11,7 @@ import { billingWith } from "@/billing/razorpay";
 import type { Role } from "@/crew/models";
 import { promptsFor, supervisorTools } from "@/crew/prompts";
 import { runCrew } from "@/crew/run";
-import { closing, subscription } from "@/db/auth-schema";
+import { closing, invite, subscription } from "@/db/auth-schema";
 import { withWorkspace } from "@/db/client";
 import { askMails, shopProducts } from "@/db/schema";
 import { gate } from "@/gate/gate";
@@ -444,6 +444,21 @@ describe("the Privacy page", () => {
       "It does not name the customer or the order, or quote the message.",
       "The site keeps whether you want these mails. For each one it keeps whom it was for, which question it was about, whether it was the first or the reminder, and when the site set out to send it. This is deleted with the workspace.",
       "It gets your address and the text, and keeps sent mail for 30 days, also when you delete your account before that.",
+    ])
+      expect(privacy).toContain(said);
+    expect(privacy).not.toContain("only its owner");
+  });
+
+  test("what is kept to send a sign-in link is named", () => {
+    expect(Object.keys(getTableColumns(invite)).sort()).toEqual([
+      "createdAt",
+      "email",
+    ]);
+    for (const said of [
+      "If you are invited, the site keeps your address and when you were invited, until you delete your account or the invitation is taken back.",
+      "Asking for a sign-in link stores your address in our database at once, even if you are not invited or never use the link.",
+      "Only someone who is invited or has an account is sent one. Resend sends it, so it gets your address too.",
+      "The site also counts the sign-in links sent to one email address in a day, under a code made from that address. An old count is removed when someone tries again after about a day, so it can stay longer.",
     ])
       expect(privacy).toContain(said);
   });

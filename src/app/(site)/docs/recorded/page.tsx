@@ -113,9 +113,9 @@ export default function Recorded() {
                 customers and orders.
               </li>
               <li>
-                Email reaches only the owner of this site for now. That goes for
-                sign-in links and for mails about waiting cases. So a guest shop
-                is the way in.
+                You cannot sign up by yourself. An account is by invitation for
+                now, and a sign-in link goes only to someone who is invited or
+                has one. For everyone else a guest shop is the way in.
               </li>
             </ul>
           ),

@@ -206,8 +206,8 @@ export default function Decides() {
                 arrives, the case waits in the app.
               </p>
               <p>
-                A guest shop sends none. On this site, mail reaches only its
-                owner for now.{" "}
+                A guest shop sends none. An account on this site is by
+                invitation for now.{" "}
                 <Link
                   href="/docs/recorded#missing"
                   prefetch={false}

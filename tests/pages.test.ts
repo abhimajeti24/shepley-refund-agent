@@ -94,8 +94,16 @@ test("Terms and Refunds say what deleting the workspace does to Team", () => {
   );
   for (const page of [terms, refunds])
     expect(page).toContain(
-      "You can also delete your workspace on the Account page. That ends Team at once. Deleting gives no money back by itself",
+      "That ends Team at once. Deleting gives no money back by itself",
     );
+  // Terms promises both, and that neither has to wait.
+  expect(terms).toContain("You can end Team on the Plan page at any time.");
+  expect(terms).toContain(
+    "You can also delete your workspace on the Account page at any time.",
+  );
+  expect(refunds).toContain(
+    "You can also delete your workspace on the Account page.",
+  );
   // Whoever deletes it can still ask, as for the first payment.
   expect(refunds).toContain("and the cases below still count.");
   expect(terms).toContain("and the cases on Refunds still count.");

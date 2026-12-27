@@ -14,7 +14,6 @@ import { standing } from "@/billing/subscription";
 import { SignOut } from "@/components/sign-out";
 import { day } from "@/lib/format";
 import { dropData } from "@/lib/log";
-import { onlyReachesOwner } from "@/lib/mail";
 import { closeShopAction } from "./actions";
 import { AskMail } from "./ask-mail";
 import { AskOnceMore } from "./ask-once-more";
@@ -77,8 +76,6 @@ export default async function Account() {
               <p id="ask-mail-note" className="text-slate">
                 After five minutes, and once more after a day. At most{" "}
                 {MOST_A_DAY} a day.
-                {onlyReachesOwner() &&
-                  " This site's mail reaches only its owner for now."}
               </p>
             </section>
           )}

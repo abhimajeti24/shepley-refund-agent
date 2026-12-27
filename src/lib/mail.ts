@@ -3,7 +3,7 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Resend } from "resend";
 import { takePlaces } from "./counted";
-import { type Env, env } from "./env";
+import { env } from "./env";
 
 type Mail = {
   /** A sign-in link, or a case that waits. Links may use the whole day's mails. */
@@ -34,9 +34,10 @@ const KEYED_WAIT = 10_000;
 
 /**
  * What the whole site sends in a UTC day. Resend's free plan takes 100. Mails
- * about cases stop at 70, so that they cannot use up the sign-in links. One
- * address gets 10 links, so that asking again and again fills neither a mailbox
- * nor the day.
+ * about cases stop at 70, so that they cannot use up the sign-in links. Links
+ * may take places that mails about cases could have had, and those never get
+ * one of the last 30. One address gets 10 links, so that asking again and again
+ * fills neither a mailbox nor the day.
  */
 export const mailLimits = { aDay: 100, forCases: 70, linksToOne: 10 } as const;
 const DAY = 86_400_000;
@@ -45,14 +46,6 @@ const codeOf = (address: string) =>
   createHmac("sha256", env.BETTER_AUTH_SECRET)
     .update(address.toLowerCase())
     .digest("hex");
-
-/** Resend's shared address sends only to the person whose account it is. */
-export const onlyReachesOwner = ({
-  MAIL_TRANSPORT,
-  MAIL_FROM,
-}: Pick<Env, "MAIL_TRANSPORT" | "MAIL_FROM"> = env) =>
-  MAIL_TRANSPORT === "resend" &&
-  /[@.]resend\.dev>?$/i.test((MAIL_FROM ?? "").trim());
 
 /**
  * Throws if the mail was not accepted, so the caller never claims it was sent:

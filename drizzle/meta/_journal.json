@@ -176,6 +176,20 @@
       "when": 1798293458962,
       "tag": "0024_closing_subscription",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798397053313,
+      "tag": "0025_invite",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798397056943,
+      "tag": "0026_invite_security",
+      "breakpoints": true
     }
   ]
 }

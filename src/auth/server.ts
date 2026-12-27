@@ -9,12 +9,11 @@ import { guestLimits } from "@/guest/limits";
 import { guest } from "@/guest/plugin";
 import { env } from "@/lib/env";
 import { logError } from "@/lib/log";
-import { sendMail } from "@/lib/mail";
 import { product } from "@/lib/product";
 import { seedSampleShop } from "@/shop/seed";
+import { LINK_MINUTES, mailLink } from "./link-mail";
 import { ac, workspaceRoles } from "./roles";
 
-const LINK_MINUTES = 10;
 const DAY = 60 * 60 * 24;
 
 export const auth = betterAuth({
@@ -43,6 +42,9 @@ export const auth = betterAuth({
       // someone who only looked.
       "/get-session": false,
       "/sign-in/magic-link": { window: 60, max: 3 },
+      // The library deletes a count once it is older than its longest window,
+      // whoever wrote it. This one of a day also keeps the day's mails counted,
+      // in src/lib/counted.ts.
       "/guest": { window: DAY, max: guestLimits.perDay },
     },
   },
@@ -60,20 +62,7 @@ export const auth = betterAuth({
     magicLink({
       expiresIn: LINK_MINUTES * 60,
       storeToken: "hashed",
-      // Mail scanners open every link, and opening this one would use it up. So
-      // the mail leads to a page whose button does it.
-      sendMagicLink: ({ email, url }) =>
-        sendMail({
-          about: "link",
-          to: email,
-          subject: `Your ${product.name} sign-in link`,
-          text: [
-            `Open this link to sign in to ${product.name}:`,
-            `${env.BETTER_AUTH_URL}/sign-in/link${new URL(url).search}`,
-            `It works once, for ${LINK_MINUTES} minutes.`,
-            "If you did not ask for it, you can ignore this email.",
-          ].join("\n\n"),
-        }),
+      sendMagicLink: ({ email, url }) => mailLink(email, url),
     }),
     organization({
       ac,

@@ -381,11 +381,22 @@ describe("the other pages", () => {
       `When a question has waited ${mailAfterMinutes} minutes, ${product.name} mails the approvers and admins of the shop. If nobody has answered ${remindAfterHours} hours after that, it mails them once more.`,
       `${product.name} never takes silence for a yes.`,
       `One person gets ${mailsADay} of these mails a day at most. The whole site sends at most ${siteMailsADay} of these mails a day.`,
-      "A guest shop sends none.",
-      "On this site, mail reaches only its owner for now.",
+      "A guest shop sends none. An account on this site is by invitation for now.",
     ])
       expect(shown["/docs/decides"]).toContain(said);
     expect(shown["/docs/recorded"]).not.toContain("the only email");
+  });
+
+  test("an account is by invitation, wherever it matters", () => {
+    expect(shown["/docs/recorded"]).toContain(
+      "You cannot sign up by yourself. An account is by invitation for now, and a sign-in link goes only to someone who is invited or has one. For everyone else a guest shop is the way in.",
+    );
+    expect(shown["/docs/plans"]).toContain(
+      "A guest cannot, and an account on this site is by invitation for now.",
+    );
+    // Mail reached nobody but the owner before the site had an address of its own.
+    for (const page of Object.values(shown))
+      expect(page).not.toMatch(/only its owner|only the owner/);
   });
 
   test("a mail has what the page says, and is handed nothing else", () => {

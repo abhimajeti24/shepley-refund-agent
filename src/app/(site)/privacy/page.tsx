@@ -66,10 +66,16 @@ export default function Privacy() {
           and your browser&rsquo;s name.
         </p>
         <p>
+          If you are invited, the site keeps your address and when you were
+          invited, until you delete your account or the invitation is taken
+          back.
+        </p>
+        <p>
           Asking for a sign-in link stores your address in our database at once,
-          even if you never use the link. That record is removed at a later
-          clean-up, or with your account. Resend sends the link, so it gets your
-          address too.
+          even if you are not invited or never use the link. That record is
+          removed at a later clean-up, or with your account. Only someone who is
+          invited or has an account is sent one. Resend sends it, so it gets
+          your address too.
         </p>
         <p>
           A sign-in record is deleted when you sign out. Otherwise it can stay
@@ -130,8 +136,7 @@ export default function Privacy() {
         <p>
           Resend sends these mails and the sign-in links. It gets your address
           and the text, and keeps sent mail for 30 days, also when you delete
-          your account before that. For now, mail from this site reaches only
-          its owner.
+          your account before that.
         </p>
       </Part>
 
@@ -207,8 +212,10 @@ export default function Privacy() {
           To limit repeated tries, the site counts calls to its sign-in service
           by IP address, with the time of the last one. Only looking at this
           site is not counted. After {tries} tries at a guest shop, an address
-          must wait a day. An old count is removed when someone tries again
-          after about a day, so it can stay longer.
+          must wait a day. The site also counts the sign-in links sent to one
+          email address in a day, under a code made from that address. An old
+          count is removed when someone tries again after about a day, so it can
+          stay longer.
         </p>
       </Part>
 

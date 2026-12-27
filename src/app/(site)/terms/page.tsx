@@ -91,9 +91,9 @@ export default function Terms() {
           end of the paid month.
         </p>
         <p>
-          You can also delete your workspace on the Account page. That ends{" "}
-          {name} at once. Deleting gives no money back by itself, and the cases
-          on{" "}
+          You can also delete your workspace on the Account page at any time.
+          That ends {name} at once. Deleting gives no money back by itself, and
+          the cases on{" "}
           <Link href="/refunds" prefetch={false} className={link}>
             Refunds
           </Link>{" "}

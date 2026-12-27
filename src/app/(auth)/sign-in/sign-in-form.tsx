@@ -10,30 +10,25 @@ import { HOME } from "@/lib/return-path";
 
 const RESEND_AFTER = 60;
 
-const linkProblem = (status: number | undefined, ownerOnly: boolean) =>
+const linkProblem = (status: number | undefined) =>
   status === 429
     ? "Too many tries. Wait a minute, then send it again."
     : status === 400
       ? "That doesn't look like an email address. Check it and send again."
-      : status && ownerOnly // no status: the request got no reply
-        ? "The link wasn't sent. For now these links only reach the owner of this site."
-        : "The link wasn't sent. The problem is on our side, not your address. Try again.";
+      : "The link wasn't sent. The problem is on our side, not your address. Try again.";
 
 export function SignInForm({
   next,
   again,
   linkFailed,
-  ownerOnly,
 }: {
   next: string;
   /** Signed in already, too long ago. A link that failed leads back to this. */
   again: boolean;
   linkFailed: boolean;
-  /** The host's mail reaches nobody else, so a stranger is told before trying. */
-  ownerOnly: boolean;
 }) {
   const [email, setEmail] = useState("");
-  const [sent, setSent] = useState(0); // how many links went out
+  const [sent, setSent] = useState(0); // how many links were asked for
   const [busy, setBusy] = useState<"link" | "passkey" | null>(null);
   const [problem, setProblem] = useState("");
   const [passkeyProblem, setPasskeyProblem] = useState("");
@@ -55,7 +50,7 @@ export function SignInForm({
       }),
     );
     setBusy(null);
-    if (failure) setProblem(linkProblem(failure.status, ownerOnly));
+    if (failure) setProblem(linkProblem(failure.status));
     else setSent((n) => n + 1);
   }
 
@@ -112,9 +107,9 @@ export function SignInForm({
           type="email"
           autoComplete="email"
           hint={
-            ownerOnly
-              ? `For now these links only reach the owner of this site.${again ? "" : " Everyone else can open a guest shop below."}`
-              : `We'll send a link that signs you in.${again ? "" : " If you're new, it also makes your account."}`
+            again
+              ? "We'll send a link that signs you in."
+              : "For people who are invited or have an account. Everyone else can open a guest shop below."
           }
           problem={problem}
           value={email}
@@ -186,13 +181,15 @@ function Sent({
       >
         Check your email
       </h1>
+      {/* The server does not say whether it sent one. That would tell anyone who
+          has an account here. */}
       <p className="mt-3">
-        We sent a sign-in link to{" "}
-        <strong className="font-semibold break-words">{email}</strong>. It works
-        once, for 10 minutes.
+        If <strong className="font-semibold break-words">{email}</strong> is
+        invited or has an account, a sign-in link is on its way. It works once,
+        for 10 minutes.
       </p>
       <p className="mt-2 text-slate">
-        Nothing there? Look in spam, or send it again.
+        Nothing there after a few minutes? Look in spam, or send it again.
       </p>
       <Button
         busy={busy || wait > 0}

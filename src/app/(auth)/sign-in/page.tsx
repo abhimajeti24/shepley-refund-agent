@@ -5,7 +5,6 @@ import { currentUser, signedInLately } from "@/auth/page";
 import { Moss } from "@/components/moss";
 import { OpenShop } from "@/components/open-shop";
 import { guestLimits } from "@/guest/limits";
-import { onlyReachesOwner } from "@/lib/mail";
 import { safeReturnPath } from "@/lib/return-path";
 import { SignInForm } from "./sign-in-form";
 
@@ -25,7 +24,6 @@ export default async function SignIn({ searchParams }: PageProps<"/sign-in">) {
         next={next}
         again={again}
         linkFailed={query.error !== undefined}
-        ownerOnly={onlyReachesOwner()}
       />
       {!again && (
         <div className="group mt-8 border-t border-line pt-8">

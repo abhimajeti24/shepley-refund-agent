@@ -14,7 +14,8 @@
     "test:e2e": "playwright test",
     "eval": "tsx evals/cli.ts",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "node --experimental-strip-types --no-warnings scripts/db-migrate.ts"
+    "db:migrate": "node --experimental-strip-types --no-warnings scripts/db-migrate.ts",
+    "invite": "node --experimental-strip-types --no-warnings scripts/invite.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.23.0",

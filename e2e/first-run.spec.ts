@@ -155,8 +155,16 @@ test("a new person reaches a full shop", async ({ page }) => {
   await page.getByRole("link", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/sign-in$/);
   const email = newEmail();
+  await expect(page.getByLabel("Email")).toHaveAccessibleDescription(
+    "For people who are invited or have an account. Everyone else can open a guest shop below.",
+  );
   await askForLink(page, email);
-  await expect(page.getByText(email)).toBeVisible();
+  await expect(page.getByRole("main")).toContainText(
+    `If ${email} is invited or has an account, a sign-in link is on its way. It works once, for 10 minutes.`,
+  );
+  await expect(page.getByRole("main")).toContainText(
+    "Nothing there after a few minutes? Look in spam, or send it again.",
+  );
   await followLink(page, await linkFor(email));
   await nameWorkspace(page);
   await expect(page.getByText("No asks yet.")).toBeVisible();

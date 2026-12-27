@@ -8,6 +8,7 @@ import { goesOn } from "@/billing/subscription";
 import {
   closing,
   invitation,
+  invite,
   member,
   organization,
   session,
@@ -295,6 +296,7 @@ async function deleteAll(
   await tx
     .delete(invitation)
     .where(eq(sql`lower(${invitation.email})`, person.email.toLowerCase()));
+  await tx.delete(invite).where(eq(invite.email, person.email.toLowerCase()));
   await tx.delete(user).where(eq(user.id, person.id));
   if (!hooks.length && !runIds.length && !subscriptionId) return false;
   await tx.insert(closing).values({ id, hooks, runIds, subscriptionId });

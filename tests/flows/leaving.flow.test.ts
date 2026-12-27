@@ -241,11 +241,17 @@ describe("leaving", () => {
       );
     await invited(email.toUpperCase());
     await invited(near);
+    // Whom the site itself lets in.
+    await owner.query("insert into auth.invite (email) values ($1), ($2)", [
+      email,
+      near,
+    ]);
     const theirs = [member.userId, member.workspaceId, email];
     expect(await holding(...theirs)).toEqual(
       expect.arrayContaining([
         "auth.api_key",
         "auth.invitation",
+        "auth.invite",
         "auth.member",
         "auth.organization",
         "auth.passkey",
@@ -278,6 +284,7 @@ describe("leaving", () => {
     // The address after another letter is somebody else's.
     for (const [table, column] of [
       ["invitation", "email"],
+      ["invite", "email"],
       ["verification", "value"],
     ]) {
       const { rowCount } = await owner.query(

@@ -20,18 +20,14 @@ import {
 } from "@/db/schema";
 import type { Action } from "@/gate/limits";
 import { env } from "@/lib/env";
-import { MailRefused, onlyReachesOwner, sendMail } from "@/lib/mail";
+import { MailRefused, sendMail } from "@/lib/mail";
 import { newEmail, person, signIn } from "./helpers/auth";
 import { bareWorkspace, owner } from "./helpers/db";
 
 // Each works as it is, until a test makes one call of it fail.
 vi.mock("@/lib/mail", async (real) => {
   const it = await real<typeof import("@/lib/mail")>();
-  return {
-    ...it,
-    sendMail: vi.fn(it.sendMail),
-    onlyReachesOwner: vi.fn(it.onlyReachesOwner),
-  };
+  return { ...it, sendMail: vi.fn(it.sendMail) };
 });
 // What Next.js gives a page and an action.
 let asking = new Headers();
@@ -389,7 +385,6 @@ describe("the switch", () => {
   const LABEL = "Mail me when a case waits";
   const NOTE =
     "After five minutes, and once more after a day. At most 20 a day.";
-  const OWNER_ONLY = "This site's mail reaches only its owner for now.";
 
   test.each([
     "approver",
@@ -399,20 +394,13 @@ describe("the switch", () => {
     const on = await page();
     expect(on).toMatch(/<h2[^>]*>Email<\/h2>/);
     expect(on).toContain(LABEL);
-    expect(on).toContain(NOTE);
-    expect(on).not.toContain(OWNER_ONLY);
+    expect(on).toContain(`${NOTE}</p>`);
     expect(on).toMatch(/<input[^>]* checked=""/);
     await owner.query(
       "update auth.member set ask_mail = false where user_id = $1",
       [userId],
     );
     expect(await page()).not.toMatch(/<input[^>]* checked=""/);
-  });
-
-  test("a site whose mail reaches only its owner says so there", async () => {
-    await signedIn("admin");
-    vi.mocked(onlyReachesOwner).mockReturnValue(true);
-    expect(await page()).toContain(`${NOTE} ${OWNER_ONLY}`);
   });
 
   test("a viewer does not see it", async () => {

@@ -103,9 +103,8 @@ export default function Plans() {
             <>
               <p>
                 Only an admin can change the plan, with a sign-in from the last{" "}
-                {signInHours} hours. A guest cannot. On this site sign-in links
-                reach only its owner, so for now nobody else can start Team
-                here.
+                {signInHours} hours. A guest cannot, and an account on this site
+                is by invitation for now.
               </p>
               <ol className="list-decimal space-y-3 pl-6 marker:text-slate">
                 <li>

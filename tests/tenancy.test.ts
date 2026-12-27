@@ -549,6 +549,7 @@ describe.concurrent("the database itself", () => {
       attempts(process.env.DATABASE_URL, [
         "select * from auth.session",
         "select * from auth.organization",
+        "select * from auth.invite",
         "create table public.mine (id int)",
         "drop table shop_orders",
         "alter table shop_orders disable row level security",
@@ -557,6 +558,8 @@ describe.concurrent("the database itself", () => {
       attempts(process.env.AUTH_DATABASE_URL, [
         "select * from public.shop_orders",
         "create table auth.mine (id int)",
+        // Someone is invited or not. Nothing else about it ever changes.
+        "update auth.invite set email = email",
       ]),
     ]);
     for (const message of [...asApp, ...asAuth])

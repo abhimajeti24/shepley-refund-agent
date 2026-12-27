@@ -1,0 +1,293 @@
+import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
+import { createWorkspace, newEmail, person, signIn } from "./helpers/auth";
+import { bareWorkspace, owner } from "./helpers/db";
+
+// What goes on after an answer. On Vercel this keeps the function alive.
+const later = vi.hoisted(() => [] as Promise<unknown>[]);
+vi.mock("@vercel/functions", async (real) => ({
+  ...(await real<typeof import("@vercel/functions")>()),
+  waitUntil: (work: Promise<unknown>) => {
+    later.push(work);
+  },
+}));
+// Works as it is, until a test makes one call of it fail.
+vi.mock("@/lib/counted", async (real) => {
+  const it = await real<typeof import("@/lib/counted")>();
+  return { ...it, takePlaces: vi.fn(it.takePlaces) };
+});
+
+// The app a second time, as it is where Resend sends its mail. The helpers
+// above are from the first, which writes mail to a file and signs anyone in.
+let live: {
+  post: typeof import("./helpers/auth").post;
+  link: typeof import("@/auth/link-mail");
+  authDb: typeof import("@/db/client").authDb;
+  takePlaces: typeof import("@/lib/counted").takePlaces;
+};
+beforeAll(async () => {
+  vi.stubEnv("MAIL_TRANSPORT", "resend");
+  vi.stubEnv("RESEND_API_KEY", "re_test");
+  vi.stubEnv("MAIL_FROM", "hello@example.com");
+  vi.resetModules();
+  live = {
+    post: (await import("./helpers/auth")).post,
+    link: await import("@/auth/link-mail"),
+    authDb: (await import("@/db/client")).authDb,
+    takePlaces: (await import("@/lib/counted")).takePlaces,
+  };
+  vi.unstubAllEnvs();
+});
+
+/** Stands in for Resend. */
+const resend = vi.fn(async (_url: string, _init: RequestInit) =>
+  Response.json({ id: "1" }),
+);
+beforeEach(() => {
+  vi.stubGlobal("fetch", resend);
+});
+afterEach(() => {
+  later.length = 0;
+  vi.resetAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+/** Asks for a link as the sign-in page does, and gives all of the answer. */
+async function ask(email: string) {
+  const res = await live.post("/sign-in/magic-link", {
+    email,
+    callbackURL: "/asks",
+    errorCallbackURL: "/sign-in",
+  });
+  return {
+    status: res.status,
+    body: await res.text(),
+    headers: [...res.headers],
+  };
+}
+const settled = () => Promise.all(later.splice(0));
+const sentTo = () =>
+  resend.mock.calls.map(([, init]) => JSON.parse(init.body as string).to);
+const invite = (email: string) =>
+  owner.query("insert into auth.invite (email) values ($1)", [email]);
+const YES = { status: 200, body: '{"status":true}' };
+
+test("a stranger and an invited person get the same answer, and one of them a mail", async () => {
+  const [stranger, invited] = [newEmail(), newEmail()];
+  await invite(invited);
+  const answers = [await ask(stranger), await ask(invited)];
+  expect(answers[0]).toMatchObject(YES);
+  expect(answers[1]).toEqual(answers[0]);
+  await settled();
+  expect(sentTo()).toEqual([invited]);
+  // The stranger took no place among the mails of the day.
+  expect(live.takePlaces).toHaveBeenCalledTimes(1);
+});
+
+test("the mail leads to the page whose button signs them in", async () => {
+  const email = newEmail();
+  await invite(email);
+  await ask(email);
+  await settled();
+  const mail = JSON.parse(resend.mock.calls[0][1].body as string);
+  expect(mail.subject).toBe("Your Shepley sign-in link");
+  expect(mail.text).toMatch(/\/sign-in\/link\?token=\w+&callbackURL=%2Fasks/);
+});
+
+test("the answer waits neither for the lookup nor for the mail service", async () => {
+  const email = newEmail();
+  await invite(email);
+  resend.mockReturnValue(new Promise(() => {}));
+  // Until it is let go, nobody can look anyone up.
+  const other = await owner.connect();
+  const letGo = () => other.query("rollback");
+  onTestFinished(() => letGo().then(() => other.release()));
+  await other.query("begin");
+  await other.query("lock table auth.invite in access exclusive mode");
+  expect(await ask(email)).toMatchObject(YES);
+  expect(later).toHaveLength(1);
+  expect(resend).not.toHaveBeenCalled();
+  await letGo();
+  await vi.waitFor(() => expect(sentTo()).toEqual([email]), 10_000);
+});
+
+test("a mail that is refused changes no answer and logs no address", async () => {
+  const email = newEmail();
+  await invite(email);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  resend.mockResolvedValueOnce(
+    Response.json(
+      { name: "validation_error", message: `${email} was refused` },
+      { status: 403 },
+    ),
+  );
+  expect(await ask(email)).toMatchObject(YES);
+  await settled();
+  expect(log.mock.calls).toEqual([
+    ["sign-in link: mail was not accepted: validation_error"],
+  ]);
+  expect(await ask(email)).toMatchObject(YES);
+  await settled();
+  expect(sentTo()).toEqual([email, email]);
+  expect(log).toHaveBeenCalledTimes(1);
+});
+
+test.each<[string, (lost: Error) => unknown, string]>([
+  [
+    "the lookup",
+    (lost) =>
+      vi.spyOn(live.authDb, "select").mockImplementationOnce(() => {
+        throw lost;
+      }),
+    "connection lost",
+  ],
+  [
+    "counting",
+    (lost) => vi.mocked(live.takePlaces).mockRejectedValueOnce(lost),
+    "connection lost",
+  ],
+  [
+    "sending",
+    (lost) => resend.mockRejectedValueOnce(lost),
+    "mail was not accepted: application_error",
+  ],
+])("%s fails: one line in the log, without the address", async (_what, fail, why) => {
+  const email = newEmail();
+  await invite(email);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  // As Drizzle says it, with what the query was given.
+  fail(
+    new Error(`Failed query: select 1\nparams: ${email}`, {
+      cause: new Error("connection lost"),
+    }),
+  );
+  await live.link.mailLink(email, "http://localhost:3000/verify?token=t");
+  await settled();
+  expect(log.mock.calls).toEqual([[`sign-in link: ${why}`]]);
+});
+
+test("capitals do not matter", async () => {
+  const email = newEmail("kim");
+  await invite(email);
+  await ask(email.replace("kim", "Kim").replace("example", "EXAMPLE"));
+  await settled();
+  // To the address that was invited, not to the one that was typed.
+  expect(sentTo()).toEqual([email]);
+  await expect(invite(newEmail("Kim"))).rejects.toThrow(/invite_lower/);
+});
+
+test("someone with an account gets a link without an invitation", async () => {
+  const { email } = await person(await bareWorkspace(), "viewer");
+  await ask(email);
+  await settled();
+  expect(sentTo()).toEqual([email]);
+});
+
+test("a guest's made-up address gets none", async () => {
+  // One that could exist, so that it is the guest who is refused.
+  const { email } = await person(await bareWorkspace(), "admin", {
+    guest: true,
+  });
+  await ask(email);
+  await settled();
+  expect(sentTo()).toEqual([]);
+});
+
+test("an admin cannot invite someone through the library", async () => {
+  const { headers } = await createWorkspace(await signIn(newEmail()), "Tarn");
+  const email = newEmail();
+  const res = await live.post(
+    "/organization/invite-member",
+    { email, role: "viewer" },
+    headers,
+  );
+  expect(res.status).toBe(200);
+  const { rows } = await owner.query(
+    "select status from auth.invitation where email = $1",
+    [email],
+  );
+  expect(rows).toEqual([{ status: "pending" }]);
+  expect(await ask(email)).toMatchObject(YES);
+  await settled();
+  expect(sentTo()).toEqual([]);
+});
+
+/** Runs `pnpm invite` with these words, without pnpm. */
+const script = (...words: string[]) =>
+  new Promise<{ code: unknown; said: string }>((done) => {
+    const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
+    const [, ...given] = scripts.invite.split(" ");
+    execFile(process.execPath, [...given, ...words], (e, out, err) =>
+      done({ code: e ? e.code : 0, said: out + err }),
+    );
+  });
+
+test("the script adds, lists and removes, and refuses what is no address", async () => {
+  const { hostname, pathname, password } = new URL(
+    process.env.AUTH_DATABASE_URL as string,
+  );
+  const database = `Database: ${pathname.slice(1)} on ${hostname}\n`;
+  const email = newEmail("kim");
+
+  const added = await script(email.replace("kim", "Kim"));
+  expect(added.code).toBe(0);
+  expect(added.said).toBe(
+    `${database}Invited: ${email}\nNo mail was sent. They can ask for a link on the sign-in page.\n`,
+  );
+  expect(await live.link.mayGetLink(email)).toBe(true);
+  expect((await script(email)).said).toBe(
+    `${database}Invited before: ${email}\n`,
+  );
+
+  const all = await script();
+  expect(all.code).toBe(0);
+  expect(all.said.startsWith(database)).toBe(true);
+  expect(all.said.split("\n")).toContain(email);
+
+  const removed = await script("--remove", email);
+  expect(removed).toEqual({
+    code: 0,
+    said: `${database}No longer invited: ${email}\n`,
+  });
+  expect(await live.link.mayGetLink(email)).toBe(false);
+  expect((await script("--remove", email)).said).toBe(
+    `${database}Was not invited: ${email}\n`,
+  );
+
+  for (const words of [
+    ["kim"],
+    // Not the same as nothing, which would list everyone.
+    [""],
+    ["--remove"],
+    [email, "kim"],
+    ["--all"],
+  ]) {
+    const { code, said } = await script(...words);
+    expect(code, words.join(" ")).toBe(1);
+    expect(said).toMatch(/^invite: .+\n$/);
+  }
+  expect(await live.link.mayGetLink(email)).toBe(false);
+  for (const { said } of [added, all, removed])
+    expect(said).not.toContain(password);
+});
+
+test("the script says that an account stays", async () => {
+  const { email } = await person(await bareWorkspace(), "viewer");
+  await invite(email);
+  const { code, said } = await script("--remove", email);
+  expect(code).toBe(0);
+  expect(said).toContain(
+    "They have an account, and it stays. They can still get a link.",
+  );
+  expect(await live.link.mayGetLink(email)).toBe(true);
+});

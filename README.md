@@ -27,7 +27,7 @@
   <a href="../../actions/workflows/ci.yml"><img src="../../actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
 </p>
 
-> **Status: it asks once, and that has been measured.** When the policy does not settle a case, a person answers and can save the answer. On 20 cases it had never seen, run four times each, Shepley used the saved answer in 39 of the 40 runs where one applied, and never where it did not. [The score](evals/README.md) also has every mistake, and says where one agent does as well as the crew for a third of the price. If a message gives orders and no model notices, it still gets its sender no more money or goods than they paid for one of their own orders. The [threat model](docs/THREAT-MODEL.md) says what stops it, and what is left open. The live site has no model key. The models' part of its sample cases and of its front page is a recording of real runs, and the screen says so. In a guest shop the gate, the database, the executor, the saved answers and the endings are real. The front page's were worked beforehand. Emails reach only the owner until the project has its own domain, so the guest shop is the way in.
+> **Status: it asks once, and that has been measured.** When the policy does not settle a case, a person answers and can save the answer. On 20 cases it had never seen, run four times each, Shepley used the saved answer in 39 of the 40 runs where one applied, and never where it did not. [The score](evals/README.md) also has every mistake, and says where one agent does as well as the crew for a third of the price. If a message gives orders and no model notices, it still gets its sender no more money or goods than they paid for one of their own orders. The [threat model](docs/THREAT-MODEL.md) says what stops it, and what is left open. The live site has no model key. The models' part of its sample cases and of its front page is a recording of real runs, and the screen says so. In a guest shop the gate, the database, the executor, the saved answers and the endings are real. The front page's were worked beforehand. An account on the live site is by invitation for now, so for everyone else the guest shop is the way in.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/asks-dark.png">
@@ -192,7 +192,7 @@ pnpm db:migrate               # creates two limited database roles and the table
 pnpm dev
 ```
 
-Open http://localhost:3000 and press **Open a guest shop**, or sign in at `/sign-in` with any email address. Nothing is sent: the message, with its link, is added to `.local/outbox.jsonl`.
+Open http://localhost:3000 and press **Open a guest shop**, or sign in at `/sign-in` with any email address. Nothing is sent: the message, with its link, is added to `.local/outbox.jsonl`. With `MAIL_TRANSPORT=resend` a sign-in link goes only to someone who has an account or is invited: `pnpm invite ADDRESS` invites, `pnpm invite --remove ADDRESS` takes it back, and `pnpm invite` lists everyone.
 
 ## Test it
 
