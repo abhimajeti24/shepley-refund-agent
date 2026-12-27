@@ -9,6 +9,7 @@ import {
   cases,
   limits,
   shopActions,
+  shopOrders,
   shopProducts,
 } from "@/db/schema";
 import { type GateResult, gate } from "@/gate/gate";
@@ -761,7 +762,7 @@ describe("what the order's own record does not bear out", () => {
   };
   const did =
     (
-      kind: "store_credit" | "refund" | "replacement",
+      kind: "store_credit" | "refund" | "replacement" | "cancel_order",
       amountCents: number,
       lines = [] as Proposal["lines"],
     ) =>
@@ -1072,6 +1073,18 @@ describe("what the order's own record does not bear out", () => {
         did("refund", 3900, [{ lineId: "o1-stove", quantity: 1 }]),
       ),
       "The price difference on this order comes to $4.00, and the draft gives $8.00.",
+    ],
+    [
+      "a price difference on an order that was cancelled and refunded",
+      packing,
+      credit(800),
+      both(stoveAt(3500), did("cancel_order", 10_200), async (tx) => {
+        await tx
+          .update(shopOrders)
+          .set({ status: "cancelled", refundedCents: 10_200 })
+          .where(eq(shopOrders.id, "o1"));
+      }),
+      "The order was cancelled and refunded, so there is no price difference to claim.",
     ],
     ["an order still being packed, cancelled", packing, cancel, null, null],
     [

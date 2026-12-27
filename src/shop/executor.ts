@@ -69,12 +69,18 @@ async function pastVolume(tx: Tx, caseId: string): Promise<boolean> {
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtext('volume:' || current_setting('app.workspace_id', true)))`,
   );
+  // The time what goes out is stored with. After a wait for the lock past
+  // midnight, a later one would count a day that this does not belong to.
   const [c] = await tx
-    .select({ customerId: cases.customerId })
+    .select({
+      customerId: cases.customerId,
+      now: sql`extract(epoch from now()) * 1000`.mapWith(Number),
+    })
     .from(cases)
     .where(eq(cases.id, caseId));
   const limits = await currentLimits(tx);
-  return (await atVolume(tx, limits, c.customerId, new Date())) !== null;
+  const past = await atVolume(tx, limits, c.customerId, new Date(c.now));
+  return past !== null;
 }
 
 /**
@@ -210,6 +216,8 @@ export async function execute(
       const changed =
         p.action !== "reply_only" &&
         (await changedSince(tx, seen, p.orderNumber)).length > 0;
+      // The flow always has facts for what the gate let through alone. Only an
+      // eval without the gate has neither, and it measures what is not held.
       const past =
         checked.ok &&
         !changed &&

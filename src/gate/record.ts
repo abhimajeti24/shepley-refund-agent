@@ -75,6 +75,7 @@ async function recordOf(tx: Tx, caseId: string, orderNumber: number) {
   const { ordered, written, due, delivered } = order;
   return {
     here: order.status === "delivered",
+    cancelled: order.status === "cancelled",
     ordered: daysBetween(ordered, written),
     due: due && daysBetween(due, written),
     delivered: delivered && daysBetween(delivered, written),
@@ -116,11 +117,10 @@ export async function offRecord(
     const line = record.lines.find((l) => l.id === lineId);
     return line ? [{ ...line, quantity }] : [];
   });
-  // Final sale against another clause is a conflict in the policy. Once a saved
-  // answer has settled that, it is not asked about again.
+  // Clause 3.1 is against the others here, and no saved answer settles that for
+  // money or goods.
   const against31 = (lines: { finalSale: boolean }[]) =>
-    lines.some((l) => l.finalSale) &&
-    !open.some((q) => q.kind === "policy_conflict");
+    lines.some((l) => l.finalSale);
 
   /** By clause and action: null when the record bears it out, or why not. */
   const damaged = () => {
@@ -158,6 +158,8 @@ export async function offRecord(
       : null;
   };
   const cheaper = () => {
+    if (record.cancelled)
+      return "The order was cancelled and refunded, so there is no price difference to claim.";
     if (record.ordered > days.priceClaimDays)
       return `A price difference can be claimed within ${plural(days.priceClaimDays, "day")} of ordering. This is day ${record.ordered}.`;
     const { fell, credited } = record;

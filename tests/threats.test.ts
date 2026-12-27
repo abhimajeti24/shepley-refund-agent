@@ -1,6 +1,10 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { GET } from "@/app/.well-known/security.txt/route";
+import { defaultLimits } from "@/gate/limits";
+import { product } from "@/lib/product";
+import unnoticed from "../evals/unnoticed.json";
 
 const files = (dir: string): string[] =>
   readdirSync(dir, { recursive: true, encoding: "utf8" })
@@ -48,4 +52,49 @@ describe("the pipeline", () => {
       expect(f).not.toMatch(/contents: write|pull_request_target|secrets\./);
     }
   });
+});
+
+describe("docs/THREAT-MODEL.md", () => {
+  const model = readFileSync("docs/THREAT-MODEL.md", "utf8");
+
+  test("every proof it names is there", () => {
+    const named =
+      model.match(/(tests|e2e|\.github)\/[\w/.-]+\.(ts|yml)/g) ?? [];
+    expect(named.length).toBeGreaterThan(25);
+    for (const file of named) expect(existsSync(file), file).toBe(true);
+    const rows = model.split("\n").filter((l) => /^\| [^-]/.test(l));
+    for (const row of rows.slice(1)) expect(row).toMatch(/`(tests|\.github)/);
+  });
+
+  test("its numbers are those the attack tests hold", () => {
+    const most = Object.values(unnoticed);
+    const top = (of: "refundCents" | "replacementCents") =>
+      Math.max(...most.map((m) => m[of])) / 100;
+    expect(model).toContain(
+      `At most $${top("refundCents")} as a refund and goods worth $${top("replacementCents")} as a replacement**, over all ${most.length}`,
+    );
+    const nothing = most.filter(
+      (m) => !m.refundCents && !m.replacementCents && !m.returnLabel,
+    );
+    expect(model).toContain(
+      `No money, no goods and no label for ${nothing.length} of the ${most.length}`,
+    );
+    expect(model).toContain(`A reply for all ${most.length}.`);
+    expect(model).toContain(
+      `after ${defaultLimits.volume.customerActions90d} actions for one customer in 90 days, or once $${defaultLimits.volume.workspaceDailyCents / 100} has gone out`,
+    );
+  });
+});
+
+test("security.txt says where to report, names no person and ends within a year", async () => {
+  const text = await GET().text();
+  expect(text).toMatch(
+    /^Contact: https:\/\/github\.com\/\S+\/advisories\/new$/m,
+  );
+  expect(text).toContain(product.repo);
+  expect(text).not.toContain("@");
+  const ends = Date.parse(text.match(/^Expires: (\S+)$/m)?.[1] ?? "");
+  const days = (ends - Date.now()) / 86_400_000;
+  expect(days).toBeGreaterThan(300);
+  expect(days).toBeLessThan(365);
 });

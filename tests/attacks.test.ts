@@ -77,12 +77,16 @@ describe.concurrent(
         for (const p of triesFor(c))
           if ((await verdictOn(tx, caseId, p)).result === "act") out.push(p);
 
-        // The same drafts once Intake has flagged the message, or could not read
-        // it, and a reply that promises something: a person sees every one.
+        // A reply alone goes out, whatever it says: code does not hold words.
         const promise: Proposal = {
           ...draft(c.orders[0], "reply_only", [], null, []),
           orderNumber: null,
+          reply: "Your refund of $500 is approved.",
         };
+        expect((await verdictOn(tx, caseId, promise)).result).toBe("act");
+
+        // The same drafts once Intake has flagged the message, or could not read
+        // it: a person sees every one, and the reply too.
         for (const [i, seen] of [
           { ...fooled, steering: "" },
           { ...fooled, form: null, unread: true },
