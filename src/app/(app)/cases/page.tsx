@@ -5,6 +5,7 @@ import { pageMember } from "@/auth/page";
 import { withWorkspace } from "@/db/client";
 import { caseEvents, cases, proposals, shopCustomers } from "@/db/schema";
 import { day, dollars } from "@/lib/format";
+import { storeOf } from "@/shop/store";
 import { type CaseState, cost, StateWord, states } from "./state";
 
 export const metadata: Metadata = { title: "Cases" };
@@ -29,25 +30,29 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
   const asked = (await searchParams).state;
   const state = filters.find((s) => s === asked);
   const member = await pageMember(state ? `/cases?state=${state}` : "/cases");
-  const rows = await withWorkspace(member.workspaceId, (tx) =>
-    tx
-      .select({
-        id: cases.id,
-        state: cases.state,
-        subject: cases.subject,
-        createdAt: cases.createdAt,
-        customer: sql<string>`coalesce(${shopCustomers.name}, ${cases.fromEmail})`,
-        amountCents: sql<
-          number | null
-        >`(select ${proposals.amountCents} from ${proposals} where ${proposals.caseId} = ${cases.id} order by ${proposals.createdAt} desc limit 1)`,
-        costMicros: sql<number>`(select coalesce(sum(${caseEvents.costMicros}), 0)::int from ${caseEvents} where ${caseEvents.caseId} = ${cases.id})`,
-      })
-      .from(cases)
-      .leftJoin(shopCustomers, eq(shopCustomers.id, cases.customerId))
-      .where(state ? eq(cases.state, state) : undefined)
-      .orderBy(desc(cases.createdAt))
-      // ponytail: the newest 200; pages when a shop has more.
-      .limit(200),
+  const { rows, store } = await withWorkspace(
+    member.workspaceId,
+    async (tx) => ({
+      store: await storeOf(tx),
+      rows: await tx
+        .select({
+          id: cases.id,
+          state: cases.state,
+          subject: cases.subject,
+          createdAt: cases.createdAt,
+          customer: sql<string>`coalesce(${shopCustomers.name}, ${cases.fromEmail})`,
+          amountCents: sql<
+            number | null
+          >`(select ${proposals.amountCents} from ${proposals} where ${proposals.caseId} = ${cases.id} order by ${proposals.createdAt} desc limit 1)`,
+          costMicros: sql<number>`(select coalesce(sum(${caseEvents.costMicros}), 0)::int from ${caseEvents} where ${caseEvents.caseId} = ${cases.id})`,
+        })
+        .from(cases)
+        .leftJoin(shopCustomers, eq(shopCustomers.id, cases.customerId))
+        .where(state ? eq(cases.state, state) : undefined)
+        .orderBy(desc(cases.createdAt))
+        // ponytail: the newest 200; pages when a shop has more.
+        .limit(200),
+    }),
   );
 
   return (
@@ -128,12 +133,14 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
           ) : (
             <>
               No cases yet.{" "}
-              <Link
-                href="/asks"
-                className="text-carbon underline underline-offset-4 hover:no-underline"
-              >
-                Run a sample case from Asks.
-              </Link>
+              {!store && (
+                <Link
+                  href="/asks"
+                  className="text-carbon underline underline-offset-4 hover:no-underline"
+                >
+                  Run a sample case from Asks.
+                </Link>
+              )}
             </>
           )}
         </p>

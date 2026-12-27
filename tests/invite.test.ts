@@ -5,6 +5,7 @@ import {
   afterEach,
   beforeAll,
   beforeEach,
+  describe,
   expect,
   onTestFinished,
   test,
@@ -365,4 +366,125 @@ test("the script says that an account stays", async () => {
     "They have an account, and it stays. They can still get a link.",
   );
   expect(await live.link.mayGetLink(email)).toBe(true);
+});
+
+describe("the script invites for a store", () => {
+  const NOT_SENT =
+    "No mail was sent. They can ask for a link on the sign-in page.";
+  const NO_ADMIN =
+    "This store has no admin yet, and only an admin can connect it. Invite one too.";
+  const NOTHING =
+    "They have a workspace already, so this invitation changes nothing for them.";
+  /** One that no other test uses. */
+  const newStore = () => `example-store-${randomUUID()}.myshopify.com`;
+  /** What it said, line by line, without the one that names the database. */
+  const lines = async (...words: string[]) => {
+    const { code, said } = await script(...words);
+    const [database, ...rest] = said.trimEnd().split("\n");
+    expect(database).toMatch(/^Database: /);
+    expect(code).toBe(0);
+    return rest;
+  };
+  const kept = async (email: string) =>
+    (
+      await owner.query(
+        "select store, role from auth.invite where email = $1",
+        [email],
+      )
+    ).rows;
+
+  test("with a role, and lists both", async () => {
+    const [store, email] = [newStore(), newEmail("mara")];
+    expect(
+      await lines(
+        email,
+        "--store",
+        store.replace("example", "Example"),
+        "--role",
+        "admin",
+      ),
+    ).toEqual([`Invited: ${email}, admin of ${store}`, NOT_SENT]);
+    expect(await kept(email)).toEqual([{ store, role: "admin" }]);
+    expect(await live.link.mayGetLink(email)).toBe(true);
+    expect(await lines()).toContain(`${email}, admin of ${store}`);
+    expect(await lines("--remove", email)).toEqual([
+      `No longer invited: ${email}`,
+    ]);
+  });
+
+  test("says when the store has no admin, neither invited nor there", async () => {
+    const [store, other] = [newStore(), newStore()];
+    const add = (role: string, to = store) =>
+      lines(newEmail("mara"), "--store", to, "--role", role);
+    expect((await add("viewer")).slice(1)).toEqual([NOT_SENT, NO_ADMIN]);
+    expect((await add("approver")).slice(1)).toEqual([NOT_SENT, NO_ADMIN]);
+    expect((await add("admin")).slice(1)).toEqual([NOT_SENT]);
+    expect((await add("viewer")).slice(1)).toEqual([NOT_SENT]);
+
+    // One that is in its workspace, whose invitation is gone.
+    const ws = await bareWorkspace();
+    await owner.query(
+      "insert into stores (workspace_id, address) values ($1, $2)",
+      [ws, other],
+    );
+    await person(ws, "approver");
+    expect(await add("viewer", other)).toContain(NO_ADMIN);
+    await person(ws, "admin");
+    expect(await add("viewer", other)).not.toContain(NO_ADMIN);
+  });
+
+  test("says when the person has a workspace already", async () => {
+    const { email } = await person(await bareWorkspace(), "viewer");
+    expect(
+      await lines(email, "--store", newStore(), "--role", "admin"),
+    ).toContain(NOTHING);
+  });
+
+  test("an invitation that is there stays, and it says what it holds", async () => {
+    const [store, email] = [newStore(), newEmail("mara")];
+    const held = `Invited before: ${email}, admin of ${store}`;
+    const STAYS =
+      "That invitation stays as it was. To change it, remove it first.";
+    await lines(email, "--store", store, "--role", "admin");
+    expect(await lines(email, "--store", store, "--role", "admin")).toEqual([
+      held,
+    ]);
+    for (const words of [
+      ["--store", store, "--role", "viewer"],
+      ["--store", newStore(), "--role", "admin"],
+      [],
+    ])
+      expect(await lines(email, ...words)).toEqual([held, STAYS]);
+    expect(await kept(email)).toEqual([{ store, role: "admin" }]);
+
+    const plain = newEmail("mara");
+    await lines(plain);
+    expect(await lines(plain, "--store", store, "--role", "admin")).toEqual([
+      `Invited before: ${plain}`,
+      STAYS,
+    ]);
+    expect(await kept(plain)).toEqual([{ store: null, role: null }]);
+  });
+
+  test("refuses half of it, another role and what is no store", async () => {
+    const [store, email] = [newStore(), newEmail("mara")];
+    for (const words of [
+      [email, "--store", store],
+      [email, "--role", "admin"],
+      [email, "--store", store, "--role", "owner"],
+      [email, "--store", store, "--role", ""],
+      [email, "--store", "", "--role", "admin"],
+      [email, "--store", "example.com", "--role", "admin"],
+      [email, "--store", `https://${store}`, "--role", "admin"],
+      [email, "--store", `${store}/admin`, "--role", "admin"],
+      [email, "--store", `-${store}`, "--role", "admin"],
+      ["--store", store, "--role", "admin"],
+      ["--remove", email, "--store", store, "--role", "admin"],
+    ]) {
+      const { code, said } = await script(...words);
+      expect(code, words.join(" ")).toBe(1);
+      expect(said).toMatch(/^invite: .+\n$/);
+    }
+    expect(await kept(email)).toEqual([]);
+  });
 });

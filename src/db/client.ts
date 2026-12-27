@@ -25,7 +25,7 @@ const pool = (connectionString: string) => {
 const shopPool = pool(env.DATABASE_URL);
 const authPool = pool(env.AUTH_DATABASE_URL);
 
-/** Sign-in tables only. This role has no rights on shop data. */
+/** The sign-in tables, and of a shop only `stores`, which holds the tokens of Shopify. */
 export const authDb = drizzle(authPool, { schema: authSchema });
 
 /**

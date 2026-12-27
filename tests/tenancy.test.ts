@@ -17,9 +17,11 @@ import {
   shopOrderLines,
   shopOrders,
   shopProducts,
+  stores,
 } from "@/db/schema";
 import { defaultLimits } from "@/gate/limits";
 import { builtInDays } from "@/shop/policy";
+import { storeOf } from "@/shop/store";
 import { seedAnswer } from "../evals/fixture";
 import { bareWorkspace, owner } from "./helpers/db";
 
@@ -453,6 +455,80 @@ test("mails about asks stay in their workspace, and are only marked as done", as
   expect(rows).toEqual([{ n: 0 }]);
 });
 
+test("a store stays in its workspace, and the app reads no token of it", async () => {
+  const [ws, other] = await Promise.all([bareWorkspace(), bareWorkspace()]);
+  const address = `example-store-${ws.slice(3)}.myshopify.com`;
+  await owner.query(
+    `insert into stores (workspace_id, address, access_token, refresh_token, state_hash)
+     values ($1, $2, 'sealed', 'sealed', 'hash')`,
+    [ws, address],
+  );
+  const confirm = (workspaceId: string) =>
+    withWorkspace(workspaceId, async (tx) => {
+      const { rowCount } = await tx
+        .update(stores)
+        .set({ policyConfirmedBy: "u1", policyConfirmedAt: new Date() });
+      return rowCount;
+    });
+  expect(await withWorkspace(other, storeOf)).toBeNull();
+  expect(await confirm(other)).toBe(0);
+  expect(await withWorkspace(ws, storeOf)).toEqual({
+    address,
+    state: "new",
+    currency: null,
+    policyConfirmedAt: null,
+  });
+  expect(await confirm(ws)).toBe(1);
+  expect((await withWorkspace(ws, storeOf))?.policyConfirmedAt).toEqual(
+    expect.any(Date),
+  );
+
+  const refused = (statement: string) =>
+    reason(withWorkspace(ws, (tx) => tx.execute(sql.raw(statement))));
+  for (const statement of [
+    "select access_token from stores",
+    "select refresh_token from stores",
+    "select state_hash from stores",
+    "select state_by from stores",
+    "select state_until from stores",
+    "select * from stores",
+    "update stores set address = 'other-store.myshopify.com'",
+    "update stores set connected_at = now()",
+    "update stores set access_token = null",
+    `insert into stores (workspace_id, address) values ('${ws}', 'other-store.myshopify.com')`,
+    "delete from stores",
+  ])
+    expect(await refused(statement), statement).toBe(
+      "permission denied for table stores",
+    );
+
+  await owner.query("delete from auth.organization where id = $1", [ws]);
+  const { rows } = await owner.query(
+    "select count(*)::int n from stores where address = $1",
+    [address],
+  );
+  expect(rows).toEqual([{ n: 0 }]);
+});
+
+test("a store has one spelling, one workspace, and a currency we know", async () => {
+  const [ws, other] = await Promise.all([bareWorkspace(), bareWorkspace()]);
+  const add = (workspaceId: string, address: string, currency: string | null) =>
+    reason(
+      owner.query(
+        "insert into stores (workspace_id, address, currency) values ($1, $2, $3)",
+        [workspaceId, address, currency],
+      ),
+    );
+  const address = `example-store-${ws.slice(3)}.myshopify.com`;
+  expect(await add(ws, address.replace("e", "E"), null)).toMatch(
+    /stores_address/,
+  );
+  expect(await add(ws, "example.com", null)).toMatch(/stores_address/);
+  expect(await add(ws, address, "EUR")).toMatch(/stores_currency/);
+  expect(await add(ws, address, "INR")).toBe("nothing was refused");
+  expect(await add(other, address, "INR")).toMatch(/duplicate key/);
+});
+
 test("one action per case, ever", async () => {
   const ws = await workedCase();
   const again = withWorkspace(ws, (tx) =>
@@ -467,7 +543,8 @@ describe.concurrent("the database itself", () => {
     const { rows } = await owner.query(`
       select c.relname, c.relrowsecurity rls, c.relforcerowsecurity forced,
         (select coalesce(json_agg(json_build_object('roles', p.roles::text,
-            'command', p.cmd, 'using', p.qual, 'check', p.with_check)), '[]')
+            'command', p.cmd, 'using', p.qual, 'check', p.with_check)
+            order by p.roles::text), '[]')
           from pg_policies p
           where p.schemaname = 'public' and p.tablename = c.relname) policies,
         exists(select 1 from pg_attribute a
@@ -490,6 +567,18 @@ describe.concurrent("the database itself", () => {
             using: sameWorkspace,
             check: sameWorkspace,
           },
+          // Shopify's messages name a store and no workspace, and only the
+          // sign-in role handles its tokens. No other table lets it in.
+          ...(relname === "stores"
+            ? [
+                {
+                  roles: "{shepley_auth}",
+                  command: "ALL",
+                  using: "true",
+                  check: "true",
+                },
+              ]
+            : []),
         ],
       });
   });
@@ -560,6 +649,7 @@ describe.concurrent("the database itself", () => {
         "create table auth.mine (id int)",
         // Someone is invited or not. Nothing else about it ever changes.
         "update auth.invite set email = email",
+        "delete from public.stores",
       ]),
     ]);
     for (const message of [...asApp, ...asAuth])

@@ -7,6 +7,7 @@ import {
   shopShipments,
 } from "@/db/schema";
 import { buildSampleShop } from "./sample";
+import { sampleShopOnly } from "./store";
 
 const BATCH = 500;
 
@@ -18,12 +19,14 @@ function* batches<T extends object>(rows: T[], workspaceId: string) {
 /**
  * Fills a workspace with the sample shop. All or nothing, and safe to repeat:
  * a second run at the same moment waits on the first one's rows and then skips them.
+ * Throws in the workspace of a store.
  */
 export async function seedSampleShop(
   workspaceId: string,
   now = new Date(),
 ): Promise<void> {
   await withWorkspace(workspaceId, async (tx) => {
+    await sampleShopOnly(tx);
     // Shipments go in last, so one shipment means the whole shop is there.
     const done = await tx
       .select({ id: shopShipments.id })

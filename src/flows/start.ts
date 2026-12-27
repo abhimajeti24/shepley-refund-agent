@@ -21,6 +21,7 @@ import { type QuestionFacts, raises } from "@/memory/questions";
 import { builtIn } from "@/shop/policy";
 import { placeOrder } from "@/shop/scenario";
 import { setStopped, stopped } from "@/shop/stop";
+import { sampleShopOnly, storeOf } from "@/shop/store";
 import { caseFlow } from "./case";
 import { fromTemplate, type SampleName, samples } from "./samples";
 import { wake } from "./wake";
@@ -123,7 +124,8 @@ export const isFull = async (
 /**
  * Opens a sample case in this shop and starts its run. Its turns are played
  * back, so it needs no key and spends nothing. "full" when a guest's shop has
- * had all it may. `now` is the day of the order and of the case.
+ * had all it may. `now` is the day of the order and of the case. Throws in the
+ * workspace of a store.
  */
 export async function startSampleCase(
   member: Member,
@@ -132,6 +134,7 @@ export async function startSampleCase(
 ): Promise<{ caseId: string } | "full"> {
   if (!hasRole(member.role, "approver")) throw new AuthError("forbidden");
   const caseId = await withWorkspace(member.workspaceId, async (tx) => {
+    await sampleShopOnly(tx);
     await oneAtATime(tx, member.workspaceId);
     if (await isFull(tx, member)) return null;
     const { recording, scene, ticket } = samples[which];
@@ -282,11 +285,15 @@ async function closedBy(
 /**
  * The sample a visitor gets next, and the saved answers that should close it.
  * Once a case has closed on one, nobody needs to be told: then it names none.
+ * Nor does it in the workspace of a store, which gets no sample.
  */
 export async function comesNext(tx: Tx, member: Member, now = new Date()) {
   const which = await nextSample(tx);
-  const told = (await everUsed(tx)) || (await isFull(tx, member));
-  return { which, closedBy: told ? [] : await closedBy(tx, which, now) };
+  const quiet =
+    (await everUsed(tx)) ||
+    (await isFull(tx, member)) ||
+    (await storeOf(tx)) !== null;
+  return { which, closedBy: quiet ? [] : await closedBy(tx, which, now) };
 }
 
 /**

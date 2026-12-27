@@ -9,6 +9,7 @@ import { TextField } from "@/components/text-field";
 import { withWorkspace } from "@/db/client";
 import { day, dollars, statusWords } from "@/lib/format";
 import { listOrders, parseOrderNumber } from "@/shop/queries";
+import { storeOf } from "@/shop/store";
 import { FillShop } from "./fill-shop";
 
 export const metadata: Metadata = { title: "Orders" };
@@ -33,6 +34,16 @@ export default async function Orders({ searchParams }: PageProps<"/shop">) {
   const wanted = find === undefined ? "" : String(find);
   const found = parseOrderNumber(wanted.trim().replace(/^#/, ""));
   if (found) redirect(`/shop/${found}`);
+  const store = await withWorkspace(member.workspaceId, storeOf);
+  if (store)
+    return (
+      <>
+        <h1 className="text-2xl font-semibold">Orders</h1>
+        <p className="mt-1 max-w-prose break-words text-slate">
+          This workspace is for {store.address}. The store isn't connected yet.
+        </p>
+      </>
+    );
 
   return (
     <>
