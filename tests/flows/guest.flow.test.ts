@@ -35,6 +35,7 @@ import {
   signIn,
 } from "../helpers/auth";
 import { owner } from "../helpers/db";
+import { said } from "../helpers/log";
 import { shop } from "../helpers/shop";
 
 // What the browser sent with a press of a button.
@@ -339,9 +340,7 @@ describe("opening a guest shop", () => {
     expect(res.status).toBe(500);
     expect(res.headers.getSetCookie()).toEqual([]);
     expect(await guests()).toEqual([]);
-    expect(log.mock.calls).toEqual([
-      [expect.stringContaining("connection lost")],
-    ]);
+    expect(said(log)).toEqual([[expect.stringContaining("connection lost")]]);
   });
 
   test("someone whose session ran out gets a shop of their own", async () => {
@@ -401,16 +400,14 @@ describe("when opening fails halfway", () => {
     expect(sessionOf(res).has("cookie")).toBe(false);
     expect(await guests()).toEqual([]);
     expect(await guestShops()).toEqual([]);
-    expect(log.mock.calls).toEqual([
-      [expect.stringContaining("connection lost")],
-    ]);
+    expect(said(log)).toEqual([[expect.stringContaining("connection lost")]]);
   });
 
   test("the shop cannot be filled: it opens empty", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.mocked(seedSampleShop).mockRejectedValueOnce(lost());
     const { member } = await open();
-    expect(log.mock.calls).toEqual([["sample shop: connection lost"]]);
+    expect(said(log)).toEqual([["sample shop: connection lost"]]);
     const orders = await withWorkspace(member.workspaceId, (tx) =>
       tx.$count(shopOrders),
     );
@@ -422,9 +419,7 @@ describe("when opening fails halfway", () => {
     vi.mocked(sweep).mockRejectedValueOnce(lost());
     const { member } = await open();
     expect(member.guest).toBe(true);
-    expect(log.mock.calls).toEqual([
-      [expect.stringContaining("connection lost")],
-    ]);
+    expect(said(log)).toEqual([[expect.stringContaining("connection lost")]]);
   });
 });
 
@@ -461,7 +456,16 @@ describe("closing a guest shop", () => {
   });
 
   test("a case in a real shop keeps its run's history", async () => {
-    const { runId } = await startCase(await shop(), "case1");
+    const ws = await shop();
+    // Its own id: an earlier run on this machine may still hold a fixed one.
+    const caseId = await withWorkspace(ws, (tx) =>
+      openCase(tx, {
+        fromEmail: "kim@example.com",
+        subject: "Torn hat",
+        message: "It came torn.",
+      }),
+    );
+    const { runId } = await startCase(ws, caseId);
     const { attributes } = await (await getWorld()).runs.get(runId);
     expect(attributes ?? {}).not.toHaveProperty("$retention");
   });
@@ -546,7 +550,7 @@ describe("closing a guest shop", () => {
     await Promise.all([closeShop(member.userId), closeShop(member.userId)]);
     await closeShop(member.userId);
     expect(await rowsOf(member)).toEqual([]);
-    expect(log).not.toHaveBeenCalled();
+    expect(said(log)).toEqual([]);
   });
 
   test("someone is answering at that moment: Postgres stops one of the two, and the shop still closes", async () => {
@@ -758,7 +762,7 @@ describe("sweeping", () => {
     const now = new Date();
     try {
       await sweep(now);
-      expect(log).toHaveBeenCalledTimes(5);
+      expect(said(log)).toHaveLength(5);
       expect(await noteOf(ids[5])).toBeDefined();
       await sweep(now);
       expect(await noteOf(ids[5])).toBeUndefined();
@@ -813,9 +817,7 @@ describe("sweeping", () => {
     const { run } = await asked(member);
     vi.mocked(start).mockRejectedValueOnce(lost());
     expect(await leave(member.userId, member.workspaceId)).toBe("left");
-    expect(log.mock.calls).toEqual([
-      [expect.stringContaining("connection lost")],
-    ]);
+    expect(said(log)).toEqual([[expect.stringContaining("connection lost")]]);
     expect(await rowsOf(member)).toEqual([]);
     const { rows } = await owner.query<{ id: string }>(
       "select id from auth.closing where run_ids ? $1",
@@ -847,9 +849,7 @@ describe("sweeping", () => {
     vi.mocked(authTransaction).mockRejectedValueOnce(lost());
     await sweep(new Date());
     expect(await guests()).toEqual(["crowd-1", "crowd-6", "crowd-7"]);
-    expect(log.mock.calls).toEqual([
-      [expect.stringContaining("connection lost")],
-    ]);
+    expect(said(log)).toEqual([[expect.stringContaining("connection lost")]]);
   });
 });
 
@@ -1175,9 +1175,7 @@ describe("closing now", () => {
     expect(await closeShopAction()).toEqual({
       problem: "The shop didn't close. Try again.",
     });
-    expect(log.mock.calls).toEqual([
-      [expect.stringContaining("connection lost")],
-    ]);
+    expect(said(log)).toEqual([[expect.stringContaining("connection lost")]]);
     expect(await rowsOf(member)).toEqual(before);
   });
 });

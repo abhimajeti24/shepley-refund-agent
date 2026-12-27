@@ -23,6 +23,7 @@ import { guestLimits } from "@/guest/limits";
 import type { Proposal } from "@/shop/actions";
 import { past } from "../helpers/cases";
 import { owner } from "../helpers/db";
+import { said } from "../helpers/log";
 import { shop } from "../helpers/shop";
 
 // Each works as it is, until a test makes one call of it wait or fail.
@@ -430,7 +431,7 @@ describe("the same request twice", () => {
     expect(
       await opened(real(ws), ticket, "k1").finally(() => read.mockRestore()),
     ).toMatchObject({ repeated: true });
-    expect(log.mock.calls).toEqual(
+    expect(said(log)).toEqual(
       Array(lines).fill([expect.stringContaining("the service refuses")]),
     );
     log.mockRestore();
@@ -447,7 +448,7 @@ describe("the same request twice", () => {
     await expect(openTicket(real(ws), ticket, "k1"))
       .rejects.toThrow("already in use")
       .finally(() => read.mockRestore());
-    expect(log.mock.calls).toEqual([
+    expect(said(log)).toEqual([
       [expect.stringContaining("the service refuses")],
     ]);
     log.mockRestore();
@@ -513,9 +514,7 @@ test("the run started but could not be written down: the ticket is open all the 
   expect(await opened(real(ws), ticket, "k1")).toMatchObject({
     repeated: false,
   });
-  expect(log.mock.calls).toEqual([
-    [expect.stringContaining("connection lost")],
-  ]);
+  expect(said(log)).toEqual([[expect.stringContaining("connection lost")]]);
   log.mockRestore();
   await asked(ws);
   expect((await look(ws)).cases).toMatchObject([{ runId: null }]);

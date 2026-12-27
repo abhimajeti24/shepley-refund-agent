@@ -323,7 +323,7 @@ describe("the screens", () => {
     expect(part).toMatch(/<h3[^>]*>Delete this account and workspace<\/h3>/);
     expect(part).toContain(WARNING);
     expect(part).not.toContain("Team");
-    expect(part.replace(/<[^>]+>/g, "")).toContain(`${LABEL}${NAME}`);
+    expect(part.split(/<[^>]+>/).join("")).toContain(`${LABEL}${NAME}`);
     // Two spaces look like one otherwise.
     expect(part).toMatch(new RegExp(`whitespace-pre-wrap[^>]*>${NAME}<`));
     expect(part).toContain("Delete everything");

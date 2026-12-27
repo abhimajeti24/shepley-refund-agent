@@ -143,7 +143,10 @@ export async function runEval(
     throw new Error(`No run named ${run}`);
   } else {
     mkdirSync(join(folder, "traces"), { recursive: true });
-    writeFileSync(files.started, `${JSON.stringify(started, null, 2)}\n`);
+    // Not over a run of the same name that began a moment ago.
+    writeFileSync(files.started, `${JSON.stringify(started, null, 2)}\n`, {
+      flag: "wx",
+    });
   }
   const rows = readLines<Row>(files.results);
   const broken = readLines<Broken>(files.errors);
