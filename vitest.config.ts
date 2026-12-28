@@ -20,8 +20,14 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
     // Durable runs need the workflow plugin: vitest.flow.config.ts runs them.
-    // tests/razorpay calls the real test API: pnpm test:razorpay runs them.
-    exclude: [...configDefaults.exclude, "tests/flows/**", "tests/razorpay/**"],
+    // tests/razorpay and tests/shopify call the real ones: pnpm test:razorpay
+    // and pnpm test:shopify run them.
+    exclude: [
+      ...configDefaults.exclude,
+      "tests/flows/**",
+      "tests/razorpay/**",
+      "tests/shopify/**",
+    ],
     globalSetup: "tests/global-setup.ts",
     setupFiles: "tests/no-secrets.ts",
     testTimeout: 20_000,

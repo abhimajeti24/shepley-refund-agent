@@ -472,7 +472,7 @@ test("a public page says where one is, and links to a shop already open", async 
     ["Sign in", "/sign-in"],
   ]);
   await expect(page.getByRole("contentinfo")).toContainText(
-    "Shepley is in a pilot, by invitation. The sample shop is made up, and no real money moves.",
+    "Shepley is in a pilot, by invitation, and moves no real money. The sample shop is made up.",
   );
 
   await openShop(page);

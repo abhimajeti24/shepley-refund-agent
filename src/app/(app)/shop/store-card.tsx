@@ -2,6 +2,7 @@
 
 import { type ReactNode, useActionState, useEffect } from "react";
 import { Button } from "@/components/button";
+import { KEPT } from "@/daily/kept";
 import type { StoreState } from "@/shop/store";
 import type { ConnectProblem } from "@/shopify/access";
 import { note } from "../(settings)/setting";
@@ -76,14 +77,17 @@ export function StoreCard({
   // Until the browser has left: a second press would undo the first.
   const busy = pending || url !== undefined;
   const off = who === "off";
+  // The deletion runs once a day. Where there is no button, nothing about
+  // connecting again.
+  const goes = (after: string) =>
+    `The names, addresses and messages here are deleted ${after} after that or a little later${off ? "" : ", unless you connect again"}.`;
   const says = {
     new: off
       ? "Shepley isn't set up for this store yet."
       : `Connect ${address}, and Shepley can read the orders of the people who write to you. Shopify also asks you to let Shepley change orders, which it doesn't do yet.`,
     connected: `Connected to ${address}.`,
-    // Where there is no button, nothing about connecting again.
-    lost: `Shopify no longer lets Shepley in. Cases go to a person${off ? "" : " until you connect again"}.`,
-    removed: `The app was removed in Shopify. The names, addresses and messages here are deleted within three days of that${off ? "" : ", unless you connect again"}.`,
+    lost: `Shopify no longer lets Shepley in. Cases go to a person${off ? "" : " until you connect again"}. ${goes(`${KEPT.lostDays} days`)}`,
+    removed: `The app was removed in Shopify. ${goes(`${KEPT.removedHours} hours`)}`,
   };
   const wrong =
     typeof came === "string" ? cannot[came] : problems.get(String(problem));

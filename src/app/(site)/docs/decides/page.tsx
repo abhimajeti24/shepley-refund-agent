@@ -264,6 +264,27 @@ export default function Decides() {
           ),
         },
         {
+          id: "store",
+          title: "In a shop with its own store",
+          body: (
+            <>
+              <p>
+                A shop can be invited to connect its Shopify store. None has
+                been invited yet. Every draft goes to a person there, a plain
+                reply too. {product.name} can only reply there so far. It does
+                not refund or change an order in Shopify yet.
+              </p>
+              <p>
+                When a person approves, {product.name} asks Shopify for the
+                order once more. It does so again right before the reply goes
+                out, if its copy is older than a minute by then. If the order
+                has changed, a person is asked again. That holds for a plain
+                reply too, but not for one that the person wrote.
+              </p>
+            </>
+          ),
+        },
+        {
           id: "twice",
           title: "Never paying twice",
           body: (

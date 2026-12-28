@@ -17,8 +17,9 @@ export default function Pricing() {
       <h1 className="text-3xl font-semibold">Pricing</h1>
       <p className="mt-3 mb-6">
         {product.name} is in a pilot, by invitation. For now payments are a
-        test, and no money moves. You cannot connect your own store yet. A
-        workspace comes with a sample shop.
+        test, and no money moves. A shop can be invited to connect its Shopify
+        store, and none has been yet. Any other workspace comes with a sample
+        shop.
       </p>
       <Numbers
         head={["Plan", "Price a month", "Cases a month"]}

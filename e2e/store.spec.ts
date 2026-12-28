@@ -176,7 +176,7 @@ test.describe("connecting a store", () => {
     expect(await shopify(`removed/${store}`)).toEqual({ status: 200 });
     await page.reload();
     await expect(main(page)).toContainText(
-      "The app was removed in Shopify. The names, addresses and messages here are deleted within three days of that, unless you connect again.",
+      "The app was removed in Shopify. The names, addresses and messages here are deleted 48 hours after that or a little later, unless you connect again.",
     );
     await inspect(page, "a store whose app was removed");
 

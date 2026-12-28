@@ -11,9 +11,10 @@ import { billingWith } from "@/billing/razorpay";
 import type { Role } from "@/crew/models";
 import { promptsFor, supervisorTools } from "@/crew/prompts";
 import { runCrew } from "@/crew/run";
+import { KEPT } from "@/daily/kept";
 import { closing, invite, subscription } from "@/db/auth-schema";
 import { withWorkspace } from "@/db/client";
-import { askMails, shopProducts } from "@/db/schema";
+import { askMails, shopCustomers, shopProducts } from "@/db/schema";
 import { gate } from "@/gate/gate";
 import { atLimit, defaultLimits } from "@/gate/limits";
 import { dollars, rupees } from "@/lib/format";
@@ -21,9 +22,16 @@ import { mailLimits } from "@/lib/mail";
 import { product } from "@/lib/product";
 import { execute } from "@/shop/executor";
 import { builtIn, clauseText, limits } from "@/shop/policy";
+import { rowsOf } from "@/shopify/order";
+import { ONE_ORDER, PROBE, SENDER } from "@/shopify/queries";
 import { demo } from "@/site/demo";
-import { mailAfterMinutes, remindAfterHours } from "@/site/docs";
-import { gateRules, grid, promises } from "@/site/facts";
+import {
+  copiedOrders,
+  mailAfterMinutes,
+  remindAfterHours,
+  shownDays,
+} from "@/site/docs";
+import { gateRules, grid, promises, storePromises } from "@/site/facts";
 import {
   applied,
   attacked,
@@ -56,6 +64,7 @@ import recorded from "./fixtures/razorpay-subscription.json";
 import { lateYes } from "./helpers/answers";
 import { calls, says, scripted } from "./helpers/model";
 import { parcel, shop } from "./helpers/shop";
+import { orderAtShopify } from "./helpers/shopify";
 
 // There is no request here. The front page asks for its nonce.
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
@@ -422,7 +431,7 @@ describe("the Privacy page", () => {
     );
     for (const said of [
       "Once you delete the account, its runs are ended and this is deleted within minutes.",
-      "If that fails, it is tried again when a visitor opens a guest shop an hour or more later.",
+      "If that fails, it is tried again every day, and when a visitor opens a guest shop an hour or more later.",
       "For runs that began on 25 December 2026 or before, the 66 days still hold.",
       "for up to a year, also after a shop or an account is deleted.",
     ])
@@ -524,7 +533,7 @@ describe("the Privacy page", () => {
     ]);
     for (const said of [
       "Once you delete the workspace, the site cancels its subscription at Razorpay, about a minute later.",
-      "If Razorpay does not answer, the site tries again a few times, and after that when a visitor opens a guest shop an hour or more later.",
+      "If Razorpay does not answer, the site tries again a few times, and after that every day, and when a visitor opens a guest shop an hour or more later.",
       "Until that is done, it keeps the subscription\u2019s id.",
     ])
       expect(privacy).toContain(said);
@@ -552,6 +561,87 @@ describe("the Privacy page", () => {
       expect(privacy).toContain(said);
   });
 
+  describe("a shop that connects its store", () => {
+    const said = (all: string[]) => {
+      const page = privacy.replaceAll("\u2019", "'");
+      for (const one of all) expect(page).toContain(one);
+    };
+    const source = (file: string) => readFileSync(file, "utf8");
+    const sql = source("drizzle/0032_blank_case.sql");
+
+    test("what is copied is named, and what is not", () => {
+      // Whatever a query asks more, the page has to say first.
+      expect(SENDER).toContain("id displayName createdAt");
+      expect(`${SENDER}${ONE_ORDER}${PROBE}`).not.toMatch(
+        /address1|street|city|zip|phone|note\b|shippingAddress|billingAddress|clientIp/i,
+      );
+      expect(Object.keys(getTableColumns(shopCustomers)).sort()).toEqual([
+        "copiedAt",
+        "createdAt",
+        "email",
+        "id",
+        "name",
+        "workspaceId",
+      ]);
+      // Four digits, however many Shopify gives.
+      const order = orderAtShopify();
+      order.transactions[2].paymentDetails = { number: "4000001234564242" };
+      const rows = rowsOf(order, { currency: "USD", taxesIncluded: false });
+      expect(rows.order.cardLast4).toBe("4242");
+      expect(JSON.stringify(rows)).not.toContain("123456");
+      said([
+        "their name, their email address, their number at Shopify, and since when the store has known them",
+        `up to ${copiedOrders} of their orders from the last ${shownDays} days`,
+        "the last four digits of the card",
+        "It does not ask for a street address, a phone number or notes.",
+        "the email addresses of up to ten customers",
+      ]);
+      expect(PROBE).toContain("customers(first: 10)");
+    });
+
+    test("what goes and when is what the database does", () => {
+      const { endedDays, removedHours, lostDays } = KEPT;
+      for (const part of [
+        `s.removed_at < now() - interval '${removedHours} hours'`,
+        `s.lost_at < now() - ${lostDays} * interval '24 hours'`,
+        `) < now() - ${endedDays} * interval '24 hours'`,
+      ])
+        expect(sql).toContain(part);
+      said([
+        `${endedDays} days after the last thing that happened in a case that has ended`,
+        `${removedHours} hours after the shop removed the app in Shopify`,
+        `${lostDays} days after Shopify stopped letting Shepley in`,
+        "The deletion runs once a day, and goes on the next day with what it did not get to.",
+        "a case that has not ended keeps its customer's words, however old it is",
+      ]);
+      expect(privacy).not.toMatch(/at the latest/i);
+    });
+
+    test("what stays is named", () => {
+      said([
+        "This stays until the shop deletes its workspace:",
+        "what was proposed and done, with the amount, the number of the order and its items",
+        "who decided what and when",
+        "the customer's number at Shopify and since when the store has known them",
+        "an order on which Shepley did something for a case, with its items, parcels and refunds and the last four digits of the card",
+        "It can quote a customer.",
+        "It stays until the workspace is deleted, also when the shop has stopped using it.",
+      ]);
+      // Nothing in the app deletes an answer.
+      expect(source("drizzle/0012_answers_security.sql")).not.toMatch(
+        /GRANT[^;]*DELETE/i,
+      );
+    });
+
+    test("whom to ask, and who gets none of it", () => {
+      said([
+        "ask the shop. It decides, and we help it.",
+        "For a guest shop, and for a shop with a store of its own, that is deleted when the run ends.",
+        "The site calls no AI model.",
+      ]);
+    });
+  });
+
   test("no exclamation mark, no semicolon and no dash in what it says", () => {
     const prose = privacy.replaceAll("&amp;", "&");
     expect(prose).not.toMatch(/[!;\u2013\u2014]/);
@@ -575,7 +665,7 @@ describe("README.md and SECURITY.md", () => {
     ])
       expect(security).toContain(said);
     for (const said of [
-      "What is still written down an hour later is tried again when the next guest shop is opened",
+      "What is still written down an hour later is tried again once a day, and when the next guest shop is opened",
       "beside what they did and the mails they were sent",
     ])
       expect(security).toContain(said);
@@ -781,7 +871,7 @@ describe("the front page", () => {
   test("every promise links to a test that exists", () => {
     expect(promises).toHaveLength(6);
     const security = renderToStaticMarkup(createElement(Security));
-    for (const { text, file, test: title } of promises) {
+    for (const { text, file, test: title } of [...promises, ...storePromises]) {
       expect(readFileSync(file, "utf8")).toContain(`${title}"`);
       expect(security).toContain(`href="${product.repo}/blob/main/${file}"`);
       for (const said of [text, title]) expect(words(security)).toContain(said);

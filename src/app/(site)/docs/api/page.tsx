@@ -7,6 +7,7 @@ import {
   keyLimits,
   ticketLimits,
 } from "@/api/facts";
+import { KEPT } from "@/daily/kept";
 import { guestLimits } from "@/guest/limits";
 import { env } from "@/lib/env";
 import { actionNames } from "@/lib/format";
@@ -240,9 +241,10 @@ export default function Api() {
                 If you get a status of 500 or above, or no answer at all, send
                 the same request again with the same{" "}
                 <Name>Idempotency-Key</Name>. Until one try gets 201, the ticket
-                may wait with nobody working on it. A second case is never
-                opened. Keep trying for a few minutes: after a fault, the first
-                tries can be refused for about a minute.
+                may wait with nobody working on it. It opens no second case
+                while the first can still be read. Keep trying for a few
+                minutes: after a fault, the first tries can be refused for about
+                a minute.
               </p>
               <p>
                 You choose the <Name>Idempotency-Key</Name>, such as the
@@ -324,15 +326,40 @@ export default function Api() {
                   Plans
                 </Link>
               </p>
+            </>
+          ),
+        },
+        {
+          id: "store",
+          title: "In a shop with its own store",
+          body: (
+            <>
               <p>
-                So far {product.name} knows only the customers and orders of the
-                sample shop.{" "}
+                A shop can be invited to connect its Shopify store. None has
+                been invited yet, and every other shop has the sample customers
+                and orders.{" "}
                 <Link
                   href="/docs/recorded#missing"
                   prefetch={false}
                   className={link}
                 >
                   What is not here yet
+                </Link>
+              </p>
+              <p>
+                {product.name} looks the sender up in that store. A person
+                approves every reply there. {product.name} does not refund or
+                change an order in Shopify yet.
+              </p>
+              <p>
+                The customer&rsquo;s address and messages, and the reply, are
+                deleted {KEPT.endedDays} days after the last thing that happened
+                in a case that has ended, or a little later. If the shop leaves,
+                it is sooner. From then on reading the case gets{" "}
+                <Name>not_found</Name>, so keep in your own system what you
+                need. The same ticket sent again after that opens a new case.{" "}
+                <Link href="/privacy#store" prefetch={false} className={link}>
+                  What is copied, and when it is deleted
                 </Link>
               </p>
             </>

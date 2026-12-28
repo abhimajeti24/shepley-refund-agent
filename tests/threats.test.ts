@@ -4,6 +4,8 @@ import { describe, expect, test } from "vitest";
 import { GET } from "@/app/.well-known/security.txt/route";
 import { defaultLimits } from "@/gate/limits";
 import { product } from "@/lib/product";
+import { RECENT } from "@/shopify/copy";
+import { copiedOrders, shownDays } from "@/site/docs";
 import unnoticed from "../evals/unnoticed.json";
 
 const files = (dir: string): string[] =>
@@ -63,8 +65,10 @@ describe("docs/THREAT-MODEL.md", () => {
       model.match(/(tests|e2e|\.github)\/[\w/.-]+\.(ts|yml)/g) ?? [];
     expect(named.length).toBeGreaterThan(25);
     for (const file of named) expect(existsSync(file), file).toBe(true);
-    const rows = model.split("\n").filter((l) => /^\| [^-]/.test(l));
-    for (const row of rows.slice(1)) expect(row).toMatch(/`(tests|\.github)/);
+    const rows = model
+      .split("\n")
+      .filter((l) => l.startsWith("| ") && !l.startsWith("| Threat |"));
+    for (const row of rows) expect(row).toMatch(/`(tests|\.github)/);
   });
 
   test("its numbers are those the attack tests hold", () => {
@@ -84,6 +88,88 @@ describe("docs/THREAT-MODEL.md", () => {
     expect(model).toContain(
       `after ${defaultLimits.volume.customerActions90d} actions for one customer in 90 days, or once $${defaultLimits.volume.workspaceDailyCents / 100} has gone out`,
     );
+  });
+});
+
+describe("docs/THREAT-MODEL.md on a connected store", () => {
+  const model = readFileSync("docs/THREAT-MODEL.md", "utf8");
+  const rows = model.split("\n").filter((l) => l.startsWith("| "));
+
+  // The start of each row, and the test that shows it, by file and title.
+  test.each([
+    [
+      "A stolen or guessed access to a store",
+      "tests/tenancy.test.ts",
+      "a store stays in its workspace, and the app reads no token of it",
+    ],
+    [
+      "Connecting someone else's store",
+      "tests/shopify-access.test.ts",
+      "another admin's state is refused, and so is one for another workspace",
+    ],
+    [
+      "A forged message that the app was removed",
+      "tests/shopify-webhook.test.ts",
+      "the address that an admin came back to, sent as a message",
+    ],
+    [
+      "A late or repeated message that the app was removed",
+      "tests/shopify-webhook.test.ts",
+      "one triggered before the last connection changes nothing, however late it comes",
+    ],
+    [
+      "A store that hangs, to stop everybody",
+      "tests/shopify-access.test.ts",
+      "while the renewals of a store hang, everybody else can sign in",
+    ],
+    [
+      "An invitation to a store that is used again",
+      "tests/store-invite.test.ts",
+      "an invitation that was used lets nobody in again, also after they were taken out",
+    ],
+    [
+      "An order that says less than happened",
+      "tests/shopify-order.test.ts",
+      "a refund that gave no money back, or not yet",
+    ],
+    [
+      "An order that changes between a yes and what goes out",
+      "tests/store-case.test.ts",
+      "right before a yes goes out an old copy is renewed, and only for that",
+    ],
+    [
+      "A message that keeps the server busy",
+      "tests/store-case.test.ts",
+      "a long message is read at once: %s",
+    ],
+    [
+      "Deleted words that come back",
+      "tests/blank.test.ts",
+      "%s that comes after it is refused",
+    ],
+    [
+      "The address of the daily run, called by a stranger",
+      "tests/daily.test.ts",
+      "whoever makes the headers up gets no more than the schedule does, and learns nothing",
+    ],
+  ])("%s", (threat, file, title) => {
+    const row = rows.find((r) => r.startsWith(`| ${threat} |`));
+    expect(row, "a row of its own").toBeDefined();
+    expect(row).toContain(`\`${file}\``);
+    expect(readFileSync(file, "utf8")).toContain(`"${title}"`);
+  });
+
+  test("the holes of it were never online, and what is open is said", () => {
+    for (const said of [
+      "found in review and were never online",
+      "no longer shows as final sale",
+      "for up to a minute",
+      "Whoever has both the database and the server's key",
+      `the ${copiedOrders} newest orders of the last ${shownDays} days`,
+      "It has not been tried with a real store yet.",
+    ])
+      expect(model).toContain(said);
+    expect(RECENT).toBe(60_000);
   });
 });
 

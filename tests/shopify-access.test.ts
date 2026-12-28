@@ -15,6 +15,7 @@ import Orders from "@/app/(app)/shop/page";
 import { GET } from "@/app/api/shopify/callback/route";
 import { requireMember } from "@/auth/guard";
 import type { Role } from "@/auth/roles";
+import { KEPT } from "@/daily/kept";
 import * as client from "@/db/client";
 import { env } from "@/lib/env";
 import { storeOf } from "@/shop/store";
@@ -1118,6 +1119,9 @@ describe("the card on the orders page", () => {
       ),
     };
   }
+  /** Both say it alike. The deletion runs once a day, so it can be a little later. */
+  const goes = (after: string) =>
+    `The names, addresses and messages here are deleted ${after} after that or a little later`;
   const states = {
     new: {
       set: "connected_at = null",
@@ -1133,13 +1137,13 @@ describe("the card on the orders page", () => {
     lost: {
       set: "connected_at = now(), lost_at = now()",
       says: () =>
-        "Shopify no longer lets Shepley in. Cases go to a person until you connect again.",
+        `Shopify no longer lets Shepley in. Cases go to a person until you connect again. ${goes(`${KEPT.lostDays} days`)}, unless you connect again.`,
       button: "Connect again",
     },
     removed: {
       set: "connected_at = now(), lost_at = now(), removed_at = now()",
       says: () =>
-        "The app was removed in Shopify. The names, addresses and messages here are deleted within three days of that, unless you connect again.",
+        `The app was removed in Shopify. ${goes(`${KEPT.removedHours} hours`)}, unless you connect again.`,
       button: "Connect again",
     },
   };
@@ -1179,8 +1183,8 @@ describe("the card on the orders page", () => {
     for (const [state, words] of Object.entries({
       new: "Shepley isn't set up for this store yet.",
       connected: `Connected to ${address}. ${now}`,
-      lost: `Shopify no longer lets Shepley in. Cases go to a person. ${now}`,
-      removed: `The app was removed in Shopify. The names, addresses and messages here are deleted within three days of that. ${now}`,
+      lost: `Shopify no longer lets Shepley in. Cases go to a person. ${goes("30 days")}. ${now}`,
+      removed: `The app was removed in Shopify. ${goes("48 hours")}. ${now}`,
     })) {
       await change(shop, states[state as keyof typeof states].set);
       for (const headers of askers) {

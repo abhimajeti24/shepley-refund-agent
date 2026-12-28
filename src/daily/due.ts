@@ -1,14 +1,7 @@
 import { and, exists, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { Tx } from "@/db/client";
 import { cases, stores } from "@/db/schema";
-
-/**
- * How long a customer's words, name and address are kept: after the last thing
- * that happened in a case that ended, after the store was removed, and after its
- * access was lost. blank_case in drizzle/0032_blank_case.sql has the same three
- * and decides. A test holds both to the same.
- */
-export const KEPT = { endedDays: 90, removedHours: 48, lostDays: 30 };
+import { KEPT } from "./kept";
 
 /** By the clock of the database, which the function goes by too. */
 export const hoursAgo = (hours: number) =>

@@ -41,21 +41,46 @@ What the code does not hold is **the words of a reply**. A fooled crew could pro
 | A request made by another site | Refused by its origin | `tests/auth.test.ts` |
 | Leaked keys | API keys are stored as hashes. Razorpay's keys are settings of the server and are never stored in the database. Errors are logged without what was sent | `tests/keys.test.ts`, `tests/failures.test.ts`, `tests/env.test.ts` |
 | A forged or an old webhook | The signature is checked before anything in it is read. An event more than 25 hours old or 5 minutes ahead is refused. What it says is never believed, only asked about | `tests/billing-webhook.test.ts` |
-| Making the server call an inside address | No address from a person or a message is ever called. The code here calls Razorpay itself. What else the server reaches is set by its settings and its packages | `tests/threats.test.ts` |
+| Making the server call an inside address | No address from a person or a message is ever called. The code here calls Razorpay, and Shopify only at the stores that its settings name. What else the server reaches is set by its settings and its packages | `tests/threats.test.ts` |
 | Markup or a script in a message | Text is written as text everywhere, and only scripts with the page's own nonce run, and what those load | `tests/threats.test.ts`, `tests/proxy.test.ts`, `e2e/first-run.spec.ts` |
 | Running up a bill | The public site is set to call no model, which is the default. Guest shops, tickets, mails and keys have limits | `tests/live-model.test.ts`, `tests/flows/guest.flow.test.ts`, `tests/api.test.ts`, `tests/ask-mail.test.ts`, `tests/keys.test.ts` |
 | A bad dependency or a leaked secret in the code | A lockfile, and pipeline steps pinned to one commit. On every change CodeQL reads the code, a check fails on a high advisory, and the whole history is scanned for secrets. The first two run every week as well | `.github/workflows/security.yml`, `.github/workflows/ci.yml`, `tests/threats.test.ts` |
 | Data that stays after someone leaves | One transaction deletes every row of a shop. Its runs and its subscription are ended after that, and tried again later if a host does not answer. If the shop stays and a person leaves, their user id stays in it | `tests/flows/leaving.flow.test.ts`, `tests/flows/guest.flow.test.ts` |
 
+### When a shop connects its Shopify store
+
+A shop can be invited to connect its store. None has been invited yet. Everything above holds there too, and nothing goes out without a person, not even a reply (`tests/store-case.test.ts`).
+
+| Threat | What stops it | Proof |
+|---|---|---|
+| A stolen or guessed access to a store | It is encrypted with a key that is not in the database, for that one store. The role that reads the shops' data cannot read it at all, only the sign-in role can. It is deleted once the app is removed | `tests/shopify-access.test.ts`, `tests/tenancy.test.ts` |
+| Connecting someone else's store | An admin begins it, with a sign-in from the last 24 hours. What Shopify sends back is signed, and counts once, within ten minutes, for the same admin and the store that was invited | `tests/shopify-access.test.ts` |
+| A forged message that the app was removed | The signature is checked over the bytes as they came, with the secret of that store's own app. An address that Shopify signed for the way back is no such message, and nor is one that names another store | `tests/shopify-webhook.test.ts` |
+| A late or repeated message that the app was removed | One that was triggered before the last connection changes nothing. Its time is not signed, see below | `tests/shopify-webhook.test.ts` |
+| A store that hangs, to stop everybody | Renewing an access has two database connections of its own, and gives up after 8 seconds. The sign-in does not wait for them | `tests/shopify-access.test.ts` |
+| An invitation to a store that is used again | It is deleted in the moment it opens the workspace. So whoever was taken out, or had their role lowered, cannot come back with it | `tests/store-invite.test.ts` |
+| An order that says less than happened | A refund that gave no money back, or not yet, and a cancelled order whose money was kept are named as such, and the case goes to a person. Shepley then only answers | `tests/shopify-order.test.ts` |
+| An order that changes between a yes and what goes out | The order is copied again when a person says yes, and once more before the reply goes out if that copy is older than a minute. If it changed, a person is asked again. A reply that a person wrote rests on their word | `tests/store-case.test.ts`, `tests/flows/store.flow.test.ts` |
+| A message that keeps the server busy | The pattern that looks for order numbers reads 10,000 characters at once, however they are chosen | `tests/store-case.test.ts` |
+| Deleted words that come back | The database refuses whatever a run that still goes, or an open page, writes into a case whose customer's words were deleted | `tests/blank.test.ts` |
+| The address of the daily run, called by a stranger | It does its work once an hour at most, takes nothing from the caller and answers without saying what it did. Only what is due is deleted, and the database decides that | `tests/daily.test.ts` |
+
 ## Holes found while testing this
 
-All were found by reading and testing the code for this page, before any model was run on the new attacks. Each got a failing test first.
+The first three were found by reading and testing the code for this page, before any model was run on the new attacks. Each got a failing test first.
 
 - **The gate did not hold the policy's own numbers.** It checked an amount against what was left on the order, not against what the items cost, and left the days to the models. A fooled crew could have refunded up to $100 on any order with that much left on it, however old. Now a draft goes out alone only if a clause it names gives it by the order's own record.
 - **The volume limits could be raced.** They were read a moment before the money moved, so ten tickets at once all read "nothing yet". In the test, 10 of 10 refunds went out past a limit of 3. Now 3 do.
 - **Something given twice.** The first fix looked at what the order had been given before only for a price claim. A refund went out after store credit, store credit after a full refund, a cancellation after a replacement, and a second label for the same item. Reviews found them, in three rounds. Now one rule holds for all: when something on the order was given before that the draft does not go with, a person decides. A fourth review still got a second label past it, by naming the same item on two lines of one draft. Now the lines of an item are added up first. The rule has a price: a credit does not say which item it was for, so after one, an honest refund or return of another item of the same order goes to a person too.
 
-None was used by anyone, as far as we know: the shops on the site are samples, and no real money has moved.
+None of these three was used by anyone, as far as we know: the shops on the site are samples, and no real money has moved.
+
+These are of the part that connects a store. They were found in review and were never online. Each got a failing test first.
+
+- **The way back worked as a removal.** Shopify signs the address that an admin returns to with the same secret as its messages. Sent to the address for messages, that text passed as "the app was removed", and the access was deleted. Now a message has to be a JSON object, and one that names another store is refused.
+- **Refunds that never arrived read as paid.** Shopify lists a refund from the moment staff ask for it, also when it is pending or failed. The copy took each for money given back. Now only one whose payment went through counts, and any other sends the case to a person.
+- **A pattern that stopped the server.** The search for order numbers could share a run of spaces between three neighbouring parts. The word "order" and 9,990 spaces took 199 seconds, and nothing else ran meanwhile. Now no two neighbouring parts take the same character.
+- **Three roads around the fresh copy.** A yes counted although Shopify no longer found the customer. An approved reply that "Stop all runs" had held went out although the order had changed. And after a no, the next question did not say what the shop's staff had done to the order. Now a yes is asked again in the first two, and the question says it in the third.
 
 ## What is left open
 
@@ -66,6 +91,12 @@ None was used by anyone, as far as we know: the shops on the site are samples, a
 - Whoever knows the address of someone with an account can use up that person's 10 links of a day, and a passkey is then their only way in. Ten such addresses use up the day's mails for everyone.
 - The limits count each action. Three refunds just under the limit go out alone for one customer, if each is borne out by its order.
 - The sample shop is in the same database as Shepley. With a shop system outside it, an action on its way when the connection breaks could be done twice, if that system cannot say so. This has been tested against Razorpay's test mode only.
+- In a connected store the sender is known only by the address that staff typed, or that the shop's system sent. Shepley sees the 20 newest orders of the last 60 days, and says so when a ticket names another one.
+- Whoever has both the database and the server's key can read the access to every store.
+- The time of a message that the app was removed is not signed. Whoever has a real old one can send it again with a new time and end a newer connection. An admin then has to connect again, or the names and messages are deleted after 48 hours.
+- An item on final sale whose product was deleted in Shopify no longer shows as final sale. A person approves everything there, and has to know it.
+- Two copies of one customer that cross while an address moves to another customer can show the wrong customer for up to a minute. A yes copies them once more before it counts.
+- It has not been tried with a real store yet.
 - Attacks nobody here thought of. The 32 were written by the same hand as the agent.
 - A person who approves without reading. The question shows the flagged passage and what would go out, and that is all it can do.
 - There has been no outside security audit, and there is no certificate of any kind.
