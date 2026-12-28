@@ -8,7 +8,6 @@ import { POST as webhook } from "@/app/api/shopify/webhooks/route";
 import type { Choice } from "@/asks/asks";
 import { askDetail } from "@/asks/queries";
 import { askWords } from "@/asks/words";
-import { crewModels, type Role } from "@/crew/models";
 import { type Tx, withWorkspace } from "@/db/client";
 import {
   asks,
@@ -26,13 +25,13 @@ import type { Currency } from "@/shop/store";
 import { copyFor } from "@/shopify/copy";
 import { type Misfit, misfits, misfitWords } from "@/shopify/order";
 import { refundAtShopify } from "../../e2e/shopify-stand-in";
+import { crew, drafts, reply } from "../helpers/crew";
 import { owner } from "../helpers/db";
-import { toolUse } from "../helpers/model";
 import {
   amount,
   inRupees,
-  lately,
   type orderAtShopify,
+  plain,
   rowOf,
 } from "../helpers/shopify";
 
@@ -44,32 +43,6 @@ const shopify = await vi.hoisted(async () =>
 shopify.deliver = (message) => webhook(message);
 afterAll(() => shopify.close());
 
-let ids = 0;
-/** One recorded answer for one of the crew's roles. */
-const answered = (
-  role: Role,
-  block: object,
-  stopReason: Anthropic.StopReason = "end_turn",
-) =>
-  ({
-    id: `msg_${++ids}`,
-    type: "message",
-    role: "assistant",
-    model: crewModels[role],
-    content: [block],
-    stop_reason: stopReason,
-    usage: { input_tokens: 1000, output_tokens: 100 },
-  }) as unknown as Anthropic.Message;
-const json = (role: Role, value: unknown) =>
-  answered(role, { type: "text", text: JSON.stringify(value) });
-const reply: Proposal = {
-  action: "reply_only",
-  orderNumber: 1007,
-  lines: [],
-  amountCents: null,
-  clauses: [],
-  reply: "Which of the two hats is torn?",
-};
 const refund: Proposal = {
   action: "refund",
   orderNumber: 1007,
@@ -78,36 +51,9 @@ const refund: Proposal = {
   clauses: ["4.1"],
   reply: "Your refund is on its way.",
 };
-const drafts = (proposal: Proposal) => [
-  answered(
-    "supervisor",
-    toolUse("draft", { goal: "Ask which hat.", open: null, answers: [] }),
-    "tool_use",
-  ),
-  json("resolver", proposal),
-  json("checker", { agree: true, problem: null }),
-];
-/** The crew's turns for one ticket, from Intake to an accepted draft. */
-const crew = (proposal = reply, orderNumbers = [1007]) => [
-  json("intake", {
-    intent: "damaged_or_wrong",
-    orderNumbers,
-    claims: ["A hat arrived torn."],
-    requestedOutcome: "refund",
-    steering: { flagged: false, passage: null },
-  }),
-  ...drafts(proposal),
-];
 const TURNS = crew().length;
 
 type Order = ReturnType<typeof orderAtShopify>;
-/** With nothing on final sale, or the policy's own question about damage is first. */
-function plain(number?: number): Order {
-  const order = lately(number);
-  for (const line of order.lineItems.nodes)
-    line.product = { productType: "Hats", tags: [] };
-  return order;
-}
 /** A connected store with one order, and a ticket of who placed it, not started. */
 async function store({
   order = plain(),

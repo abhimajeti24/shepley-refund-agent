@@ -197,7 +197,7 @@ pnpm dev
 
 Open http://localhost:3000 and press **Open a guest shop**, or sign in at `/sign-in` with any email address. Nothing is sent: the message, with its link, is added to `.local/outbox.jsonl`. With `MAIL_TRANSPORT=resend` a sign-in link goes only to someone who has an account or is invited: `pnpm invite ADDRESS` invites, `pnpm invite --remove ADDRESS` takes it back, and `pnpm invite` lists everyone.
 
-`pnpm stop` stops every shop that has a store of its own, at once and without a deployment. Nothing goes out there, nobody can approve anything there, and no case of any shop goes to a model. A model that is at work on a case at that moment still finishes it. `pnpm stop --off` lets them go on, and `pnpm stop --status` says which it is. Sample shops go on. It changes the database of `DATABASE_URL_OWNER`, from the shell or else from `.env.local`, and names it first. If your live site has another database than `.env.local`, set that address in the shell.
+`pnpm stop` stops every shop that has a store of its own, at once and without a deployment. Nothing goes out there, nobody can approve anything there, and no case of any shop goes to a model: a person gets it. A model that is at work on a case at that moment still finishes it. `pnpm stop --off` lets them go on, and `pnpm stop --status` says which it is. Sample shops go on. It changes the database of `DATABASE_URL_OWNER`, from the shell or else from `.env.local`, and names it first. If your live site has another database than `.env.local`, set that address in the shell.
 
 ## Test it
 

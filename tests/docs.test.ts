@@ -725,7 +725,7 @@ describe("a shop with a store of its own", () => {
       "If the order that the reply is about has changed, a person is asked again. Where it is not clear which order that is, nothing is compared. Nor is a reply that the person wrote.",
       "It does not refund or change an order in Shopify yet.",
       // tests/site-stop.test.ts and tests/flows/stop.flow.test.ts for this one.
-      "Whoever runs this site can stop Shepley for all these shops at once. Until that ends nothing can be approved there. A reply that was approved and has not gone out yet comes back as a question. A person can still decline a draft or take a case over.",
+      "Whoever runs this site can stop Shepley for all these shops at once. Until that ends nothing can be approved there. Meanwhile no new case is read by a model, and a person gets it. A reply that was approved and has not gone out yet comes back as a question. A person can still decline a draft or take a case over.",
     ])
       expect(page("/docs/decides")).toContain(said);
   });

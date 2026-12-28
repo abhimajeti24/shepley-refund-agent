@@ -275,7 +275,8 @@ export const ordersUnknown = async (tx: Tx, caseId: string, rule: string) =>
 
 /**
  * What is asked when there is no more recording, no model, or no order that one
- * may be asked about.
+ * may be asked about. Not `shopify_down`, `site_stopped` or `ai_stopped`: those
+ * pass, and then the crew can go on.
  */
 const nobodyReads = [
   "recording_over",

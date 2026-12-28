@@ -298,20 +298,24 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
   // Anyone can send a ticket, so having a key is not enough to spend with it.
   // Stopped in a sample shop too: every call to a real model costs money.
   // ponytail: looked at before the first call only. A case that is at work when
-  // the stop comes makes the rest of its calls, for a minute or so. To cut it
-  // off, look again before each one.
+  // the stop comes makes the rest of its calls, for up to the three minutes that
+  // a run may take. To cut it off, look again before each one.
   else if (live && !found.stopped) client = new Anthropic();
   else {
-    const ask = {
-      proposalId: null,
-      rule: "model_unavailable",
-      question: "No model is connected here, so this one is yours.",
-      found: [],
-      wouldDo: "",
-    };
-    if (live)
-      ask.question = "Shepley's AI is stopped right now, so this one is yours.";
-    return { ask };
+    const nobody = { proposalId: null, found: [], wouldDo: "" };
+    // Two rules, as only the stop ends: a no brings the case back to the crew.
+    // It can be read days later, so it says how it was.
+    const ask = live
+      ? {
+          rule: "ai_stopped",
+          question:
+            "Shepley's AI was stopped when this case came to it, so this one is yours.",
+        }
+      : {
+          rule: "model_unavailable",
+          question: "No model is connected here, so this one is yours.",
+        };
+    return { ask: { ...nobody, ...ask } };
   }
   const opts = {
     workspaceId,
@@ -517,7 +521,7 @@ async function aboutStep(
         "You stopped this before it went out. What should happen instead?",
       unable: "This could not be carried out. What should happen?",
       site_stopped:
-        "Shepley is stopped for all shops right now. Nothing went out.",
+        "Shepley was stopped for all shops before this went out. Nothing went out.",
     }[rule],
     found: changes.length ? [orderChanged, ...changes] : [],
     wouldDo: inWords(p, currency),

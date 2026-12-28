@@ -284,9 +284,10 @@ export default function Decides() {
               </p>
               <p>
                 Whoever runs this site can stop {product.name} for all these
-                shops at once. Until that ends nothing can be approved there. A
-                reply that was approved and has not gone out yet comes back as a
-                question. A person can still decline a draft or take a case
+                shops at once. Until that ends nothing can be approved there.
+                Meanwhile no new case is read by a model, and a person gets it.
+                A reply that was approved and has not gone out yet comes back as
+                a question. A person can still decline a draft or take a case
                 over.
               </p>
             </>

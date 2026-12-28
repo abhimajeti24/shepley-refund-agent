@@ -4,7 +4,11 @@ import { desc, eq } from "drizzle-orm";
 import pg from "pg";
 import { afterAll, afterEach, describe, expect, test, vi } from "vitest";
 import { openCase } from "@/agent/cases";
+import { story } from "@/app/(app)/cases/[id]/story";
 import { type Choice, decide, factsOf, openAsk } from "@/asks/asks";
+import { askMail } from "@/asks/mail";
+import { askDetail } from "@/asks/queries";
+import { askWords } from "@/asks/words";
 import type { Member } from "@/auth/guard";
 import { type Tx, withWorkspace } from "@/db/client";
 import {
@@ -471,8 +475,9 @@ describe("a run, while the site is stopped", () => {
     expect(await caseFlow(s.workspaceId, s.caseId)).toBe("taken_over");
     expect(made).not.toHaveBeenCalled();
     expect(await newest(s)).toMatchObject({
-      rule: "model_unavailable",
-      question: "Shepley's AI is stopped right now, so this one is yours.",
+      rule: "ai_stopped",
+      question:
+        "Shepley's AI was stopped when this case came to it, so this one is yours.",
       proposalId: null,
     });
     // The switch alone made the difference.
@@ -487,8 +492,31 @@ describe("a run, while the site is stopped", () => {
     await stop();
     await caseFlow(s.workspaceId, s.caseId);
     expect(await newest(s)).toMatchObject({
+      rule: "model_unavailable",
       question: "No model is connected here, so this one is yours.",
     });
+  });
+
+  test("why is said in words that hold during the stop and after it, on the page, in the mail and in the history", async () => {
+    live();
+    const s = await store();
+    await stop();
+    await caseFlow(s.workspaceId, s.caseId);
+    const { id, rule } = await newest(s);
+    const [detail, told] = await s.in(async (tx) => [
+      await askDetail(tx, id),
+      await story(tx, s.caseId, who),
+    ]);
+    expect(detail && askWords(detail).why).toEqual([
+      "I can't work on a case while my AI is stopped.",
+    ]);
+    expect(askMail({ id, rule }, null, "first").text).toContain(
+      "Why: Shepley's AI was stopped when this case came to it.",
+    );
+    const asked = told?.entries.map((e) => e.text) ?? [];
+    expect(asked).toContain("Asked: Shepley's AI was stopped");
+    // The sample shop's words, which are for where there is none.
+    expect(JSON.stringify([detail, asked])).not.toMatch(/model is connected/);
   });
 
   test("a recording plays", async () => {

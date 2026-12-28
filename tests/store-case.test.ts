@@ -1103,6 +1103,7 @@ describe("nothing but a reply, and only by a person", () => {
   test.each([
     "shopify_down",
     "site_stopped",
+    "ai_stopped",
   ])("%s: a no with a reason tries again", async (rule) => {
     const s = await store();
     const { id } = await s.in((tx) =>
@@ -1252,6 +1253,7 @@ describe("why a question was asked, in the history of its case", () => {
           ["shopify_down", 1],
           ["store_gone", 1],
           ["site_stopped", 1],
+          ["ai_stopped", 1],
           ["unable", 1],
         ],
         -1,
@@ -1261,6 +1263,7 @@ describe("why a question was asked, in the history of its case", () => {
       "Asked: the orders could not be copied from Shopify",
       "Asked: Shopify no longer lets it in",
       "Asked: Shepley was stopped for all shops",
+      "Asked: Shepley's AI was stopped",
       "Asked: the shop couldn't carry it out",
     ]);
   });
@@ -1833,6 +1836,7 @@ describe("the page of a question", () => {
       "shopify_down",
       "store_gone",
       "site_stopped",
+      "ai_stopped",
       "does_not_fit",
       "unseen_order",
     ])
