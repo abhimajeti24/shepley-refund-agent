@@ -23,6 +23,7 @@ import {
   factsAllowed,
   factsOf,
   openAsk,
+  ordersUnknown,
 } from "@/asks/asks";
 import { byHand } from "@/asks/by-hand";
 import { type MailKind, mailAsk, wanting } from "@/asks/mail";
@@ -54,7 +55,7 @@ import { execute } from "@/shop/executor";
 import { stopped } from "@/shop/stop";
 import { currencyOf, storeOf } from "@/shop/store";
 import { cannotSee, orderBehind, unseen } from "@/shopify/seen";
-import { beforeCrew, beforeSending, NOT_COPIED } from "./before-crew";
+import { beforeCrew, beforeSending } from "./before-crew";
 
 // What the single agent runs on, for the cases it started.
 const MODEL = "claude-opus-5-5";
@@ -558,7 +559,7 @@ async function openAskStep(
     let restsOn: number | null = null;
     if (await storeOf(tx)) {
       // What Shopify shows is not known while it cannot be asked.
-      const missing = NOT_COPIED.includes(question.rule)
+      const missing = (await ordersUnknown(tx, caseId, question.rule))
         ? []
         : await unseen(tx, caseId);
       if (missing.length && question.question !== cannotSee(missing))

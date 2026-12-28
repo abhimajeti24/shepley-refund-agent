@@ -239,6 +239,32 @@ export type DecideResult =
   | { ok: false; why: "order_changed"; changes: string[]; facts: Facts }
   | { ok: false; why: "refused"; problem: string };
 
+/** The rules of the questions that are asked because Shopify could not be. */
+const NOT_COPIED = ["store_gone", "shopify_down"];
+/**
+ * Whether it may be that Shopify never said who wrote this case of a store, now
+ * that a question with this rule is asked. No customer is written down without a
+ * copy, and a run can also break before it makes one.
+ */
+export async function neverCopied(tx: Tx, caseId: string, rule: string) {
+  const [c] = await tx
+    .select({ customerId: cases.customerId })
+    .from(cases)
+    .where(eq(cases.id, caseId));
+  if (c?.customerId) return false;
+  const before = [...NOT_COPIED, "broken"];
+  return (
+    before.includes(rule) ||
+    (await tx.$count(
+      asks,
+      and(eq(asks.caseId, caseId), inArray(asks.rule, before)),
+    )) > 0
+  );
+}
+/** Whether what Shopify shows is not known now, though it may have been before. */
+export const ordersUnknown = async (tx: Tx, caseId: string, rule: string) =>
+  NOT_COPIED.includes(rule) || (await neverCopied(tx, caseId, rule));
+
 /**
  * What is asked when there is no more recording, no model, or no order that one
  * may be asked about.

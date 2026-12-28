@@ -16,7 +16,14 @@ import { bookOf } from "@/shop/book";
 import { leftOfLine } from "@/shop/left";
 import { getOrder } from "@/shop/queries";
 import { currencyIn, storeOf } from "@/shop/store";
-import { changedSince, type Facts, factsByOrder, onlyAPerson } from "./asks";
+import { SHOWN_DAYS } from "@/shopify/queries";
+import {
+  changedSince,
+  type Facts,
+  factsByOrder,
+  neverCopied,
+  onlyAPerson,
+} from "./asks";
 import { byHand } from "./by-hand";
 import { citedWords } from "./words";
 
@@ -149,16 +156,22 @@ async function ownOrders(
   });
 }
 
-/** Why there is no order of the sender's to choose, in a sentence. */
+/** Why a store has no order to choose, in a sentence. */
+export const noneInStore = {
+  none: `Shopify shows no order of this customer from the last ${SHOWN_DAYS} days.`,
+  nobody:
+    "Shopify knows no customer with this address, so there is no order to change.",
+  down: "The orders could not be copied from Shopify, so they are not known.",
+  gone: "Shopify no longer lets Shepley in, so the orders are not known.",
+};
+
+/** The same in a sample shop. */
 async function whyNoOrder(
   tx: Tx,
   { customerId, fromEmail }: { customerId: string | null; fromEmail: string },
 ): Promise<string> {
   if (customerId)
-    // They were left out above, so any that there are, are hidden.
-    return (await tx.$count(shopOrders, eq(shopOrders.customerId, customerId)))
-      ? "None of this customer's orders were in the last copy from Shopify."
-      : "This customer has no orders, so there is none to change.";
+    return "This customer has no orders, so there is none to change.";
   const same = await tx.$count(
     shopCustomers,
     sql`lower(${shopCustomers.email}) = lower(${fromEmail})`,
@@ -236,6 +249,13 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
           proposal?.orderNumber ?? null,
         )
       : [];
+  const unasked =
+    open && store !== null && (await neverCopied(tx, ask.caseId, ask.rule));
+  const none = () => {
+    if (!store) return whyNoOrder(tx, row);
+    if (unasked) return noneInStore.down;
+    return row.customerId ? noneInStore.none : noneInStore.nobody;
+  };
   return {
     ...row,
     proposal: proposal ?? null,
@@ -248,7 +268,9 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
     /** Whether an answer or a no would be read by nobody. */
     onlyAPerson: await onlyAPerson(tx, ask.caseId),
     orders,
-    noOrder: canFinish && !orders.length ? await whyNoOrder(tx, row) : null,
+    noOrder: canFinish && !orders.length ? await none() : null,
+    /** Whether Shopify may never have said who wrote. */
+    unasked,
     order,
     /** What every amount of it is in. */
     currency: currencyIn(store),

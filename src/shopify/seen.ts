@@ -5,6 +5,7 @@ import { cases, proposals, shopOrders } from "@/db/schema";
 import { draftOrder } from "@/memory/questions";
 import { parseOrderNumber } from "@/shop/queries";
 import { storeOf } from "@/shop/store";
+import { SHOWN_DAYS } from "./queries";
 
 /**
  * "order 1007", "order number 1007", "order no. 1007", "order: 1007", or only a
@@ -31,12 +32,9 @@ const list = new Intl.ListFormat("en-GB");
 /** "order 1007", or "orders 1007 and 1009". */
 export const orders = (numbers: number[]) =>
   `order${numbers.length > 1 ? "s" : ""} ${list.format(numbers.map(String))}`;
-/**
- * Shopify gives an app like this one the orders of 60 days. An order is as
- * likely missing because the customer placed it with another address.
- */
+/** As likely, the customer placed it with another address. */
 export const cannotSee = (numbers: number[]) =>
-  `I can't see ${orders(numbers)} among this customer's orders of the last 60 days.`;
+  `I can't see ${orders(numbers)} among this customer's orders of the last ${SHOWN_DAYS} days.`;
 
 /** The numbers of the orders that the last copy shows for whoever wrote this case. */
 const shown = async (tx: Tx, caseId: string) =>

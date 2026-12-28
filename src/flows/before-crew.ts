@@ -16,9 +16,6 @@ const yours = (
   found: string[] = [],
 ): Question => ({ proposalId: null, rule, question, found, wouldDo: "" });
 
-/** The rules of the questions that are asked because Shopify could not be. */
-export const NOT_COPIED = ["store_gone", "shopify_down"];
-
 /**
  * What goes to a person when Shopify could not be asked, or null when it was.
  * Throws when it did not answer, so that the step tries again, until its last

@@ -493,6 +493,26 @@ test("going back from the case does not lead to the form that opened it", async 
   await expect(field(page, "Message")).toHaveValue("");
 });
 
+test("an order that is too old: the form says what Shopify shows, and not that there is none", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await atForm(page);
+  await field(page, "Message").fill("Where is order 1003?");
+  await button(page, "Open a case").click();
+  await expect(page).toHaveURL(/\/cases\/case_/);
+  await page.goto("/asks");
+  await expect(main(page)).toContainText("I can't see order 1003", {
+    timeout: 30_000,
+  });
+  await openAsk(page);
+  await button(page, "Finish it yourself").click();
+  await expect(main(page).getByLabel("Action")).toHaveAccessibleDescription(
+    "Shopify shows no order of this customer from the last 60 days.",
+  );
+  await inspect(page, "finishing a case whose order is too old");
+});
+
 test("once the access is over no ticket is taken, and every screen leads to connecting again", async ({
   page,
   browser,
@@ -512,7 +532,17 @@ test("once the access is over no ticket is taken, and every screen leads to conn
     "Shopify no longer lets me in, so this one is yours.",
     { timeout: 30_000 },
   );
+  await openAsk(asks);
+  // Nobody could look, so nothing is said of the customer.
+  const unknown =
+    "Shopify no longer lets Shepley in, so the orders are not known.";
+  await expect(main(asks).getByText(unknown)).toBeVisible();
   await inspect(asks, "a question of a store whose access is over");
+  await button(asks, "Finish it yourself").click();
+  await expect(main(asks).getByLabel("Action")).toHaveAccessibleDescription(
+    unknown,
+  );
+  await inspect(asks, "finishing a case once the access is over");
 
   // The form was opened before that was known.
   await button(page, "Open a case").click();
@@ -570,6 +600,14 @@ async function openCase(page: Page) {
   await button(page, "Open a case").click();
   await expect(page).toHaveURL(/\/cases\/case_/);
   return new URL(page.url()).pathname;
+}
+/** Opens the one question on a page of its own, which is all that a phone shows. */
+async function openAsk(page: Page) {
+  await page
+    .getByRole("navigation", { name: "Asks" })
+    .getByRole("link")
+    .click();
+  await expect(page).toHaveURL(/\/asks\/ask_/);
 }
 /** Writes the reply on the ask that is open, and says yes to it. */
 async function reply(page: Page, text: string) {
