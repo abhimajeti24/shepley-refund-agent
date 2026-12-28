@@ -517,6 +517,29 @@ describe.concurrent("a ticket of a real store", () => {
     await ended(runId);
   });
 
+  test("a reply that is stopped before Shopify was ever asked: still nothing is said of what can be seen", async () => {
+    const s = await store({ message: "Where is order 1007?" });
+    await shopify.remove(s.address);
+    const runId = await s.start();
+    const ask = await s.asked();
+    const proposal = { ...reply, orderNumber: null, reply: "We will look." };
+    expect(
+      await s.answer(ask.id, {
+        choice: "change",
+        proposal,
+        seenHash: "",
+        facts: null,
+      }),
+    ).toEqual({ ok: true });
+    expect(await undo(s.admin, ask.id)).toBe("undone");
+    const again = await s.asked(ask.id);
+    expect(again).toMatchObject({ rule: "undone", found: [] });
+    expect(await s.answer(again.id, { choice: "take_over" })).toEqual({
+      ok: true,
+    });
+    await ended(runId);
+  });
+
   test("the app is removed while the question waits", async () => {
     const s = await store();
     const runId = await s.start();

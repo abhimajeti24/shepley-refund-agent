@@ -977,7 +977,7 @@ describe("what reads the copied orders", () => {
     s.it.orders = [];
     await s.copy();
     expect(await chosen()).toBe(
-      "None of this customer's orders were in the last copy from Shopify.",
+      "Shopify shows no order of this customer from the last 60 days.",
     );
   });
 

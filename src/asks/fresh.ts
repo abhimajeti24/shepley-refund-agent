@@ -1,6 +1,6 @@
 import type { Store } from "@/shop/store";
 import { RECENT, tryCopy } from "@/shopify/copy";
-import type { AskDetail } from "./queries";
+import { type AskDetail, noneInStore } from "./queries";
 
 /** How long the page waits for Shopify before it shows what there is. */
 const PATIENCE = 8_000;
@@ -33,8 +33,8 @@ function copyToShow(workspaceId: string, caseId: string): Promise<string> {
 }
 
 /**
- * What a page of a question shows, read once more when the order had to be
- * copied first, and with `stale`: what to say when it could not be.
+ * What a page of a question shows, read once more when the orders had to be
+ * copied first, and with `stale`: what to say when they could not be.
  */
 export async function onFreshOrder<
   T extends { detail: AskDetail | null; store: Store | null },
@@ -44,17 +44,35 @@ export async function onFreshOrder<
 ): Promise<T & { stale: string | null }> {
   const found = await read();
   const { detail, store } = found;
+  if (!store || !detail?.open) return { ...found, stale: null };
   // Of a sender without a customer no copy leaves a time, so each would be old.
-  if (
-    !store ||
-    !detail?.open ||
-    !detail.customerId ||
-    Date.now() - +(detail.copiedAt ?? 0) < RECENT
-  )
-    return { ...found, stale: null };
+  // Once Shopify has said that it knows nobody, the page leaves it at that.
+  const old =
+    detail.customerId !== null &&
+    Date.now() - +(detail.copiedAt ?? 0) >= RECENT;
+  if (!old && !detail.unasked) return { ...found, stale: null };
+  /** With this sentence in the form, where it says why there is no order. */
+  const because = (of: T, noOrder: string) => ({
+    ...of,
+    detail: of.detail && {
+      ...of.detail,
+      noOrder: of.detail.noOrder && noOrder,
+    },
+  });
   const ended = await copyToShow(workspaceId, detail.ask.caseId);
-  if (ended !== "down" && ended !== "gone")
-    return { ...(await read()), stale: null };
-  const shows = detail.order || detail.orders.length > 0;
-  return { ...found, stale: shows ? sentences[ended] : null };
+  if (ended !== "down" && ended !== "gone") {
+    const now = await read();
+    // It was asked by now, which nothing but this try knows.
+    const nobody = now.detail?.unasked;
+    return {
+      ...(nobody ? because(now, noneInStore.nobody) : now),
+      stale: null,
+    };
+  }
+  if (detail.order || detail.orders.length)
+    return { ...found, stale: sentences[ended] };
+  // A draft without an order needs none, so nothing is said of any.
+  if (!detail.unasked && !detail.noOrder) return { ...found, stale: null };
+  const stale = noneInStore[ended];
+  return { ...because(found, stale), stale };
 }

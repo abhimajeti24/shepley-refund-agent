@@ -51,6 +51,8 @@ const Money = z.object({ shopMoney: z.object({ amount: z.string() }) });
 const Id = z.string().regex(/\/\d+$/);
 const nodes = <T>(of: z.ZodType<T>) => z.object({ nodes: z.array(of) });
 
+/** Shopify gives an app like this one no order that is older. */
+export const SHOWN_DAYS = 60;
 /** Whoever has this address, in small letters, and their newest orders. */
 export const SENDER = `query Sender($email: String!) {
   shop { currencyCode taxesIncluded }

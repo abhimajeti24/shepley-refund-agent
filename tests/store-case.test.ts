@@ -31,7 +31,7 @@ import {
   openAsk,
 } from "@/asks/asks";
 import { onFreshOrder } from "@/asks/fresh";
-import { askDetail } from "@/asks/queries";
+import { askDetail, openAsks } from "@/asks/queries";
 import { inWords, orderChanged, questionFor } from "@/asks/question";
 import { askWords } from "@/asks/words";
 import type { Member } from "@/auth/guard";
@@ -55,6 +55,7 @@ import { type Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { type Currency, storeOf } from "@/shop/store";
 import { copyFor } from "@/shopify/copy";
+import { SHOWN_DAYS } from "@/shopify/queries";
 import { namedOrders, orderBehind, unseen } from "@/shopify/seen";
 import { refundAtShopify, WORDS } from "../e2e/shopify-stand-in";
 import { seedAnswer } from "../evals/fixture";
@@ -1619,6 +1620,147 @@ describe("the page of a question", () => {
     t.it.calls = [];
     expect(await one(done.id)).toContain("took over this");
     expect([...s.it.calls, ...t.it.calls]).toEqual([]);
+  });
+
+  describe("why there is no order to choose", () => {
+    const NONE = `Shopify shows no order of this customer from the last ${SHOWN_DAYS} days.`;
+    const NOBODY =
+      "Shopify knows no customer with this address, so there is no order to change.";
+    const UNKNOWN =
+      "The orders could not be copied from Shopify, so they are not known.";
+    const SHUT =
+      "Shopify no longer lets Shepley in, so the orders are not known.";
+    /** Puts what the first copy ended in to a person, as the run does. */
+    async function put(
+      s: Store,
+      question?: Awaited<ReturnType<Store["before"]>>,
+    ) {
+      const asked = question ?? (await s.before(true));
+      if (!asked) throw new Error("the crew may go on");
+      await s.in((tx) => openAsk(tx, { caseId: s.caseId, ...asked }));
+      await opened(s);
+      s.it.calls = [];
+    }
+    /** What the page reads, for who may answer or who may not. */
+    const look = async (s: Store, approver = true) => {
+      const { detail, stale } = await onFreshOrder(s.workspaceId, () =>
+        s.in(async (tx) => {
+          const [first] = await openAsks(tx);
+          return {
+            detail: await askDetail(tx, first.id, approver),
+            store: await storeOf(tx),
+          };
+        }),
+      );
+      return {
+        says: detail?.noOrder,
+        orders: detail?.orders.map((o) => o.number),
+        who: detail?.customer,
+        stale,
+      };
+    };
+    const nobody = { orders: [], who: "mara@example.com" };
+
+    test("the ticket names an order that is too old", async () => {
+      const s = await store([], "Where is order 1003?");
+      await put(s);
+      expect(await list()).toContain("I can't see order 1003");
+      const seen = { says: NONE, orders: [], who: "Mara Example", stale: null };
+      expect(await look(s)).toEqual(seen);
+      expect(s.it.calls).toEqual([]);
+      // Whether there is a newer one by now is not known.
+      await later(s, 61);
+      s.it.next = [503];
+      expect(await look(s)).toEqual({ ...seen, says: UNKNOWN, stale: UNKNOWN });
+      expect(await list()).toContain(UNKNOWN);
+      await later(s, 61);
+      expect(await look(s)).toEqual(seen);
+    });
+
+    test("Shopify was away at the first copy: the page asks once a minute until it is known", async () => {
+      const s = await store();
+      s.it.next = [503];
+      await put(s);
+      s.it.next = [503];
+      const away = { ...nobody, says: UNKNOWN, stale: UNKNOWN };
+      expect(await look(s)).toEqual(away);
+      expect(await look(s)).toEqual(away);
+      expect(await list()).toContain(UNKNOWN);
+      // Who may not answer has no form, and reads it too.
+      expect(await look(s, false)).toEqual({ ...away, says: null });
+      expect(s.it.calls).toEqual(["Sender"]);
+      await later(s, 61);
+      const there = {
+        says: null,
+        orders: [1007],
+        who: "Mara Example",
+        stale: null,
+      };
+      expect(await look(s)).toEqual(there);
+      expect(await look(s)).toEqual(there);
+      expect(await list()).not.toContain(UNKNOWN);
+      expect(s.it.calls).toEqual(["Sender", "Sender", "OneOrder"]);
+    });
+
+    test("it is back, and has nobody with this address: only then the page says so", async () => {
+      const s = await store();
+      s.it.next = [503];
+      await put(s);
+      s.it.customers = [];
+      const asked = { ...nobody, says: NOBODY, stale: null };
+      expect(await look(s)).toEqual(asked);
+      expect(await look(s)).toEqual(asked);
+      expect(s.it.calls).toEqual(["Sender"]);
+      await later(s, 61);
+      s.it.next = [503];
+      expect(await look(s)).toMatchObject({ says: UNKNOWN, stale: UNKNOWN });
+    });
+
+    test("Shopify said so at the first copy: it is asked nothing more", async () => {
+      const s = await store([], "Where is order 1003?");
+      s.it.customers = [];
+      await put(s);
+      expect(await look(s)).toEqual({ ...nobody, says: NOBODY, stale: null });
+      expect(s.it.calls).toEqual([]);
+    });
+
+    test("Shopify lets Shepley in no more, and does again", async () => {
+      const s = await store();
+      s.it.denied = ["customerByIdentifier"];
+      await put(s);
+      expect(await look(s)).toEqual({ ...nobody, says: SHUT, stale: SHUT });
+      expect(await list()).toContain(SHUT);
+      s.it.denied = [];
+      await later(s, 61);
+      expect(await look(s)).toMatchObject({ says: null, orders: [1007] });
+    });
+
+    test("a draft that rests on no order says nothing of any", async () => {
+      const s = await store([orderAtShopify(1007), orderAtShopify(1008)]);
+      await s.copy();
+      await ask(s, { ...reply, orderNumber: null });
+      await later(s, 61);
+      s.it.next = [503];
+      s.it.calls = [];
+      expect(await look(s)).toMatchObject({ says: null, stale: null });
+      expect(s.it.calls).toEqual(["Sender"]);
+    });
+
+    test.each([
+      ["undone", "shopify_down"],
+      ["unable", "store_gone"],
+      // The step broke before it could ask, as when our own database was away.
+      ["broken", "broken"],
+    ])("%s, after %s: nobody has asked Shopify since", async (rule, first) => {
+      const s = await store();
+      const about = { proposalId: null, question: "?", found: [], wouldDo: "" };
+      for (const r of new Set([first, rule]))
+        await put(s, { ...about, rule: r });
+      s.it.next = [503];
+      expect(await look(s)).toMatchObject({ says: UNKNOWN, stale: UNKNOWN });
+      await later(s, 61);
+      expect(await look(s)).toMatchObject({ says: null, orders: [1007] });
+    });
   });
 
   test("a sample shop's page says and asks nothing of it", async () => {
