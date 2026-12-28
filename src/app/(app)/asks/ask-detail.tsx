@@ -65,7 +65,7 @@ function inWords(p: Proposal, cardLast4: string | null, currency: Currency) {
 }
 
 function going(
-  askId: string,
+  { askId, caseId }: { askId: string; caseId: string },
   p: Proposal,
   arrived: Arrival,
   currency: Currency,
@@ -85,7 +85,8 @@ function going(
       ? ["Closing the case with this reply", "The case was not closed."]
       : ["Sending the reply", "Nothing was sent."],
   }[p.action];
-  return { askId, doing, stopped };
+  // Staff who typed the ticket in also send its reply.
+  return { askId, doing, stopped, copyFrom: arrived === "typed" && caseId };
 }
 
 /** Whether a draft names what an action needs: a change adds no order and no item. */
@@ -279,7 +280,7 @@ export function Decide({
     desk.decided(
       "Approved.",
       done.stay ? askId : next,
-      going(askId, shown, arrived, currency),
+      going({ askId, caseId }, shown, arrived, currency),
       done.stay,
     );
   }

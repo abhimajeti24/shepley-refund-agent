@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { keyLimits } from "@/api/facts";
 import { Button } from "@/components/button";
+import { useCopy } from "@/components/copy-text";
 import { TextField } from "@/components/text-field";
 import { useBeforeScripts } from "@/components/use-before-scripts";
 import { day, plural } from "@/lib/format";
@@ -318,20 +319,12 @@ const select = (field: HTMLTextAreaElement | null) => {
 function ShownKey({ made, onDone }: { made: Made; onDone: () => void }) {
   const id = useId();
   const field = useRef<HTMLTextAreaElement>(null);
-  const [copied, setCopied] = useState<boolean | null>(null);
+  const { copy, said } = useCopy(
+    made.key,
+    "It couldn't be copied. The key is selected, so copy it by hand.",
+  );
   // Selected too, so that it can be copied by hand.
   useEffect(() => select(field.current), []);
-
-  async function copy() {
-    setCopied(null);
-    try {
-      await navigator.clipboard.writeText(made.key);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-      select(field.current);
-    }
-  }
 
   return (
     <div className={`mt-4 px-4 py-5 sm:px-6 ${sheet}`}>
@@ -355,17 +348,17 @@ function ShownKey({ made, onDone }: { made: Made; onDone: () => void }) {
       </p>
       <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
         {/* As wide as "Make a key", so that a second click there is not on Done. */}
-        <Button kind="primary" className="min-w-32" onClick={copy}>
+        <Button
+          kind="primary"
+          className="min-w-32"
+          onClick={async () => {
+            if (!(await copy())) select(field.current);
+          }}
+        >
           Copy
         </Button>
         <Button onClick={onDone}>Done</Button>
-        <output className={copied === false ? "text-red" : ""}>
-          {copied === null
-            ? ""
-            : copied
-              ? "Copied."
-              : "It couldn't be copied. The key is selected, so copy it by hand."}
-        </output>
+        {said}
       </div>
     </div>
   );

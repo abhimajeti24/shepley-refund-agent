@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { arrival } from "@/api/arrival";
 import type { Member } from "@/auth/guard";
 import { namesOf } from "@/auth/names";
 import { plans } from "@/billing/plans";
@@ -188,8 +189,13 @@ async function pageOf(tx: Tx, after: Place | null) {
       subject: cases.subject,
       message: cases.message,
       createdAt: cases.createdAt,
-      /** The shop's own number for the ticket. */
-      idempotencyKey: cases.idempotencyKey,
+      /**
+       * The shop's own number for the ticket. Staff who type one give it none:
+       * what is stored then is of the form, and says nothing to them.
+       */
+      idempotencyKey: sql<
+        string | null
+      >`case when ${arrival} = 'api' then ${cases.idempotencyKey} end`,
       state: cases.state,
       crewVersion: cases.agentVersion,
       policyVersion: cases.policyVersion,

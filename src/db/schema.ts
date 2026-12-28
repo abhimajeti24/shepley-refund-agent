@@ -218,7 +218,11 @@ export const cases = pgTable(
     policyVersion: integer("policy_version").notNull().default(1),
     limitsVersion: integer("limits_version").notNull().default(0),
     createdAt: at("created_at").notNull().defaultNow(),
-    /** What the shop's own system sent it under, so a repeat opens no second. */
+    /**
+     * What tells a repeat, so that it opens no second: the key the shop's own
+     * system sent it under, or, marked by `typedKey`, that of the form in which
+     * staff typed it. Null for a sample.
+     */
     idempotencyKey: text("idempotency_key"),
     /** The durable run that works it. */
     runId: text("run_id"),

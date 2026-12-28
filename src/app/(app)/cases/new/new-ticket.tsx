@@ -25,8 +25,9 @@ export const NewTicketLink = ({ className = "" }: { className?: string }) => (
 
 /** What came of a press that opened no case, or none that is known of. */
 type Wrong = { problems?: Problems; problem?: string };
+/** For all that can have failed: a run that did not start is refused for a minute. */
 const AGAIN =
-  "Something went wrong. Press the button once more. It opens no second case.";
+  "Something went wrong, and the ticket may be stored already. Wait a minute, then press the button once more. It opens no second case.";
 
 export function NewTicket({
   workspace,

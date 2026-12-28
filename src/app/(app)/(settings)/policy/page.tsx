@@ -31,11 +31,10 @@ export default async function PolicyPage() {
   );
   const { version, policy } = versions[0] ?? startingPolicy;
   const admin = hasRole(member.role, "admin");
-  const by = store?.policyConfirmedBy;
-  const who = by && (by === member.userId ? "you" : await nameOf(by, member));
-  const confirmed =
-    store?.policyConfirmedAt &&
-    `Confirmed by ${who || "someone"} on ${day(store.policyConfirmedAt)}.`;
+  const { policyConfirmedBy: by, policyConfirmedAt: at } = store ?? {};
+  const confirmed = at
+    ? `Confirmed by ${await nameOf(by ?? "", member, { inside: true })} on ${day(at)}.`
+    : null;
   return (
     <div className="max-w-2xl">
       <h1 className="text-2xl font-semibold">Policy</h1>
@@ -48,7 +47,7 @@ export default async function PolicyPage() {
           key={`${member.workspaceId}-confirm`}
           workspace={member.workspaceId}
           version={version}
-          confirmed={confirmed || null}
+          confirmed={confirmed}
         />
       )}
       {admin ? (

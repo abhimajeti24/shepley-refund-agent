@@ -5,11 +5,11 @@ import { notFound } from "next/navigation";
 import { pageMember } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
-import { firstSteps } from "@/shop/ready";
+import { setUp } from "@/shop/ready";
 import { storeOf } from "@/shop/store";
 import { note } from "../../(settings)/setting";
 import { sheet } from "../../asks/screen";
-import { allDone, FirstSteps } from "../../shop/first-steps";
+import { FirstSteps } from "../../shop/first-steps";
 import { NewTicket } from "./new-ticket";
 
 export const metadata: Metadata = { title: "New ticket" };
@@ -17,11 +17,11 @@ export const metadata: Metadata = { title: "New ticket" };
 /** Where staff of a store type in what a customer wrote to them. */
 export default async function NewTicketPage() {
   const member = await pageMember("/cases/new");
-  const { store, steps } = await withWorkspace(
+  const { store, setup } = await withWorkspace(
     member.workspaceId,
     async (tx) => {
       const store = await storeOf(tx);
-      return { store, steps: await firstSteps(tx, store) };
+      return { store, setup: await setUp(tx, store) };
     },
   );
   if (!store) notFound();
@@ -37,7 +37,7 @@ export default async function NewTicketPage() {
       <h1 className="mt-2 text-2xl font-semibold">New ticket</h1>
       {!hasRole(member.role, "approver") ? (
         <p className={`mt-6 py-3 ${note}`}>Only approvers can take a ticket.</p>
-      ) : allDone(steps) ? (
+      ) : setup.ready ? (
         <div className={`mt-6 px-4 py-5 sm:px-6 ${sheet}`}>
           <NewTicket
             // What was typed for one store is not carried into another.
@@ -47,7 +47,7 @@ export default async function NewTicketPage() {
           />
         </div>
       ) : (
-        <FirstSteps of={steps} admin={hasRole(member.role, "admin")} />
+        <FirstSteps of={setup} admin={hasRole(member.role, "admin")} />
       )}
     </div>
   );

@@ -1,5 +1,6 @@
 import pg from "pg";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { typedKey } from "@/api/arrival";
 import { makeKey } from "@/api/keys";
 import { GET } from "@/app/api/export/route";
 import { requireMember } from "@/auth/guard";
@@ -602,6 +603,23 @@ test("a policy saved, and an answer under it, while the settings are read: neith
   expect(calls.met).toBe(1);
   expect(file.policies.map((p: { version: number }) => p.version)).toEqual([1]);
   expect(file.answers).toEqual([]);
+});
+
+test("a ticket that staff typed has no key in it, and no mark of one", async () => {
+  const ws = await shop();
+  await withWorkspace(ws, (tx) =>
+    tx.update(cases).set({ idempotencyKey: typedKey("form-1") }),
+  );
+  let text = "";
+  for await (const part of exportOf(
+    { userId: "u1", workspaceId: ws, role: "admin" },
+    when(0),
+  ))
+    text += part;
+  expect(JSON.parse(text).cases).toMatchObject([
+    { id: "case1", idempotencyKey: null },
+  ]);
+  expect(text).not.toMatch(/typed|form-1/);
 });
 
 test("a case that comes in while it is read names nothing that the file has not", async () => {

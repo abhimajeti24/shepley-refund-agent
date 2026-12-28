@@ -14,7 +14,11 @@ import { storeOf } from "@/shop/store";
 
 type Field = keyof z.infer<typeof TicketForm>;
 export type Problems = Partial<Record<Field, string>>;
-/** "failed": the same form can be sent again, and leads to one case. */
+/**
+ * "failed": nothing may be stored, or a case whose run did not start. The same
+ * form can be sent again. For about a minute it can fail again, and then it
+ * leads to that one case.
+ */
 export type Sent =
   | { caseId: string }
   | { problems: Problems }

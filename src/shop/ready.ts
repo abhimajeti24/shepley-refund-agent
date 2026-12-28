@@ -1,4 +1,5 @@
 import type { Tx } from "@/db/client";
+import { cases } from "@/db/schema";
 import { newestLimits, startingLimits } from "@/gate/limits";
 import { builtIn } from "./policy";
 import { type Store, storeOf } from "./store";
@@ -7,7 +8,7 @@ import { type Store, storeOf } from "./store";
 export type Step = "connect" | "policy" | "limits";
 
 /** The steps of this store in their order, and which are done. None in a sample shop. */
-export async function firstSteps(
+async function firstSteps(
   tx: Tx,
   store: Store | null,
 ): Promise<{ step: Step; done: boolean }[]> {
@@ -24,6 +25,13 @@ export async function firstSteps(
     steps.push({ step: "limits", done: version !== builtIn.limitsVersion });
   }
   return steps;
+}
+
+/** The same for a screen, which also says whether there were tickets before. */
+export async function setUp(tx: Tx, store: Store | null) {
+  const steps = await firstSteps(tx, store);
+  const ready = steps.every((s) => s.done);
+  return { steps, ready, again: !ready && (await tx.$count(cases)) > 0 };
 }
 
 /** What has to be done before this workspace takes a ticket. */
