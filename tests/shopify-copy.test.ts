@@ -232,6 +232,15 @@ describe("the first copy", () => {
     expect(s.it.calls).toEqual([]);
   });
 
+  test("a case whose customer's words were deleted asks nobody", async () => {
+    const s = await store(orderAtShopify());
+    await owner.query("update cases set blanked_at = now() where id = $1", [
+      s.caseId,
+    ]);
+    expect((await errorOf(s.copy())).message).toMatch(/no such case/);
+    expect(s.it.calls).toEqual([]);
+  });
+
   test("one that is young enough is not made again", async () => {
     const s = await store(orderAtShopify());
     expect(await s.copy(60_000)).toBe("copied");

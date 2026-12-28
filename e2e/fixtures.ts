@@ -12,6 +12,7 @@ import {
 } from "@playwright/test";
 import pg from "pg";
 import type { ModelId } from "../src/agent/cost";
+import { caseOf, someone } from "../tests/helpers/customer";
 import type { Told } from "./razorpay-stand-in";
 
 export { expect };
@@ -300,6 +301,34 @@ export const askedUnder = (askId: string, version: number) =>
      where id = (select case_id from asks where id = $1)`,
     [askId, version],
   );
+
+/**
+ * Opens two cases in this person's store that they approved 91 days ago, and
+ * deletes the customer's words from the first, as `daily` does.
+ */
+export async function blankedCase(owner: string) {
+  const db = new pg.Client({
+    connectionString: process.env.DATABASE_URL_OWNER,
+  });
+  await db.connect();
+  const { rows } = await db.query(shopOf, [owner]);
+  const ws = rows[0].organization_id;
+  const [gone, kept] = [someone(), someone()];
+  await caseOf(db, ws, gone);
+  await caseOf(db, ws, kept, { id: "case2", customer: "c2", orders: [2001] });
+  await db.query(
+    `update decisions set choice = 'approve', reason = null,
+       proposal_id = replace(ask_id, '-a1', '-p1'),
+       user_id = (select id from auth."user" where email = $2)
+     where workspace_id = $1`,
+    [ws, owner],
+  );
+  await db.query("select set_config('app.workspace_id', $1, false)", [ws]);
+  const { rows: said } = await db.query("select blank_case('case1') as done");
+  await db.end();
+  expect(said).toEqual([{ done: true }]);
+  return { gone, kept };
+}
 
 /** Makes a case one that was opened under these versions, 1 and 0 being built in. */
 export async function underVersions(

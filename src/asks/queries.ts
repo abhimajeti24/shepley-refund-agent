@@ -11,6 +11,7 @@ import {
   shopOrders,
   shopProducts,
 } from "@/db/schema";
+import { DELETED } from "@/lib/format";
 import { bookOf } from "@/shop/book";
 import { leftOfLine } from "@/shop/left";
 import { getOrder } from "@/shop/queries";
@@ -29,6 +30,9 @@ export const stillWaits = and(
   newest,
 );
 
+/** Who wrote, for a query that joins the customers too. */
+export const whoWrote = sql<string>`case when ${cases.blankedAt} is null then coalesce(${shopCustomers.name}, ${cases.fromEmail}) else ${DELETED} end`;
+
 /**
  * What waits on a person, oldest first.
  * ponytail: all of it, without pages. A ticket is only taken while the open
@@ -43,7 +47,7 @@ export async function openAsks(tx: Tx) {
       id: asks.id,
       question: asks.question,
       createdAt: asks.createdAt,
-      customer: sql<string>`coalesce(${shopCustomers.name}, ${cases.fromEmail})`,
+      customer: whoWrote,
     })
     .from(asks)
     .innerJoin(cases, eq(cases.id, asks.caseId))
@@ -174,6 +178,7 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
     .select({
       ask: asks,
       state: cases.state,
+      blankedAt: cases.blankedAt,
       subject: cases.subject,
       message: cases.message,
       reported: cases.createdAt,
@@ -181,7 +186,7 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
       copiedAt: shopCustomers.copiedAt,
       fromEmail: cases.fromEmail,
       arrived: arrival,
-      customer: sql<string>`coalesce(${shopCustomers.name}, ${cases.fromEmail})`,
+      customer: whoWrote,
     })
     .from(asks)
     .innerJoin(cases, eq(cases.id, asks.caseId))

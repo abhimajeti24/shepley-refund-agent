@@ -1,0 +1,706 @@
+import { eq, sql } from "drizzle-orm";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { addEvent } from "@/agent/cases";
+import { openAsk } from "@/asks/asks";
+import { usage } from "@/billing/usage";
+import { type Tx, withWorkspace } from "@/db/client";
+import { asks, caseEvents, cases, decisions } from "@/db/schema";
+import { saveProposal } from "@/shop/actions";
+import {
+  caseOf,
+  daysAgo,
+  hoursAgo,
+  placesOf,
+  put,
+  rowsIn,
+  someone,
+  workspaceWith,
+} from "./helpers/customer";
+import { owner } from "./helpers/db";
+import { ownDatabase } from "./helpers/own-database";
+
+/** Calls the function as the app does: with its own role, in this workspace. */
+async function blankAt(url: string, workspaceId: string | null, id: string) {
+  const app = new pg.Client({ connectionString: url });
+  await app.connect();
+  try {
+    await app.query("begin");
+    if (workspaceId)
+      await app.query("select set_config('app.workspace_id', $1, true)", [
+        workspaceId,
+      ]);
+    const { rows } = await app.query("select blank_case($1) as done", [id]);
+    await app.query("commit");
+    return rows[0].done as boolean;
+  } finally {
+    await app.end();
+  }
+}
+const blank = (workspaceId: string | null, id = "case1") =>
+  blankAt(process.env.DATABASE_URL as string, workspaceId, id);
+/** The innermost reason, as the database gives it. */
+const refusal = (work: Promise<unknown>) =>
+  work.then(
+    () => "nothing was refused",
+    (e) => String((e.cause ?? e).message),
+  );
+const connected = {};
+const MINUTE = 1 / (24 * 60);
+
+/** Every place in the database that has something of a customer. */
+const places = [
+  "asks.found",
+  "asks.open",
+  "asks.question",
+  "asks.would_do",
+  "case_events.data",
+  "cases.ask",
+  "cases.from_email",
+  "cases.idempotency_key",
+  "cases.message",
+  "cases.replay",
+  "cases.reply",
+  "cases.subject",
+  "decisions.reason",
+  "proposals.reply",
+  "shop_customers.email",
+  "shop_customers.name",
+];
+
+describe.each([
+  ["may pass over row-level security", false],
+  ["is no superuser, and may not", true],
+])("where the owner of the tables %s", (_, weakOwner) => {
+  let own: Awaited<ReturnType<typeof ownDatabase>> | undefined;
+  let db: pg.Pool = owner;
+  let url = process.env.DATABASE_URL as string;
+  beforeAll(async () => {
+    if (!weakOwner) return;
+    own = await ownDatabase({ weakOwner });
+    url = own.urls.DATABASE_URL;
+    db = new pg.Pool({ connectionString: own.urls.DATABASE_URL_OWNER, max: 2 });
+  }, 60_000);
+  afterAll(async () => {
+    if (db !== owner) await db.end();
+    await own?.drop();
+  });
+
+  test("that is who the function works as", async () => {
+    const { rows } = await db.query(
+      `select r.rolname name, r.rolsuper or r.rolbypassrls passes,
+         (select count(*)::int from pg_class c
+          where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+            and (c.relowner <> p.proowner or not c.relforcerowsecurity)) others
+       from pg_proc p join pg_roles r on r.oid = p.proowner
+       where p.proname = 'blank_case'`,
+    );
+    expect(rows).toEqual([
+      {
+        name: own?.role ?? expect.any(String),
+        passes: !weakOwner,
+        others: 0,
+      },
+    ]);
+  });
+
+  test("nothing of a customer is left in any column of any table, and the rest is", async () => {
+    const who = someone();
+    const ws = await workspaceWith(db, connected);
+    await caseOf(db, ws, who);
+    expect(await placesOf(db, who)).toEqual(places);
+    const before = await rowsIn(db, ws);
+
+    expect(await blankAt(url, ws, "case1")).toBe(true);
+    expect(await placesOf(db, who)).toEqual([]);
+    const after = await rowsIn(db, ws);
+    const only = (table: string) => {
+      const [row, ...more] = before[table];
+      expect(more).toEqual([]);
+      return row;
+    };
+    const { reason: _, ...decided } = before.case_events[3].data as Record<
+      string,
+      unknown
+    >;
+    expect(after).toEqual({
+      ...before,
+      cases: [
+        {
+          ...only("cases"),
+          from_email: "",
+          subject: "",
+          message: "",
+          reply: null,
+          ask: null,
+          replay: null,
+          idempotency_key: null,
+          blanked_at: expect.stringMatching(/^\d{4}-/),
+        },
+      ],
+      case_events: before.case_events.map((e, i) => ({
+        ...e,
+        data: [{}, {}, {}, decided, e.data][i],
+      })),
+      proposals: [{ ...only("proposals"), reply: "" }],
+      asks: [
+        { ...only("asks"), question: "", would_do: "", found: [], open: null },
+      ],
+      decisions: [{ ...only("decisions"), reason: null }],
+      shop_customers: [
+        { ...only("shop_customers"), name: "", email: "", copied_at: null },
+      ],
+      // Something was done on the first one.
+      shop_orders: [before.shop_orders[0]],
+      shop_order_lines: [before.shop_order_lines[0]],
+      shop_shipments: [before.shop_shipments[0]],
+    });
+    expect(before.shop_orders).toHaveLength(2);
+
+    // Nothing is left to do, and the day of it stays.
+    expect(await blankAt(url, ws, "case1")).toBe(false);
+    expect(await rowsIn(db, ws)).toEqual(after);
+  });
+
+  test.each<[string, Date, Parameters<typeof workspaceWith>[1], boolean]>([
+    ["90 days ago, but for a minute", daysAgo(90 - MINUTE), {}, false],
+    ["90 days and a minute ago", daysAgo(90 + MINUTE), {}, true],
+    ["a year ago in a sample shop", daysAgo(365), null, false],
+    [
+      "now, of a store removed 48 hours ago, but for a minute",
+      new Date(),
+      { removed_at: daysAgo(2 - MINUTE) },
+      false,
+    ],
+    [
+      "now, of a store removed 48 hours and a minute ago",
+      new Date(),
+      { removed_at: daysAgo(2 + MINUTE) },
+      true,
+    ],
+    [
+      "now, of a store lost 30 days ago, but for a minute",
+      new Date(),
+      { lost_at: daysAgo(30 - MINUTE) },
+      false,
+    ],
+    [
+      "now, of a store lost 30 days and a minute ago",
+      new Date(),
+      { lost_at: daysAgo(30 + MINUTE) },
+      true,
+    ],
+  ])("a case closed %s", async (_, at, store, may) => {
+    const who = someone();
+    const ws = await workspaceWith(db, store);
+    await caseOf(db, ws, who, { at });
+    const before = await rowsIn(db, ws);
+    expect(await blankAt(url, ws, "case1")).toBe(may);
+    if (may) expect(await placesOf(db, who)).toEqual([]);
+    else expect(await rowsIn(db, ws)).toEqual(before);
+  });
+
+  test.each([
+    ["it was opened", "update cases set created_at"],
+    ["an event came", "update case_events set created_at"],
+    ["a question was asked", "update asks set created_at"],
+    ["it was answered", "update decisions set created_at"],
+    ["an action began", "update executions set created_at"],
+    ["an action ended", "update executions set updated_at"],
+  ])("the last thing in a case was that %s: it counts from there", async (_, set) => {
+    const ws = await workspaceWith(db, connected);
+    await caseOf(db, ws, someone(), { at: daysAgo(300) });
+    const last = (at: Date) =>
+      db.query(
+        `${set} = $2 where workspace_id = $1 ${set.includes("case_events") ? "and seq = 2" : ""}`,
+        [ws, at],
+      );
+    await last(daysAgo(90 - MINUTE));
+    expect(await blankAt(url, ws, "case1")).toBe(false);
+    await last(daysAgo(90 + MINUTE));
+    expect(await blankAt(url, ws, "case1")).toBe(true);
+  });
+
+  test("another workspace's case is not found, and one of the same id there stays as it is", async () => {
+    const [who, other] = [someone(), someone()];
+    const ws = await workspaceWith(db, connected);
+    const theirs = await workspaceWith(db, { removed_at: daysAgo(9) });
+    await caseOf(db, ws, who);
+    for (const id of ["case1", "case2"])
+      await caseOf(db, theirs, other, { id });
+    const before = await rowsIn(db, theirs);
+    expect(await blankAt(url, ws, "case2")).toBe(false);
+    expect(await blankAt(url, null, "case1")).toBe(false);
+    expect(await blankAt(url, "", "case1")).toBe(false);
+    expect(await placesOf(db, who)).toEqual(places);
+    expect(await blankAt(url, ws, "case1")).toBe(true);
+    expect(await placesOf(db, who)).toEqual([]);
+    expect(await rowsIn(db, theirs)).toEqual(before);
+  });
+});
+
+describe("a column added later", () => {
+  /** What holds nothing of a customer, though it is a text or JSON. */
+  const without = {
+    answer_uses: ["answer_id", "case_id", "facts", "proposal_id"],
+    ask_mails: ["ask_id", "kind", "user_id"],
+    asks: ["case_id", "facts", "id", "proposal_id", "rule"],
+    case_events: ["case_id", "kind"],
+    cases: ["agent_version", "customer_id", "id", "run_id", "state"],
+    decisions: ["ask_id", "choice", "proposal_hash", "proposal_id", "user_id"],
+    executions: ["id", "proposal_id", "provider_ref", "state"],
+    misfits: ["case_id", "reason"],
+    proposals: [
+      "action",
+      "author",
+      "case_id",
+      "clauses",
+      "hash",
+      "id",
+      "lines",
+    ],
+    shop_actions: [
+      "case_id",
+      "execution_id",
+      "id",
+      "kind",
+      "lines",
+      "order_id",
+    ],
+    shop_customers: ["id"],
+    shop_order_lines: ["id", "order_id", "product_id"],
+    shop_orders: [
+      "card_last4",
+      "customer_id",
+      "id",
+      "misfit",
+      "payment_ref",
+      "status",
+    ],
+    shop_shipments: ["carrier", "id", "order_id"],
+  };
+  /** What is about the shop and those who work there. */
+  const ofTheShop = [
+    "answers",
+    "limits",
+    "policy_versions",
+    "shop_products",
+    "stores",
+    "workspace_settings",
+  ];
+
+  // A new one, or a new table, fails here until somebody has said what it holds.
+  // Something of a customer: blank it, and put it into tests/helpers/customer.ts.
+  test("is either blanked or known to hold nothing of a customer", async () => {
+    const { rows } = await owner.query<{ place: string }>(
+      `select table_name || '.' || column_name place
+       from information_schema.columns
+       where table_schema = 'public' and table_name <> all ($1)
+         and column_name <> 'workspace_id'
+         and data_type not in ('integer', 'boolean', 'timestamp with time zone')`,
+      [ofTheShop],
+    );
+    expect(rows.map((r) => r.place).sort()).toEqual(
+      [
+        ...places,
+        ...Object.entries(without).flatMap(([table, columns]) =>
+          columns.map((column) => `${table}.${column}`),
+        ),
+      ].sort(),
+    );
+  });
+});
+
+describe("the last thing that happened in a case", () => {
+  test("what happened in another case of the shop does not count", async () => {
+    const ws = await workspaceWith(owner, connected);
+    const who = someone();
+    await caseOf(owner, ws, who);
+    await caseOf(owner, ws, someone(), {
+      id: "case2",
+      at: new Date(),
+      customer: null,
+      orders: [],
+    });
+    expect(await blank(ws)).toBe(true);
+    expect(await placesOf(owner, who)).toEqual([]);
+  });
+});
+
+describe("a case that has not ended", () => {
+  test.each([
+    "waiting",
+    "working",
+    "executing",
+    "in_doubt",
+  ] as const)("%s for a year: it stays as it is, until its store has left", async (state) => {
+    const ws = await workspaceWith(owner, connected);
+    const who = someone();
+    await caseOf(owner, ws, who, { state: state as never, at: daysAgo(365) });
+    const before = await rowsIn(owner, ws);
+    expect(await blank(ws)).toBe(false);
+    expect(await rowsIn(owner, ws)).toEqual(before);
+    await owner.query(
+      "update stores set removed_at = $2 where workspace_id = $1",
+      [ws, hoursAgo(49)],
+    );
+    expect(await blank(ws)).toBe(true);
+    expect(await placesOf(owner, who)).toEqual([]);
+  });
+
+  test("one that a person took over ends as a closed one does", async () => {
+    const ws = await workspaceWith(owner, connected);
+    await caseOf(owner, ws, someone(), { state: "taken_over" });
+    await caseOf(owner, ws, someone(), {
+      id: "case2",
+      state: "taken_over",
+      at: daysAgo(89),
+    });
+    expect([await blank(ws), await blank(ws, "case2")]).toEqual([true, false]);
+  });
+
+  test("a store that was connected again has not left", async () => {
+    const ws = await workspaceWith(owner, { removed_at: daysAgo(9) });
+    await caseOf(owner, ws, someone(), { at: new Date() });
+    await owner.query(
+      "update stores set removed_at = null, connected_at = now() where workspace_id = $1",
+      [ws],
+    );
+    expect(await blank(ws)).toBe(false);
+  });
+});
+
+describe("the customer of several cases", () => {
+  test("keeps their name and orders until the last one is blanked", async () => {
+    const ws = await workspaceWith(owner, connected);
+    const who = someone();
+    await caseOf(owner, ws, who);
+    await caseOf(owner, ws, who, {
+      id: "case2",
+      state: "waiting",
+      orders: [],
+    });
+    const before = await rowsIn(owner, ws);
+    expect(await blank(ws)).toBe(true);
+    const after = await rowsIn(owner, ws);
+    for (const table of [
+      "shop_customers",
+      "shop_orders",
+      "shop_order_lines",
+      "shop_shipments",
+    ])
+      expect(after[table]).toEqual(before[table]);
+    for (const table of [
+      "cases",
+      "asks",
+      "decisions",
+      "proposals",
+      "case_events",
+    ])
+      expect(
+        after[table].filter((r) => /case2/.test(JSON.stringify(r))),
+      ).toEqual(before[table].filter((r) => /case2/.test(JSON.stringify(r))));
+
+    await owner.query(
+      "update cases set state = 'closed' where workspace_id = $1 and id = 'case2'",
+      [ws],
+    );
+    expect(await blank(ws, "case2")).toBe(true);
+    expect(await placesOf(owner, who)).toEqual([]);
+    expect((await rowsIn(owner, ws)).shop_orders).toEqual([
+      before.shop_orders[0],
+    ]);
+  });
+
+  test("another customer keeps theirs", async () => {
+    const ws = await workspaceWith(owner, connected);
+    const other = someone();
+    await caseOf(owner, ws, someone());
+    await caseOf(owner, ws, other, {
+      id: "case2",
+      customer: "c2",
+      orders: [2001, 2002],
+      at: daysAgo(10),
+    });
+    const theirs = async () => {
+      const { shop_customers, shop_orders } = await rowsIn(owner, ws);
+      return [
+        shop_customers.filter((c) => c.id === "c2"),
+        shop_orders.filter((o) => o.customer_id === "c2"),
+      ];
+    };
+    const before = await theirs();
+    expect(before.map((rows) => rows.length)).toEqual([1, 2]);
+    expect(await blank(ws)).toBe(true);
+    expect(await theirs()).toEqual(before);
+  });
+
+  // A copy that finds nobody at Shopify under an address, or somebody else,
+  // takes the customer off the case. Nobody asks for the name again.
+  test.each([
+    ["draft", "select $1::text"],
+    [
+      "question",
+      `with draft as (update proposals set order_number = null
+         where workspace_id = $1 and case_id = 'case2')
+       update asks set facts = facts || '{"orderNumber": 2001}'
+         where workspace_id = $1 and case_id = 'case2'`,
+    ],
+  ])("one whose case lost them goes with it, and no sooner: its %s rests on an order", async (_, rests) => {
+    const ws = await workspaceWith(owner, connected);
+    const [who, lost] = [someone(), someone()];
+    await caseOf(owner, ws, who);
+    await caseOf(owner, ws, lost, {
+      id: "case2",
+      state: "waiting",
+      customer: "c2",
+      orders: [2001, 2002],
+      at: daysAgo(10),
+    });
+    await owner.query(
+      "update cases set customer_id = null where workspace_id = $1 and id = 'case2'",
+      [ws],
+    );
+    await owner.query(rests, [ws]);
+    const theirs = async () =>
+      (await rowsIn(owner, ws)).shop_orders.filter(
+        (o) => o.customer_id === "c2",
+      );
+    expect(await blank(ws)).toBe(true);
+    expect(await theirs()).toHaveLength(2);
+    expect(await placesOf(owner, lost)).toContain("shop_customers.name");
+
+    await owner.query(
+      "update stores set removed_at = $2 where workspace_id = $1",
+      [ws, daysAgo(3)],
+    );
+    expect(await blank(ws, "case2")).toBe(true);
+    expect(await placesOf(owner, lost)).toEqual([]);
+    expect(await theirs()).toHaveLength(1);
+  });
+});
+
+describe("the wall around it", () => {
+  test("only the app may call it, and it is written to be safe with the owner's rights", async () => {
+    const { rows } = await owner.query(
+      `select p.prosecdef definer, p.proconfig config, p.pronargs args,
+         array(select r from unnest(array['shepley_app', 'shepley_auth', 'public']) r
+               where has_function_privilege(r, p.oid, 'execute')) may
+       from pg_proc p where p.proname = 'blank_case'`,
+    );
+    expect(rows).toEqual([
+      {
+        definer: true,
+        config: ['search_path=""'],
+        args: 1,
+        may: ["shepley_app"],
+      },
+    ]);
+    const auth = new pg.Client({
+      connectionString: process.env.AUTH_DATABASE_URL,
+    });
+    await auth.connect();
+    try {
+      expect(await refusal(auth.query("select blank_case('case1')"))).toBe(
+        "permission denied for function blank_case",
+      );
+    } finally {
+      await auth.end();
+    }
+  });
+
+  test("the app itself still changes and deletes no event, also of a case that is due", async () => {
+    const ws = await workspaceWith(owner, connected);
+    await caseOf(owner, ws, someone());
+    const before = await rowsIn(owner, ws);
+    const tries: ((tx: Tx) => Promise<unknown>)[] = [
+      (tx) => tx.update(caseEvents).set({ data: {} }),
+      (tx) => tx.delete(caseEvents),
+      (tx) => tx.update(decisions).set({ reason: null }),
+      (tx) => tx.delete(cases),
+    ];
+    for (const change of tries)
+      expect(await refusal(withWorkspace(ws, change))).toMatch(
+        /^permission denied for table/,
+      );
+    expect(await rowsIn(owner, ws)).toEqual(before);
+  });
+});
+
+test("the plan's count and what the models cost are the same after it", async () => {
+  const ws = await workspaceWith(owner, { removed_at: daysAgo(3) });
+  await caseOf(owner, ws, someone(), { at: new Date() });
+  await owner.query("update cases set replay = null where workspace_id = $1", [
+    ws,
+  ]);
+  const counted = () =>
+    withWorkspace(ws, async (tx) => ({
+      ...(await usage(tx, new Date())),
+      cost: (await tx.select().from(caseEvents)).map((e) => e.costMicros),
+    }));
+  const before = await counted();
+  expect(before).toEqual({ closed: 1, open: 0, cost: Array(5).fill(1200) });
+  expect(await blank(ws)).toBe(true);
+  expect(await counted()).toEqual(before);
+});
+
+describe("whoever is at work on a case at that moment", () => {
+  const words = "my mug came cracked, says Mara";
+  /** Every way in which something is added to a case or changed on it. */
+  const writers: [string, (tx: Tx) => Promise<unknown>][] = [
+    [
+      "a turn of the crew",
+      (tx) =>
+        addEvent(tx, "case1", { seq: 9, kind: "model_turn", data: { words } }),
+    ],
+    [
+      "a draft",
+      (tx) =>
+        saveProposal(
+          tx,
+          "case1",
+          {
+            action: "reply_only",
+            orderNumber: null,
+            lines: [],
+            amountCents: null,
+            clauses: [],
+            reply: words,
+          },
+          "crew",
+        ),
+    ],
+    [
+      "a question",
+      (tx) =>
+        openAsk(tx, {
+          caseId: "case1",
+          proposalId: null,
+          rule: "stuck",
+          question: words,
+          found: [words],
+          wouldDo: words,
+        }),
+    ],
+    [
+      "a question alone",
+      (tx) =>
+        tx.insert(asks).values({
+          workspaceId: sql`current_setting('app.workspace_id')`,
+          id: "case1-a3",
+          caseId: "case1",
+          rule: "stuck",
+          question: words,
+          found: [words],
+          wouldDo: words,
+        }),
+    ],
+    [
+      "an answer",
+      (tx) =>
+        tx.insert(decisions).values({
+          workspaceId: sql`current_setting('app.workspace_id')`,
+          askId: "case1-a2",
+          choice: "decline",
+          reason: words,
+          userId: "u1",
+        }),
+    ],
+    [
+      "the reply that went out",
+      (tx) =>
+        tx.update(cases).set({ reply: words }).where(eq(cases.id, "case1")),
+    ],
+  ];
+  /** A case that waits in a store that left, with a second question. */
+  async function waiting() {
+    const ws = await workspaceWith(owner, { removed_at: daysAgo(3) });
+    await caseOf(owner, ws, someone(), { state: "waiting", at: new Date() });
+    await put(owner, "asks", {
+      workspace_id: ws,
+      id: "case1-a2",
+      case_id: "case1",
+      rule: "stuck",
+      question: "?",
+      found: "[]",
+      would_do: "",
+    });
+    return ws;
+  }
+  const back = (ws: string) =>
+    owner.query(
+      `select 'x' from (
+         select t::text from cases t where workspace_id = $1
+         union all select t::text from case_events t where workspace_id = $1
+         union all select t::text from proposals t where workspace_id = $1
+         union all select t::text from asks t where workspace_id = $1
+         union all select t::text from decisions t where workspace_id = $1
+       ) all_of_it (row) where row like '%says Mara%'`,
+      [ws],
+    );
+
+  test.each(writers)("%s that comes after it is refused", async (_, write) => {
+    const ws = await waiting();
+    expect(await blank(ws)).toBe(true);
+    const before = await rowsIn(owner, ws);
+    expect(await refusal(withWorkspace(ws, write))).toBe(
+      "The customer's words of this case were deleted",
+    );
+    expect(await rowsIn(owner, ws)).toEqual(before);
+  });
+
+  /** Starts `second` while `first` has not ended, and ends that once it waits. */
+  async function during(
+    ws: string,
+    first: (tx: Tx) => Promise<unknown>,
+    second: () => Promise<unknown>,
+  ) {
+    let late: Promise<unknown> | undefined;
+    await withWorkspace(ws, async (tx) => {
+      await first(tx);
+      const [{ pid }] = (
+        await tx.execute<{ pid: number }>(sql`select pg_backend_pid() pid`)
+      ).rows;
+      late = second();
+      late.catch(() => {});
+      await vi.waitFor(async () => {
+        const { rowCount } = await owner.query(
+          "select from pg_stat_activity where $1 = any (pg_blocking_pids(pid))",
+          [pid],
+        );
+        expect(rowCount).toBe(1);
+      });
+    });
+    return late;
+  }
+
+  test.each(
+    writers,
+  )("%s that comes while it is at work waits, and is refused", async (_, write) => {
+    const ws = await waiting();
+    await expect(
+      during(
+        ws,
+        (tx) => tx.execute(sql`select blank_case('case1')`),
+        () => withWorkspace(ws, write),
+      ).catch((e) => Promise.reject(e.cause ?? e)),
+    ).rejects.toThrow("The customer's words of this case were deleted");
+    expect((await back(ws)).rowCount).toBe(0);
+  });
+
+  test.each(
+    writers,
+  )("%s that came just before it is blanked with the rest", async (_, write) => {
+    const ws = await waiting();
+    expect(await during(ws, write, () => blank(ws))).toBe(true);
+    expect((await back(ws)).rowCount).toBe(0);
+  });
+
+  test("a case that somebody was at work on just before is not due", async () => {
+    const ws = await workspaceWith(owner, connected);
+    await caseOf(owner, ws, someone());
+    const [[, turn]] = writers;
+    expect(await during(ws, turn, () => blank(ws))).toBe(false);
+    expect((await back(ws)).rowCount).toBe(1);
+  });
+});

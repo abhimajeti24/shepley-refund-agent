@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { onFreshOrder } from "@/asks/fresh";
 import { askDetail, openAsks } from "@/asks/queries";
 import { pageMember } from "@/auth/page";
@@ -32,6 +32,8 @@ export default async function Ask({ params }: PageProps<"/asks/[id]">) {
       }),
   );
   if (!detail) notFound();
+  // What was asked is deleted. What came of it is on the page of the case.
+  if (detail.blankedAt) redirect(`/cases/${detail.ask.caseId}`);
   const at = open.findIndex((a) => a.id === id);
   const next = open[at + 1]?.id ?? open.find((a) => a.id !== id)?.id ?? null;
 

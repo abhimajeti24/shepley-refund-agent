@@ -52,12 +52,17 @@ const canaryTicket = {
 // "public" needs no sign-in. "auth" is Better Auth, covered by auth.test.ts.
 // "signed" is opened by a signature over its body, covered by
 // billing-webhook.test.ts and shopify-webhook.test.ts. "back" is where Shopify
-// sends an admin back to, covered by shopify-access.test.ts.
-const routes: Record<string, "public" | "auth" | "signed" | "back" | Case> = {
+// sends an admin back to, covered by shopify-access.test.ts. "scheduled" is
+// called by the host once a day and tells nothing, covered by daily.test.ts.
+const routes: Record<
+  string,
+  "public" | "auth" | "signed" | "back" | "scheduled" | Case
+> = {
   "GET health": "public",
   "GET auth/[...all]": "auth",
   "POST auth/[...all]": "auth",
   "POST billing/razorpay": "signed",
+  "POST daily": "scheduled",
   "GET shopify/callback": "back",
   "POST shopify/webhooks": "signed",
   "GET shop/orders": { url: () => "/api/shop/orders?limit=100" },

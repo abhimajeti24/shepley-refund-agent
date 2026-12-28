@@ -12,7 +12,13 @@ import {
 } from "react";
 import { Button } from "@/components/button";
 import { useBeforeScripts } from "@/components/use-before-scripts";
-import { actionNames, intentWords, plural, statusWords } from "@/lib/format";
+import {
+  actionNames,
+  caseName,
+  intentWords,
+  plural,
+  statusWords,
+} from "@/lib/format";
 import type { When } from "@/memory/answers";
 import type { Kind } from "@/memory/questions";
 import type { From, NotForNew, Offer, Seen, Settled } from "@/memory/save";
@@ -568,7 +574,7 @@ export const CaseLinks = ({
           className={link}
         >
           <span className="min-w-0 break-words">
-            {c.subject}
+            {caseName(c.subject)}
             {newTab && <NewTab />}
           </span>
         </Link>

@@ -1,0 +1,1 @@
+ALTER TABLE "cases" ADD COLUMN "blanked_at" timestamp with time zone;

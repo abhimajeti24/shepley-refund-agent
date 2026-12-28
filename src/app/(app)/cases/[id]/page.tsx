@@ -9,6 +9,7 @@ import { day } from "@/lib/format";
 import { builtIn } from "@/shop/policy";
 import { WrongHere } from "../../answers/buttons";
 import { cost, StateWord } from "../state";
+import { Blanked, whatIsLeft } from "./blanked";
 import { Live } from "./live";
 import { story } from "./story";
 
@@ -26,9 +27,26 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
   const { id } = await params;
   if (!/^[\w-]{1,80}$/.test(id)) notFound();
   const member = await pageMember(`/cases/${id}`);
-  const c = await withWorkspace(member.workspaceId, (tx) =>
-    story(tx, id, member),
+  const all = (
+    <Link
+      href="/cases"
+      prefetch={false}
+      className={`inline-flex min-h-11 items-center ${link}`}
+    >
+      All cases
+    </Link>
   );
+  const { left, c } = await withWorkspace(member.workspaceId, async (tx) => {
+    const left = await whatIsLeft(tx, id, member);
+    return { left, c: left ? null : await story(tx, id, member) };
+  });
+  if (left)
+    return (
+      <>
+        {all}
+        <Blanked left={left} />
+      </>
+    );
   if (!c) notFound();
   const approver = hasRole(member.role, "approver");
   const running =
@@ -41,13 +59,7 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
 
   return (
     <>
-      <Link
-        href="/cases"
-        prefetch={false}
-        className={`inline-flex min-h-11 items-center ${link}`}
-      >
-        All cases
-      </Link>
+      {all}
       <h1 className="mt-2 text-2xl font-semibold break-words">{c.subject}</h1>
       <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-slate">
         <span>{c.customer ?? c.fromEmail}</span>

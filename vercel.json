@@ -2,6 +2,14 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "regions": ["sin1"],
+  "functions": {
+    "src/app/api/daily/route.ts": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    }
+  },
+  "schedules": {
+    "daily": { "schedule": "20 3 * * *", "function": "api/daily" }
+  },
   "git": {
     "deploymentEnabled": {
       "**": false,

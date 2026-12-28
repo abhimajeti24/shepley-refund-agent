@@ -1,4 +1,4 @@
-import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import { withWorkspace } from "@/db/client";
 import {
   cases,
@@ -51,7 +51,8 @@ export async function copyFor(
       })
       .from(cases)
       .leftJoin(shopCustomers, eq(shopCustomers.id, cases.customerId))
-      .where(eq(cases.id, caseId));
+      // One whose words were deleted names nobody to ask about.
+      .where(and(eq(cases.id, caseId), isNull(cases.blankedAt)));
     if (!found) throw new Error("copyFor: no such case");
     return { ...found, currency: store.currency };
   });
