@@ -616,7 +616,8 @@ describe.concurrent("the database itself", () => {
             'command', p.cmd, 'using', p.qual, 'check', p.with_check)
             order by p.roles::text), '[]')
           from pg_policies p
-          where p.schemaname = 'public' and p.tablename = c.relname) policies,
+          where p.schemaname = 'public' and p.tablename = c.relname
+            and p.policyname <> 'blanking') policies,
         exists(select 1 from pg_attribute a
                where a.attrelid = c.oid and a.attname = 'workspace_id' and a.attnotnull) tenant
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
@@ -651,6 +652,37 @@ describe.concurrent("the database itself", () => {
             : []),
         ],
       });
+  });
+
+  // The owner of the tables is held by row-level security too. What deletes a
+  // customer's words works with its rights, and sees one workspace like the app.
+  test("the owner reaches what a case needs to be blanked, in one workspace", async () => {
+    const { rows } = await owner.query(`
+      select tablename, cmd command, qual using, with_check "check",
+        roles::text = '{' || current_user || '}' owner_alone
+      from pg_policies where schemaname = 'public' and policyname = 'blanking'
+      order by tablename collate "C"`);
+    const sameWorkspace =
+      "(workspace_id = current_setting('app.workspace_id'::text, true))";
+    const reads = ["executions", "shop_actions", "stores"];
+    const changes = [
+      "asks",
+      "case_events",
+      "cases",
+      "decisions",
+      "proposals",
+      "shop_customers",
+      "shop_orders",
+    ];
+    expect(rows).toEqual(
+      [...changes, ...reads].sort().map((tablename) => ({
+        tablename,
+        command: reads.includes(tablename) ? "SELECT" : "ALL",
+        using: sameWorkspace,
+        check: reads.includes(tablename) ? null : sameWorkspace,
+        owner_alone: true,
+      })),
+    );
   });
 
   test("no view in public, since views skip the caller's row security", async () => {

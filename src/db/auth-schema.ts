@@ -210,10 +210,10 @@ export const apiKey = auth.table(
 );
 
 /**
- * What is left to do once a shop is gone, written down in the transaction that
- * deletes it: the hooks its runs wait on, the runs whose stored data goes, and
- * the subscription to cancel. It names no person and points at nothing, so
- * nothing takes it along.
+ * What is left to do once a shop is gone, or the words of a customer, written
+ * down before the transaction that deletes them ends: the hooks the runs wait on,
+ * the runs whose stored data goes, and the subscription to cancel. It names no
+ * person and points at nothing, so nothing takes it along.
  */
 export const closing = auth.table("closing", {
   id: text("id").primaryKey(),

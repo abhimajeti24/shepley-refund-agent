@@ -218,6 +218,20 @@
       "when": 1798440695150,
       "tag": "0030_misfits_security",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798466249004,
+      "tag": "0031_blanked",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798466253100,
+      "tag": "0032_blank_case",
+      "breakpoints": true
     }
   ]
 }

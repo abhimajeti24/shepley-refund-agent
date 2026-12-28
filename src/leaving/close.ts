@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, lt, ne, sql } from "drizzle-orm";
+import { and, asc, eq, lt, ne, notInArray, sql } from "drizzle-orm";
 import { createHook, RetryableError, sleep } from "workflow";
 import { deleteRuns, getHookByToken, getRun, start } from "workflow/api";
 import { HookNotFoundError } from "workflow/errors";
@@ -108,7 +108,8 @@ async function wakeStep(id: string) {
 
 /**
  * Does all that is left of a deletion, and then forgets it. A run that still
- * goes is cancelled: its shop is gone, so it has nothing to finish.
+ * goes is cancelled: its shop is gone, or its customer's words are, so it has
+ * nothing to finish.
  */
 export async function finishClosing(id: string): Promise<void> {
   "use step";
@@ -138,16 +139,31 @@ export async function finishClosing(id: string): Promise<void> {
 
 /**
  * Closes guest shops that outlived their own run by an hour, and finishes the
- * deletions of an hour ago whose own run did not. The next press does the rest.
- * One that fails goes to the back and has to wait an hour: some can never be
- * finished, and those must not hold up the others.
- * ponytail: this runs only when a guest shop is opened, and that guest waits. A
- * subscription that is not cancelled goes on being charged until then. It is
- * test money: before real money, run this on a schedule.
+ * deletions of an hour ago whose own run did not: five of each, the oldest
+ * first. Says how many it did. The next press does the rest, or `daily`, which
+ * calls this until nothing is left. One that fails goes to the back and has to
+ * wait an hour: some can never be finished, and those must not hold up the
+ * others. For the same reason whoever calls again hands on the ids in `failed`.
  */
-export async function sweep(now: Date): Promise<void> {
+export async function sweep(
+  now: Date,
+  failed = new Set<string>(),
+): Promise<number> {
   "use step";
   const hoursAgo = (hours: number) => new Date(+now - hours * 3_600_000);
+  let done = 0;
+  const attempt = async (
+    id: string,
+    what: string,
+    work: () => Promise<boolean>,
+  ) => {
+    try {
+      if (await work()) done++;
+    } catch (e) {
+      failed.add(id);
+      logError(what, e);
+    }
+  };
   const late = await authDb
     .select({ id: user.id })
     .from(user)
@@ -155,12 +171,15 @@ export async function sweep(now: Date): Promise<void> {
       and(
         eq(user.guest, true),
         lt(user.createdAt, hoursAgo(guestLimits.hours + 1)),
+        notInArray(user.id, [...failed]),
       ),
     )
     .orderBy(asc(user.createdAt))
     .limit(5);
   for (const { id } of late)
-    await closeShop(id).catch((e) => logError("closing a guest shop", e));
+    await attempt(id, "closing a guest shop", () =>
+      closeShop(id).then(() => true),
+    );
   const unfinished = await authDb
     .select({ id: closing.id })
     .from(closing)
@@ -175,9 +194,38 @@ export async function sweep(now: Date): Promise<void> {
       .where(and(eq(closing.id, id), lt(closing.triedAt, hoursAgo(1))))
       .returning({ id: closing.id });
     if (taken.length) await finishClosing(id);
+    return taken.length > 0;
   };
   for (const { id } of unfinished)
-    await take(id).catch((e) => logError("finishing a deletion", e));
+    await attempt(id, "finishing a deletion", () => take(id));
+  return done;
+}
+
+/**
+ * Writes down, under this id, the run of a case whose customer's words are being
+ * deleted: the host can have them too. `finishClosing` with the same id then
+ * ends and deletes all of them, or a sweep does.
+ */
+export async function runLeft(
+  id: string,
+  { caseId, runId }: { caseId: string; runId: string | null },
+): Promise<void> {
+  "use step";
+  await authDb
+    .insert(closing)
+    .values({
+      id,
+      hooks: runId ? [] : [`case:${caseId}`],
+      runIds: runId ? [runId] : [],
+    })
+    .onConflictDoUpdate({
+      target: closing.id,
+      set: {
+        hooks: sql`${closing.hooks} || excluded.hooks`,
+        runIds: sql`${closing.runIds} || excluded.run_ids`,
+      },
+    })
+    .catch(dropData);
 }
 
 /**

@@ -1,5 +1,11 @@
 import Link from "next/link";
-import { actionsInWords, day, plural, whenInWords } from "@/lib/format";
+import {
+  actionsInWords,
+  caseName,
+  day,
+  plural,
+  whenInWords,
+} from "@/lib/format";
 import { type Answer, REVIEW_DAYS, type Stop } from "@/memory/answers";
 import { NewTab } from "./answer-form";
 
@@ -61,7 +67,7 @@ export function WhyReview({
             target={newTab ? "_blank" : undefined}
             className="underline underline-offset-4 hover:no-underline"
           >
-            {wrongOn}
+            {caseName(wrongOn, true)}
             {newTab && <NewTab />}
           </Link>
           .{" "}

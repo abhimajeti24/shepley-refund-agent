@@ -195,6 +195,7 @@ export async function standIn(apps: Apps, port = 0) {
       orders: { nodes: it.orders.slice(0, 1) },
       products: { nodes: [] },
     }),
+    Still: (it, address) => ({ shop: shopOf(it, address) }),
     Follow: (it, _, { uri }) => {
       const taken = it.follower === uri;
       it.follower = uri;

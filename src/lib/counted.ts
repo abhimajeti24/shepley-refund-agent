@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { eq, lt, sql, TransactionRollbackError } from "drizzle-orm";
+import { eq, lt, lte, sql, TransactionRollbackError } from "drizzle-orm";
 import { rateLimit } from "@/db/auth-schema";
 import { authDb, authTransaction } from "@/db/client";
 import { dropData } from "./log";
@@ -41,6 +41,28 @@ export function takePlaces(
     if (e instanceof TransactionRollbackError) return false;
     return dropData(e);
   });
+}
+
+/**
+ * Whether `ms` have gone by since this last said yes under this key. Of two at
+ * once one gets the yes. Unlike above, the time runs from that yes.
+ */
+export async function notSince(
+  key: string,
+  ms: number,
+  now: Date,
+): Promise<boolean> {
+  const taken = await authDb
+    .insert(rateLimit)
+    .values({ id: randomUUID(), key, count: 1, lastRequest: +now })
+    .onConflictDoUpdate({
+      target: rateLimit.key,
+      set: { lastRequest: +now },
+      setWhere: lte(rateLimit.lastRequest, +now - ms),
+    })
+    .returning({ id: rateLimit.id })
+    .catch(dropData);
+  return taken.length > 0;
 }
 
 /** Gives back every place taken under this key in the stretch of now. */

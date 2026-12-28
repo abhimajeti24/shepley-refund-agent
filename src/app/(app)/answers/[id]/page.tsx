@@ -5,7 +5,7 @@ import { nameOf } from "@/auth/names";
 import { pageMember } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
-import { day } from "@/lib/format";
+import { caseName, day } from "@/lib/format";
 import { countsFor } from "@/memory/answers";
 import { answerDetail, editOf } from "@/memory/queries";
 import { builtIn } from "@/shop/policy";
@@ -148,7 +148,9 @@ export default async function AnswerPage({
                     prefetch={false}
                     className={`min-w-0 flex-1 ${link}`}
                   >
-                    <span className="min-w-0 break-words">{u.subject}</span>
+                    <span className="min-w-0 break-words">
+                      {caseName(u.subject)}
+                    </span>
                   </Link>
                   <StateWord state={u.state} />
                   <span className="text-slate tabular-nums">{day(u.at)}</span>

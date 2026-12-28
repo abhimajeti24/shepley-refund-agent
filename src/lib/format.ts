@@ -29,6 +29,12 @@ const dayAndMonth = new Intl.DateTimeFormat("en-GB", {
   month: "long",
   timeZone: "UTC",
 });
+const longDate = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
 const inr = new Intl.NumberFormat("en-IN", {
   style: "currency",
   currency: "INR",
@@ -97,6 +103,8 @@ export const underReply = {
     "Shepley sends your customer nothing. Copy the reply and send it yourself.",
 };
 export const day = (d: Date) => date.format(d);
+/** As in "3 October 2026". */
+export const longDay = (d: Date) => longDate.format(d);
 /** As in "24 December, 13:05 (UTC)". */
 export const moment = (d: Date) =>
   `${dayAndMonth.format(d)}, ${time.format(d)} (UTC)`;
@@ -136,6 +144,12 @@ export const leftAsIs = (
   state === "done"
     ? `The ${actionNouns[action]} on this case is not taken back.`
     : `The ${actionNouns[action]} on this case may or may not have gone through. This does not change it.`;
+
+/** What stands for a customer whose name was deleted. */
+export const DELETED = "Deleted";
+/** A case by its subject, or by what is left to say once that was deleted. */
+export const caseName = (subject: string | null, inside = false) =>
+  subject || `${inside ? "a" : "A"} case whose messages were deleted`;
 
 export const plural = (n: number, one: string) =>
   `${n} ${one}${n === 1 ? "" : "s"}`;

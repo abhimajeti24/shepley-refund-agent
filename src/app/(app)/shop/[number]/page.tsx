@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { pageMember } from "@/auth/page";
 import { withWorkspace } from "@/db/client";
-import { day, daysLate, money, statusWords } from "@/lib/format";
+import { DELETED, day, daysLate, money, statusWords } from "@/lib/format";
 import {
   getOrder,
   type OrderDetail,
@@ -69,7 +69,7 @@ export default async function Order({ params }: PageProps<"/shop/[number]">) {
         <Lines order={order} />
         <dl className={`grid gap-x-6 gap-y-5 sm:grid-cols-2 ${band}`}>
           <Fact name="Customer">
-            {order.customer.name}
+            {order.customer.name || DELETED}
             <span className="block break-words">{order.customer.email}</span>
           </Fact>
           <Fact name="Paid with">

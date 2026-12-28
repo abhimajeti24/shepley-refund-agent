@@ -1,5 +1,14 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { and, count, desc, eq, isNotNull, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  count,
+  desc,
+  eq,
+  isNotNull,
+  isNull,
+  notInArray,
+  sql,
+} from "drizzle-orm";
 import { createHook, getStepMetadata, sleep } from "workflow";
 import {
   type ModelClient,
@@ -102,8 +111,9 @@ export async function caseFlow(
       // Knowing what to ask is not yet asking it: that can still fail.
       if (!broke) failures = 0;
     } catch {
-      // A shop can be deleted under its run: then nothing is left to do. A
-      // look that fails says nothing, so the run goes on.
+      // A shop can be deleted under its run, and so can what the customer
+      // wrote: then nothing is left to do. A look that fails says nothing, so
+      // the run goes on.
       if (await goneStep(workspaceId, caseId).catch(() => false)) return "gone";
       // A step out of retries: a person gets the case, with the proposal in
       // play. If even that fails, wait before each new try, a minute longer
@@ -629,10 +639,14 @@ async function decisionStep(workspaceId: string, askId: string) {
   return found.choice ? found : null;
 }
 
+/** Whether nothing can be done on it any more: its shop is gone, or its words are. */
 async function goneStep(workspaceId: string, caseId: string) {
   "use step";
   const found = await withWorkspace(workspaceId, (tx) =>
-    tx.select({ id: cases.id }).from(cases).where(eq(cases.id, caseId)),
+    tx
+      .select({ id: cases.id })
+      .from(cases)
+      .where(and(eq(cases.id, caseId), isNull(cases.blankedAt))),
   );
   return found.length === 0;
 }

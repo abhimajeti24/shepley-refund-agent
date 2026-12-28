@@ -189,6 +189,8 @@ async function pageOf(tx: Tx, after: Place | null) {
       subject: cases.subject,
       message: cases.message,
       createdAt: cases.createdAt,
+      /** When what the customer wrote was deleted, and who they are. */
+      blankedAt: cases.blankedAt,
       /**
        * The shop's own number for the ticket. Staff who type one give it none:
        * what is stored then is of the form, and says nothing to them.

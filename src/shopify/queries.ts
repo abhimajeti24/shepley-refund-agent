@@ -40,6 +40,12 @@ export const Follow = z.object({
   }),
 });
 
+/** Asks for next to nothing: whether the access still works. */
+export const STILL = "query Still { shop { myshopifyDomain } }";
+export const Still = z.object({
+  shop: z.object({ myshopifyDomain: z.string() }),
+});
+
 const Money = z.object({ shopMoney: z.object({ amount: z.string() }) });
 /** Like gid://shopify/Order/1234. */
 const Id = z.string().regex(/\/\d+$/);

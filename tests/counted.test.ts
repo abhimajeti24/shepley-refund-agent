@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, expect, test } from "vitest";
-import { clearPlaces, takePlaces } from "@/lib/counted";
+import { clearPlaces, notSince, takePlaces } from "@/lib/counted";
 import { owner } from "./helpers/db";
 
 const DAY = 86_400_000;
@@ -105,4 +105,17 @@ test("a failure says why, without the key it was about", async () => {
     expect(error?.message).not.toContain(key);
     expect(error?.cause).toBeUndefined();
   }
+});
+
+test("once in this much time: of ten at the same moment one gets the yes, and a no does not put the next one off", async () => {
+  const HOUR = 3_600_000;
+  const at = (minutes: number) =>
+    notSince(key, HOUR, new Date(+now + minutes * 60_000));
+  const got = await Promise.all(Array.from({ length: 10 }, () => at(0)));
+  expect(got.filter(Boolean)).toHaveLength(1);
+  expect(await at(59)).toBe(false);
+  expect(await at(60)).toBe(true);
+  // It counts from that yes.
+  expect(await at(119)).toBe(false);
+  expect(await at(120)).toBe(true);
 });

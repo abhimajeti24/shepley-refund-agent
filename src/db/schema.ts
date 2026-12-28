@@ -226,6 +226,12 @@ export const cases = pgTable(
     idempotencyKey: text("idempotency_key"),
     /** The durable run that works it. */
     runId: text("run_id"),
+    /**
+     * When everything the customer wrote, and who they are, was deleted from it.
+     * Only `blank_case` in drizzle/0032_blank_case.sql sets this, and from then
+     * on the database refuses every change and every addition to the case.
+     */
+    blankedAt: at("blanked_at"),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.id] }),

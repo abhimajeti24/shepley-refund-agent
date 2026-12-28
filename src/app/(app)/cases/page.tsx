@@ -1,6 +1,7 @@
 import { desc, eq, sql } from "drizzle-orm";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { whoWrote } from "@/asks/queries";
 import { pageMember } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
@@ -44,7 +45,7 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
           state: cases.state,
           subject: cases.subject,
           createdAt: cases.createdAt,
-          customer: sql<string>`coalesce(${shopCustomers.name}, ${cases.fromEmail})`,
+          customer: whoWrote,
           amountCents: sql<
             number | null
           >`(select ${proposals.amountCents} from ${proposals} where ${proposals.caseId} = ${cases.id} order by ${proposals.createdAt} desc limit 1)`,
@@ -118,9 +119,11 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
                     >
                       {c.customer}
                     </Link>
-                    <span className="block text-sm break-words text-slate">
-                      {c.subject}
-                    </span>
+                    {c.subject && (
+                      <span className="block text-sm break-words text-slate">
+                        {c.subject}
+                      </span>
+                    )}
                   </td>
                   <td className={cell}>
                     <StateWord state={c.state} />

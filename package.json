@@ -21,6 +21,7 @@
     "@anthropic-ai/sdk": "1.23.0",
     "@better-auth/passkey": "1.7.31",
     "@vercel/functions": "4.0.5",
+    "@vercel/schedules": "0.1.0",
     "better-auth": "1.7.31",
     "drizzle-orm": "0.45.4",
     "next": "16.5.3",

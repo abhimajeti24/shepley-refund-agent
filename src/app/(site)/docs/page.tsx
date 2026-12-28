@@ -114,6 +114,8 @@ export default function Start() {
                 every case. A case comes with the customer&rsquo;s email
                 address, the message, the drafts and the saved answers they
                 used, the questions, who decided what, and what was carried out.
+                If the customer&rsquo;s name, address and messages were deleted
+                from it, it says when, and has none of them.
               </p>
               <p>
                 It leaves out the steps the agents took, the API keys, what is

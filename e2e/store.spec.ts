@@ -8,6 +8,7 @@ import type { Proposal } from "../src/shop/actions";
 import { amount, inRupees, lately } from "../tests/helpers/shopify";
 import {
   answers,
+  blankedCase,
   copiedEarlier,
   expect,
   newEmail,
@@ -777,6 +778,52 @@ test("the page of a question follows the order in Shopify, and a yes to the old 
   ).toHaveCount(0);
   await page.goto(`/cases/${caseId}`);
   await expect(main(page)).toContainText("It arrived five days ago.");
+});
+
+test("a case whose customer's words were deleted tells what was done and no more, and its question leads to it", async ({
+  page,
+}) => {
+  const { email } = await invited(page);
+  await page.getByRole("button", { name: "Open workspace" }).click();
+  await expect(page).toHaveURL(/\/asks$/);
+  const { gone, kept } = await blankedCase(email);
+
+  await page.goto("/cases");
+  await expect(caseRows(page)).toHaveCount(3);
+  await expect(main(page)).toContainText(kept.sentence);
+  await inspect(page, "Cases, one of them deleted");
+  await tabTo(page, main(page).getByRole("link", { name: "Deleted" }));
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/cases\/case1$/);
+  const title = page.getByRole("heading", {
+    name: /^Case closed on /,
+    level: 1,
+  });
+  await expect(title).toBeVisible();
+  await expect(main(page)).toContainText(
+    /The customer’s name, address and messages were deleted on \d+ \w+ \d{4}\./,
+  );
+  await expect(main(page)).toContainText("Refunded $24.00");
+  await expect(main(page)).toContainText(/Approved byYou, \d+ \w+ \d{4}/);
+  await expect(
+    page.getByRole("heading", { name: "What happened" }),
+  ).toHaveCount(0);
+  await inspect(page, "a case whose words were deleted");
+
+  // A link to its question, as in an old mail.
+  await page.goto("/asks/case1-a1");
+  await expect(page).toHaveURL(/\/cases\/case1$/);
+  await expect(title).toBeVisible();
+
+  await tabTo(page, main(page).getByRole("link", { name: "1007" }));
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/shop\/1007$/);
+  await expect(main(page)).toContainText("CustomerDeleted");
+  await inspect(page, "an order of a deleted customer");
+  for (const path of ["/cases", "/cases/case1", "/shop/1007"]) {
+    const sent = await (await page.request.get(path)).text();
+    for (const words of Object.values(gone)) expect(sent).not.toContain(words);
+  }
 });
 
 test("a store that sells in rupees reads and types rupees, from its limits to a question", async ({
