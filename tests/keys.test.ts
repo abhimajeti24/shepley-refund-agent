@@ -1,10 +1,26 @@
 import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
-import { describe, expect, test } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, test, vi } from "vitest";
 import { keyLimits } from "@/api/facts";
 import { checkKey, listKeys, makeKey, revokeKey } from "@/api/keys";
+import KeysPage from "@/app/(app)/(settings)/keys/page";
 import type { Member } from "@/auth/guard";
+import { person as signedUp, signIn } from "./helpers/auth";
 import { bareWorkspace, owner } from "./helpers/db";
+
+// It works as it is, until a test lets something happen right after it.
+vi.mock("@/api/keys", async (real) => {
+  const it = await real<typeof import("@/api/keys")>();
+  return { ...it, listKeys: vi.fn(it.listKeys) };
+});
+// What Next.js gives a page.
+let asking = new Headers();
+vi.mock("next/headers", () => ({ headers: async () => asking }));
+vi.mock("next/navigation", async (real) => ({
+  ...(await real<typeof import("next/navigation")>()),
+  useRouter: () => ({}),
+}));
 
 // A failing assertion prints what it was given, so a key is only ever asked
 // about as yes or no.
@@ -141,6 +157,33 @@ describe("the list and revoking", () => {
     await owner.query(`delete from auth."user" where id = $1`, [who.userId]);
     expect((await listKeys(who)).map((k) => k.by)).toEqual([null]);
     expect(await checkKey(bearer(key))).toMatchObject({ keyId: id });
+  });
+
+  test("the page names who made it as the sentence needs it, also when they go while it loads", async () => {
+    const workspaceId = await bareWorkspace();
+    const { userId, email } = await signedUp(workspaceId, "admin");
+    const colleague = await signedUp(workspaceId, "admin");
+    asking = await signIn(email);
+    const shown = async () =>
+      renderToStaticMarkup(await KeysPage())
+        .replaceAll("<!-- -->", "")
+        .match(/Made by \S+/g);
+    await made({ userId, workspaceId, role: "admin" });
+    expect(await shown()).toEqual(["Made by you,"]);
+    await made({ userId: colleague.userId, workspaceId, role: "admin" });
+    expect((await shown())?.sort()).toEqual(["Made by P,", "Made by you,"]);
+
+    const really = vi.mocked(listKeys).getMockImplementation();
+    vi.mocked(listKeys).mockImplementationOnce(async (member) => {
+      const keys = await really?.(member);
+      await owner.query(`delete from auth."user" where id = $1`, [
+        colleague.userId,
+      ]);
+      return keys ?? [];
+    });
+    const without = ["Made by someone,", "Made by you,"];
+    expect((await shown())?.sort()).toEqual(without);
+    expect((await shown())?.sort()).toEqual(without);
   });
 
   test("a long list is cut at 100, and the active ones stay on it", async () => {

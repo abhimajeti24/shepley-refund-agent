@@ -605,6 +605,19 @@ test("an admin whose policy was changed meanwhile reads that, though the new one
   // The form scrolls to its own message when a version comes in.
   await expect(changed).toBeInViewport();
   await inspect(page, "a policy that was changed before the yes");
+
+  // They read it, and save one of their own. Nothing changed under that one.
+  await main(page).getByRole("textbox").last().fill("Be kinder.");
+  // The first press shows what the other one changed.
+  await button(page, "Save policy").click();
+  await button(page, "Save policy").click();
+  const saved = main(page).getByText("Version 3 is saved.");
+  await expect(saved).toBeVisible();
+  await expect(main(page)).toContainText("Version 3, in use");
+  await expect(changed).toHaveCount(0);
+  // Nor does the page go back up to what it said before.
+  await expect(saved).toBeInViewport();
+  await expect(button(page, "Save policy")).toBeFocused();
 });
 
 test("an admin who signed in a day ago does it once more before the policy counts", async ({
