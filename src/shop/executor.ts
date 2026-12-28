@@ -112,7 +112,8 @@ async function pastVolume(tx: Tx, caseId: string): Promise<boolean> {
  * What the gate let through alone is also refused past the shop's volume.
  * What did not go out stays so until a person approves it again.
  * In a real shop nothing goes out but a reply, and none without a person's
- * approval of this very one: whoever calls this, the rest is refused.
+ * approval of this very one: whoever calls this, the rest is refused. There a
+ * reply is held against its order too, as the shop's staff can change it.
  * Throws when the action surely did not happen, so the caller may try again.
  */
 export async function execute(
@@ -134,11 +135,12 @@ export async function execute(
       .from(cases)
       .where(eq(cases.id, p.caseId))
       .for("update");
+    const store = (await storeOf(tx)) !== null;
     // ponytail: nothing here can act in Shopify yet, and to act on the copy
     // would tell a customer of money that never moved. Phase 7c brings a
     // provider for Shopify, and then the first half of this goes.
     if (
-      (await storeOf(tx)) &&
+      store &&
       (p.action !== "reply_only" || !(await approvedOn(tx, askId, proposalId)))
     )
       return "refused";
@@ -154,7 +156,7 @@ export async function execute(
       .select({ paused: workspaceSettings.paused })
       .from(workspaceSettings);
     if (settings?.paused) return "paused";
-    if (mine && !again) return { p, id: mine.id, fresh: false };
+    if (mine && !again) return { p, id: mine.id, fresh: false, store };
 
     // Only one proposal per case is ever carried out.
     const [other] = await tx
@@ -180,7 +182,7 @@ export async function execute(
         .update(executions)
         .set({ state: "pending", updatedAt: sql`now()` })
         .where(eq(executions.id, mine.id));
-      return { p, id: mine.id, fresh: false };
+      return { p, id: mine.id, fresh: false, store };
     }
     const id = `exe_${randomUUID()}`;
     await tx.insert(executions).values({
@@ -189,11 +191,11 @@ export async function execute(
       proposalId,
       state: "pending",
     });
-    return { p, id, fresh: true };
+    return { p, id, fresh: true, store };
   });
   if (typeof claim === "string") return claim;
 
-  const { p, id, fresh } = claim;
+  const { p, id, fresh, store } = claim;
   const stored: StoredProposal = {
     id: p.id,
     caseId: p.caseId,
@@ -237,12 +239,13 @@ export async function execute(
         const found = await provider.lookup(tx, id);
         if (found) return found;
       }
-      // This locks the order, so what is compared next stays as it is.
+      // This locks the order, so what is compared next stays as it is. For a
+      // reply it locks the case alone, and no copy for this case gets past that.
       const checked = await examine(tx, p.caseId, stored);
       const seen = await factsAllowed(tx, p.caseId, askId, facts);
       const changed =
-        p.action !== "reply_only" &&
-        (await changedSince(tx, seen, p.orderNumber)).length > 0;
+        (store || p.action !== "reply_only") &&
+        (await changedSince(tx, p.caseId, seen, p.orderNumber)).length > 0;
       // The flow always has facts for what the gate let through alone. Only an
       // eval without the gate has neither, and it measures what is not held.
       const past =

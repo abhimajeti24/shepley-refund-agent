@@ -285,7 +285,7 @@ describe.concurrent("the order changed since the action was allowed", () => {
 
   test("the same for what the gate let through alone", async () => {
     const { ws, id } = await proposed();
-    const facts = await withWorkspace(ws, (tx) => factsOf(tx, 10001));
+    const facts = await withWorkspace(ws, (tx) => factsOf(tx, "case1", 10001));
     await meanwhile(ws);
     expect(await execute(ws, id, undefined, null, facts)).toBe("changed");
     expect(own((await look(ws)).actions)).toEqual([]);
@@ -313,7 +313,7 @@ describe.concurrent("the order changed since the action was allowed", () => {
 
   test("and it goes out when nothing changed", async () => {
     const { ws, id } = await proposed();
-    const facts = await withWorkspace(ws, (tx) => factsOf(tx, 10001));
+    const facts = await withWorkspace(ws, (tx) => factsOf(tx, "case1", 10001));
     expect(await execute(ws, id, undefined, null, facts)).toBe("done");
     const approvedOne = await waitsToGoOut();
     expect(
@@ -645,7 +645,7 @@ async function tenAllowed(customers: "one" | "ten", cents = 2400) {
         },
         "agent",
       );
-      made.push({ id, caseId, facts: await factsOf(tx, number) });
+      made.push({ id, caseId, facts: await factsOf(tx, caseId, number) });
     }
     return made;
   });

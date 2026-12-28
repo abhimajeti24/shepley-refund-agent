@@ -249,7 +249,12 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
      */
     changes:
       open && (await storeOf(tx))
-        ? await changedSince(tx, ask.facts, proposal?.orderNumber ?? null)
+        ? await changedSince(
+            tx,
+            ask.caseId,
+            ask.facts,
+            proposal?.orderNumber ?? null,
+          )
         : null,
     cited,
   };

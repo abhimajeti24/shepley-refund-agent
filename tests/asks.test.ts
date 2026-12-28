@@ -1098,7 +1098,9 @@ describe.concurrent("answering an ask", () => {
     ])("%s: nothing is stored, and the next answer passes", async (_, kind, cents, proposal, changes) => {
       const { ws, ask } = await undrafted();
       await meanwhile(ws, kind, cents);
-      const facts = await withWorkspace(ws, (tx) => factsOf(tx, 10001));
+      const facts = await withWorkspace(ws, (tx) =>
+        factsOf(tx, "case1", 10001),
+      );
       expect(await answer(ws, approver(ws), ask.id, finish(proposal))).toEqual({
         ok: false,
         why: "order_changed",
@@ -1612,7 +1614,7 @@ describe.concurrent("the asks screen", () => {
       expect(orders).toHaveLength(3);
       await withWorkspace(ws, async (tx) => {
         for (const { number, facts } of orders)
-          expect(facts).toEqual(await factsOf(tx, number));
+          expect(facts).toEqual(await factsOf(tx, "case1", number));
       });
       expect(orders.find((o) => o.number === 10001)?.facts).toEqual({
         status: "delivered",

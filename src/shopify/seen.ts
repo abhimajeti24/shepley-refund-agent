@@ -11,9 +11,11 @@ import { storeOf } from "@/shop/store";
  * hash before the number.
  * Shopify counts from 1001, so "order 3 hats" names none, and nor does a day
  * like 2026-12-01.
+ * Anyone may write what this reads. So no two neighbouring parts take the same
+ * characters: every way to share 10,000 spaces between them took minutes.
  */
 const NAMED =
-  /(?:#|\borders?(?:\s+(?:number|no\.?))?\s*:?\s*#?)\s*(\d{4,9})(?!\w|[-/.]\d{1,2}[-/.]\d)/gi;
+  /(?:#|\borders?(?:\s+(?:number|no\.?))?)[\s:]*(\d{4,9})(?!\w|[-/.]\d{1,2}[-/.]\d)/gi;
 
 /** The orders a text names. A bare number is none: it can be a price or a phone. */
 export const namedOrders = (text: string): number[] => [
@@ -29,9 +31,12 @@ const list = new Intl.ListFormat("en-GB");
 /** "order 1007", or "orders 1007 and 1009". */
 export const orders = (numbers: number[]) =>
   `order${numbers.length > 1 ? "s" : ""} ${list.format(numbers.map(String))}`;
-/** Shopify gives an app like this one the orders of 60 days. */
+/**
+ * Shopify gives an app like this one the orders of 60 days. An order is as
+ * likely missing because the customer placed it with another address.
+ */
 export const cannotSee = (numbers: number[]) =>
-  `I can't see ${orders(numbers)}. Shopify shows me the last 60 days.`;
+  `I can't see ${orders(numbers)} among this customer's orders of the last 60 days.`;
 
 /** The numbers of the orders that the last copy shows for whoever wrote this case. */
 const shown = async (tx: Tx, caseId: string) =>

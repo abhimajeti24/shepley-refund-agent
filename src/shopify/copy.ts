@@ -18,6 +18,8 @@ import { ONE_ORDER, OneOrder, SENDER, Sender } from "./queries";
 
 /** For all questions of one copy together, unless a person waits for a page. */
 const TIME = 20_000;
+/** How old a copy may be that a person decides from, or that a reply rests on. */
+export const RECENT = 60_000;
 /** Shopify charges a question by its size, and these are large. */
 const AT_ONCE = 5;
 

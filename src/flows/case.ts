@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { and, count, desc, eq, notInArray } from "drizzle-orm";
+import { and, count, desc, eq, notInArray, sql } from "drizzle-orm";
 import { createHook, getStepMetadata, sleep } from "workflow";
 import {
   type ModelClient,
@@ -45,7 +45,7 @@ import { execute } from "@/shop/executor";
 import { stopped } from "@/shop/stop";
 import { storeOf } from "@/shop/store";
 import { cannotSee, orderBehind, unseen } from "@/shopify/seen";
-import { beforeCrew } from "./before-crew";
+import { beforeCrew, beforeSending, NOT_COPIED } from "./before-crew";
 
 // What the single agent runs on, for the cases it started.
 const MODEL = "claude-opus-5-5";
@@ -59,7 +59,7 @@ const MAILS = [
 ] as const;
 /** How often a case may be held at its action before a person has it. */
 const MOST_HELD = 10;
-/** How often the crew's step is tried again, and with it a store that is away. */
+/** How often a step that asks a store is tried again when that is away. */
 const TRIES_AGAIN = 3;
 
 /** What the run does next. */
@@ -205,7 +205,7 @@ async function carryOut(
   ]);
   undo.dispose();
   // The wake is only quick news: the executor reads the undo from the record.
-  let outcome: Awaited<ReturnType<typeof executeStep>> = "undone";
+  let outcome: Awaited<ReturnType<typeof execute>> = "undone";
   while (!undone) {
     const question =
       askId === null
@@ -215,7 +215,9 @@ async function carryOut(
     // ponytail: an answer stopped between that look and the executor's claim is
     // still used once. It held a moment before, as for a case that closed just
     // then, and the case shows it. The gate inside the claim closes the gap.
-    outcome = await executeStep(workspaceId, proposalId, askId, facts);
+    const sent = await executeStep(workspaceId, proposalId, askId, facts);
+    if (typeof sent === "object") return sent;
+    outcome = sent;
     if (outcome !== "paused") break;
     // Stopped again at every resume, it would go round for ever at the host's
     // cost, and nothing would ever go out.
@@ -368,7 +370,7 @@ async function brokenStep(
         const facts = askId === null ? allowed.facts : null;
         seen = await factsAllowed(tx, caseId, askId, facts);
       }
-      changes = await changedSince(tx, seen, p.orderNumber);
+      changes = await changedSince(tx, caseId, seen, p.orderNumber);
     }
     return {
       proposalId,
@@ -400,7 +402,7 @@ async function gateStep(
     const facts =
       p.action === "reply_only" || p.orderNumber === null
         ? null
-        : await factsOf(tx, p.orderNumber);
+        : await factsOf(tx, caseId, p.orderNumber);
     return { execute: proposalId, askId: null, facts };
   });
 }
@@ -473,7 +475,7 @@ async function aboutStep(
       return { p, changes: [], held };
     }
     const seen = await factsAllowed(tx, p.caseId, askId, facts);
-    const changes = await changedSince(tx, seen, p.orderNumber);
+    const changes = await changedSince(tx, p.caseId, seen, p.orderNumber);
     return { p, changes, held: null };
   });
   if (held) return held;
@@ -487,6 +489,40 @@ async function aboutStep(
     found: changes.length ? [orderChanged, ...changes] : [],
     wouldDo: inWords(p),
   };
+}
+
+/**
+ * What a store's staff did to this draft's order since the case last asked about
+ * it. The crew can go on from what it had found before that.
+ */
+async function sinceLastAsk(
+  tx: Tx,
+  caseId: string,
+  proposalId: string,
+  restsOn: number | null,
+): Promise<string[]> {
+  const [p] = await tx
+    .select({ orderNumber: proposals.orderNumber })
+    .from(proposals)
+    .where(eq(proposals.id, proposalId));
+  const number = p?.orderNumber ?? restsOn;
+  if (number === null) return [];
+  const [last] = await tx
+    .select({ facts: asks.facts })
+    .from(asks)
+    .leftJoin(proposals, eq(proposals.id, asks.proposalId))
+    .where(
+      and(
+        eq(asks.caseId, caseId),
+        eq(
+          sql`coalesce(${proposals.orderNumber}, (${asks.facts}->>'orderNumber')::int)`,
+          number,
+        ),
+      ),
+    )
+    .orderBy(desc(asks.createdAt))
+    .limit(1);
+  return changedSince(tx, caseId, last?.facts, number);
 }
 
 /** Puts the ask, and says whether anyone wants a mail about it. */
@@ -503,11 +539,22 @@ async function openAskStep(
     if (said[0] === UNREAD && question.question === CANNOT_READ) said = [];
     let restsOn: number | null = null;
     if (await storeOf(tx)) {
-      const missing = await unseen(tx, caseId);
+      // What Shopify shows is not known while it cannot be asked.
+      const missing = NOT_COPIED.includes(question.rule)
+        ? []
+        : await unseen(tx, caseId);
       if (missing.length && question.question !== cannotSee(missing))
         said.push(cannotSee(missing));
-      if (question.proposalId)
+      if (question.proposalId) {
         restsOn = await orderBehind(tx, caseId, question.proposalId);
+        const changes = await sinceLastAsk(
+          tx,
+          caseId,
+          question.proposalId,
+          restsOn,
+        );
+        if (changes.length) said.push(orderChanged, ...changes);
+      }
     }
     // Every question about a flagged message says so first, whatever it asks.
     // No line is said twice.
@@ -635,7 +682,7 @@ async function changedQuestion(
     .select()
     .from(proposals)
     .where(eq(proposals.id, proposalId));
-  const changes = await changedSince(tx, facts, p.orderNumber);
+  const changes = await changedSince(tx, caseId, facts, p.orderNumber);
   const verdict = await gate(tx, caseId, proposalId, new Date(), state);
   // What a person chose alone cites no clause, so the gate always asks about it.
   // Its reasons are meant for a draft. Here the change is the reason.
@@ -648,6 +695,7 @@ async function changedQuestion(
   return own ? { ...question, open: verdict.open } : question;
 }
 
+/** Carries it out, or gives what to ask a person when its order cannot be checked. */
 async function executeStep(
   workspaceId: string,
   proposalId: string,
@@ -655,6 +703,11 @@ async function executeStep(
   facts: Facts | null,
 ) {
   "use step";
+  if (askId) {
+    const lastTry = getStepMetadata().attempt > TRIES_AGAIN;
+    const ask = await beforeSending(workspaceId, proposalId, askId, lastTry);
+    if (ask) return { ask };
+  }
   const outcome = await execute(
     workspaceId,
     proposalId,
@@ -675,6 +728,7 @@ async function executeStep(
     throw new Error("The connection dropped after the shop acted.");
   return outcome;
 }
+executeStep.maxRetries = TRIES_AGAIN;
 
 /** A person has the case from here, as when they take it over themselves. */
 async function handOverStep(

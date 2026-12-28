@@ -1,9 +1,11 @@
 import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { RetryableError } from "workflow";
-import type { Question } from "@/asks/question";
+import { factsAllowed } from "@/asks/asks";
+import { inWords, type Question } from "@/asks/question";
 import { withWorkspace } from "@/db/client";
-import { cases, misfits, shopOrders } from "@/db/schema";
-import { tryCopy } from "@/shopify/copy";
+import { cases, executions, misfits, proposals, shopOrders } from "@/db/schema";
+import { storeOf } from "@/shop/store";
+import { RECENT, tryCopy } from "@/shopify/copy";
 import { misfitWords } from "@/shopify/order";
 import { cannotSee, orders, unseen } from "@/shopify/seen";
 
@@ -13,11 +15,36 @@ const yours = (
   found: string[] = [],
 ): Question => ({ proposalId: null, rule, question, found, wouldDo: "" });
 
+/** The rules of the questions that are asked because Shopify could not be. */
+export const NOT_COPIED = ["store_gone", "shopify_down"];
+
+/**
+ * What goes to a person when Shopify could not be asked, or null when it was.
+ * Throws when it did not answer, so that the step tries again, until its last
+ * try.
+ */
+function notCopied(
+  copied: Awaited<ReturnType<typeof tryCopy>>,
+  lastTry: boolean,
+): Question | null {
+  if (copied === "gone")
+    return yours(
+      "store_gone",
+      "Shopify no longer lets me in, so this one is yours.",
+    );
+  if (copied !== "down") return null;
+  if (!lastTry)
+    // Why is in the log already. The run stores this one, so it holds nothing.
+    throw new RetryableError("The orders could not be copied", {
+      retryAfter: "30s",
+    });
+  return yours("shopify_down", "Shopify didn't answer, so this one is yours.");
+}
+
 /**
  * Copies a store's orders and says what goes to a person before any model is
  * asked, or null when the crew may work. A sample shop costs one query and gives
- * null. Throws when Shopify does not answer, so that the step tries again, until
- * its last try.
+ * null. Throws as `notCopied` does.
  */
 export async function beforeCrew(
   workspaceId: string,
@@ -26,22 +53,8 @@ export async function beforeCrew(
 ): Promise<Question | null> {
   const copied = await tryCopy(workspaceId, caseId);
   if (copied === "sample") return null;
-  if (copied === "gone")
-    return yours(
-      "store_gone",
-      "Shopify no longer lets me in, so this one is yours.",
-    );
-  if (copied === "down") {
-    if (!lastTry)
-      // Why is in the log already. The run stores this one, so it holds nothing.
-      throw new RetryableError("The orders could not be copied", {
-        retryAfter: "30s",
-      });
-    return yours(
-      "shopify_down",
-      "Shopify didn't answer, so this one is yours.",
-    );
-  }
+  const away = notCopied(copied, lastTry);
+  if (away) return away;
   return withWorkspace(workspaceId, async (tx) => {
     // Any of them: the crew sees all of its customer's orders, whichever the
     // ticket is about.
@@ -76,4 +89,47 @@ export async function beforeCrew(
     const missing = await unseen(tx, caseId);
     return missing.length ? yours("unseen_order", cannotSee(missing)) : null;
   });
+}
+
+/** The states of an execution that nothing went out for. */
+const HELD_BACK = ["undone", "refused"];
+
+/**
+ * Copies a store's orders right before what a person approved on this ask goes
+ * out, when the copy is no longer recent: an admin can have stopped all runs for
+ * days. The executor then compares. Gives what goes to a person instead, with
+ * the draft kept for them to approve later. Throws as `notCopied` does.
+ */
+export async function beforeSending(
+  workspaceId: string,
+  proposalId: string,
+  askId: string,
+  lastTry: boolean,
+): Promise<Question | null> {
+  const p = await withWorkspace(workspaceId, async (tx) => {
+    if (!(await storeOf(tx))) return null;
+    const [found] = await tx
+      .select({ proposal: proposals, state: executions.state })
+      .from(proposals)
+      .leftJoin(
+        executions,
+        and(
+          eq(executions.workspaceId, proposals.workspaceId),
+          eq(executions.proposalId, proposals.id),
+        ),
+      )
+      .where(eq(proposals.id, proposalId));
+    // Once begun it may have gone out, and then the executor alone says how it
+    // ended. What it held back can be approved again.
+    if (!found || (found.state && !HELD_BACK.includes(found.state)))
+      return null;
+    // Without an order there is nothing to compare, and a reply that a person
+    // wrote rests on their own word. Neither keeps any facts.
+    const { proposal } = found;
+    const facts = await factsAllowed(tx, proposal.caseId, askId, null);
+    return facts && proposal;
+  });
+  if (!p) return null;
+  const away = notCopied(await tryCopy(workspaceId, p.caseId, RECENT), lastTry);
+  return away && { ...away, proposalId, wouldDo: inWords(p) };
 }
