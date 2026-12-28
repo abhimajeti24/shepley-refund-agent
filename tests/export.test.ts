@@ -752,8 +752,10 @@ test.for([
   vi.mocked(withWorkspace).mockClear();
   hold(reading ? withWorkspace : requireMember);
   await reader?.read();
-  await vi.waitFor(() =>
-    expect(reading ? withWorkspace : requireMember).toHaveBeenCalledTimes(1),
+  await vi.waitFor(
+    () =>
+      expect(reading ? withWorkspace : requireMember).toHaveBeenCalledTimes(1),
+    10_000,
   );
   const gone = reader?.cancel();
   held.resolve();

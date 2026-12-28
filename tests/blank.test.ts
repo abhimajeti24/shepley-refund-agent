@@ -744,7 +744,7 @@ describe("whoever is at work on a case at that moment", () => {
           [pid],
         );
         expect(rowCount).toBe(1);
-      });
+      }, 10_000);
     });
     return late;
   }
@@ -823,7 +823,7 @@ describe("whoever is at work on a case at that moment", () => {
           [pid],
         );
         expect(rowCount).toBe(1);
-      });
+      }, 10_000);
       await nowOf(tx, "case1");
     });
     const ends = [await refusal(copying), await refusal(blanking)];

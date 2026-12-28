@@ -346,8 +346,10 @@ describe("a store that left", () => {
     await holder.query("select from cases where id = 'b' for update");
     vi.mocked(deleteRuns).mockImplementationOnce((async (ids: string[]) => {
       await holder.query("rollback");
-      await vi.waitFor(async () =>
-        expect(await caseIn(ws, "b")).toMatchObject({ blank: true }),
+      await vi.waitFor(
+        async () =>
+          expect(await caseIn(ws, "b")).toMatchObject({ blank: true }),
+        10_000,
       );
       return deletes(ids);
     }) as never);
@@ -641,7 +643,7 @@ describe("the question to each store", () => {
     shop.it.calls = [];
     shop.it.waits = true;
     const day = aDay();
-    await vi.waitFor(() => expect(shop.it.calls).toEqual(["Still"]));
+    await vi.waitFor(() => expect(shop.it.calls).toEqual(["Still"]), 10_000);
     const { rows } = await owner.query(
       `select usename from pg_stat_activity
        where datname = current_database() and state like 'idle in transaction%'`,

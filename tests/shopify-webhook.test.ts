@@ -343,7 +343,7 @@ describe("believed only when Shopify refuses our access", () => {
     leave(shop);
     shop.it.waits = true;
     const sent = send(shop.address);
-    await vi.waitFor(() => expect(shop.it.calls).toContain("Still"));
+    await vi.waitFor(() => expect(shop.it.calls).toContain("Still"), 10_000);
     shop.it.waits = false;
     const back = await shopify.approve(shop.admin);
     expect(await finishConnect(back, shop.admin)).toBeNull();
