@@ -50,6 +50,11 @@ export const apiErrors = {
       "The cases closed this month and those open now fill this workspace's plan. New tickets are taken again from the first day of the next month, in UTC, if the open ones leave room.",
   },
   not_found: { status: 404, message: "No ticket sent with a key has this id." },
+  not_ready: {
+    status: 409,
+    message:
+      "This workspace is not set up yet. An admin finishes that on the Orders page.",
+  },
   key_reused: {
     status: 409,
     message: "This Idempotency-Key was sent before with another ticket.",

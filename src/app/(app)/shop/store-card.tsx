@@ -88,7 +88,7 @@ export function StoreCard({
   const wrong =
     typeof came === "string" ? cannot[came] : problems.get(String(problem));
   return (
-    <div className={`mt-6 max-w-prose py-4 ${note}`}>
+    <div id="connect" className={`mt-6 max-w-prose scroll-mt-6 py-4 ${note}`}>
       <p className="break-words">
         {says[state]}
         {off &&

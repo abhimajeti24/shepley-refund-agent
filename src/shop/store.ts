@@ -8,6 +8,8 @@ export type Store = {
   state: StoreState;
   currency: Currency | null;
   policyConfirmedAt: Date | null;
+  /** The id of who did, by saving a version of it or by saying yes to it. */
+  policyConfirmedBy: string | null;
 };
 
 /** The Shopify store of this workspace, or null for a sample shop. */
@@ -19,6 +21,7 @@ export async function storeOf(tx: Tx): Promise<Store | null> {
       address: stores.address,
       currency: stores.currency,
       policyConfirmedAt: stores.policyConfirmedAt,
+      policyConfirmedBy: stores.policyConfirmedBy,
       connectedAt: stores.connectedAt,
       lostAt: stores.lostAt,
       removedAt: stores.removedAt,

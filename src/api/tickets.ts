@@ -7,6 +7,7 @@ import { usage, whenFull } from "@/billing/usage";
 import { withWorkspace } from "@/db/client";
 import { cases } from "@/db/schema";
 import { isFull, oneAtATime, startCase } from "@/flows/start";
+import { missing } from "@/shop/ready";
 import { storeOf } from "@/shop/store";
 import { ticketLimits } from "./facts";
 
@@ -34,9 +35,17 @@ export const TicketForm: z.ZodType<{
   message: z.string().min(1).max(ticketLimits.message).refine(storable),
 });
 
+/** What tells a repeat from a new ticket. */
+export const TicketKey: z.ZodType<string> = z
+  .string()
+  .min(1)
+  .max(ticketLimits.idempotencyKey)
+  .regex(/^[\x20-\x7e]+$/);
+
 type Shop = { workspaceId: string; guest: boolean };
 type Ticket = z.infer<typeof TicketForm>;
 type No =
+  | "not_ready"
   | "key_reused"
   | "shop_full"
   | { refused: "plan_full"; message: string };
@@ -79,6 +88,7 @@ const findOrStore = (
         needsRun: earlier.state === "working" && !earlier.runId,
       };
     }
+    if ((await missing(tx)).length) return "not_ready";
     if (await isFull(tx, { guest })) return "shop_full";
     // The clock that also says when a case closed. Read under the lock, whose
     // wait can end in the next month.
@@ -94,9 +104,10 @@ const findOrStore = (
 /**
  * Opens a case for a ticket and starts its run, once for each idempotency key
  * of a shop: the same ticket again gives the same case, also when both arrive
- * at once. Another ticket under that key is "key_reused". "shop_full" when a
- * guest's shop has had all the cases it may, "plan_full" with the words for it
- * when the plan's number for this month is used up: then nothing is stored.
+ * at once. Another ticket under that key is "key_reused". "not_ready" until an
+ * admin has set up the workspace of a store, "shop_full" when a guest's shop has
+ * had all the cases it may, "plan_full" with the words for it when the plan's
+ * number for this month is used up: then nothing is stored.
  * Throws when the plan cannot be read, with nothing stored either, and when the
  * run does not start, or an earlier request left one that does not begin. The
  * case is stored then, and stays "working" with no run written down: whoever

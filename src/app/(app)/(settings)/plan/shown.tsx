@@ -26,6 +26,7 @@ export function Shown({
   who,
   standing,
   used,
+  samples,
   now,
   asked,
 }: {
@@ -34,6 +35,8 @@ export function Shown({
   who: Who;
   standing: Standing;
   used: Awaited<ReturnType<typeof usage>>;
+  /** Whether this workspace has a sample shop. One of a store has none. */
+  samples: boolean;
   now: Date;
   /** What came of asking Razorpay. */
   asked: "asking" | "answered" | "silent";
@@ -67,8 +70,9 @@ export function Shown({
         />
         {total >= cases && <p className="mt-3">{whenFull(holds, now, used)}</p>}
         <p className="mt-3 text-slate">
-          A case counts when it closes without a person taking it over. Samples
-          don't count. Cases open now count too, whenever they came.
+          A case counts when it closes without a person taking it over.{" "}
+          {samples && "Samples don't count. "}Cases open now count too, whenever
+          they came.
         </p>
       </section>
       <section aria-labelledby="team" className="mt-8">

@@ -208,8 +208,8 @@ export default function Api() {
               </p>
               <p>
                 A key reads every case that was sent with any key of the same
-                shop. A sample case or another shop&rsquo;s case gets{" "}
-                <Name>not_found</Name>.
+                shop. A sample case, one that staff typed in and one of another
+                shop get <Name>not_found</Name>.
               </p>
             </>
           ),

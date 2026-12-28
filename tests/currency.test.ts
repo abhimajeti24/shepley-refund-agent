@@ -293,7 +293,7 @@ async function screens(currency: Currency) {
       onFill: () => {},
       orders: of,
       noOrder: null,
-      viaApi: false,
+      arrived: null,
       tried: true,
       currency,
     });

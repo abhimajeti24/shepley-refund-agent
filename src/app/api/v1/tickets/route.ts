@@ -1,6 +1,6 @@
 import { apiCase } from "@/api/cases";
 import { ApiError, keyRoute } from "@/api/route";
-import { openTicket, TicketForm, ticketLimits } from "@/api/tickets";
+import { openTicket, TicketForm, TicketKey, ticketLimits } from "@/api/tickets";
 import { withWorkspace } from "@/db/client";
 import { bytesOf } from "@/lib/body";
 
@@ -55,7 +55,7 @@ async function ticketOf(req: Request) {
 export const POST = keyRoute(async ({ shop, req }) => {
   const key = req.headers.get("idempotency-key");
   if (!key) throw new ApiError("idempotency_key_missing");
-  if (key.length > ticketLimits.idempotencyKey || !/^[\x20-\x7e]+$/.test(key))
+  if (!TicketKey.safeParse(key).success)
     throw new ApiError(
       "bad_request",
       `Idempotency-Key: 1 to ${ticketLimits.idempotencyKey} printable ASCII characters`,

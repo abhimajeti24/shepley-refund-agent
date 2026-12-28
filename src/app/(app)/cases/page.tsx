@@ -2,10 +2,14 @@ import { desc, eq, sql } from "drizzle-orm";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { pageMember } from "@/auth/page";
+import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
 import { caseEvents, cases, proposals, shopCustomers } from "@/db/schema";
 import { day, money } from "@/lib/format";
+import { firstSteps } from "@/shop/ready";
 import { currencyIn, storeOf } from "@/shop/store";
+import { allDone, FirstSteps } from "../shop/first-steps";
+import { NewTicketLink } from "./new/new-ticket";
 import { type CaseState, cost, StateWord, states } from "./state";
 
 export const metadata: Metadata = { title: "Cases" };
@@ -30,11 +34,11 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
   const asked = (await searchParams).state;
   const state = filters.find((s) => s === asked);
   const member = await pageMember(state ? `/cases?state=${state}` : "/cases");
-  const { rows, store } = await withWorkspace(
+  const { rows, store, steps } = await withWorkspace(
     member.workspaceId,
-    async (tx) => ({
-      store: await storeOf(tx),
-      rows: await tx
+    async (tx) => {
+      const store = await storeOf(tx);
+      const rows = await tx
         .select({
           id: cases.id,
           state: cases.state,
@@ -51,14 +55,22 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
         .where(state ? eq(cases.state, state) : undefined)
         .orderBy(desc(cases.createdAt))
         // ponytail: the newest 200; pages when a shop has more.
-        .limit(200),
-    }),
+        .limit(200);
+      const none = !rows.length && !state;
+      return { rows, store, steps: none ? await firstSteps(tx, store) : [] };
+    },
   );
   const currency = currencyIn(store);
 
   return (
     <>
-      <h1 className="text-2xl font-semibold">Cases</h1>
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <h1 className="text-2xl font-semibold">Cases</h1>
+        {/* The list below says what comes first. */}
+        {store && allDone(steps) && hasRole(member.role, "approver") && (
+          <NewTicketLink />
+        )}
+      </div>
       <nav aria-label="Filter by state" className="mt-4 flex flex-wrap gap-2">
         {[undefined, ...filters].map((s) => (
           <Link
@@ -148,6 +160,7 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
           )}
         </p>
       )}
+      <FirstSteps of={steps} admin={hasRole(member.role, "admin")} />
     </>
   );
 }

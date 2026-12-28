@@ -17,17 +17,18 @@ const toDo = {
 /** What an admin cannot do now with a sign-in this old, and the way to. */
 export const SignInAgain = ({
   what,
+  to = toDo[what],
   newTab = false,
 }: {
   /** The page to come back to. */
   what: keyof typeof toDo;
+  /** Where the page has more than one thing to do. */
+  to?: string;
   /** Beside a form, whose values would be lost by leaving the page. */
   newTab?: boolean;
 }) => (
   <div className="flex flex-wrap items-center gap-x-4">
-    <p className="py-2">
-      To {toDo[what]}, sign in again. It has been more than a day.
-    </p>
+    <p className="py-2">To {to}, sign in again. It has been more than a day.</p>
     <Link
       href={signInAgain(`/${what}`)}
       prefetch={false}

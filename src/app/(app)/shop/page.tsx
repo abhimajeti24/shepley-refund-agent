@@ -10,9 +10,11 @@ import { TextField } from "@/components/text-field";
 import { withWorkspace } from "@/db/client";
 import { day, dollars, statusWords } from "@/lib/format";
 import { listOrders, parseOrderNumber } from "@/shop/queries";
+import { firstSteps } from "@/shop/ready";
 import { storeOf } from "@/shop/store";
 import { appOf } from "@/shopify/calls";
 import { FillShop } from "./fill-shop";
+import { FirstSteps } from "./first-steps";
 import { StoreCard } from "./store-card";
 
 export const metadata: Metadata = { title: "Orders" };
@@ -39,11 +41,18 @@ export default async function Orders({ searchParams }: PageProps<"/shop">) {
   const wanted = find === undefined ? "" : String(find);
   const found = parseOrderNumber(wanted.trim().replace(/^#/, ""));
   if (found) redirect(`/shop/${found}`);
-  const store = await withWorkspace(member.workspaceId, storeOf);
+  const { store, steps } = await withWorkspace(
+    member.workspaceId,
+    async (tx) => {
+      const store = await storeOf(tx);
+      return { store, steps: await firstSteps(tx, store) };
+    },
+  );
   if (store)
     return (
       <>
         <h1 className="text-2xl font-semibold">Orders</h1>
+        <FirstSteps of={steps} admin={hasRole(member.role, "admin")} />
         <StoreCard
           workspace={member.workspaceId}
           address={store.address}

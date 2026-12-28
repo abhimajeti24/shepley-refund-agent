@@ -168,6 +168,7 @@ test("the codes and statuses are the ones promised", () =>
     shop_full: 403,
     plan_full: 403,
     not_found: 404,
+    not_ready: 409,
     key_reused: 409,
     too_large: 413,
     too_many_requests: 429,

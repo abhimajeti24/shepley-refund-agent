@@ -162,12 +162,13 @@ test("Privacy says who runs the site, and that no store is connected", () => {
   expect(privacy).toContain("No store is connected yet");
 });
 
-test("the sign-in screens say what the footer says", () => {
+test("the sign-in screens say what is true of a sample shop and of a store", () => {
   const layout = renderToStaticMarkup(
     AuthLayout({ children: null, params: Promise.resolve({}) }),
   );
+  expect(words(layout)).not.toMatch(/sample/i);
   expect(words(layout)).toContain(
-    `${product.name} is in a pilot, by invitation. The sample shop is made up, and no real money moves.`,
+    `${product.name} is in a pilot, by invitation, and moves no real money.`,
   );
 });
 

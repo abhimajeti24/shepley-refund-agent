@@ -26,7 +26,7 @@ import { actionNouns, money, plural } from "@/lib/format";
 import { Proposal } from "@/shop/actions";
 import { bookOf, newestVersions } from "@/shop/book";
 import { builtIn, type Days } from "@/shop/policy";
-import { currencyOf } from "@/shop/store";
+import { currencyOf, storeOf } from "@/shop/store";
 import {
   type Answer,
   allAnswers,
@@ -665,7 +665,8 @@ export async function saveAnswer(
     ok: true,
     id: made.id,
     notForNew: {
-      samples: countsFor(made, builtIn.policyVersion),
+      samples:
+        countsFor(made, builtIn.policyVersion) && (await storeOf(tx)) === null,
       otherCounts:
         (await colliding(tx, made, [newest], now, made.id)).length > 0,
       otherDays: await otherDays(tx, made, newest),

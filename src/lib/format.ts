@@ -84,8 +84,12 @@ export const verbs = {
 /** The same on an ask that may have had no draft: then there was none to change. */
 export const didWhat = (choice: keyof typeof verbs, drafted: boolean) =>
   choice === "change" && !drafted ? "finished" : verbs[choice];
-/** Shepley writes to no customer. Said of a reply on a ticket sent with a key. */
-export const passesOn = "Your own system passes this on to the customer.";
+/** Shepley writes to no customer. Who passes a reply on, by how its ticket came. */
+export const passesOn = {
+  api: "Your own system passes this on to the customer.",
+  typed:
+    "Shepley sends your customer nothing. You copy the reply when the case is done.",
+};
 export const day = (d: Date) => date.format(d);
 /** As in "24 December, 13:05 (UTC)". */
 export const moment = (d: Date) =>

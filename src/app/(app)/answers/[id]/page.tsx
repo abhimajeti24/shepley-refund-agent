@@ -9,6 +9,7 @@ import { day } from "@/lib/format";
 import { countsFor } from "@/memory/answers";
 import { answerDetail, editOf } from "@/memory/queries";
 import { builtIn } from "@/shop/policy";
+import { storeOf } from "@/shop/store";
 import { sheet } from "../../asks/screen";
 import { StateWord } from "../../cases/state";
 import { EditAnswer } from "../answer-form";
@@ -37,6 +38,7 @@ export default async function AnswerPage({
           approver && !detail.otherDays
             ? await editOf(tx, detail.answer)
             : null,
+        samples: (await storeOf(tx)) === null,
       }
     );
   });
@@ -93,7 +95,8 @@ export default async function AnswerPage({
           {String(stops) === "policy_changed" && (
             <p className="mt-3 max-w-prose">
               It still counts for{" "}
-              {countsFor(answer, builtIn.policyVersion) &&
+              {found.samples &&
+                countsFor(answer, builtIn.policyVersion) &&
                 "sample cases and for "}
               cases opened under a policy it was given or confirmed for.
             </p>
