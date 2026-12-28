@@ -232,6 +232,20 @@
       "when": 1798466253100,
       "tag": "0032_blank_case",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798494690735,
+      "tag": "0033_site_stop",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798494697188,
+      "tag": "0034_site_stop_security",
+      "breakpoints": true
     }
   ]
 }

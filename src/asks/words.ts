@@ -45,6 +45,7 @@ export const reasonWords: Record<string, string> = {
   recording_over: "This case plays a recording, and there is no more of it.",
   shopify_down: "I can't work on an order I can't check.",
   store_gone: "I can't read this shop's orders any more.",
+  site_stopped: "I was stopped before I could carry this out.",
   does_not_fit: "Some orders are of a kind I can't work on.",
   unseen_order: "I can only work on orders that Shopify shows me.",
 };

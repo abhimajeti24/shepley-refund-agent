@@ -5,6 +5,7 @@ import { factsAllowed } from "@/asks/asks";
 import { inWords, type Question } from "@/asks/question";
 import { withWorkspace } from "@/db/client";
 import { cases, executions, misfits, proposals, shopOrders } from "@/db/schema";
+import { siteStopped } from "@/shop/site-stop";
 import { currencyIn, storeOf } from "@/shop/store";
 import { RECENT, tryCopy } from "@/shopify/copy";
 import { misfitWords } from "@/shopify/order";
@@ -99,14 +100,16 @@ const HELD_BACK = ["undone", "refused"];
  * Copies a store's orders right before what a person approved on this ask goes
  * out, when the copy is no longer recent: an admin can have stopped all runs for
  * days. The executor then compares. Gives what goes to a person instead, with
- * the draft kept for them to approve later. Throws as `notCopied` does.
+ * the draft kept for them to approve later. "stopped" while the site is: then
+ * Shopify is not asked, and nothing may go out on that. Throws as `notCopied`
+ * does.
  */
 export async function beforeSending(
   workspaceId: string,
   proposalId: string,
   askId: string,
   lastTry: boolean,
-): Promise<Question | null> {
+): Promise<Question | "stopped" | null> {
   const held = await withWorkspace(workspaceId, async (tx) => {
     const store = await storeOf(tx);
     if (!store) return null;
@@ -128,6 +131,7 @@ export async function beforeSending(
     const { proposal } = found;
     // Nothing goes out then, and the executor says why.
     if (await wasUndone(tx, proposal.caseId, askId)) return null;
+    if (await siteStopped(tx)) return "stopped";
     // Without an order there is nothing to compare, and a reply that a person
     // wrote rests on their own word. Neither keeps any facts.
     const facts = await factsAllowed(tx, proposal.caseId, askId, null);
@@ -138,7 +142,7 @@ export async function beforeSending(
       }
     );
   });
-  if (!held) return null;
+  if (!held || held === "stopped") return held;
   const { caseId, wouldDo } = held;
   const away = notCopied(await tryCopy(workspaceId, caseId, RECENT), lastTry);
   if (!away) return null;

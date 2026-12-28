@@ -282,6 +282,13 @@ export default function Decides() {
                 Where it is not clear which order that is, nothing is compared.
                 Nor is a reply that the person wrote.
               </p>
+              <p>
+                Whoever runs this site can stop {product.name} for all these
+                shops at once. Until that ends nothing can be approved there. A
+                reply that was approved and has not gone out yet comes back as a
+                question. A person can still decline a draft or take a case
+                over.
+              </p>
             </>
           ),
         },

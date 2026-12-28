@@ -6,7 +6,13 @@ import {
   WorkflowRunNotFoundError,
 } from "workflow/errors";
 import { openCase } from "@/agent/cases";
-import { type Choice, decide, NOT_YET, undoDecision } from "@/asks/asks";
+import {
+  type Choice,
+  decide,
+  NOT_YET,
+  STOPPED,
+  undoDecision,
+} from "@/asks/asks";
 import { stillWaits } from "@/asks/queries";
 import { AuthError, type Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
@@ -21,6 +27,7 @@ import { everUsed } from "@/memory/queries";
 import { type QuestionFacts, raises } from "@/memory/questions";
 import { builtIn } from "@/shop/policy";
 import { placeOrder } from "@/shop/scenario";
+import { siteStopped } from "@/shop/site-stop";
 import { setStopped, stopped } from "@/shop/stop";
 import { sampleShopOnly, storeOf } from "@/shop/store";
 import { tryCopy } from "@/shopify/copy";
@@ -322,10 +329,11 @@ async function recheck(
       .leftJoin(decisions, eq(decisions.askId, asks.id))
       .leftJoin(proposals, eq(proposals.id, asks.proposalId))
       .where(and(eq(asks.id, askId), stillWaits));
-    return found ?? null;
+    return found && { ...found, stopped: await siteStopped(tx) };
   });
   if (!waiting) return null;
-  // Said before Shopify is asked: another try would not help here.
+  // Both said before Shopify is asked, as its answer would change nothing.
+  if (waiting.stopped) return STOPPED;
   const action = c.choice === "change" ? c.proposal.action : waiting.action;
   if (action && action !== "reply_only") return NOT_YET;
   // Outside of any transaction: Shopify can take its time.

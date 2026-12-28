@@ -52,6 +52,7 @@ import { logError } from "@/lib/log";
 import { recordUses } from "@/memory/answers";
 import type { CaseState } from "@/shop/actions";
 import { execute } from "@/shop/executor";
+import { siteStopped } from "@/shop/site-stop";
 import { stopped } from "@/shop/stop";
 import { currencyOf, storeOf } from "@/shop/store";
 import { cannotSee, orderBehind, unseen } from "@/shopify/seen";
@@ -248,6 +249,14 @@ async function carryOut(
     return {
       ask: await aboutStep(workspaceId, proposalId, "undone", askId, facts),
     };
+  // Nobody has to wake the run when the stop ends: a person answers when they
+  // like, and until then an approval is refused.
+  if (outcome === "stopped") {
+    const rule = "site_stopped";
+    return {
+      ask: await aboutStep(workspaceId, proposalId, rule, askId, facts),
+    };
+  }
   if (outcome === "changed")
     return {
       ask: await changedStep(workspaceId, caseId, proposalId, askId, facts),
@@ -278,26 +287,32 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
       .where(
         and(eq(caseEvents.caseId, caseId), eq(caseEvents.kind, "model_turn")),
       );
-    return { ...c, turns };
+    return { ...c, turns, stopped: await siteStopped(tx) };
   });
+  const live = env.LIVE_MODEL === "on" && process.env.ANTHROPIC_API_KEY;
   let client: ModelClient;
   if (found.replay)
     client = replayClient(
       found.replay.turns.slice(found.turns) as Anthropic.Message[],
     );
   // Anyone can send a ticket, so having a key is not enough to spend with it.
-  else if (env.LIVE_MODEL === "on" && process.env.ANTHROPIC_API_KEY)
-    client = new Anthropic();
-  else
-    return {
-      ask: {
-        proposalId: null,
-        rule: "model_unavailable",
-        question: "No model is connected here, so this one is yours.",
-        found: [],
-        wouldDo: "",
-      },
+  // Stopped in a sample shop too: every call to a real model costs money.
+  // ponytail: looked at before the first call only. A case that is at work when
+  // the stop comes makes the rest of its calls, for a minute or so. To cut it
+  // off, look again before each one.
+  else if (live && !found.stopped) client = new Anthropic();
+  else {
+    const ask = {
+      proposalId: null,
+      rule: "model_unavailable",
+      question: "No model is connected here, so this one is yours.",
+      found: [],
+      wouldDo: "",
     };
+    if (live)
+      ask.question = "Shepley's AI is stopped right now, so this one is yours.";
+    return { ask };
+  }
   const opts = {
     workspaceId,
     caseId,
@@ -465,7 +480,7 @@ async function gated(
 async function aboutStep(
   workspaceId: string,
   proposalId: string,
-  rule: "undone" | "unable",
+  rule: "undone" | "unable" | "site_stopped",
   askId: string | null = null,
   facts: Facts | null = null,
 ): Promise<Question> {
@@ -497,10 +512,13 @@ async function aboutStep(
   return {
     proposalId,
     rule,
-    question:
-      rule === "undone"
-        ? "You stopped this before it went out. What should happen instead?"
-        : "This could not be carried out. What should happen?",
+    question: {
+      undone:
+        "You stopped this before it went out. What should happen instead?",
+      unable: "This could not be carried out. What should happen?",
+      site_stopped:
+        "Shepley is stopped for all shops right now. Nothing went out.",
+    }[rule],
     found: changes.length ? [orderChanged, ...changes] : [],
     wouldDo: inWords(p, currency),
   };
@@ -726,7 +744,7 @@ async function executeStep(
   if (askId) {
     const lastTry = getStepMetadata().attempt > TRIES_AGAIN;
     const ask = await beforeSending(workspaceId, proposalId, askId, lastTry);
-    if (ask) return { ask };
+    if (ask) return ask === "stopped" ? ask : { ask };
   }
   const outcome = await execute(
     workspaceId,

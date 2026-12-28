@@ -31,6 +31,7 @@ import {
   saveProposal,
   settledByOrder,
 } from "@/shop/actions";
+import { siteStopped } from "@/shop/site-stop";
 import { currencyOf, storeOf } from "@/shop/store";
 import { type Misfit, misfitWords } from "@/shopify/order";
 import { byHand } from "./by-hand";
@@ -299,6 +300,9 @@ export const onlyAPerson = async (tx: Tx, caseId: string): Promise<boolean> =>
 /** What a person reads who approves anything but a reply in a store. */
 export const NOT_YET =
   "Shepley can't do this in Shopify yet. Do it there, then take this case over.";
+/** And who approves anything in a store while the site is stopped. */
+export const STOPPED =
+  "Shepley is stopped for all shops right now, so nothing was decided. Try again later.";
 const refused = (problem: string) => ({
   ok: false as const,
   why: "refused" as const,
@@ -450,6 +454,8 @@ export async function decide(
   let orderWas: unknown = null;
 
   if (c.choice === "approve" || c.choice === "change") {
+    const store = await storeOf(tx);
+    if (store && (await siteStopped(tx))) return refused(STOPPED);
     const seen = c.choice === "approve" ? c.proposalHash : c.seenHash;
     if (original && seen !== original.hash)
       return { ok: false, why: "stale", proposalHash: original.hash };
@@ -458,8 +464,7 @@ export async function decide(
     // executor have of it.
     const action =
       c.choice === "approve" ? original?.action : c.proposal.action;
-    if (action && action !== "reply_only" && (await storeOf(tx)))
-      return refused(NOT_YET);
+    if (store && action && action !== "reply_only") return refused(NOT_YET);
     const changes = await changedSince(
       tx,
       ask.caseId,

@@ -16,7 +16,8 @@
     "eval": "tsx evals/cli.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --experimental-strip-types --no-warnings scripts/db-migrate.ts",
-    "invite": "node --experimental-strip-types --no-warnings scripts/invite.ts"
+    "invite": "node --experimental-strip-types --no-warnings scripts/invite.ts",
+    "stop": "node --experimental-strip-types --no-warnings scripts/stop.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.23.0",

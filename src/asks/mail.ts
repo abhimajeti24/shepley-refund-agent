@@ -87,6 +87,7 @@ const reasons: Record<
   | "recording_over"
   | "shopify_down"
   | "store_gone"
+  | "site_stopped"
   | "does_not_fit"
   | "unseen_order",
   string
@@ -121,6 +122,7 @@ const reasons: Record<
   real_shop: "a person approves everything in a real shop.",
   shopify_down: "the orders could not be copied from Shopify.",
   store_gone: `${product.name} can no longer read the orders in Shopify.`,
+  site_stopped: `${product.name} was stopped for all shops before this went out.`,
   does_not_fit: `the customer has an order of a kind ${product.name} cannot work on.`,
   unseen_order: "the message names an order that Shopify does not show.",
 };

@@ -14,6 +14,7 @@ import { atVolume, movesMoney } from "@/gate/gate";
 import { currentLimits } from "@/gate/limits";
 import { examine, type StoredProposal } from "./actions";
 import { type Provider, sampleShopProvider } from "./provider";
+import { siteStopped } from "./site-stop";
 import { storeOf } from "./store";
 
 type Outcome =
@@ -23,6 +24,8 @@ type Outcome =
   /** The order was no longer as it was when the action was allowed. */
   | "changed"
   | "paused"
+  /** The owner of the site has stopped every real shop. */
+  | "stopped"
   | "undone";
 type State = (typeof executions.$inferSelect)["state"];
 /** A row is "undone" only where the order had changed: a person's undo leaves none. */
@@ -116,6 +119,8 @@ async function pastVolume(tx: Tx, caseId: string): Promise<boolean> {
  * In a real shop nothing goes out but a reply, and none without a person's
  * approval of this very one: whoever calls this, the rest is refused. There a
  * reply is held against its order too, as the shop's staff can change it.
+ * Nor is anything of one claimed while the owner of the site has stopped them
+ * all. What has ended is still told as it ended.
  * Throws when the action surely did not happen, so the caller may try again.
  */
 export async function execute(
@@ -138,11 +143,13 @@ export async function execute(
       .where(eq(cases.id, p.caseId))
       .for("update");
     const store = (await storeOf(tx)) !== null;
+    const stopped = store && (await siteStopped(tx));
     // ponytail: nothing here can act in Shopify yet, and to act on the copy
     // would tell a customer of money that never moved. Phase 7c brings a
     // provider for Shopify, and then the first half of this goes.
     if (
       store &&
+      !stopped &&
       (p.action !== "reply_only" || !(await approvedOn(tx, askId, proposalId)))
     )
       return "refused";
@@ -154,6 +161,8 @@ export async function execute(
       mine && askId ? await approvedSince(tx, mine.id, askId) : false;
     if (mine && mine.state !== "pending" && !again) return outcome(mine.state);
     if (askId && (await wasUndone(tx, p.caseId, askId))) return "undone";
+    // Before anything is stored, so the same proposal can go out later.
+    if (stopped) return "stopped";
     const [settings] = await tx
       .select({ paused: workspaceSettings.paused })
       .from(workspaceSettings);

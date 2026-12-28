@@ -21,11 +21,11 @@ import type { Days } from "../shop/policy.ts";
 import type { Misfit } from "../shopify/order.ts";
 import { organization } from "./auth-schema.ts";
 
-// Every table here belongs to one workspace. Keys start with workspace_id and
-// foreign keys carry it too: row-level security alone does not stop a row from
-// pointing at another workspace's row, because Postgres checks foreign keys
-// without it. Deleting a customer or product that has orders is refused.
-// The policies themselves are in drizzle/0001_row_security.sql and
+// Every table here belongs to one workspace, but for site_stop. Keys start with
+// workspace_id and foreign keys carry it too: row-level security alone does not
+// stop a row from pointing at another workspace's row, because Postgres checks
+// foreign keys without it. Deleting a customer or product that has orders is
+// refused. The policies themselves are in drizzle/0001_row_security.sql and
 // drizzle/0005_case_security.sql.
 
 const workspaceId = () =>
@@ -544,6 +544,19 @@ export const stores = pgTable(
     ),
     check("stores_currency", sql`${t.currency} in ('USD', 'INR')`),
   ],
+);
+
+/**
+ * While its one row is there, every real shop is stopped. It is about no shop,
+ * so it has no workspace. Only `pnpm stop` writes it.
+ */
+export const siteStop = pgTable(
+  "site_stop",
+  {
+    one: boolean("one").primaryKey().default(true),
+    stoppedAt: at("stopped_at").notNull(),
+  },
+  (t) => [check("site_stop_one", sql`${t.one}`)],
 );
 
 /** Why a case met an order that does not fit. Counted, never changed. */

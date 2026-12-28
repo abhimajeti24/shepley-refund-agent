@@ -625,7 +625,26 @@ describe.concurrent("the database itself", () => {
     expect(rows.length).toBeGreaterThanOrEqual(8);
     const sameWorkspace =
       "(workspace_id = current_setting('app.workspace_id'::text, true))";
-    for (const { relname, ...found } of rows)
+    // The one table that is about no shop. The app reads it and no more, and
+    // only the owner of the tables writes it.
+    const switches = rows.filter((r) => r.relname === "site_stop");
+    const { rows: me } = await owner.query("select current_user::text name");
+    const all = { using: "true", check: "true" };
+    expect(switches).toEqual([
+      {
+        relname: "site_stop",
+        rls: true,
+        forced: true,
+        tenant: false,
+        policies: [
+          { roles: `{${me[0].name}}`, command: "ALL", ...all },
+          { roles: "{shepley_app}", command: "SELECT", ...all, check: null },
+        ].sort((a, b) => (a.roles < b.roles ? -1 : 1)),
+      },
+    ]);
+    for (const { relname, ...found } of rows.filter(
+      (r) => !switches.includes(r),
+    ))
       expect({ relname, ...found }).toEqual({
         relname,
         rls: true,

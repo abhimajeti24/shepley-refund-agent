@@ -966,7 +966,7 @@ describe("nothing but a reply, and only by a person", () => {
     // One that was held back can be approved again, and that waits as long.
     for (const state of ["undone", "refused"] as const) {
       await s.in((tx) => tx.update(executions).set({ state }));
-      expect((await send())?.rule, state).toBe("store_gone");
+      expect(await send(), state).toMatchObject({ rule: "store_gone" });
     }
   });
 
@@ -1100,13 +1100,16 @@ describe("nothing but a reply, and only by a person", () => {
       problem: "Nothing can carry this on, so a person finishes it.",
     });
   });
-  test("shopify_down: a no with a reason tries again", async () => {
+  test.each([
+    "shopify_down",
+    "site_stopped",
+  ])("%s: a no with a reason tries again", async (rule) => {
     const s = await store();
     const { id } = await s.in((tx) =>
       openAsk(tx, {
         caseId: s.caseId,
         proposalId: null,
-        rule: "shopify_down",
+        rule,
         question: "Yours.",
         found: [],
         wouldDo: "",
@@ -1248,6 +1251,7 @@ describe("why a question was asked, in the history of its case", () => {
           ["real_shop", 1],
           ["shopify_down", 1],
           ["store_gone", 1],
+          ["site_stopped", 1],
           ["unable", 1],
         ],
         -1,
@@ -1256,6 +1260,7 @@ describe("why a question was asked, in the history of its case", () => {
       "Asked: a person approves everything in a real shop",
       "Asked: the orders could not be copied from Shopify",
       "Asked: Shopify no longer lets it in",
+      "Asked: Shepley was stopped for all shops",
       "Asked: the shop couldn't carry it out",
     ]);
   });
@@ -1827,6 +1832,7 @@ describe("the page of a question", () => {
     for (const rule of [
       "shopify_down",
       "store_gone",
+      "site_stopped",
       "does_not_fit",
       "unseen_order",
     ])
