@@ -1922,7 +1922,7 @@ describe.concurrent("a case as a durable run", () => {
         // The form cites none.
         proposal: { ...refundHat, clauses: [] } as Proposal,
         seenHash: "",
-        facts: await withWorkspace(ws, (tx) => factsOf(tx, 10001)),
+        facts: await withWorkspace(ws, (tx) => factsOf(tx, "case1", 10001)),
       }),
     ).toEqual({ ok: true });
     await heldBack(run, ws);
@@ -1967,7 +1967,7 @@ describe.concurrent("a case as a durable run", () => {
       choice: "change",
       proposal: { ...refundHat, clauses: [] } as Proposal,
       seenHash: "",
-      facts: await withWorkspace(ws, (tx) => factsOf(tx, 10001)),
+      facts: await withWorkspace(ws, (tx) => factsOf(tx, "case1", 10001)),
     });
     await waitForSleep(run);
     await withWorkspace(ws, (tx) =>
@@ -2022,7 +2022,7 @@ describe.concurrent("a case as a durable run", () => {
       choice: "change",
       proposal: { ...refundHat, clauses: [] } as Proposal,
       seenHash: "",
-      facts: await withWorkspace(ws, (tx) => factsOf(tx, 10001)),
+      facts: await withWorkspace(ws, (tx) => factsOf(tx, "case1", 10001)),
     });
     await heldBack(run, ws);
     await withWorkspace(ws, (tx) =>

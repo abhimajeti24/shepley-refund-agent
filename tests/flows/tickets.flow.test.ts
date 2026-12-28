@@ -647,7 +647,9 @@ describe("finished by hand", () => {
     reply: "We have refunded one stove and the hat.",
   };
   const factsNow = (ws: string) =>
-    withWorkspace(ws, (tx) => factsOf(tx, refund.orderNumber as number));
+    withWorkspace(ws, (tx) =>
+      factsOf(tx, "case1", refund.orderNumber as number),
+    );
   const finish = async (
     ws: string,
     askId: string,
@@ -776,7 +778,7 @@ test("while the plan is full its open cases go on: an answer, an undo and a new 
     });
   expect(await used()).toEqual({ closed: 49, open: 1 });
   await full();
-  const facts = await withWorkspace(ws, (tx) => factsOf(tx, 10001));
+  const facts = await withWorkspace(ws, (tx) => factsOf(tx, "case1", 10001));
   const proposal: Proposal = {
     action: "refund",
     orderNumber: 10001,

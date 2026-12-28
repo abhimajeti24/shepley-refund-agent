@@ -1,9 +1,7 @@
 import type { Store } from "@/shop/store";
-import { tryCopy } from "@/shopify/copy";
+import { RECENT, tryCopy } from "@/shopify/copy";
 import type { AskDetail } from "./queries";
 
-/** How old a copy may be that a person decides from. The page asks every 3 s. */
-const RECENT = 60_000;
 /** How long the page waits for Shopify before it shows what there is. */
 const PATIENCE = 8_000;
 

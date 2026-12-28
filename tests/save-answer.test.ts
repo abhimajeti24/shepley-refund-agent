@@ -446,7 +446,7 @@ describe.concurrent("what is offered", () => {
         choice: "change",
         proposal: refundHat,
         seenHash: "",
-        facts: await factsOf(tx, 10001),
+        facts: await factsOf(tx, "case1", 10001),
       });
       await undoDecision(tx, approver(ws), id);
     });

@@ -12,6 +12,7 @@ import {
   test,
   vi,
 } from "vitest";
+import { RetryableError } from "workflow";
 import { start } from "workflow/api";
 import { openCase } from "@/agent/cases";
 import { runTool } from "@/agent/tools";
@@ -29,7 +30,7 @@ import {
 } from "@/asks/asks";
 import { onFreshOrder } from "@/asks/fresh";
 import { askDetail } from "@/asks/queries";
-import { questionFor } from "@/asks/question";
+import { inWords, questionFor } from "@/asks/question";
 import { askWords } from "@/asks/words";
 import type { CrewSignals } from "@/crew/run";
 import { type Tx, withWorkspace } from "@/db/client";
@@ -43,7 +44,7 @@ import {
   shopOrders,
   shopProducts,
 } from "@/db/schema";
-import { beforeCrew } from "@/flows/before-crew";
+import { beforeCrew, beforeSending } from "@/flows/before-crew";
 import { answerAsk } from "@/flows/start";
 import { gate } from "@/gate/gate";
 import { type Proposal, saveProposal } from "@/shop/actions";
@@ -215,8 +216,24 @@ async function queriesOf(work: () => Promise<unknown>): Promise<string[]> {
   spy.mockRestore();
   return sent;
 }
+/** What goes to a person before the crew works, or in place of a reply. */
+const yours = (rule: string, question: string, found: string[] = []) => ({
+  proposalId: null,
+  rule,
+  question,
+  found,
+  wouldDo: "",
+});
+/** Makes the copy older, as time does. */
+const age = (s: Store, seconds: number) =>
+  owner.query(
+    `update shop_customers set copied_at = copied_at - make_interval(secs => $2)
+     where workspace_id = $1`,
+    [s.workspaceId, seconds],
+  );
+/** The queries for the store alone. The facts of an order look inside their own. */
 const fromStores = (sent: string[]) =>
-  sent.filter((q) => /from "stores"/.test(q));
+  sent.filter((q) => /(?<!select 1 )from "stores"/.test(q));
 
 describe("which orders a ticket names", () => {
   test.each<[string, number[]]>([
@@ -247,6 +264,25 @@ describe("which orders a ticket names", () => {
     ["", []],
   ])("%j", (text, named) => {
     expect(namedOrders(text)).toEqual(named);
+  });
+
+  // A message of any shopper is read here, and nothing else runs meanwhile.
+  test.each([
+    ["one order and spaces", "order".padEnd(10_000)],
+    ["one order number and spaces", "order number".padEnd(10_000)],
+    ["one hash and spaces", "#".padEnd(10_000)],
+    ["one order and colons", "order".padEnd(10_000, ":")],
+    ["orders", "order ".repeat(1_667)],
+    ["hashes", "# ".repeat(5_000)],
+    ["order no", "order no ".repeat(1_112)],
+    ["order number, further apart", "order number  :  ".repeat(589)],
+    ["numbers that are none", "order 1234-1-1 ".repeat(667)],
+    ["digits", "1".repeat(10_000)],
+    ["an order of digits", "order ".padEnd(10_000, "1")],
+  ])("a long message is read at once: %s", (_, text) => {
+    const began = performance.now();
+    expect(namedOrders(text)).toEqual([]);
+    expect(performance.now() - began).toBeLessThan(100);
   });
 
   const reads = (s: Store, orderNumbers: number[]) =>
@@ -328,14 +364,6 @@ describe("which orders a ticket names", () => {
 });
 
 describe("before the crew", () => {
-  const yours = (rule: string, question: string, found: string[] = []) => ({
-    proposalId: null,
-    rule,
-    question,
-    found,
-    wouldDo: "",
-  });
-
   test("a sample shop: one query, and nobody is asked", async () => {
     const ws = await sampleShop({ message: "Where is order 4711?" });
     const fetched = vi.fn();
@@ -472,14 +500,14 @@ describe("before the crew", () => {
     expect(await s.before()).toEqual(
       yours(
         "unseen_order",
-        "I can't see orders 1010 and 1011. Shopify shows me the last 60 days.",
+        "I can't see orders 1010 and 1011 among this customer's orders of the last 60 days.",
       ),
     );
     const t = await store([], "Where is order 1007?");
     expect(await t.before()).toEqual(
       yours(
         "unseen_order",
-        "I can't see order 1007. Shopify shows me the last 60 days.",
+        "I can't see order 1007 among this customer's orders of the last 60 days.",
       ),
     );
     // A customer without orders who names none is one for the crew.
@@ -651,7 +679,7 @@ describe("nothing but a reply, and only by a person", () => {
     const s = await store();
     await s.copy();
     const empty = await ask(s, null);
-    const facts = await s.in((tx) => factsOf(tx, 1007));
+    const facts = await s.in((tx) => factsOf(tx, s.caseId, 1007));
     expect(
       await s.answer(empty.id, {
         choice: "change",
@@ -733,6 +761,150 @@ describe("nothing but a reply, and only by a person", () => {
     });
   });
 
+  test("a reply is held against the order as the person saw it, unless it is their own", async () => {
+    const own = { ...reply, orderNumber: null, reply: "My own words." };
+    for (const [mine, change, outcome] of [
+      [false, (o: Order) => refundAt(o, "23.33"), "changed"],
+      [false, () => {}, "done"],
+      [true, (o: Order) => refundAt(o, "23.33"), "done"],
+    ] as const) {
+      const order = orderAtShopify();
+      const s = await store([order]);
+      await s.copy();
+      const drafted = await ask(s, reply);
+      expect(
+        await s.answer(
+          drafted.id,
+          mine
+            ? { choice: "change", proposal: own, seenHash: drafted.hash }
+            : drafted.approve,
+        ),
+      ).toEqual({ ok: true });
+      change(order);
+      await s.copy();
+      const [{ id }] = await s.in((tx) =>
+        tx.select({ id: decisions.proposalId }).from(decisions),
+      );
+      expect(
+        await execute(s.workspaceId, id ?? "", undefined, drafted.id),
+      ).toBe(outcome);
+      expect((await stateOf(s)).state).toBe(
+        outcome === "done" ? "closed" : "working",
+      );
+    }
+  });
+
+  test("nor does a reply go out about an order that is none of theirs now", async () => {
+    const s = await store();
+    await s.copy();
+    const drafted = await ask(s, reply);
+    expect(await s.answer(drafted.id, drafted.approve)).toEqual({ ok: true });
+    s.it.customers = [];
+    await s.copy();
+    expect(
+      await execute(s.workspaceId, drafted.proposalId, undefined, drafted.id),
+    ).toBe("changed");
+    expect(await stateOf(s)).toMatchObject({ state: "working", reply: null });
+  });
+
+  test("right before a yes goes out an old copy is renewed, and only for that", async () => {
+    const s = await store();
+    await s.copy();
+    const drafted = await ask(s, reply);
+    expect(await s.answer(drafted.id, drafted.approve)).toEqual({ ok: true });
+    const send = async (lastTry = false) => {
+      s.it.calls = [];
+      const { workspaceId } = s;
+      const { id, proposalId } = drafted;
+      return beforeSending(workspaceId, proposalId, id, lastTry);
+    };
+    // The yes itself has just copied it.
+    expect(await send()).toBeNull();
+    expect(s.it.calls).toEqual([]);
+    await age(s, 61);
+    expect(await send()).toBeNull();
+    expect(s.it.calls).toEqual(["Sender", "OneOrder"]);
+
+    await age(s, 61);
+    s.it.next = [503];
+    await expect(send()).rejects.toThrow(RetryableError);
+    // What a person gets keeps the draft, so that they can approve it later.
+    const kept = {
+      proposalId: drafted.proposalId,
+      found: [],
+      wouldDo: inWords(reply),
+    };
+    s.it.next = [503];
+    expect(await send(true)).toEqual({
+      ...yours("shopify_down", "Shopify didn't answer, so this one is yours."),
+      ...kept,
+    });
+    s.it.denied = ["customerByIdentifier"];
+    expect(await send()).toEqual({
+      ...yours(
+        "store_gone",
+        "Shopify no longer lets me in, so this one is yours.",
+      ),
+      ...kept,
+    });
+
+    // One that has begun may have gone out, so nobody is asked about it again.
+    for (const state of ["pending", "done", "in_doubt"] as const) {
+      const row = {
+        workspaceId: s.workspaceId,
+        id: "begun",
+        proposalId: drafted.proposalId,
+        state,
+      };
+      await s.in((tx) =>
+        tx
+          .insert(executions)
+          .values(row)
+          .onConflictDoUpdate({
+            target: [executions.workspaceId, executions.id],
+            set: { state },
+          }),
+      );
+      expect(await send(), state).toBeNull();
+      expect(s.it.calls).toEqual([]);
+    }
+    // One that was held back can be approved again, and that waits as long.
+    for (const state of ["undone", "refused"] as const) {
+      await s.in((tx) => tx.update(executions).set({ state }));
+      expect((await send())?.rule, state).toBe("store_gone");
+    }
+  });
+
+  test("in a sample shop it does not matter whose the order is", async () => {
+    const ws = await sampleShop();
+    const hidden = await withWorkspace(ws, async (tx) => {
+      await tx.update(cases).set({ customerId: null });
+      return (await factsOf(tx, "case1", 10001)).hidden;
+    });
+    expect(hidden).toBe(false);
+  });
+
+  test("a sample shop's approved reply goes out whatever became of the order", async () => {
+    const ws = await sampleShop();
+    const in_ = <T>(work: (tx: Tx) => Promise<T>) => withWorkspace(ws, work);
+    const drafted = await ask(
+      { in: in_, caseId: "case1" },
+      { ...reply, orderNumber: 10001 },
+    );
+    const member = {
+      workspaceId: ws,
+      userId: "someone",
+      role: "admin" as const,
+    };
+    expect(await answerAsk(member, drafted.id, drafted.approve)).toEqual({
+      ok: true,
+    });
+    await in_((tx) => tx.update(shopOrders).set({ refundedCents: 500 }));
+    expect(await execute(ws, drafted.proposalId, undefined, drafted.id)).toBe(
+      "done",
+    );
+  });
+
   test("a no is no word for it", async () => {
     const s = await store();
     await s.copy();
@@ -766,7 +938,7 @@ describe("nothing but a reply, and only by a person", () => {
           "crew",
         )
       ).id,
-      await factsOf(tx, 10001),
+      await factsOf(tx, "case1", 10001),
     ]);
     const sent = await queriesOf(async () =>
       expect(await execute(ws, id, undefined, null, facts)).toBe("done"),
@@ -817,13 +989,13 @@ describe("nothing but a reply, and only by a person", () => {
 
 describe("what changed on an order", () => {
   const since = (s: Store, before: unknown, number: number | null = 1007) =>
-    s.in((tx) => changedSince(tx, before, number));
+    s.in((tx) => changedSince(tx, s.caseId, before, number));
 
   test("a reason that came, one that went away, and an order that is gone", async () => {
     const order = orderAtShopify();
     const s = await store([order]);
     await s.copy();
-    const facts = () => s.in((tx) => factsOf(tx, 1007));
+    const facts = () => s.in((tx) => factsOf(tx, s.caseId, 1007));
     const fits = await facts();
     expect(fits).toMatchObject({ misfit: [], hidden: false });
     expect(await since(s, fits)).toEqual([]);
@@ -876,7 +1048,7 @@ describe("what changed on an order", () => {
       misfit: _,
       hidden: __,
       ...old
-    } = await s.in((tx) => factsOf(tx, 1007));
+    } = await s.in((tx) => factsOf(tx, s.caseId, 1007));
     s.it.orders = [];
     await s.copy();
     expect(await since(s, old satisfies Facts)).toEqual([]);
@@ -911,20 +1083,73 @@ describe("when a person answers", () => {
     expect(await stateOf(s)).toMatchObject({ state: "waiting", decided: 0 });
   });
 
+  test.each<[string, (s: Store) => void]>([
+    [
+      "nobody has the sender's address any more",
+      (s) => {
+        s.it.customers = [];
+      },
+    ],
+    [
+      "the sender's address belongs to another customer now",
+      (s) => {
+        s.it.customers = [
+          { email: "new-address@example.com" },
+          { email: "mara@example.com" },
+        ];
+      },
+    ],
+  ])("%s: the order is none of theirs, and a yes does not count", async (_, change) => {
+    const order = orderAtShopify();
+    const s = await store([order]);
+    await s.copy();
+    const drafted = await ask(s, reply);
+    refundAt(order, "23.33");
+    change(s);
+    const changes = ["The order is no longer among those Shopify shows me."];
+    expect(await s.answer(drafted.id, drafted.approve)).toEqual({
+      ok: false,
+      why: "facts_changed",
+      changes,
+    });
+    expect(await stateOf(s)).toMatchObject({ state: "waiting", decided: 0 });
+    // The page says it too, for as long as the question waits.
+    const detail = await s.in((tx) => askDetail(tx, drafted.id));
+    expect(detail?.changes).toEqual(changes);
+  });
+
+  test("what a store cannot do yet is refused before Shopify is asked", async () => {
+    const s = await store();
+    await s.copy();
+    s.it.calls = [];
+    s.it.next = [503];
+    const refund = await ask(s, refundHat);
+    expect(await s.answer(refund.id, refund.approve)).toEqual(
+      refusedWith(NOT_YET),
+    );
+    const t = await store();
+    await t.copy();
+    t.it.calls = [];
+    t.it.next = [503];
+    const drafted = await ask(t, reply);
+    expect(
+      await t.answer(drafted.id, {
+        choice: "change",
+        proposal: refundHat,
+        seenHash: drafted.hash,
+      }),
+    ).toEqual(refusedWith(NOT_YET));
+    expect([...s.it.calls, ...t.it.calls]).toEqual([]);
+  });
+
   test("Shopify does not answer, or has shut the door: nothing is decided", async () => {
     const s = await store();
     await s.copy();
     const drafted = await ask(s, reply);
-    const refund = {
-      choice: "change",
-      proposal: refundHat,
-      seenHash: drafted.hash,
-    } as const;
-    s.it.next = [503, 503];
+    s.it.next = [503];
     expect(await s.answer(drafted.id, drafted.approve)).toEqual(
       refusedWith(down),
     );
-    expect(await s.answer(drafted.id, refund)).toEqual(refusedWith(down));
     s.it.denied = ["customerByIdentifier"];
     expect(await s.answer(drafted.id, drafted.approve)).toEqual(
       refusedWith(gone),
@@ -1020,11 +1245,7 @@ describe("the page of a question", () => {
   const list = async () => words(await AsksPage());
   /** Time passes for the copy, which the database counts, and for the server. */
   async function later(s: Store, seconds: number) {
-    await owner.query(
-      `update shop_customers set copied_at = copied_at - make_interval(secs => $2)
-       where workspace_id = $1`,
-      [s.workspaceId, seconds],
-    );
+    await age(s, seconds);
     vi.useFakeTimers({
       now: Date.now() + seconds * 1_000,
       toFake: ["Date"],
@@ -1093,6 +1314,22 @@ describe("the page of a question", () => {
     await later(s, 61);
     expect(await one(id)).not.toContain(DOWN);
     expect(s.it.calls).toEqual(["Sender", "Sender", "OneOrder"]);
+  });
+
+  test("an order that is none of the sender's any more is said at every look", async () => {
+    const s = await store();
+    await s.copy();
+    const { id } = await ask(s, reply);
+    await opened(s);
+    s.it.customers = [];
+    await later(s, 61);
+    s.it.calls = [];
+    for (const show of [() => one(id), list, () => one(id)])
+      expect(await show()).toContain(
+        `${CHANGED} The order is no longer among those Shopify shows me.`,
+      );
+    // It takes no copy to say so again.
+    expect(s.it.calls).toEqual(["Sender"]);
   });
 
   test("a copy that worked meanwhile takes the sentence away", async () => {

@@ -6,7 +6,7 @@ import {
   WorkflowRunNotFoundError,
 } from "workflow/errors";
 import { openCase } from "@/agent/cases";
-import { type Choice, decide, undoDecision } from "@/asks/asks";
+import { type Choice, decide, NOT_YET, undoDecision } from "@/asks/asks";
 import { stillWaits } from "@/asks/queries";
 import { AuthError, type Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
@@ -312,18 +312,23 @@ async function recheck(
     c.choice === "approve" ||
     (c.choice === "change" && c.proposal.action !== "reply_only");
   if (!rests || !hasRole(role, "approver")) return null;
-  const caseId = await withWorkspace(workspaceId, async (tx) => {
+  const waiting = await withWorkspace(workspaceId, async (tx) => {
     if (!(await storeOf(tx))) return null;
-    const [waiting] = await tx
-      .select({ caseId: asks.caseId })
+    const [found] = await tx
+      .select({ caseId: asks.caseId, action: proposals.action })
       .from(asks)
       .innerJoin(cases, eq(cases.id, asks.caseId))
       .leftJoin(decisions, eq(decisions.askId, asks.id))
+      .leftJoin(proposals, eq(proposals.id, asks.proposalId))
       .where(and(eq(asks.id, askId), stillWaits));
-    return waiting?.caseId ?? null;
+    return found ?? null;
   });
+  if (!waiting) return null;
+  // Said before Shopify is asked: another try would not help here.
+  const action = c.choice === "change" ? c.proposal.action : waiting.action;
+  if (action && action !== "reply_only") return NOT_YET;
   // Outside of any transaction: Shopify can take its time.
-  const copied = caseId && (await tryCopy(workspaceId, caseId));
+  const copied = await tryCopy(workspaceId, waiting.caseId);
   if (copied === "down")
     return "Shopify didn't answer, so nothing was decided. Try again in a minute.";
   if (copied === "gone")

@@ -1050,7 +1050,7 @@ describe("what reads the copied orders", () => {
       const { factsOf } = await import("@/asks/asks");
       return withWorkspace(
         s.workspaceId,
-        (tx): Promise<Facts> => factsOf(tx, 1007),
+        (tx): Promise<Facts> => factsOf(tx, s.caseId, 1007),
       );
     };
     const before = await facts();

@@ -17,6 +17,7 @@ import {
   shopOrders,
   shopProducts,
   shopShipments,
+  stores,
 } from "@/db/schema";
 import { guestLimits } from "@/guest/limits";
 import type { OpenQuestion } from "@/memory/questions";
@@ -108,10 +109,25 @@ export async function factsByOrder(
   );
 }
 
-export async function factsOf(tx: Tx, orderNumber: number): Promise<Facts> {
+/**
+ * The facts of an order as this case sees it: in a store, one that is not of
+ * the case's customer, or no longer, is one that Shopify does not show for them.
+ */
+export async function factsOf(
+  tx: Tx,
+  caseId: string,
+  orderNumber: number,
+): Promise<Facts> {
   const [order] = await tx
-    .select()
+    .select({
+      id: shopOrders.id,
+      status: shopOrders.status,
+      refundedCents: shopOrders.refundedCents,
+      misfit: shopOrders.misfit,
+      hidden: sql<boolean>`${shopOrders.hidden} or (exists (select 1 from ${stores}) and ${shopOrders.customerId} is distinct from ${cases.customerId})`,
+    })
     .from(shopOrders)
+    .leftJoin(cases, eq(cases.id, caseId))
     .where(eq(shopOrders.number, orderNumber));
   const facts = order && (await factsByOrder(tx, [order])).get(order.id);
   if (!facts) throw new Error(`factsOf: no order ${orderNumber}`);
@@ -159,10 +175,10 @@ export async function openAsk(
         .where(eq(proposals.id, a.proposalId))
     : [];
   const facts = order
-    ? await factsOf(tx, order.number)
+    ? await factsOf(tx, a.caseId, order.number)
     : restsOn === null
       ? null
-      : { ...(await factsOf(tx, restsOn)), orderNumber: restsOn };
+      : { ...(await factsOf(tx, a.caseId, restsOn)), orderNumber: restsOn };
   const made = await tx
     .insert(asks)
     .values({
@@ -246,6 +262,9 @@ export const onlyAPerson = async (tx: Tx, caseId: string): Promise<boolean> =>
     and(eq(asks.caseId, caseId), inArray(asks.rule, nobodyReads)),
   )) > 0;
 
+/** What a person reads who approves anything but a reply in a store. */
+export const NOT_YET =
+  "Shepley can't do this in Shopify yet. Do it there, then take this case over.";
 const refused = (problem: string) => ({
   ok: false as const,
   why: "refused" as const,
@@ -259,13 +278,14 @@ const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
  */
 export async function changedSince(
   tx: Tx,
+  caseId: string,
   facts: unknown,
   orderNumber: number | null,
 ): Promise<string[]> {
   const before = facts as Facts | null | undefined;
   const number = orderNumber ?? before?.orderNumber;
   if (!before || number == null) return [];
-  return differences(tx, before, await factsOf(tx, number), number);
+  return differences(tx, before, await factsOf(tx, caseId, number), number);
 }
 
 async function differences(
@@ -397,15 +417,15 @@ export async function decide(
     if (original && seen !== original.hash)
       return { ok: false, why: "stale", proposalHash: original.hash };
     // ponytail: until phase 7c nothing here can act in Shopify, so a person is
-    // not let to believe it. Then this goes, and the executor's half of it.
+    // not let to believe it. Then this goes, and what `answerAsk` and the
+    // executor have of it.
     const action =
       c.choice === "approve" ? original?.action : c.proposal.action;
     if (action && action !== "reply_only" && (await storeOf(tx)))
-      return refused(
-        "Shepley can't do this in Shopify yet. Do it there, then take this case over.",
-      );
+      return refused(NOT_YET);
     const changes = await changedSince(
       tx,
+      ask.caseId,
       ask.facts,
       original?.orderNumber ?? null,
     );
@@ -431,7 +451,7 @@ export async function decide(
             "Choose the order again, so it is clear what you saw.",
           );
         // The check locked the order, so nothing changes it until this is stored.
-        const facts = await factsOf(tx, orderNumber);
+        const facts = await factsOf(tx, ask.caseId, orderNumber);
         const changes = await differences(tx, c.facts, facts, orderNumber);
         if (changes.length)
           return { ok: false, why: "order_changed", changes, facts };
@@ -441,7 +461,7 @@ export async function decide(
         orderWas =
           orderNumber === original?.orderNumber
             ? ask.facts
-            : await factsOf(tx, orderNumber);
+            : await factsOf(tx, ask.caseId, orderNumber);
       if (original && hashProposal(c.proposal) === original.hash)
         return refused("That is the same as what was proposed: approve it.");
       chosen = await saveProposal(tx, ask.caseId, c.proposal, member.userId);
