@@ -1,5 +1,5 @@
 import { typed } from "@/asks/limits";
-import { signs } from "@/lib/format";
+import { currencyNames, signs } from "@/lib/format";
 import type { Currency } from "@/shop/store";
 
 export const field =
@@ -12,6 +12,24 @@ export const Problem = ({ of, text }: { of: string; text?: string }) =>
       {text}
     </p>
   ) : null;
+
+/**
+ * What an amount is typed in: a sign in front, and in words for who does not see
+ * it. The field names the words by `${of}-currency`.
+ */
+export const Sign = ({ of, currency }: { of: string; currency: Currency }) => (
+  <>
+    <span
+      aria-hidden
+      className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-slate"
+    >
+      {signs[currency]}
+    </span>
+    <span id={`${of}-currency`} hidden>
+      In {currencyNames[currency]}.
+    </span>
+  </>
+);
 
 export function AmountField({
   id,
@@ -32,12 +50,7 @@ export function AmountField({
         Amount
       </label>
       <div className="relative mt-1">
-        <span
-          aria-hidden
-          className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-slate"
-        >
-          {signs[currency]}
-        </span>
+        <Sign of={id} currency={currency} />
         <input
           id={id}
           inputMode="decimal"
@@ -45,7 +58,7 @@ export function AmountField({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           aria-invalid={problem ? true : undefined}
-          aria-describedby={problem ? `${id}-problem` : undefined}
+          aria-describedby={`${id}-currency${problem ? ` ${id}-problem` : ""}`}
           className={`${field} pl-7 tabular-nums`}
         />
       </div>

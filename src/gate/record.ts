@@ -9,7 +9,7 @@ import {
   shopProducts,
   shopShipments,
 } from "@/db/schema";
-import { plainMoney, plural } from "@/lib/format";
+import { moneyInText, plural } from "@/lib/format";
 import { daysBetween, type OpenQuestion } from "@/memory/questions";
 import type { Proposal } from "@/shop/actions";
 import type { Book } from "@/shop/policy";
@@ -146,7 +146,7 @@ export async function offRecord(
   if (action === "reply_only") return null;
   if (orderNumber === null) throw new Error("offRecord: a draft of no order");
   const record = await recordOf(tx, caseId, orderNumber);
-  const money = (cents: number) => plainMoney(cents, currency);
+  const money = (cents: number) => moneyInText(cents, currency);
   // A draft can name an item on two lines. It wants both.
   const wanted = record.lines.flatMap((line) => {
     const quantity = p.lines.reduce(

@@ -83,7 +83,7 @@ test("an admin lowers the refund limit, and the next case stops at it", async ({
   );
   await expect(
     amount(page, "The whole shop in a day"),
-  ).toHaveAccessibleDescription(COUNTS_MONEY);
+  ).toHaveAccessibleDescription(`In US dollars. ${COUNTS_MONEY}`);
   await expect(
     main(page).getByText(
       "None yet. These are the limits every shop starts with.",
@@ -154,7 +154,7 @@ test("an odd amount is refused beside its field, and nothing is sent", async ({
     await expect(refund, text).toBeFocused();
     await expect(refund, text).toHaveAttribute("aria-invalid", "true");
     await expect(refund, text).toHaveAccessibleDescription(
-      "Use an amount like 42.50, up to $10,000.",
+      "In US dollars. Use an amount like 42.50, up to $10,000.",
     );
     await expect(refund, text).toHaveValue(text);
   }
@@ -175,7 +175,7 @@ test("an odd amount is refused beside its field, and nothing is sent", async ({
   await button(page, "Save limits").click();
   await expect(shop).toBeFocused();
   await expect(shop).toHaveAccessibleDescription(
-    `${COUNTS_MONEY} Use an amount like 42.50, up to $100,000.`,
+    `In US dollars. ${COUNTS_MONEY} Use an amount like 42.50, up to $100,000.`,
   );
   // Far past the wait before a preview.
   await page.waitForTimeout(1_000);
@@ -214,7 +214,7 @@ test.describe("a press counts, though it is what leaves a wrong field", () => {
       await button(page, "Save limits")[how]();
       await expect(amount(page, "Refund")).toBeFocused();
       await expect(amount(page, "Refund")).toHaveAccessibleDescription(
-        "Use an amount like 42.50, up to $10,000.",
+        "In US dollars. Use an amount like 42.50, up to $10,000.",
       );
     });
 });

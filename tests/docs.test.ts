@@ -534,6 +534,17 @@ describe("the other pages", () => {
     expect(shown["/docs/limits"]).toContain(
       `One customer in ${volumeDays} days ${volume.customerActions90d} actions ${highestIn.customerActions} actions`,
     );
+    // Neither is so where a shop sells in rupees.
+    const inRupees = mostOfLimits("INR");
+    expect(shown["/docs/limits"]).toContain(
+      "Limit in the sample shop Starts at",
+    );
+    expect(shown["/docs/limits"]).toContain(
+      "Total in the sample shop Starts at",
+    );
+    expect(shown["/docs/limits"]).toContain(
+      `A shop that sells in rupees sets its own amounts before its first ticket, up to ${shortMoney(inRupees.actionCents, "INR")} for one action and ${shortMoney(inRupees.dayCents, "INR")} for a day.`,
+    );
     // No higher: the form takes the most, and not one more.
     const form = LimitsForm("USD");
     const over = structuredClone(defaultLimits);

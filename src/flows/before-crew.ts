@@ -141,5 +141,10 @@ export async function beforeSending(
   if (!held) return null;
   const { caseId, wouldDo } = held;
   const away = notCopied(await tryCopy(workspaceId, caseId, RECENT), lastTry);
-  return away && { ...away, proposalId, wouldDo };
+  if (!away) return null;
+  // Shopify can take a while, and the yes can be taken back in the meantime.
+  const undone = await withWorkspace(workspaceId, (tx) =>
+    wasUndone(tx, caseId, askId),
+  );
+  return undone ? null : { ...away, proposalId, wouldDo };
 }

@@ -137,7 +137,7 @@ test("a ticket is refunded by hand with two of three items, stopped, and sent fo
   await approve();
   await expect(field(page, "Amount")).toBeFocused();
   await expect(field(page, "Amount")).toHaveAccessibleDescription(
-    "At most $75.00 is left to refund.",
+    "In US dollars. At most $75.00 is left to refund.",
   );
   // An amount was meant for its order. Another one starts anew.
   await field(page, "Order").selectOption({ index: 2 });

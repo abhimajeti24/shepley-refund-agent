@@ -1333,7 +1333,7 @@ describe("an action against its limit", () => {
 
   test("in rupees it says rupees", () =>
     expect(atLimit(refunds(15_000_000), "refund", 15_000_050, "INR")?.why).toBe(
-      "₹150000.50 is above the ₹150000.00 limit for refunds.",
+      "₹1,50,000.50 is above the ₹1,50,000.00 limit for refunds.",
     ));
 
   test("a limit of 0 stops a cent", () =>

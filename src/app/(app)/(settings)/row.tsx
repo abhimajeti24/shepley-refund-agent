@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { signs } from "@/lib/format";
 import type { Currency } from "@/shop/store";
+import { Sign } from "../asks/fields";
 
 export const box =
   "min-h-11 w-full rounded-sm border border-slate bg-paper px-3 text-ink tabular-nums caret-carbon aria-invalid:border-red";
@@ -33,7 +33,11 @@ export function Row({
   children?: ReactNode;
 }) {
   const Name = field ? "label" : "span";
-  const about = [note && `${id}-note`, field?.problem && `${id}-problem`];
+  const about = [
+    field?.money && `${id}-currency`,
+    note && `${id}-note`,
+    field?.problem && `${id}-problem`,
+  ];
   return (
     <div className={row}>
       <div className={field ? "col-span-2 sm:col-span-1" : ""}>
@@ -48,14 +52,7 @@ export function Row({
       </div>
       {field && (
         <div className="relative">
-          {field.money && (
-            <span
-              aria-hidden
-              className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-slate"
-            >
-              {signs[field.money]}
-            </span>
-          )}
+          {field.money && <Sign of={id} currency={field.money} />}
           <input
             id={id}
             inputMode={field.money ? "decimal" : "numeric"}

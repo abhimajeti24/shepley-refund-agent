@@ -6,7 +6,7 @@ import type { Tx } from "@/db/client";
 import { proposals, limits as saved, shopOrderLines } from "@/db/schema";
 import { guestLimits } from "@/guest/limits";
 import { limitChanges } from "@/lib/changes";
-import { plainMoney } from "@/lib/format";
+import { moneyInText } from "@/lib/format";
 import type { Proposal } from "@/shop/actions";
 import { builtIn, limits as policy } from "@/shop/policy";
 import { type Currency, currencyOf } from "@/shop/store";
@@ -126,7 +126,7 @@ export function atLimit(
   if (maxCents !== null && valueCents > maxCents)
     return {
       rule: "over_limit",
-      why: `${plainMoney(valueCents, currency)} is above the ${plainMoney(maxCents, currency)} limit for ${words[action]}.`,
+      why: `${moneyInText(valueCents, currency)} is above the ${moneyInText(maxCents, currency)} limit for ${words[action]}.`,
     };
   if (alwaysAsk)
     return {

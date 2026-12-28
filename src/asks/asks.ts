@@ -20,7 +20,7 @@ import {
   stores,
 } from "@/db/schema";
 import { guestLimits } from "@/guest/limits";
-import { plainMoney } from "@/lib/format";
+import { moneyInText } from "@/lib/format";
 import type { OpenQuestion } from "@/memory/questions";
 import { stopAnswersFrom } from "@/memory/save";
 import {
@@ -297,7 +297,7 @@ async function differences(
   const changes: string[] = [];
   // Asked for where an amount is said alone: a page looks every few seconds.
   const amount = async (cents: number) =>
-    plainMoney(cents, await currencyOf(tx));
+    moneyInText(cents, await currencyOf(tx));
   if (now.status !== before.status)
     changes.push(`The order went from ${before.status} to ${now.status}.`);
   const more = now.refundedCents - before.refundedCents;

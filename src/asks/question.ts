@@ -1,5 +1,5 @@
 import type { GateResult } from "@/gate/gate";
-import { plainMoney } from "@/lib/format";
+import { moneyInText } from "@/lib/format";
 import { kinds, type OpenQuestion } from "@/memory/questions";
 import type { Proposal } from "@/shop/actions";
 import type { Currency } from "@/shop/store";
@@ -19,7 +19,7 @@ export type Question = {
 /** What a proposal would do to the order, like "Refund $84.00 on order 10482". */
 function act(p: Proposal, currency: Currency): string {
   const order = `order ${p.orderNumber}`;
-  const amount = plainMoney(p.amountCents ?? 0, currency);
+  const amount = moneyInText(p.amountCents ?? 0, currency);
   return {
     refund: `Refund ${amount} on ${order}`,
     store_credit: `Give ${amount} in store credit`,
