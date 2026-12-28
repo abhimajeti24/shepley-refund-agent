@@ -191,7 +191,7 @@ export const errorAdvice: Record<ApiErrorCode, string> = {
   not_found:
     "Check the id, and that the key is of the shop the ticket was sent to.",
   not_ready:
-    "The Orders page lists what is missing. The ticket is not kept, so send it again after that.",
+    "This can also happen later, when Shopify has ended the access to a connected store. The ticket is not kept, so send it again once an admin is done.",
   key_reused: "Give each new ticket an Idempotency-Key of its own.",
   too_large: "Shorten the message.",
   too_many_requests: "That header is a number of seconds.",

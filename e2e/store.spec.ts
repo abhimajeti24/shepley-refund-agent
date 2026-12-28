@@ -189,7 +189,7 @@ test.describe("connecting a store", () => {
     await expect(main(other)).toContainText(
       "Shopify says that the app was removed.",
     );
-    await expect(main(other)).toContainText("An admin connects it.");
+    await expect(main(other)).toContainText("An admin connects it again.");
     await expect(main(other).getByRole("button")).toHaveCount(0);
     await context.close();
 
@@ -441,7 +441,7 @@ test.describe("the first ticket, on a phone, by keyboard alone", () => {
 
 /** The workspace of a store that takes tickets, at the form. */
 async function atForm(page: Page) {
-  await atOrders(page);
+  const made = await atOrders(page);
   await button(page, "Connect Shopify").click();
   await approve(page);
   await confirmPolicy(page);
@@ -450,6 +450,7 @@ async function atForm(page: Page) {
   await field(page, "Customer's email").fill("mara@example.com");
   await field(page, "Subject").fill("Torn hat");
   await field(page, "Message").fill("It came torn.");
+  return made;
 }
 
 test("a press whose answer is lost keeps what was typed, and the next one opens the same case", async ({
@@ -490,6 +491,78 @@ test("going back from the case does not lead to the form that opened it", async 
   // A new form is a new case, whatever is in it.
   await main(page).getByRole("link", { name: "New ticket" }).click();
   await expect(field(page, "Message")).toHaveValue("");
+});
+
+test("once the access is over no ticket is taken, and every screen leads to connecting again", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const { store } = await atForm(page);
+  // Shopify ends it, and no message says so.
+  await shopify(`told/${store}`, { access: [], refresh: [], follower: null });
+  const asks = await page.context().newPage();
+  await asks.goto("/cases/new");
+  await field(asks, "Customer's email").fill("mara@example.com");
+  await field(asks, "Message").fill("Did you read this?");
+  await button(asks, "Open a case").click();
+  await expect(asks).toHaveURL(/\/cases\/case_/);
+  await asks.goto("/asks");
+  await expect(main(asks)).toContainText(
+    "Shopify no longer lets me in, so this one is yours.",
+    { timeout: 30_000 },
+  );
+  await inspect(asks, "a question of a store whose access is over");
+
+  // The form was opened before that was known.
+  await button(page, "Open a case").click();
+  await expect(main(page).getByRole("alert")).toHaveText(
+    "This workspace takes no tickets at the moment. The Orders page lists what is missing, and an admin does that.",
+  );
+  await expect(field(page, "Message")).toHaveValue("It came torn.");
+  await inspect(page, "a ticket that is not taken");
+
+  const next = "Before the next ticket";
+  const context = await browser.newContext({
+    extraHTTPHeaders: { "x-forwarded-for": `10.8.${randomInt(256)}.8` },
+  });
+  const other = await context.newPage();
+  await atOrders(other, "approver", store);
+  for (const [who, screen] of [
+    [page, "an admin"],
+    [other, "an approver"],
+  ] as const)
+    for (const path of ["/shop", "/cases", "/cases/new"]) {
+      await who.goto(path);
+      await expect(who.getByRole("heading", { name: next })).toBeVisible();
+      await expect(main(who).getByRole("listitem")).toHaveText([
+        "Connect Shopify again",
+        "Read the policy and confirm it Done",
+      ]);
+      await expect(main(who).getByText("An admin does this.")).toHaveCount(
+        who === other ? 1 : 0,
+      );
+      await expect(
+        main(who).getByRole("link", { name: "New ticket" }),
+      ).toHaveCount(0);
+      await inspect(who, `${path} once the access is over, for ${screen}`);
+    }
+  await other.goto("/shop");
+  await expect(main(other)).toContainText(
+    "Shopify has ended Shepley's access to the store. No new ticket is taken until you connect again, and open cases go to a person.",
+  );
+  await expect(main(other)).toContainText("An admin connects it again.");
+  await context.close();
+
+  await main(page).getByRole("link", { name: "Connect Shopify again" }).click();
+  await button(page, "Connect again").click();
+  await approve(page);
+  await expect(main(page)).toContainText(`Connected to ${store}.`);
+  await page.goto("/cases");
+  await expect(
+    main(page).getByRole("link", { name: "New ticket" }),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: next })).toHaveCount(0);
 });
 
 /** Opens the case of the ticket in the form, and gives its address. */

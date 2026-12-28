@@ -26,6 +26,8 @@ import { askDetail } from "@/asks/queries";
 import type { Member } from "@/auth/guard";
 import type { Role } from "@/auth/roles";
 import { type Tx, withWorkspace } from "@/db/client";
+import { beforeCrew } from "@/flows/before-crew";
+import { answerAsk } from "@/flows/start";
 import { defaultLimits, saveLimits } from "@/gate/limits";
 import { execute } from "@/shop/executor";
 import { builtInDays } from "@/shop/policy";
@@ -125,9 +127,8 @@ describe("what is missing before the first ticket", () => {
   ])("a store that sells in %s", async (currency, limits) => {
     const { workspaceId, admin } = await shopify.connected(currency);
     expect(await of(workspaceId)).toEqual(["policy", ...limits]);
-    // Its tickets go to a person, so it still takes them.
     await set(workspaceId, "lost_at = now()");
-    expect(await of(workspaceId)).toEqual(["policy", ...limits]);
+    expect(await of(workspaceId)).toEqual(["connect", "policy", ...limits]);
     await set(workspaceId, "removed_at = now()");
     expect(await of(workspaceId)).toEqual(["connect", "policy", ...limits]);
     await set(workspaceId, "policy_confirmed_at = now()");
@@ -186,6 +187,9 @@ const NOT_READY = apiErrors.not_ready.message;
 describe("a ticket before the shop is set up", () => {
   test.each<[string, Currency, string]>([
     ["the store is not connected", "USD", "removed_at = now()"],
+    // From the first moment, and not only once its words are due for deletion.
+    ["lost a minute ago", "USD", "lost_at = now() - interval '1 minute'"],
+    ["lost 31 days ago", "USD", "lost_at = now() - interval '31 days'"],
     ["nobody confirmed the policy", "USD", "policy_confirmed_at = null"],
     // So no question can name a limit that was chosen in dollars.
     ["a rupee shop has no limits", "INR", "lost_at = null"],
@@ -199,14 +203,17 @@ describe("a ticket before the shop is set up", () => {
       status: 409,
       error: "not_ready",
       message:
-        "This workspace is not set up yet. An admin finishes that on the Orders page.",
+        "This workspace takes no tickets at the moment. The Orders page lists what is missing, and an admin does that.",
     });
     expect(await send(ws)).toEqual({ problem: NOT_READY });
     expect(await casesOf(ws)).toEqual([]);
     expect(start).not.toHaveBeenCalled();
   });
 
-  test("one that was sent before still answers, under its own key", async () => {
+  test.each([
+    "removed_at",
+    "lost_at",
+  ])("one that was sent before still answers, under its own key: %s", async (column) => {
     const { workspaceId: ws, admin } = await shopify.ready();
     const post = await api(admin);
     await signedIn(ws, "approver");
@@ -214,17 +221,49 @@ describe("a ticket before the shop is set up", () => {
     expect(first.status).toBe(201);
     const key = randomUUID();
     const caseId = await opened(ws, { key });
-    await set(ws, "removed_at = now()");
+    await set(ws, `${column} = now()`);
     expect(await post("order-1")).toEqual(first);
     expect(await send(ws, { key })).toEqual({ caseId });
     expect((await post("order-2")).error).toBe("not_ready");
     expect(await casesOf(ws)).toHaveLength(2);
   });
 
-  test("a store whose access is gone still takes them", async () => {
-    const { workspaceId: ws, admin } = await shopify.ready();
-    await set(ws, "lost_at = now()");
-    expect((await (await api(admin))()).status).toBe(201);
+  test("one that comes in before anybody noticed the loss goes to a person, who can answer it", async () => {
+    const { workspaceId: ws, admin, address, it } = await shopify.ready();
+    const post = await api(admin);
+    // The message about it never arrives.
+    it.follower = null;
+    await shopify.remove(address);
+    const { status, id: caseId } = await post();
+    expect(status).toBe(201);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const question = await beforeCrew(ws, caseId, false);
+    log.mockRestore();
+    expect(question).toMatchObject({ rule: "store_gone" });
+    // Now it is known.
+    expect((await rowOf(ws)).lost_at).not.toBeNull();
+    expect(await post()).toMatchObject({ status: 409, error: "not_ready" });
+    await owner.query("update cases set state = 'waiting' where id = $1", [
+      caseId,
+    ]);
+    const { id } = await inShop(ws, (tx) =>
+      openAsk(tx, { caseId, ...(question as NonNullable<typeof question>) }),
+    );
+    expect(
+      await answerAsk(admin, id, {
+        choice: "change",
+        proposal: {
+          action: "reply_only",
+          orderNumber: null,
+          lines: [],
+          amountCents: null,
+          clauses: [],
+          reply: "We are looking into it.",
+        },
+        seenHash: "",
+        facts: null,
+      }),
+    ).toEqual({ ok: true });
   });
 });
 
@@ -640,21 +679,40 @@ describe("the screens of a store", () => {
     expect(await page.cases("waiting")).toContain("New ticket");
   });
 
-  test("a removed store that has cases reads of the next ticket, not of the first", async () => {
+  test.each([
+    "removed_at",
+    "lost_at",
+  ])("a store that has cases, and whose access is over, reads what to do: %s", async (column) => {
     const { workspaceId: ws } = await shopify.ready();
     await signedIn(ws, "admin");
     await opened(ws);
-    await set(ws, "removed_at = now()");
-    for (const show of [page.orders, page.asks, page.form]) {
-      const said = await show();
-      expect(said).toContain("Before the next ticket Connect Shopify");
-      expect(said).not.toContain(LIST);
+    await set(ws, `${column} = now()`);
+    for (const role of ["admin", "approver", "viewer"] as const) {
+      await signedIn(ws, role);
+      const shows = [page.orders, page.asks, page.cases];
+      // A viewer has no form in any store.
+      if (role !== "viewer") shows.push(page.form);
+      for (const show of shows) {
+        const said = await show();
+        expect(said).toContain("Before the next ticket Connect Shopify again");
+        expect(said).not.toContain(LIST);
+        expect(said.includes("An admin does this.")).toBe(role !== "admin");
+        expect(said).not.toContain("Customer's email");
+      }
+      for (const show of [page.asks, page.cases])
+        expect(await show()).not.toContain("New ticket");
+      // With a filter only the button is gone.
+      const waiting = await page.cases("waiting");
+      expect(waiting).not.toContain("Before the");
+      expect(waiting).not.toContain("New ticket");
     }
-    for (const state of [undefined, "waiting"]) {
-      const said = await page.cases(state);
-      expect(said).not.toContain("Before the");
-      expect(said).not.toContain("New ticket");
-    }
+  });
+
+  test("a store that never had a case connects again too", async () => {
+    const { workspaceId: ws } = await shopify.ready();
+    await signedIn(ws, "admin");
+    await set(ws, "lost_at = now()");
+    expect(await page.asks()).toContain(`${LIST} Connect Shopify again`);
   });
 
   test("a viewer is offered no form", async () => {

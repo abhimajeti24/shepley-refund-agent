@@ -105,9 +105,10 @@ const findOrStore = (
  * Opens a case for a ticket and starts its run, once for each idempotency key
  * of a shop: the same ticket again gives the same case, also when both arrive
  * at once. Another ticket under that key is "key_reused". "not_ready" until an
- * admin has set up the workspace of a store, "shop_full" when a guest's shop has
- * had all the cases it may, "plan_full" with the words for it when the plan's
- * number for this month is used up: then nothing is stored.
+ * admin has set up the workspace of a store, and while that store is no longer
+ * connected, "shop_full" when a guest's shop has had all the cases it may,
+ * "plan_full" with the words for it when the plan's number for this month is
+ * used up: then nothing is stored.
  * Throws when the plan cannot be read, with nothing stored either, and when the
  * run does not start, or an earlier request left one that does not begin. The
  * case is stored then, and stays "working" with no run written down until the

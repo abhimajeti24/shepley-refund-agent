@@ -53,7 +53,7 @@ export const apiErrors = {
   not_ready: {
     status: 409,
     message:
-      "This workspace is not set up yet. An admin finishes that on the Orders page.",
+      "This workspace takes no tickets at the moment. The Orders page lists what is missing, and an admin does that.",
   },
   key_reused: {
     status: 409,
