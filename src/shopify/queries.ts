@@ -39,3 +39,140 @@ export const Follow = z.object({
     userErrors: z.array(z.object({ message: z.string() })),
   }),
 });
+
+const Money = z.object({ shopMoney: z.object({ amount: z.string() }) });
+/** Like gid://shopify/Order/1234. */
+const Id = z.string().regex(/\/\d+$/);
+const nodes = <T>(of: z.ZodType<T>) => z.object({ nodes: z.array(of) });
+
+/** Whoever has this address, in small letters, and their newest orders. */
+export const SENDER = `query Sender($email: String!) {
+  shop { currencyCode taxesIncluded }
+  customerByIdentifier(identifier: { emailAddress: $email }) {
+    id displayName createdAt
+    defaultEmailAddress { emailAddress }
+    orders(first: 20, sortKey: PROCESSED_AT, reverse: true) { nodes { id } }
+  }
+}`;
+export const Sender = z.object({
+  shop: z.object({ currencyCode: z.string(), taxesIncluded: z.boolean() }),
+  customerByIdentifier: z
+    .object({
+      id: Id,
+      displayName: z.string(),
+      createdAt: z.string(),
+      defaultEmailAddress: z.object({ emailAddress: z.string() }).nullable(),
+      orders: nodes(z.object({ id: Id })),
+    })
+    .nullable(),
+});
+
+/** How many of each one answer holds. With as many as that, some may be missing. */
+export const most = { payments: 20, parcels: 10, refunds: 50, refundLines: 50 };
+export const ONE_ORDER = `query OneOrder($id: ID!) {
+  order(id: $id) {
+    id number processedAt cancelledAt edited sourceName returnStatus
+    currencyCode presentmentCurrencyCode taxesIncluded displayFinancialStatus
+    totalPriceSet { shopMoney { amount } }
+    totalRefundedSet { shopMoney { amount } }
+    currentTotalDutiesSet { shopMoney { amount } }
+    originalTotalDutiesSet { shopMoney { amount } }
+    currentTotalAdditionalFeesSet { shopMoney { amount } }
+    transactions(first: ${most.payments}) {
+      kind status gateway manualPaymentGateway
+      amountSet { shopMoney { amount } }
+      paymentDetails { ... on CardPaymentDetails { number } }
+    }
+    fulfillments(first: ${most.parcels}) {
+      id status displayStatus deliveredAt estimatedDeliveryAt
+      trackingInfo(first: 1) { company }
+    }
+    refunds(first: ${most.refunds}) {
+      id createdAt
+      totalRefundedSet { shopMoney { amount } }
+      refundLineItems(first: ${most.refundLines}) { nodes { quantity lineItem { id } } }
+    }
+    lineItems(first: 50) {
+      pageInfo { hasNextPage }
+      nodes {
+        id name sku quantity unfulfilledQuantity isGiftCard
+        originalTotalSet { shopMoney { amount } }
+        discountAllocations { allocatedAmountSet { shopMoney { amount } } }
+        taxLines { priceSet { shopMoney { amount } } }
+        duties { id }
+        variant { id price }
+        product { productType tags }
+      }
+    }
+  }
+}`;
+const Order = z.object({
+  id: Id,
+  number: z.number(),
+  processedAt: z.string(),
+  cancelledAt: z.string().nullable(),
+  edited: z.boolean(),
+  sourceName: z.string().nullable(),
+  returnStatus: z.string(),
+  currencyCode: z.string(),
+  presentmentCurrencyCode: z.string(),
+  taxesIncluded: z.boolean(),
+  displayFinancialStatus: z.string().nullable(),
+  totalPriceSet: Money,
+  totalRefundedSet: Money,
+  currentTotalDutiesSet: Money.nullable(),
+  originalTotalDutiesSet: Money.nullable(),
+  currentTotalAdditionalFeesSet: Money.nullable(),
+  transactions: z.array(
+    z.object({
+      kind: z.string(),
+      status: z.string(),
+      gateway: z.string().nullable(),
+      manualPaymentGateway: z.boolean(),
+      amountSet: Money,
+      /** Without a number when it was no card. */
+      paymentDetails: z.object({ number: z.string().nullish() }).nullable(),
+    }),
+  ),
+  fulfillments: z.array(
+    z.object({
+      id: Id,
+      status: z.string(),
+      displayStatus: z.string().nullable(),
+      deliveredAt: z.string().nullable(),
+      estimatedDeliveryAt: z.string().nullable(),
+      trackingInfo: z.array(z.object({ company: z.string().nullable() })),
+    }),
+  ),
+  refunds: z.array(
+    z.object({
+      id: Id,
+      createdAt: z.string(),
+      totalRefundedSet: Money,
+      refundLineItems: nodes(
+        z.object({ quantity: z.number(), lineItem: z.object({ id: Id }) }),
+      ),
+    }),
+  ),
+  lineItems: nodes(
+    z.object({
+      id: Id,
+      name: z.string(),
+      sku: z.string().nullable(),
+      quantity: z.number(),
+      unfulfilledQuantity: z.number(),
+      isGiftCard: z.boolean(),
+      originalTotalSet: Money,
+      discountAllocations: z.array(z.object({ allocatedAmountSet: Money })),
+      taxLines: z.array(z.object({ priceSet: Money })),
+      duties: z.array(z.object({ id: z.string() })),
+      variant: z.object({ id: Id, price: z.string() }).nullable(),
+      product: z
+        .object({ productType: z.string(), tags: z.array(z.string()) })
+        .nullable(),
+    }),
+  ).extend({ pageInfo: z.object({ hasNextPage: z.boolean() }) }),
+});
+export type ShopifyOrder = z.infer<typeof Order>;
+/** Null for one that is gone, or that Shopify shows no more. */
+export const OneOrder = z.object({ order: Order.nullable() });

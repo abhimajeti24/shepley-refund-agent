@@ -716,6 +716,29 @@ describe("asking", () => {
     expect(await ask(third)).toBeDefined();
   });
 
+  test("a renewal waits no longer than 8 seconds for a row that somebody keeps", async () => {
+    const shop = await shopify.connected();
+    await wearOut(shop);
+    const before = await rowOf(shop.workspaceId);
+    const { door, pid } = await holding(shop);
+    // Without the limit of the call, which would end it first and leave the
+    // connection waiting.
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(
+      new AbortController().signal,
+    );
+    const began = Date.now();
+    const asked = errorOf(ask(shop));
+    await waiting(pid);
+    expect(await asked).toBeInstanceOf(ShopifyDown);
+    expect(Date.now() - began).toBeGreaterThan(7_500);
+    expect(Date.now() - began).toBeLessThan(12_000);
+    await waiting(pid, 0);
+    await door.query("rollback");
+    expect(await rowOf(shop.workspaceId)).toEqual(before);
+    expect(renewals(shop)).toBe(0);
+    expect(await ask(shop)).toBeDefined();
+  });
+
   test("a renewal whose answer is lost leaves the old pair, which then works", async () => {
     const shop = await shopify.connected();
     await wearOut(shop);
@@ -1095,7 +1118,7 @@ describe("the card on the orders page", () => {
     new: {
       set: "connected_at = null",
       says: (address: string) =>
-        `Connect ${address}, and Shepley can read the orders of the people who write to you. Shopify also asks you to let it change orders, which it doesn't do yet.`,
+        `Connect ${address}, and Shepley can read the orders of the people who write to you. Shopify also asks you to let Shepley change orders, which it doesn't do yet.`,
       button: "Connect Shopify",
     },
     connected: {
@@ -1171,8 +1194,7 @@ describe("the card on the orders page", () => {
     asker = (await signedIn(shop)).headers;
     const plain = (await card()).words;
     for (const [problem, said] of Object.entries({
-      expired:
-        "That attempt is over. It took too long, or a newer one began. Start again.",
+      expired: "That attempt is over. Start again.",
       not_yours:
         "That answer was not from your store, so nothing was connected.",
       refused: "Shopify did not accept the connection. Try again.",

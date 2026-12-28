@@ -9,6 +9,7 @@ import {
   shopOrderLines,
   shopOrders,
 } from "@/db/schema";
+import { misfitWords } from "@/shopify/order";
 import {
   leftOfLine,
   mostCents,
@@ -146,7 +147,9 @@ export async function examine(
           )
           .for("update")
       : [];
-  if (!order) return no(`No such order: ${orderNumber}.`);
+  // A hidden one is gone from the store, or too old to be copied again.
+  if (!order || order.hidden) return no(`No such order: ${orderNumber}.`);
+  if (order.misfit) return no(misfitWords[order.misfit[0]](order.number));
 
   const never = ruledOut(order, action);
   if (never) return no(never);

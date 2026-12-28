@@ -211,7 +211,7 @@ export async function AskView({
         byHand={detail.byHand}
         wouldDo={ask.wouldDo}
         cited={cited}
-        cardLast4={order?.cardLast4 ?? null}
+        cardLast4={order ? order.cardLast4 : "on file"}
         level={level === 1 ? 2 : 3}
         closed={closed}
         onlyAPerson={detail.onlyAPerson}

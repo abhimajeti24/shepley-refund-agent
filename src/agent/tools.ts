@@ -83,7 +83,9 @@ async function listOrders(tx: Tx, customerId: string, now: Date) {
   const orders = await tx
     .select()
     .from(shopOrders)
-    .where(eq(shopOrders.customerId, customerId))
+    .where(
+      and(eq(shopOrders.customerId, customerId), eq(shopOrders.hidden, false)),
+    )
     .orderBy(desc(shopOrders.number))
     .limit(20);
   const lines = await tx
@@ -125,7 +127,11 @@ async function orderInFull(
     .select({ id: shopOrders.id })
     .from(shopOrders)
     .where(
-      and(eq(shopOrders.number, number), eq(shopOrders.customerId, customerId)),
+      and(
+        eq(shopOrders.number, number),
+        eq(shopOrders.customerId, customerId),
+        eq(shopOrders.hidden, false),
+      ),
     );
   const order = own && (await getOrder(tx, number));
   if (!order) return null;

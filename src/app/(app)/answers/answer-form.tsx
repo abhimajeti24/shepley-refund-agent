@@ -146,7 +146,8 @@ function AnswerForm({
     [
       draft.when.category,
       facts.categories.length === 1 && facts.categories[0],
-    ].filter((c) => typeof c === "string"),
+      // Shopify's products often have no type, and that is nothing to choose.
+    ].filter((c): c is string => !!c),
   );
   const statuses = new Set(
     [draft.when.orderStatus, facts.orderStatus as When["orderStatus"]].filter(

@@ -10,6 +10,7 @@ import {
   caseEvents,
   cases,
   limits,
+  misfits,
   policyVersions,
   proposals,
   shopActions,
@@ -527,6 +528,74 @@ test("a store has one spelling, one workspace, and a currency we know", async ()
   expect(await add(ws, address, "EUR")).toMatch(/stores_currency/);
   expect(await add(ws, address, "INR")).toBe("nothing was refused");
   expect(await add(other, address, "INR")).toMatch(/duplicate key/);
+});
+
+test("why a case did not fit stays in its workspace, once each, and is not rewritten", async () => {
+  const [ws, other] = await Promise.all([workedCase(), bareWorkspace()]);
+  const row = {
+    workspaceId: ws,
+    caseId: "case1",
+    reason: "edited" as const,
+  };
+  const add = (workspaceId: string, change: object = {}) =>
+    reason(
+      withWorkspace(workspaceId, (tx) =>
+        tx.insert(misfits).values({ ...row, ...change }),
+      ),
+    );
+  expect(await add(ws)).toBe("nothing was refused");
+  expect(await add(ws, { reason: "unpaid" })).toBe("nothing was refused");
+  expect(await add(ws)).toMatch(/duplicate key/);
+  expect(await add(other)).toMatch(/row-level security/);
+  expect(await add(other, { workspaceId: other })).toMatch(/foreign key/);
+  const seen = (workspaceId: string) =>
+    withWorkspace(workspaceId, (tx) => tx.$count(misfits));
+  expect([await seen(ws), await seen(other)]).toEqual([2, 0]);
+  expect([
+    await reason(
+      withWorkspace(ws, (tx) => tx.update(misfits).set({ reason: "unpaid" })),
+    ),
+    await reason(withWorkspace(ws, (tx) => tx.delete(misfits))),
+  ]).toEqual(Array(2).fill("permission denied for table misfits"));
+
+  await owner.query("delete from auth.organization where id = $1", [ws]);
+  const { rows } = await owner.query(
+    "select count(*)::int n from misfits where workspace_id = $1",
+    [ws],
+  );
+  expect(rows).toEqual([{ n: 0 }]);
+});
+
+test("only an order that does not fit may cost nothing, or have more refunded than was paid", async () => {
+  const ws = await bareWorkspace();
+  await withWorkspace(ws, (tx) =>
+    tx.insert(shopCustomers).values(customer(ws, "c1")),
+  );
+  const add = (change: object) =>
+    reason(
+      withWorkspace(ws, (tx) =>
+        tx.insert(shopOrders).values({ ...order(ws, "c1"), ...change }),
+      ),
+    );
+  const money = /shop_orders_money/;
+  expect(await add({ totalCents: 0 })).toMatch(money);
+  expect(await add({ refundedCents: 101 })).toMatch(money);
+  expect(await add({ refundedCents: -1 })).toMatch(money);
+  // No reason at all is no way around it.
+  expect(await add({ totalCents: 0, misfit: [] })).toMatch(
+    /shop_orders_misfit/,
+  );
+  expect(await add({ totalCents: 0, misfit: ["unpaid"] })).toBe(
+    "nothing was refused",
+  );
+  expect(
+    await add({
+      id: "o2",
+      number: 2,
+      refundedCents: 101,
+      misfit: ["over_refunded"],
+    }),
+  ).toBe("nothing was refused");
 });
 
 test("one action per case, ever", async () => {

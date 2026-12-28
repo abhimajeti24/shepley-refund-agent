@@ -31,9 +31,12 @@ export type Told = {
   currency: string;
   /** What it grants, whatever is asked for. */
   granted: string;
-  /** Without an address when Shopify shows none. */
-  customers: { email: string | null }[];
-  orders: { id: string }[];
+  /** With tax inside the prices of its products. */
+  taxesIncluded: boolean;
+  /** Without an address when Shopify shows none. Shopify keeps them in small letters. */
+  customers: { email: string | null; name?: string }[];
+  /** In Shopify's form. `email` says whose it is: the first customer's without one. */
+  orders: { id: string; processedAt?: string; email?: string }[];
   /** The fields that this app may not read. */
   denied: string[];
   /** While true, every call waits. */
@@ -54,6 +57,36 @@ export type Told = {
 export const WORDS = "Words of Shopify about mara@example.com";
 const SCOPES = "write_orders,read_customers,read_products";
 const made = (kind: string) => `${kind}_${randomBytes(16).toString("hex")}`;
+
+type Fields = { [name: string]: Fields };
+/** What a query names, with what it names of each. */
+function fieldsOf(query: string): Fields {
+  const words =
+    query.replace(/\([^()]*\)/g, "").match(/\.\.\. on \w+|\w+|[{}]/g) ?? [];
+  const read = () => {
+    const fields: Fields = {};
+    let last = "";
+    for (let word = words.shift(); word && word !== "}"; word = words.shift()) {
+      if (word !== "{") {
+        last = word;
+        fields[last] = {};
+      } else if (last.startsWith("...")) {
+        delete fields[last];
+        Object.assign(fields, read());
+      } else fields[last] = read();
+    }
+    return fields;
+  };
+  return read();
+}
+/** Only that is in an answer of Shopify, so a query that forgets a field is noticed. */
+function named(value: unknown, fields: Fields): unknown {
+  if (Array.isArray(value)) return value.map((one) => named(one, fields));
+  const names = Object.keys(fields);
+  if (!value || typeof value !== "object" || !names.length) return value;
+  const of = value as Record<string, unknown>;
+  return Object.fromEntries(names.map((n) => [n, named(of[n], fields[n])]));
+}
 
 /** As Shopify signs the way back. */
 export function signed(params: URLSearchParams, secret: string) {
@@ -80,6 +113,7 @@ export async function standIn(apps: Apps, port = 0) {
       name: "Example Store",
       currency: "USD",
       granted: SCOPES,
+      taxesIncluded: false,
       customers: [{ email: "mara@example.com" }],
       orders: [],
       denied: [],
@@ -108,24 +142,31 @@ export async function standIn(apps: Apps, port = 0) {
     };
   };
 
+  const shopOf = (it: Told, address: string) => ({
+    name: it.name,
+    myshopifyDomain: address,
+    currencyCode: it.currency,
+    taxesIncluded: it.taxesIncluded,
+  });
+  const customer = ({ email, name }: Told["customers"][number], i: number) => ({
+    id: `gid://shopify/Customer/${i + 1}`,
+    displayName: name ?? "Mara Example",
+    createdAt: "2025-02-01T08:00:00Z",
+    defaultEmailAddress: email && { emailAddress: email },
+  });
+
   /** What the queries answer, by their names. */
   const queries: Record<
     string,
-    (it: Told, address: string, given: { uri: string }) => object
+    (
+      it: Told,
+      address: string,
+      given: { uri: string; email: string; id: string },
+    ) => object
   > = {
     Probe: (it, address) => ({
-      shop: {
-        name: it.name,
-        myshopifyDomain: address,
-        currencyCode: it.currency,
-        taxesIncluded: false,
-      },
-      customers: {
-        nodes: it.customers.slice(0, 10).map(({ email }, i) => ({
-          id: `gid://shopify/Customer/${i + 1}`,
-          defaultEmailAddress: email && { emailAddress: email },
-        })),
-      },
+      shop: shopOf(it, address),
+      customers: { nodes: it.customers.slice(0, 10).map(customer) },
       orders: { nodes: it.orders.slice(0, 1) },
       products: { nodes: [] },
     }),
@@ -146,6 +187,25 @@ export async function standIn(apps: Apps, port = 0) {
         },
       };
     },
+    Sender: (it, address, { email }) => {
+      const i = it.customers.findIndex((c) => c.email === email);
+      const theirs = it.orders
+        .filter((o) => (o.email ?? it.customers[0]?.email) === email)
+        .sort((a, b) => `${b.processedAt}`.localeCompare(`${a.processedAt}`));
+      return {
+        shop: shopOf(it, address),
+        customerByIdentifier:
+          i < 0
+            ? null
+            : {
+                ...customer(it.customers[i], i),
+                orders: { nodes: theirs.slice(0, 20) },
+              },
+      };
+    },
+    OneOrder: (it, _, { id }) => ({
+      order: it.orders.find((o) => o.id === id) ?? null,
+    }),
   };
   const said = (code: string, more: object = {}) => ({
     errors: [{ message: WORDS, extensions: { code } }],
@@ -268,7 +328,8 @@ export async function standIn(apps: Apps, port = 0) {
             }
           : said("MAX_COST_EXCEEDED"),
       );
-    give({ data: queries[name](it, first, sent.variables) });
+    const answer = queries[name](it, first, sent.variables);
+    give({ data: named(answer, fieldsOf(sent.query)[name]) });
   });
 
   /**

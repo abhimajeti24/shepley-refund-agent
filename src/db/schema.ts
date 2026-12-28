@@ -18,6 +18,7 @@ import type { SampleName } from "../flows/samples.ts";
 import type { When } from "../memory/answers.ts";
 import type { Kind, OpenQuestion, QuestionFacts } from "../memory/questions.ts";
 import type { Days } from "../shop/policy.ts";
+import type { Misfit } from "../shopify/order.ts";
 import { organization } from "./auth-schema.ts";
 
 // Every table here belongs to one workspace. Keys start with workspace_id and
@@ -38,15 +39,16 @@ export const shopProducts = pgTable(
   {
     workspaceId: workspaceId(),
     id: text("id").notNull(),
-    sku: text("sku").notNull(),
+    /** Null when Shopify has none. Two of its variants can have the same one. */
+    sku: text("sku"),
     name: text("name").notNull(),
     category: text("category").notNull(),
-    priceCents: integer("price_cents").notNull(),
+    /** Null for a copied one: today's price is with each line. */
+    priceCents: integer("price_cents"),
     finalSale: boolean("final_sale").notNull().default(false),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.id] }),
-    unique("shop_products_sku").on(t.workspaceId, t.sku),
     check("shop_products_workspace", sql`${t.workspaceId} <> ''`),
     check("shop_products_price", sql`${t.priceCents} > 0`),
   ],
@@ -60,6 +62,8 @@ export const shopCustomers = pgTable(
     name: text("name").notNull(),
     email: text("email").notNull(),
     createdAt: at("created_at").notNull(),
+    /** When the copy of their orders began that is stored. Null in the sample shop. */
+    copiedAt: at("copied_at"),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.id] }),
@@ -79,10 +83,15 @@ export const shopOrders = pgTable(
     }).notNull(),
     totalCents: integer("total_cents").notNull(),
     refundedCents: integer("refunded_cents").notNull().default(0),
-    cardLast4: text("card_last4").notNull(),
+    /** Null when it was paid in another way, or Shopify does not say. */
+    cardLast4: text("card_last4"),
     /** The Razorpay payment the order was paid with; null for sample orders. */
     paymentRef: text("payment_ref"),
     orderedAt: at("ordered_at").notNull(),
+    /** Why Shepley may do nothing about this order. Null when it fits. */
+    misfit: text("misfit").array().$type<Misfit[]>(),
+    /** It was not in the last copy from Shopify. */
+    hidden: boolean("hidden").notNull().default(false),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.id] }),
@@ -100,8 +109,9 @@ export const shopOrders = pgTable(
     ),
     check(
       "shop_orders_money",
-      sql`${t.totalCents} > 0 and ${t.refundedCents} between 0 and ${t.totalCents}`,
+      sql`${t.misfit} is not null or (${t.totalCents} > 0 and ${t.refundedCents} between 0 and ${t.totalCents})`,
     ),
+    check("shop_orders_misfit", sql`cardinality(${t.misfit}) > 0`),
   ],
 );
 
@@ -114,6 +124,8 @@ export const shopOrderLines = pgTable(
     productId: text("product_id").notNull(),
     quantity: integer("quantity").notNull(),
     unitCents: integer("unit_cents").notNull(),
+    /** What one costs today, as this line was taxed. Null: ask the product. */
+    todayCents: integer("today_cents"),
   },
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.id] }),
@@ -131,7 +143,7 @@ export const shopOrderLines = pgTable(
     check("shop_order_lines_workspace", sql`${t.workspaceId} <> ''`),
     check(
       "shop_order_lines_amounts",
-      sql`${t.quantity} > 0 and ${t.unitCents} > 0`,
+      sql`${t.quantity} > 0 and ${t.unitCents} >= 0`,
     ),
   ],
 );
@@ -142,8 +154,9 @@ export const shopShipments = pgTable(
     workspaceId: workspaceId(),
     id: text("id").notNull(),
     orderId: text("order_id").notNull(),
-    carrier: text("carrier").notNull(),
-    dueAt: at("due_at").notNull(),
+    /** This and the next are null when Shopify gives none. */
+    carrier: text("carrier"),
+    dueAt: at("due_at"),
     deliveredAt: at("delivered_at"),
   },
   (t) => [
@@ -520,6 +533,26 @@ export const stores = pgTable(
       sql`${t.address} = lower(${t.address}) and ${t.address} like '%.myshopify.com'`,
     ),
     check("stores_currency", sql`${t.currency} in ('USD', 'INR')`),
+  ],
+);
+
+/** Why a case met an order that does not fit. Counted, never changed. */
+export const misfits = pgTable(
+  "misfits",
+  {
+    workspaceId: workspaceId(),
+    caseId: text("case_id").notNull(),
+    reason: text("reason").$type<Misfit>().notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.caseId, t.reason] }),
+    foreignKey({
+      name: "misfits_case_fk",
+      columns: [t.workspaceId, t.caseId],
+      foreignColumns: [cases.workspaceId, cases.id],
+    }),
+    check("misfits_workspace", sql`${t.workspaceId} <> ''`),
   ],
 );
 

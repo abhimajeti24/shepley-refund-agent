@@ -89,15 +89,17 @@ export function askWords(d: AskDetail): {
   if (order)
     days.push(`Ordered ${day(order.orderedAt)}, reported ${day(d.reported)}`);
   if (shipment) {
-    const late = shipment.deliveredAt
-      ? daysLate(shipment.dueAt, shipment.deliveredAt)
-      : 0;
-    const arrived = shipment.deliveredAt
-      ? `delivered ${day(shipment.deliveredAt)}`
-      : "not delivered yet";
+    const { dueAt, deliveredAt } = shipment;
+    const late = dueAt && deliveredAt ? daysLate(dueAt, deliveredAt) : 0;
+    const due = dueAt ? `Due ${day(dueAt)}` : "Due date not given by Shopify";
+    const arrived = deliveredAt
+      ? `delivered ${day(deliveredAt)}`
+      : order.status === "delivered"
+        ? "delivered on a day Shopify doesn't give"
+        : "not delivered yet";
     const after =
       late > 0 ? `, ${late} ${late === 1 ? "day" : "days"} late` : "";
-    days.push(`Due ${day(shipment.dueAt)}, ${arrived}${after}`);
+    days.push(`${due}, ${arrived}${after}`);
   }
   return { why, found: [...days, ...found], cited: d.cited };
 }
