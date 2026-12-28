@@ -18,7 +18,7 @@ export async function GET(req: Request): Promise<Response> {
     if (e instanceof AuthError) problem = "expired";
     else {
       logError("GET /api/shopify/callback", e);
-      problem = "down";
+      problem = "failed";
     }
   }
   const to = new URL("/shop", env.BETTER_AUTH_URL);

@@ -8,10 +8,10 @@ import { dropData } from "@/lib/log";
 import * as authSchema from "./auth-schema";
 import * as schema from "./schema";
 
-const pool = (connectionString: string) => {
+const pool = (connectionString: string, max = 5) => {
   const p = new pg.Pool({
     connectionString,
-    max: 5,
+    max,
     connectionTimeoutMillis: 10_000,
   });
   // Neon closes idle connections. Without a listener that would end the process.
@@ -24,6 +24,9 @@ const pool = (connectionString: string) => {
 // Not exported: withWorkspace is the only way to shop data.
 const shopPool = pool(env.DATABASE_URL);
 const authPool = pool(env.AUTH_DATABASE_URL);
+// A renewal keeps its connection while Shopify is asked. With those of the
+// sign-in, a Shopify that hangs would soon have all, and nobody could sign in.
+const renewalPool = pool(env.AUTH_DATABASE_URL, 2);
 
 /** The sign-in tables, and of a shop only `stores`, which holds the tokens of Shopify. */
 export const authDb = drizzle(authPool, { schema: authSchema });
@@ -55,11 +58,16 @@ async function connected<T>(
 type AuthDb = NodePgDatabase<typeof authSchema>;
 export type AuthTx = Parameters<Parameters<AuthDb["transaction"]>[0]>[0];
 
+const transactionOn =
+  (from: pg.Pool) =>
+  <T>(fn: (tx: AuthTx) => Promise<T>) =>
+    connected(from, (client) =>
+      drizzle(client, { schema: authSchema }).transaction(fn),
+    );
 /** A transaction on the sign-in tables. Use this, not authDb.transaction. */
-export const authTransaction = <T>(fn: (tx: AuthTx) => Promise<T>) =>
-  connected(authPool, (client) =>
-    drizzle(client, { schema: authSchema }).transaction(fn),
-  );
+export const authTransaction = transactionOn(authPool);
+/** The same, and only for renewing the access to a store. */
+export const renewalTransaction = transactionOn(renewalPool);
 
 type ShopDb = NodePgDatabase<typeof schema>;
 export type Tx = Parameters<Parameters<ShopDb["transaction"]>[0]>[0];

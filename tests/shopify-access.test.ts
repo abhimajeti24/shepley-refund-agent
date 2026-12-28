@@ -13,6 +13,7 @@ import {
 import { connectAction } from "@/app/(app)/shop/connect-action";
 import Orders from "@/app/(app)/shop/page";
 import { GET } from "@/app/api/shopify/callback/route";
+import { requireMember } from "@/auth/guard";
 import type { Role } from "@/auth/roles";
 import * as client from "@/db/client";
 import { env } from "@/lib/env";
@@ -348,6 +349,10 @@ describe("connecting", () => {
     expect(await finishConnect(changed, shop.admin)).toBe(problem);
     expect(await rowOf(shop.workspaceId)).toEqual(before);
     expect(shop.it.calls).toEqual(["authorize"]);
+    // A wrong secret in the settings looks like this, so the owner can read it.
+    const unsigned = "connecting a store: the signature does not fit";
+    const fits = changed.get("shop") !== shop.address || problem === "expired";
+    expect(printed).toEqual(fits ? [] : [[unsigned]]);
     // It was the change: what Shopify really sent is taken.
     expect(await finishConnect(back, shop.admin)).toBeNull();
   });
@@ -477,6 +482,7 @@ describe("connecting", () => {
       (it) => {
         it.denied = ["customers"];
       },
+      "Shopify refused: ACCESS_DENIED",
     ],
     [
       "a code that Shopify does not take",
@@ -484,6 +490,7 @@ describe("connecting", () => {
       (it) => {
         it.codes = [];
       },
+      "Shopify answered 400 to the code",
     ],
     [
       "a no to the message about a removal",
@@ -491,6 +498,7 @@ describe("connecting", () => {
       (it) => {
         it.next = ["yes", "yes", "refused"];
       },
+      "Shopify refused to tell when the app is removed",
     ],
     [
       "tokens whose answer is lost",
@@ -498,6 +506,7 @@ describe("connecting", () => {
       (it) => {
         it.next = ["lost"];
       },
+      "The connection to Shopify failed",
     ],
     [
       "an address that Shopify does not allow",
@@ -505,6 +514,7 @@ describe("connecting", () => {
       (it) => {
         it.next = ["yes", 403];
       },
+      "Shopify answered 403",
     ],
     [
       "a subscription whose answer is lost",
@@ -512,18 +522,21 @@ describe("connecting", () => {
       (it) => {
         it.next = ["yes", "yes", "lost"];
       },
+      "The connection to Shopify failed",
     ],
   ] satisfies [
     string,
     string,
     (it: Shop["it"]) => void,
-  ][])("%s: nothing is stored", async ([, problem, spoil]) => {
+    string?,
+  ][])("%s: nothing is stored", async ([, problem, spoil, line]) => {
     const shop = await shopify.shop();
     const name = await nameOf(shop);
     const back = await shopify.approve(shop.admin);
     const was = structuredClone(shop.it);
     spoil(shop.it);
     expect(await finishConnect(back, shop.admin)).toBe(problem);
+    expect(printed).toEqual(line ? [[`connecting a store: ${line}`]] : []);
     expect(await rowOf(shop.workspaceId)).toMatchObject(nothing);
     expect(await nameOf(shop)).toBe(name);
     // Once that is put right, the next try connects.
@@ -607,6 +620,17 @@ describe("connecting", () => {
   });
 });
 
+test("what the database refuses is passed on without the state in it", async () => {
+  const shop = await shopify.shop();
+  const back = await shopify.approve(shop.admin);
+  // Postgres takes no text with a zero in it.
+  const error = await errorOf(
+    finishConnect(back, { ...shop.admin, userId: "made up\0" }),
+  );
+  expect(error.message).toMatch(/^invalid byte sequence/);
+  expect(error.cause).toBeUndefined();
+});
+
 describe("asking", () => {
   test("a good token is not renewed", async () => {
     const shop = await shopify.connected();
@@ -640,6 +664,56 @@ describe("asking", () => {
     const shop = await shopify.connected();
     await holding(shop);
     expect(await ask(shop)).toBeDefined();
+  });
+
+  test("while the renewals of a store hang, everybody else can sign in", async () => {
+    const [shop, other] = [await shopify.connected(), await shopify.shop()];
+    const { headers, member } = await signedIn(other);
+    await wearOut(shop);
+    shop.it.waits = true;
+    const all = Promise.all(Array.from({ length: 5 }, () => ask(shop)));
+    await vi.waitFor(() => expect(renewals(shop)).toBe(1));
+    // Long enough for the others to have taken what they can.
+    await new Promise((ok) => setTimeout(ok, 300));
+    const began = Date.now();
+    expect(await requireMember(headers)).toEqual(member);
+    expect(Date.now() - began).toBeLessThan(1_000);
+    shop.it.waits = false;
+    expect(await all).toHaveLength(5);
+    expect(renewals(shop)).toBe(1);
+  });
+
+  test("a renewal that gets no connection to the database ends with its time, and does nothing later", async () => {
+    const [one, two, third] = [
+      await shopify.connected(),
+      await shopify.connected(),
+      await shopify.connected(),
+    ];
+    for (const shop of [one, two, third]) await wearOut(shop);
+    for (const shop of [one, two]) shop.it.waits = true;
+    const both = Promise.all([ask(one), ask(two)]);
+    await vi.waitFor(() =>
+      expect([renewals(one), renewals(two)]).toEqual([1, 1]),
+    );
+    const before = await rowOf(third.workspaceId);
+    const { door, pid } = await holding(third);
+    const began = Date.now();
+    const error = await errorOf(ask(third, AbortSignal.timeout(300)));
+    expect(error).toBeInstanceOf(ShopifyDown);
+    expect(error.message).toBe("Shopify did not answer in time");
+    expect(Date.now() - began).toBeLessThan(2_000);
+    for (const shop of [one, two]) shop.it.waits = false;
+    await both;
+    // Its turn comes now, before that of those who ask after it. It does not
+    // take the connection only to wait for the row.
+    await wearOut(one);
+    await wearOut(two);
+    await Promise.all([ask(one), ask(two)]);
+    await waiting(pid, 0);
+    await door.query("rollback");
+    expect(renewals(third)).toBe(0);
+    expect(await rowOf(third.workspaceId)).toEqual(before);
+    expect(await ask(third)).toBeDefined();
   });
 
   test("a renewal whose answer is lost leaves the old pair, which then works", async () => {
@@ -936,7 +1010,7 @@ describe("where Shopify sends them back to", () => {
         cause: new Error("connection lost"),
       });
     });
-    expect(await come(back, headers)).toBe(`${orders}?problem=down`);
+    expect(await come(back, headers)).toBe(`${orders}?problem=failed`);
     expect(printed).toEqual([["GET /api/shopify/callback: connection lost"]]);
   });
 
@@ -1021,7 +1095,7 @@ describe("the card on the orders page", () => {
     new: {
       set: "connected_at = null",
       says: (address: string) =>
-        `Connect ${address}, and Shepley can read the orders of the people who write to you.`,
+        `Connect ${address}, and Shepley can read the orders of the people who write to you. Shopify also asks you to let it change orders, which it doesn't do yet.`,
       button: "Connect Shopify",
     },
     connected: {
@@ -1067,13 +1141,28 @@ describe("the card on the orders page", () => {
 
   test("a store without an app in the settings", async () => {
     const shop = await shopify.shop();
-    await change(shop, `address = 'no-app-' || address`);
-    for (const role of ["admin", "viewer"] as const) {
-      asker = (await signedIn(shop, role)).headers;
-      expect(await card("expired")).toEqual({
-        words: "Orders Shepley isn't set up for this store yet.",
-        buttons: [],
-      });
+    const address = `no-app-${shop.address}`;
+    const askers = [
+      (await signedIn(shop)).headers,
+      (await signedIn(shop, "viewer")).headers,
+    ];
+    await change(shop, `address = '${address}'`);
+    const now = "Shepley isn't set up for this store at the moment.";
+    // Whoever has to know that data is about to be deleted reads it here too.
+    for (const [state, words] of Object.entries({
+      new: "Shepley isn't set up for this store yet.",
+      connected: `Connected to ${address}. ${now}`,
+      lost: `Shopify no longer lets Shepley in. Cases go to a person. ${now}`,
+      removed: `The app was removed in Shopify. The names, addresses and messages here are deleted within three days of that. ${now}`,
+    })) {
+      await change(shop, states[state as keyof typeof states].set);
+      for (const headers of askers) {
+        asker = headers;
+        expect(await card("expired")).toEqual({
+          words: `Orders ${words}`,
+          buttons: [],
+        });
+      }
     }
   });
 
@@ -1082,7 +1171,8 @@ describe("the card on the orders page", () => {
     asker = (await signedIn(shop)).headers;
     const plain = (await card()).words;
     for (const [problem, said] of Object.entries({
-      expired: "That took too long, or was used before. Press Connect again.",
+      expired:
+        "That attempt is over. It took too long, or a newer one began. Start again.",
       not_yours:
         "That answer was not from your store, so nothing was connected.",
       refused: "Shopify did not accept the connection. Try again.",
@@ -1093,13 +1183,15 @@ describe("the card on the orders page", () => {
       customers:
         "Shopify does not show Shepley your customers' email addresses, so it can't match a ticket to an order.",
       down: "Shopify didn't answer. Try again in a minute.",
+      failed:
+        "Something went wrong here, and nothing was connected. Try again in a minute.",
     }))
       expect((await card(problem)).words).toContain(` ${said} `);
     for (const other of ["", "nothing", "toString", "<b>x</b>", ["down", "x"]])
       expect((await card(other)).words).toBe(plain);
     // Once it is connected, an old address in the history has nothing to say.
     await change(shop, "connected_at = now()");
-    expect((await card("expired")).words).not.toContain("too long");
+    expect((await card("expired")).words).not.toContain("attempt");
   });
 
   test("someone who has to sign in first still reads what went wrong", async () => {

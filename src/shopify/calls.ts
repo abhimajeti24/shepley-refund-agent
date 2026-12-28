@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { setTimeout as pause } from "node:timers/promises";
 import { z } from "zod";
 import { env } from "@/lib/env";
@@ -36,6 +37,16 @@ export const inTime = (sooner?: AbortSignal) =>
   AbortSignal.any([AbortSignal.timeout(8_000), ...(sooner ? [sooner] : [])]);
 
 const late = () => new ShopifyDown("Shopify did not answer in time");
+/** Waits for this no longer than `signal`. It then goes on, and nobody hears of it. */
+export async function within<T>(signal: AbortSignal, work: Promise<T>) {
+  const end = signal.aborted ? Promise.resolve() : once(signal, "abort");
+  return Promise.race([
+    work,
+    end.then(() => {
+      throw late();
+    }),
+  ]);
+}
 const answered = (status: number) => `Shopify answered ${status}`;
 const otherForm = () =>
   new ShopifyDown("Shopify sent an answer of another form");

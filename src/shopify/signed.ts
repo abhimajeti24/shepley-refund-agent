@@ -23,7 +23,10 @@ export function isShopifysWayBack(
   );
 }
 
-/** Whether Shopify itself sent a message with this body. Its headers are not signed. */
+/**
+ * Whether Shopify itself signed this body. The headers of a message are not
+ * signed, and not all that is signed is a message.
+ */
 export const isShopifysBody = (
   body: Buffer,
   signature: string,
