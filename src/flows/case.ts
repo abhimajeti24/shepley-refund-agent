@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { and, count, desc, eq, notInArray, sql } from "drizzle-orm";
+import { and, count, desc, eq, isNotNull, notInArray, sql } from "drizzle-orm";
 import { createHook, getStepMetadata, sleep } from "workflow";
 import {
   type ModelClient,
@@ -493,36 +493,40 @@ async function aboutStep(
 
 /**
  * What a store's staff did to this draft's order since the case last asked about
- * it. The crew can go on from what it had found before that.
+ * it. The crew can go on from what it had found before that. A draft that names
+ * no order rests on the one it is about, and where that is no longer clear, on
+ * the one that the last question rested on.
  */
 async function sinceLastAsk(
   tx: Tx,
   caseId: string,
   proposalId: string,
-  restsOn: number | null,
-): Promise<string[]> {
+): Promise<{ changes: string[]; restsOn: number | null }> {
   const [p] = await tx
     .select({ orderNumber: proposals.orderNumber })
     .from(proposals)
     .where(eq(proposals.id, proposalId));
-  const number = p?.orderNumber ?? restsOn;
-  if (number === null) return [];
+  const behind = await orderBehind(tx, caseId, proposalId);
+  const number = p?.orderNumber ?? behind;
+  const about = sql<number>`coalesce(${proposals.orderNumber}, (${asks.facts}->>'orderNumber')::int)`;
   const [last] = await tx
-    .select({ facts: asks.facts })
+    .select({ facts: asks.facts, number: about })
     .from(asks)
     .leftJoin(proposals, eq(proposals.id, asks.proposalId))
     .where(
       and(
         eq(asks.caseId, caseId),
-        eq(
-          sql`coalesce(${proposals.orderNumber}, (${asks.facts}->>'orderNumber')::int)`,
-          number,
-        ),
+        isNotNull(asks.facts),
+        number === null ? undefined : eq(about, number),
       ),
     )
     .orderBy(desc(asks.createdAt))
     .limit(1);
-  return changedSince(tx, caseId, last?.facts, number);
+  if (!last) return { changes: [], restsOn: behind };
+  return {
+    changes: await changedSince(tx, caseId, last.facts, last.number),
+    restsOn: number === null ? last.number : behind,
+  };
 }
 
 /** Puts the ask, and says whether anyone wants a mail about it. */
@@ -546,14 +550,9 @@ async function openAskStep(
       if (missing.length && question.question !== cannotSee(missing))
         said.push(cannotSee(missing));
       if (question.proposalId) {
-        restsOn = await orderBehind(tx, caseId, question.proposalId);
-        const changes = await sinceLastAsk(
-          tx,
-          caseId,
-          question.proposalId,
-          restsOn,
-        );
-        if (changes.length) said.push(orderChanged, ...changes);
+        const since = await sinceLastAsk(tx, caseId, question.proposalId);
+        if (since.changes.length) said.push(orderChanged, ...since.changes);
+        restsOn = since.restsOn;
       }
     }
     // Every question about a flagged message says so first, whatever it asks.

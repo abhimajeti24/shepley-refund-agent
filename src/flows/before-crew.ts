@@ -1,5 +1,6 @@
 import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { RetryableError } from "workflow";
+import { wasUndone } from "@/agent/cases";
 import { factsAllowed } from "@/asks/asks";
 import { inWords, type Question } from "@/asks/question";
 import { withWorkspace } from "@/db/client";
@@ -123,9 +124,11 @@ export async function beforeSending(
     // ended. What it held back can be approved again.
     if (!found || (found.state && !HELD_BACK.includes(found.state)))
       return null;
+    const { proposal } = found;
+    // Nothing goes out then, and the executor says why.
+    if (await wasUndone(tx, proposal.caseId, askId)) return null;
     // Without an order there is nothing to compare, and a reply that a person
     // wrote rests on their own word. Neither keeps any facts.
-    const { proposal } = found;
     const facts = await factsAllowed(tx, proposal.caseId, askId, null);
     return facts && proposal;
   });

@@ -19,7 +19,7 @@ import {
   misfits as kept,
   shopActions,
 } from "@/db/schema";
-import { answerAsk, startCase, stopAll } from "@/flows/start";
+import { answerAsk, startCase, stopAll, undo } from "@/flows/start";
 import type { Proposal } from "@/shop/actions";
 import { copyFor } from "@/shopify/copy";
 import { type Misfit, misfits, misfitWords } from "@/shopify/order";
@@ -665,6 +665,26 @@ describe.concurrent("a ticket of a real store", () => {
     await ended(runId);
   });
 
+  test("a held yes is taken back, and the app is removed: the question tells of the stop", async () => {
+    const s = await store();
+    const { runId, ask } = await held(s);
+    expect(await undo(s.admin, ask.id)).toBe("undone");
+    expect((await shopify.remove(s.address))?.status).toBe(200);
+    await stopAll(s.admin, false);
+    const again = await s.asked(ask.id);
+    expect(again).toMatchObject({
+      rule: "undone",
+      question:
+        "You stopped this before it went out. What should happen instead?",
+      proposalId: ask.proposalId,
+    });
+    expect(await s.look()).toMatchObject({ sent: 0 });
+    expect(await s.answer(again.id, { choice: "take_over" })).toEqual({
+      ok: true,
+    });
+    await ended(runId);
+  });
+
   test("staff refund the order before a no: the next question says so, once", async () => {
     const order = plain();
     // The first names no order, so its question rests on their only one.
@@ -687,6 +707,44 @@ describe.concurrent("a ticket of a real store", () => {
     expect(await s.answer(second.id, no)).toEqual({ ok: true });
     const third = await s.asked(second.id);
     expect(third.found).not.toContain(CHANGED);
+  });
+
+  test.each<[string, (s: Store, order: Order) => string[]]>([
+    [
+      "has a second order now",
+      (s, order) => {
+        s.it.orders = [order, plain(1008)];
+        return refundHat(order);
+      },
+    ],
+    [
+      "is gone from Shopify",
+      (s) => {
+        s.it.customers = [];
+        return ["The order is no longer among those Shopify shows me."];
+      },
+    ],
+  ])("after a no the customer %s: a draft that names no order rests on the last one's", async (_, happens) => {
+    // Neither the draft nor the crew's reading says which order is meant.
+    const [order, hello] = [plain(), { ...reply, orderNumber: null }];
+    const s = await store({
+      order,
+      turns: [...crew(hello, []), ...drafts(hello), ...drafts(hello)],
+    });
+    await s.start();
+    const first = await s.asked();
+    expect(first.facts).toMatchObject({ orderNumber: 1007 });
+    const changes = happens(s, order);
+    const no = { choice: "decline", reason: "Say it again." } as const;
+    expect(await s.answer(first.id, no)).toEqual({ ok: true });
+    const second = await s.asked(first.id);
+    const saidNo = "You said no to this before.";
+    expect(second.found).toEqual([CHANGED, ...changes, saidNo]);
+    expect(second.facts).toMatchObject({ orderNumber: 1007 });
+    // It was said, and this one starts from here.
+    expect((await why(s, second.id)).changes).toEqual([]);
+    expect(await s.answer(second.id, no)).toEqual({ ok: true });
+    expect((await s.asked(second.id)).found).toEqual([saidNo]);
   });
 
   test("what staff did is told of the order that is asked about, not of another", async () => {

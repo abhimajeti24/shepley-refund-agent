@@ -20,6 +20,7 @@ import { openTicket } from "@/api/tickets";
 import AskPage from "@/app/(app)/asks/[id]/page";
 import { Desk } from "@/app/(app)/asks/keys";
 import AsksPage from "@/app/(app)/asks/page";
+import { story } from "@/app/(app)/cases/[id]/story";
 import { POST as webhook } from "@/app/api/shopify/webhooks/route";
 import {
   type Choice,
@@ -30,8 +31,9 @@ import {
 } from "@/asks/asks";
 import { onFreshOrder } from "@/asks/fresh";
 import { askDetail } from "@/asks/queries";
-import { inWords, questionFor } from "@/asks/question";
+import { inWords, orderChanged, questionFor } from "@/asks/question";
 import { askWords } from "@/asks/words";
+import type { Member } from "@/auth/guard";
 import type { CrewSignals } from "@/crew/run";
 import { type Tx, withWorkspace } from "@/db/client";
 import {
@@ -45,7 +47,7 @@ import {
   shopProducts,
 } from "@/db/schema";
 import { beforeCrew, beforeSending } from "@/flows/before-crew";
-import { answerAsk } from "@/flows/start";
+import { answerAsk, undo } from "@/flows/start";
 import { gate } from "@/gate/gate";
 import { type Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
@@ -875,6 +877,23 @@ describe("nothing but a reply, and only by a person", () => {
     }
   });
 
+  test("a yes that was taken back needs no copy, and stays taken back", async () => {
+    const s = await store();
+    await s.copy();
+    const drafted = await ask(s, reply);
+    expect(await s.answer(drafted.id, drafted.approve)).toEqual({ ok: true });
+    expect(await undo(s.admin, drafted.id)).toBe("undone");
+    await age(s, 61);
+    s.it.denied = ["customerByIdentifier"];
+    s.it.calls = [];
+    const { id, proposalId } = drafted;
+    expect(await beforeSending(s.workspaceId, proposalId, id, true)).toBeNull();
+    expect(s.it.calls).toEqual([]);
+    expect(await execute(s.workspaceId, proposalId, undefined, id)).toBe(
+      "undone",
+    );
+  });
+
   test("in a sample shop it does not matter whose the order is", async () => {
     const ws = await sampleShop();
     const hidden = await withWorkspace(ws, async (tx) => {
@@ -1052,6 +1071,110 @@ describe("what changed on an order", () => {
     s.it.orders = [];
     await s.copy();
     expect(await since(s, old satisfies Facts)).toEqual([]);
+  });
+});
+
+describe("why a question was asked, in the history of its case", () => {
+  const history = async (
+    s: Pick<Store, "in" | "caseId" | "answer"> & { admin: Member },
+    /** Each question's rule, and which draft it is about. */
+    asked: [rule: string, draft: number][],
+    no: number,
+  ) => {
+    const drafts = new Map<number, string>();
+    for (const [i, [rule, n]] of asked.entries()) {
+      const p = { ...reply, orderNumber: null, reply: `Draft ${n}.` };
+      const { id } = await s.in(async (tx) => {
+        const proposalId =
+          drafts.get(n) ?? (await saveProposal(tx, s.caseId, p, "crew")).id;
+        drafts.set(n, proposalId);
+        return openAsk(tx, {
+          caseId: s.caseId,
+          proposalId,
+          rule,
+          question: "Go ahead?",
+          // The first one has nothing to compare with.
+          found: i ? [orderChanged, "$1.00 more was refunded."] : [],
+          wouldDo: "",
+        });
+      });
+      if (i === no)
+        expect(
+          await s.answer(id, { choice: "decline", reason: "Not this." }),
+        ).toEqual({ ok: true });
+    }
+    const told = await s.in((tx) => story(tx, s.caseId, s.admin));
+    return told?.entries
+      .map((e) => e.text)
+      .filter((t) => t.startsWith("Asked"));
+  };
+
+  test("after a no it was asked because of that, whatever else changed", async () => {
+    expect(
+      await history(
+        await store(),
+        [
+          ["real_shop", 1],
+          ["real_shop", 2],
+          // This one was put again, and there the order is the reason.
+          ["real_shop", 2],
+        ],
+        0,
+      ),
+    ).toEqual([
+      "Asked: a person approves everything in a real shop",
+      "Asked: a person approves everything in a real shop",
+      "Asked because the order changed: a person approves everything in a real shop",
+    ]);
+  });
+
+  test("nor is the order why, where something else held a yes back", async () => {
+    expect(
+      await history(
+        await store(),
+        [
+          ["real_shop", 1],
+          ["shopify_down", 1],
+          ["store_gone", 1],
+          ["unable", 1],
+        ],
+        -1,
+      ),
+    ).toEqual([
+      "Asked: a person approves everything in a real shop",
+      "Asked: Shopify didn't answer",
+      "Asked: Shopify no longer lets it in",
+      "Asked: the shop couldn't carry it out",
+    ]);
+  });
+
+  test("a sample shop says it only where it is the reason, after a no too", async () => {
+    const ws = await sampleShop();
+    const admin = {
+      workspaceId: ws,
+      userId: "someone",
+      role: "admin" as const,
+    };
+    const sample = {
+      caseId: "case1",
+      admin,
+      in: <T>(work: (tx: Tx) => Promise<T>) => withWorkspace(ws, work),
+      answer: (askId: string, c: Choice) => answerAsk(admin, askId, c),
+    };
+    // The gate let the second draft through alone, and the executor held it.
+    expect(
+      await history(
+        sample,
+        [
+          ["over_limit", 1],
+          ["off_record", 2],
+        ],
+        0,
+      ),
+    ).toEqual([
+      "Asked: over the shop's limit",
+      "Asked because the order changed: the order itself doesn't bear it out",
+    ]);
   });
 });
 

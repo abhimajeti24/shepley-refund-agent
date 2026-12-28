@@ -15,6 +15,7 @@ import {
 import { day, dollars, leftAsIs, passesOn } from "@/lib/format";
 import { latestVersion, usedOn } from "@/memory/queries";
 import { bookOf } from "@/shop/book";
+import { storeOf } from "@/shop/store";
 import { cost } from "../state";
 import { crewRows, proposed, type Row } from "./crew";
 
@@ -64,6 +65,16 @@ export const askedAbout: Record<string, string> = {
   unseen_order: "an order it can't see",
   checker: "the checker still disagrees",
 };
+
+/** Asked for their own reason, whatever changed on the order meanwhile. */
+const ownReason = [
+  "facts_changed",
+  "undone",
+  "broken",
+  "unable",
+  "shopify_down",
+  "store_gone",
+];
 
 /** What a proposal did, once the shop carried it out. */
 export function done(
@@ -210,10 +221,18 @@ export async function story(tx: Tx, caseId: string, member: Member) {
           ? `Proposed ${proposed(p)}`
           : `Changed it to ${proposed(p)}`,
     });
-  for (const a of asked) {
+  const store = (await storeOf(tx)) !== null;
+  for (const [i, a] of asked.entries()) {
+    // Every question of a store tells what changed. After a no, that is not why
+    // it was asked: nothing goes out alone there.
+    const afterNo =
+      store &&
+      decided.some(
+        ({ decision: d }) =>
+          d.askId === asked[i - 1]?.id && d.choice === "decline",
+      );
     const why =
-      !["facts_changed", "undone", "broken"].includes(a.rule) &&
-      a.found.includes(orderChanged)
+      !afterNo && !ownReason.includes(a.rule) && a.found.includes(orderChanged)
         ? "Asked because the order changed"
         : "Asked";
     entries.push({
