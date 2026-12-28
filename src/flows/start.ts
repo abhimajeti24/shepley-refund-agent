@@ -7,6 +7,7 @@ import {
 } from "workflow/errors";
 import { openCase } from "@/agent/cases";
 import { type Choice, decide, undoDecision } from "@/asks/asks";
+import { stillWaits } from "@/asks/queries";
 import { AuthError, type Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
 import { type Tx, withWorkspace } from "@/db/client";
@@ -22,6 +23,7 @@ import { builtIn } from "@/shop/policy";
 import { placeOrder } from "@/shop/scenario";
 import { setStopped, stopped } from "@/shop/stop";
 import { sampleShopOnly, storeOf } from "@/shop/store";
+import { tryCopy } from "@/shopify/copy";
 import { caseFlow } from "./case";
 import { fromTemplate, type SampleName, samples } from "./samples";
 import { wake } from "./wake";
@@ -297,11 +299,47 @@ export async function comesNext(tx: Tx, member: Member, now = new Date()) {
 }
 
 /**
+ * Copies the order from Shopify once more before a person's yes to it counts.
+ * Gives why it cannot be checked, or null. A reply they wrote rests on their own
+ * word, and an ask that no longer waits is turned away without this.
+ */
+async function recheck(
+  { workspaceId, role }: Member,
+  askId: string,
+  c: Choice,
+): Promise<string | null> {
+  const rests =
+    c.choice === "approve" ||
+    (c.choice === "change" && c.proposal.action !== "reply_only");
+  if (!rests || !hasRole(role, "approver")) return null;
+  const caseId = await withWorkspace(workspaceId, async (tx) => {
+    if (!(await storeOf(tx))) return null;
+    const [waiting] = await tx
+      .select({ caseId: asks.caseId })
+      .from(asks)
+      .innerJoin(cases, eq(cases.id, asks.caseId))
+      .leftJoin(decisions, eq(decisions.askId, asks.id))
+      .where(and(eq(asks.id, askId), stillWaits));
+    return waiting?.caseId ?? null;
+  });
+  // Outside of any transaction: Shopify can take its time.
+  const copied = caseId && (await tryCopy(workspaceId, caseId));
+  if (copied === "down")
+    return "Shopify didn't answer, so nothing was decided. Try again in a minute.";
+  if (copied === "gone")
+    return "Shopify no longer lets Shepley in, so the order can't be checked. Take this case over.";
+  return null;
+}
+
+/**
  * Stores a person's answer, then wakes the run waiting on it. The run reads
  * the answer from the database, so the wake carries nothing. Answering again
- * wakes it again, which is how a lost wake is recovered.
+ * wakes it again, which is how a lost wake is recovered. In a real shop a yes
+ * is held against a fresh copy of the order.
  */
 export async function answerAsk(member: Member, askId: string, c: Choice) {
+  const problem = await recheck(member, askId, c);
+  if (problem) return { ok: false as const, why: "refused" as const, problem };
   const result = await withWorkspace(member.workspaceId, (tx) =>
     decide(tx, member, askId, c),
   );

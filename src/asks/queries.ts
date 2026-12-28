@@ -13,7 +13,8 @@ import {
 import { bookOf } from "@/shop/book";
 import { leftOfLine } from "@/shop/left";
 import { getOrder } from "@/shop/queries";
-import { type Facts, factsByOrder, onlyAPerson } from "./asks";
+import { storeOf } from "@/shop/store";
+import { changedSince, type Facts, factsByOrder, onlyAPerson } from "./asks";
 import { byHand } from "./by-hand";
 import { citedWords } from "./words";
 
@@ -176,6 +177,7 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
       message: cases.message,
       reported: cases.createdAt,
       customerId: cases.customerId,
+      copiedAt: shopCustomers.copiedAt,
       fromEmail: cases.fromEmail,
       viaApi: sql<boolean>`${cases.idempotencyKey} is not null`,
       customer: sql<string>`coalesce(${shopCustomers.name}, ${cases.fromEmail})`,
@@ -208,10 +210,10 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
     )
     .orderBy(sql`${asks.createdAt} desc`)
     .limit(1);
-  const order =
-    proposal?.orderNumber != null
-      ? await getOrder(tx, proposal.orderNumber)
-      : null;
+  // A reply can rest on an order that it does not name. Then the facts do.
+  const about =
+    proposal?.orderNumber ?? (ask.facts as Facts | null)?.orderNumber ?? null;
+  const order = about === null ? null : await getOrder(tx, about);
   const cited = proposal
     ? citedWords(proposal.clauses, await bookOf(tx, ask.caseId))
     : [];
@@ -241,6 +243,14 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
     orders,
     noOrder: canFinish && !orders.length ? await whyNoOrder(tx, row) : null,
     order,
+    /**
+     * What is not as it was when this was asked, while it waits. Null in a sample
+     * shop, where only Shepley changes an order.
+     */
+    changes:
+      open && (await storeOf(tx))
+        ? await changedSince(tx, ask.facts, proposal?.orderNumber ?? null)
+        : null,
     cited,
   };
 }

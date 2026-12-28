@@ -79,6 +79,15 @@ const daysBetween = (from: Date, to: Date) =>
   Math.floor(+to / DAY) - Math.floor(+from / DAY);
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
+/**
+ * An order can stop fitting while the crew works, when another ticket of its
+ * customer copies it. This breaks the step, and the next try of it puts the case
+ * to a person before any model hears of the order. In a sample shop all fit.
+ */
+function mustFit({ misfit }: { misfit: unknown }) {
+  if (misfit) throw new Error("An order of this customer does not fit");
+}
+
 async function listOrders(tx: Tx, customerId: string, now: Date) {
   const orders = await tx
     .select()
@@ -88,6 +97,7 @@ async function listOrders(tx: Tx, customerId: string, now: Date) {
     )
     .orderBy(desc(shopOrders.number))
     .limit(20);
+  for (const order of orders) mustFit(order);
   const lines = await tx
     .select({
       orderId: shopOrderLines.orderId,
@@ -135,6 +145,7 @@ async function orderInFull(
     );
   const order = own && (await getOrder(tx, number));
   if (!order) return null;
+  mustFit(order);
   const settled = await settledLines(tx, own.id);
   const earlier = await tx
     .select({

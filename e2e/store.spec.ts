@@ -3,7 +3,11 @@ import { randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import type { Page } from "@playwright/test";
+import { crewModels, type Role } from "../src/crew/models";
+import { amount, lately } from "../tests/helpers/shopify";
 import {
+  answers,
+  copiedEarlier,
   expect,
   newEmail,
   signedInADayAgo,
@@ -12,7 +16,7 @@ import {
   test,
 } from "./fixtures";
 import { inspect } from "./inspect";
-import type { Told } from "./shopify-stand-in";
+import { refundAtShopify, type Told } from "./shopify-stand-in";
 
 /** Runs `pnpm invite` with these words, without pnpm. */
 async function invite(...words: string[]) {
@@ -239,4 +243,132 @@ test.describe("connecting a store", () => {
     await page.getByRole("link", { name: "Sign in again" }).click();
     await expect(page).toHaveURL(/\/sign-in\?next=%2Fshop/);
   });
+});
+
+/** What one of the crew's roles answers. */
+const turn = (role: Role, block: object, stop_reason = "end_turn") => ({
+  id: `msg_${randomUUID()}`,
+  type: "message",
+  role: "assistant",
+  model: crewModels[role],
+  content: [block],
+  stop_reason,
+  usage: { input_tokens: 1000, output_tokens: 100 },
+});
+const says = (role: Role, value: object) =>
+  turn(role, { type: "text", text: JSON.stringify(value) });
+
+test("the page of a question follows the order in Shopify, and a yes to the old one is asked again", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const store = await storeWithApp();
+  const order = lately();
+  await shopify(`told/${store}`, { orders: [order] });
+  await atOrders(page, "admin", store);
+  await button(page, "Connect Shopify").click();
+  await approve(page);
+  await expect(main(page)).toContainText(`Connected to ${store}.`);
+  await page.goto("/keys");
+  await main(page).getByRole("textbox", { name: "Name" }).fill("Till");
+  await button(page, "Make a key").click();
+  const key = await main(page)
+    .getByRole("textbox", { name: /^Key “/ })
+    .inputValue();
+
+  // The run waits for Shopify until the crew has its answers.
+  await shopify(`told/${store}`, { waits: true });
+  const sent = await request.post("/api/v1/tickets", {
+    headers: {
+      authorization: `Bearer ${key}`,
+      "idempotency-key": randomUUID(),
+    },
+    data: {
+      from: "mara@example.com",
+      subject: "My order",
+      message: "Did order 1007 arrive?",
+    },
+  });
+  expect(sent.status()).toBe(201);
+  const { id: caseId } = await sent.json();
+  await answers(caseId, [
+    says("intake", {
+      intent: "delivery",
+      orderNumbers: [1007],
+      claims: [],
+      requestedOutcome: "information",
+      steering: { flagged: false, passage: null },
+    }),
+    turn(
+      "supervisor",
+      {
+        type: "tool_use",
+        id: `toolu_${randomUUID()}`,
+        name: "draft",
+        input: { goal: "Say that it arrived.", open: null, answers: [] },
+      },
+      "tool_use",
+    ),
+    says("resolver", {
+      action: "reply_only",
+      orderNumber: 1007,
+      lines: [],
+      amountCents: null,
+      clauses: [],
+      reply: "It arrived five days ago.",
+    }),
+    says("checker", { agree: true, problem: null }),
+  ]);
+  await shopify(`told/${store}`, { waits: false });
+
+  await page.goto("/asks");
+  const heading = main(page).getByRole("heading", {
+    name: "Reply without changing anything?",
+  });
+  const changed = main(page).getByText(
+    "The order changed since this was asked:",
+  );
+  const WHY = "In a real shop a person approves everything.";
+  await expect(heading).toBeVisible({ timeout: 30_000 });
+  await expect(main(page)).toContainText(WHY);
+  await expect(changed).toHaveCount(0);
+  await inspect(page, "a question of a store");
+
+  // Staff refund a hat there. The page looks again by itself.
+  order.displayFinancialStatus = "PARTIALLY_REFUNDED";
+  order.totalRefundedSet = amount("23.33");
+  const lines = [{ lineId: "100702", quantity: 1 }];
+  const refunds = [refundAtShopify(900, "23.33", ["SUCCESS"], lines)];
+  await shopify(`told/${store}`, {
+    orders: [{ ...order, refunds } as object] as Told["orders"],
+  });
+  await copiedEarlier(caseId);
+  await expect(changed).toBeVisible();
+  await expect(main(page)).toContainText("$23.33 more was refunded.");
+  // And on the page of its own, which is all a phone shows.
+  await page
+    .getByRole("navigation", { name: "Asks" })
+    .getByRole("link", { name: "Mara Example" })
+    .click();
+  await expect(page).toHaveURL(/\/asks\/ask_/);
+  await expect(changed).toBeVisible();
+  await inspect(page, "a question whose order changed");
+  await page.goto("/asks");
+
+  await button(page, "Approve reply").click();
+  await expect(main(page)).toContainText(
+    "The order changed while this waited:",
+    { timeout: 30_000 },
+  );
+  await expect(main(page)).toContainText(WHY);
+  await expect(changed).toHaveCount(0);
+
+  // Of the order as it is now, a yes counts.
+  await button(page, "Approve reply").click();
+  await expect(main(page)).toContainText("Nothing needs you.", {
+    timeout: 30_000,
+  });
+  await page.goto(`/cases/${caseId}`);
+  await expect(main(page)).toContainText("It arrived five days ago.");
 });

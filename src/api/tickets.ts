@@ -7,6 +7,7 @@ import { usage, whenFull } from "@/billing/usage";
 import { withWorkspace } from "@/db/client";
 import { cases } from "@/db/schema";
 import { isFull, oneAtATime, startCase } from "@/flows/start";
+import { storeOf } from "@/shop/store";
 import { ticketLimits } from "./facts";
 
 export { ticketLimits };
@@ -118,6 +119,12 @@ export async function openTicket(
   }
   if (typeof opened === "string" || "refused" in opened) return opened;
   const { caseId, repeated, needsRun } = opened;
-  if (needsRun) await startCase(workspaceId, caseId, guest);
+  if (needsRun) {
+    // What a run stores holds what the customer wrote. Of a store's, and of a
+    // guest's, the host keeps none of it once the run has ended.
+    const forget =
+      guest || (await withWorkspace(workspaceId, storeOf)) !== null;
+    await startCase(workspaceId, caseId, forget);
+  }
   return { caseId, repeated };
 }

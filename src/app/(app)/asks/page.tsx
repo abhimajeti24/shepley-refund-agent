@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { onFreshOrder } from "@/asks/fresh";
 import { askDetail, everAsked, openAsks } from "@/asks/queries";
 import { pageMember } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
@@ -11,19 +12,21 @@ export const metadata: Metadata = { title: "Asks" };
 export default async function Asks() {
   const member = await pageMember("/asks");
   const approver = hasRole(member.role, "approver");
-  const { open, ever, first, store } = await withWorkspace(
-    member.workspaceId,
-    async (tx) => {
-      const open = await openAsks(tx);
-      return {
-        open,
-        ever: open.length > 0 || (await everAsked(tx)),
-        first: open[0] ? await askDetail(tx, open[0].id, approver) : null,
-        store: await storeOf(tx),
-      };
-    },
+  const { workspaceId } = member;
+  const { open, ever, detail, store, stale } = await onFreshOrder(
+    workspaceId,
+    () =>
+      withWorkspace(workspaceId, async (tx) => {
+        const open = await openAsks(tx);
+        return {
+          open,
+          ever: open.length > 0 || (await everAsked(tx)),
+          detail: open[0] ? await askDetail(tx, open[0].id, approver) : null,
+          store: await storeOf(tx),
+        };
+      }),
   );
-  if (!first)
+  if (!detail)
     return <Nothing ever={ever} approver={approver} samples={!store} />;
   // Beside the list, the longest-waiting ask is already open.
   return (
@@ -32,10 +35,11 @@ export default async function Asks() {
       list={<AskList asks={open} level={1} samples={approver && !store} />}
       ask={
         <AskView
-          detail={first}
+          detail={detail}
           member={member}
           level={2}
           next={open[1]?.id ?? null}
+          stale={stale}
         />
       }
     />

@@ -268,6 +268,20 @@ export const declinedAndParked = (caseId: string) =>
      from asks where case_id = $1`,
     [caseId],
   );
+/** Has a case's crew give these answers instead of asking a model. */
+export const answers = (caseId: string, turns: object[]) =>
+  changeOne("update cases set replay = $2 where id = $1", [
+    caseId,
+    JSON.stringify({ turns }),
+  ]);
+/** Makes the copy of the orders of who wrote this case two minutes older. */
+export const copiedEarlier = (caseId: string) =>
+  changeOne(
+    `update shop_customers p set copied_at = copied_at - interval '2 minutes'
+     from cases c where c.id = $1
+       and p.workspace_id = c.workspace_id and p.id = c.customer_id`,
+    [caseId],
+  );
 /** Puts a case's one ask again. */
 export const askedAgain = (caseId: string) =>
   changeOne(

@@ -169,6 +169,22 @@ export function orderAtShopify(number = 1007): ShopifyOrder {
   };
 }
 
+/**
+ * The same, placed 12 days ago and there on time a week later, whenever the
+ * tests run: the gate counts the days to today.
+ */
+export function lately(number?: number): ShopifyOrder {
+  const order = orderAtShopify(number);
+  const ago = (days: number) =>
+    new Date(Date.now() - days * 86_400_000).toISOString();
+  order.processedAt = ago(12);
+  Object.assign(order.fulfillments[0], {
+    deliveredAt: ago(5),
+    estimatedDeliveryAt: ago(5),
+  });
+  return order;
+}
+
 /** The row of this workspace's store, as the database holds it. */
 export async function rowOf(workspaceId: string) {
   const { rows } = await owner.query(

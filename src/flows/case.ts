@@ -43,6 +43,9 @@ import { recordUses } from "@/memory/answers";
 import type { CaseState } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { stopped } from "@/shop/stop";
+import { storeOf } from "@/shop/store";
+import { cannotSee, orderBehind, unseen } from "@/shopify/seen";
+import { beforeCrew } from "./before-crew";
 
 // What the single agent runs on, for the cases it started.
 const MODEL = "claude-opus-5-5";
@@ -56,6 +59,8 @@ const MAILS = [
 ] as const;
 /** How often a case may be held at its action before a person has it. */
 const MOST_HELD = 10;
+/** How often the crew's step is tried again, and with it a store that is away. */
+const TRIES_AGAIN = 3;
 
 /** What the run does next. */
 type Next =
@@ -241,6 +246,10 @@ async function carryOut(
 
 async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
   "use step";
+  // Before a model is even looked for, on every way that leads to one.
+  const lastTry = getStepMetadata().attempt > TRIES_AGAIN;
+  const question = await beforeCrew(workspaceId, caseId, lastTry);
+  if (question) return { ask: question };
   const found = await withWorkspace(workspaceId, async (tx) => {
     const [c] = await tx
       .select({
@@ -318,6 +327,7 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
     },
   };
 }
+agentStep.maxRetries = TRIES_AGAIN;
 
 /**
  * The new ask keeps the order as it is now, so what changed since a person was
@@ -491,10 +501,18 @@ async function openAskStep(
     let said = await warningOf(tx, caseId);
     // The ask that says it could not read the message needs no second word of it.
     if (said[0] === UNREAD && question.question === CANNOT_READ) said = [];
+    let restsOn: number | null = null;
+    if (await storeOf(tx)) {
+      const missing = await unseen(tx, caseId);
+      if (missing.length && question.question !== cannotSee(missing))
+        said.push(cannotSee(missing));
+      if (question.proposalId)
+        restsOn = await orderBehind(tx, caseId, question.proposalId);
+    }
     // Every question about a flagged message says so first, whatever it asks.
     // No line is said twice.
     const found = [...new Set([...said, ...question.found])];
-    await openAsk(tx, { id: askId, caseId, ...question, found });
+    await openAsk(tx, { id: askId, caseId, ...question, found, restsOn });
   });
   // The ask is there, so not knowing this must not break the case. The step
   // that mails looks for itself. Asked once: whoever turns the mails on later is

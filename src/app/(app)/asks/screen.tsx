@@ -94,6 +94,7 @@ export async function AskView({
   level,
   next,
   after = null,
+  stale = null,
 }: {
   detail: AskDetail;
   member: Member;
@@ -101,8 +102,10 @@ export async function AskView({
   next: string | null;
   /** What this person finds on it once it is approved, if anything. */
   after?: After | null;
+  /** Why the order shown may not be as it is in Shopify now, if so. */
+  stale?: string | null;
 }) {
-  const { ask, proposal, decision, order, open } = detail;
+  const { ask, proposal, decision, order, open, changes } = detail;
   const { why, found, cited } = askWords(detail);
   const H = level === 1 ? "h2" : "h3";
   const closed = decision
@@ -165,6 +168,25 @@ export async function AskView({
           </Link>
         )}
       </header>
+
+      {/* There from the start, so that what comes into it later is read out. */}
+      {changes && (
+        <div aria-live="polite">
+          {stale && <p className="px-4 pb-5 sm:px-6">{stale}</p>}
+          {changes.length > 0 && (
+            <div className="px-4 pb-5 sm:px-6">
+              <p className="font-semibold">
+                The order changed since this was asked:
+              </p>
+              <ul className="mt-1 list-disc pl-5 tabular-nums">
+                {changes.map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
 
       <section
         className={`mx-4 mb-5 rounded-sm px-4 py-3 sm:mx-6 ${open ? "bg-canary text-on-fill" : "border border-line"}`}

@@ -201,6 +201,8 @@ const untouched: Facts = {
   deliveredOn: null,
   storeCreditCents: 0,
   returnLabels: 0,
+  misfit: [],
+  hidden: false,
 };
 /** What the form sends. */
 const finish = (
@@ -531,6 +533,8 @@ describe.concurrent("answering an ask", () => {
       deliveredOn: null,
       storeCreditCents: 0,
       returnLabels: 0,
+      misfit: [],
+      hidden: false,
     });
     expect((await stored(ws)).state).toBe("waiting");
   });
@@ -1465,6 +1469,8 @@ describe.concurrent("the asks screen", () => {
             deliveredOn: null,
             storeCreditCents: 0,
             returnLabels: 1,
+            misfit: [],
+            hidden: false,
           },
           lines: [
             {
@@ -1615,6 +1621,8 @@ describe.concurrent("the asks screen", () => {
         deliveredOn: "2026-12-20",
         storeCreditCents: 500,
         returnLabels: 0,
+        misfit: [],
+        hidden: false,
       });
     });
 
