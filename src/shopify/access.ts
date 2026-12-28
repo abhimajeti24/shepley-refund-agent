@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt, lte, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Member } from "@/auth/guard";
 import { organization } from "@/db/auth-schema";
 import {
@@ -25,7 +25,7 @@ import {
   tokensFor,
   within,
 } from "./calls";
-import { FOLLOW, Follow, PROBE, Probe } from "./queries";
+import { FOLLOW, Follow, PROBE, Probe, STILL, Still } from "./queries";
 import { seal, unseal } from "./seal";
 import { isShopifysWayBack } from "./signed";
 
@@ -319,7 +319,7 @@ async function tokenOf(
     // Anything else leaves the old pair, which Shopify goes on taking until the
     // new one is used.
     if (tokens.no !== "invalid_grant")
-      throw new ShopifyDown(`Shopify answered ${tokens.status}`);
+      throw new BadToken(`Shopify answered ${tokens.status}`);
     await tx
       .update(stores)
       .set({ ...deleted, lostAt: asked })
@@ -352,11 +352,80 @@ export function asking(workspaceId: string, signal?: AbortSignal): Ask {
   };
 }
 
-/** The app was removed at this moment. One that was connected later stays. */
+/** The token of this row, or null where there is none that we can read. */
+function readable(row: { address: string; accessToken: string | null }) {
+  try {
+    return (
+      row.accessToken &&
+      unseal(row.accessToken, about(row.address, "access_token"))
+    );
+  } catch {
+    // Sealed with another SHOPIFY_TOKEN_KEY. The shop then has to remove the
+    // app and connect again, and only hearing of the first makes way for that.
+    return null;
+  }
+}
+
+/**
+ * Shopify says that the app was removed at this moment. Neither the moment nor
+ * what the message is about is signed, so it counts only when Shopify refuses
+ * our access too, and from now. Throws while it does not, or nobody can say:
+ * Shopify then sends it again. It wants an answer within 5 seconds.
+ */
 export async function removed(address: string, at: Date): Promise<void> {
+  const signal = AbortSignal.timeout(3_000);
+  const [store] = await authDb
+    .select({
+      address: stores.address,
+      workspaceId: stores.workspaceId,
+      accessToken: stores.accessToken,
+      connectedAt: stores.connectedAt,
+    })
+    .from(stores)
+    .where(eq(stores.address, address))
+    .catch(dropData);
+  // Never connected, or connected again since.
+  if (!store?.connectedAt || store.connectedAt > at) return;
+  const token = readable(store);
+  if (token && !(await refuses(store, token, signal)))
+    throw new ShopifyDown("The access still works");
   await authDb
     .update(stores)
-    .set({ ...deleted, removedAt: at })
-    .where(and(eq(stores.address, address), lte(stores.connectedAt, at)))
+    .set({ ...deleted, removedAt: new Date() })
+    .where(
+      and(
+        ofShop(store.workspaceId),
+        // Sent again, it does not move the time.
+        isNull(stores.removedAt),
+        // Not one that was made while Shopify was asked. A date here has no
+        // microseconds, and the column does.
+        sql`date_trunc('milliseconds', ${stores.connectedAt}) = ${store.connectedAt.toISOString()}`,
+      ),
+    )
     .catch(dropData);
+}
+
+/**
+ * Whether Shopify takes neither this token nor the one that renews it. A
+ * renewal refused in any words is enough here, as Shopify also said that the
+ * app is gone. Throws when that is not clear.
+ */
+async function refuses(
+  { address, workspaceId }: { address: string; workspaceId: string },
+  token: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  try {
+    await ask(address, token, STILL, {}, Still, signal);
+    return false;
+  } catch (e) {
+    if (!(e instanceof BadToken)) throw e;
+  }
+  try {
+    await tokenOf(workspaceId, signal, token);
+    return false;
+  } catch (e) {
+    if (e instanceof ShopifyGone || e instanceof BadToken) return true;
+    throw e;
+  }
 }

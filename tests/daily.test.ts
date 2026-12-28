@@ -593,6 +593,7 @@ describe("the question to each store", () => {
     const gone = await shopify.connected();
     const never = await shopify.shop();
     const { removed } = await import("@/shopify/access");
+    Object.assign(gone.it, { access: [], refresh: [] });
     await removed(gone.address, new Date());
     for (const { it } of [...shops, gone, never]) it.calls = [];
     expect(await aDay()).toEqual({ ...nothing, asked: 3 });

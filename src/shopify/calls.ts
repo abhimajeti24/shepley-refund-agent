@@ -15,7 +15,10 @@ export class ShopifyDown extends Error {}
 export class ShopifyGone extends Error {}
 /** A permission is missing. */
 export class ShopifyDenied extends Error {}
-/** A 401: the token is no good. A new one may help, and after that only time. */
+/**
+ * Shopify takes this token no more, and has no word that says it is for good. A
+ * new one may help, and after that only time.
+ */
 export class BadToken extends ShopifyDown {}
 
 export type Ask = <T>(
