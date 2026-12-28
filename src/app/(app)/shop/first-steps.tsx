@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { firstSteps, Step } from "@/shop/ready";
+import type { Step, setUp } from "@/shop/ready";
 import { note } from "../(settings)/setting";
 
 /** Each step in words, and where it is done. */
@@ -9,21 +9,24 @@ const steps: Record<Step, [name: string, href: string]> = {
   limits: ["Set your limits in rupees", "/limits"],
 };
 
-export type Steps = Awaited<ReturnType<typeof firstSteps>>;
-export const allDone = (of: Steps) => of.every((s) => s.done);
-
 /** What is left before a store's workspace takes tickets. Nothing once all is done. */
-export const FirstSteps = ({ of, admin }: { of: Steps; admin: boolean }) =>
-  allDone(of) ? null : (
+export const FirstSteps = ({
+  of: { steps: left, ready, again },
+  admin,
+}: {
+  of: Awaited<ReturnType<typeof setUp>>;
+  admin: boolean;
+}) =>
+  ready ? null : (
     <section
       aria-labelledby="first-steps"
       className={`mt-6 max-w-prose py-4 ${note}`}
     >
       <h2 id="first-steps" className="text-lg font-semibold">
-        Before the first ticket
+        Before the {again ? "next" : "first"} ticket
       </h2>
       <ol className="mt-2 divide-y divide-line">
-        {of.map(({ step, done }) => {
+        {left.map(({ step, done }) => {
           const [name, href] = steps[step];
           return (
             <li

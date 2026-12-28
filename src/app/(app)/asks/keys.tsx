@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   createContext,
@@ -20,7 +21,13 @@ import { undoAction } from "./actions";
 import type { Filled } from "./finish";
 
 /** What waits five seconds after an approval, in words. */
-export type Going = { askId: string; doing: string; stopped: string };
+export type Going = {
+  askId: string;
+  doing: string;
+  stopped: string;
+  /** The case whose reply staff copy once it has gone through, if they do. */
+  copyFrom: string | false;
+};
 type Desk = {
   online: boolean;
   checked: number;
@@ -94,6 +101,8 @@ export function Desk({ children }: { children: ReactNode }) {
   const [said, setSaid] = useState<{
     text: ReactNode;
     todo?: string;
+    /** The approval whose reply is still to be copied. It holds until undone. */
+    approved?: Going;
     extra: string;
   }>({ text: "", extra: "" });
   const [going, setGoing] = useState<(Going & { until: number }) | null>(null);
@@ -169,6 +178,7 @@ export function Desk({ children }: { children: ReactNode }) {
     (text: string, next: string | null, g?: Going, stay = false) => {
       setSaid({
         text,
+        approved: g,
         extra: g ? ` ${g.doing} in 5 seconds. Undo is open until then.` : "",
       });
       setGoing(g ? { ...g, until: Date.now() + 5_000 } : null);
@@ -181,7 +191,7 @@ export function Desk({ children }: { children: ReactNode }) {
   const moveOn = useCallback(
     (next: string | null, saved: ReactNode, todo?: string) => {
       if (saved) {
-        setSaid({ text: saved, todo, extra: "" });
+        setSaid((s) => ({ ...s, text: saved, todo, extra: "" }));
         // Undoing the approval also stops the answer saved from it.
         setGoing(
           (g) =>
@@ -246,6 +256,19 @@ export function Desk({ children }: { children: ReactNode }) {
         <output ref={status} tabIndex={-1} className="block focus:outline-none">
           {said.text}
           {said.todo && ` ${said.todo}`}
+          {/* Also true while it goes out, and if it ends with a person. */}
+          {said.approved?.copyFrom && (
+            <>
+              {" Once the case is closed, you copy the reply there. "}
+              <Link
+                href={`/cases/${said.approved.copyFrom}`}
+                prefetch={false}
+                className="text-carbon underline underline-offset-4 hover:no-underline"
+              >
+                Open the case
+              </Link>
+            </>
+          )}
           {said.extra && <span className="sr-only">{said.extra}</span>}
         </output>
         {going && (
@@ -253,10 +276,18 @@ export function Desk({ children }: { children: ReactNode }) {
             key={going.askId}
             going={going}
             onEnd={() => setGoing(null)}
-            onUndone={(text) => {
+            onUndone={(text, stopped) => {
               // A late reply leaves a newer Undo open, and a person typing alone.
               setGoing((g) => (g?.askId === going.askId ? null : g));
-              setSaid({ text, extra: "" });
+              // Of an older one, the words would be taken for the newer one's.
+              setSaid(({ approved }) => ({
+                text,
+                approved:
+                  !stopped && approved?.askId === going.askId
+                    ? approved
+                    : undefined,
+                extra: "",
+              }));
               // The Undo button is gone, and the panel may go with it.
               if (!typing(document.activeElement)) status.current?.focus();
             }}
@@ -275,7 +306,7 @@ function Countdown({
 }: {
   going: Going & { until: number };
   onEnd: () => void;
-  onUndone: (said: string) => void;
+  onUndone: (said: string, stopped: boolean) => void;
 }) {
   const [left, setLeft] = useState(5);
   const [busy, setBusy] = useState(false);
@@ -301,6 +332,7 @@ function Countdown({
           : result === "too_late"
             ? "Too late to undo: it is already being carried out."
             : "That can't be undone from here.",
+      result === "undone",
     );
   }
 

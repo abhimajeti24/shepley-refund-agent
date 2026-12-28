@@ -261,6 +261,9 @@ async function confirmPolicy(page: Page) {
 const field = (page: Page, name: string) =>
   main(page).getByRole("textbox", { name, exact: true });
 const caseRows = (page: Page) => main(page).getByRole("row");
+/** What stands beside a yes to a typed ticket, for as long as the yes holds. */
+const COPY_THERE =
+  "Once the case is closed, you copy the reply there. Open the case";
 
 test.describe("the first ticket, on a phone, by keyboard alone", () => {
   test.use({ viewport: { width: 375, height: 700 } });
@@ -403,13 +406,15 @@ test.describe("the first ticket, on a phone, by keyboard alone", () => {
       timeout: 30_000,
     });
 
-    await press(nav("Cases"));
-    await expect(page).toHaveURL(/\/cases$/);
-    // One for the names of the columns: two presses were one case.
-    await expect(caseRows(page)).toHaveCount(2);
-    await inspect(page, "Cases of a store");
-    await press(main(page).getByRole("link", { name: "Mara Example" }));
+    // Where the yes is said, the way to the reply is too.
+    await expect(main(page)).toContainText(`Approved. ${COPY_THERE}`);
+    await inspect(page, "Asks after a yes to a typed ticket");
+    await press(step("Open the case"));
+    await expect(page).toHaveURL(/\/cases\/case_/);
     await expect(button(page, "Copy reply")).toBeVisible({ timeout: 30_000 });
+    await expect(main(page)).toContainText(
+      "Shepley sends your customer nothing. Copy the reply and send it yourself.",
+    );
     await press(button(page, "Copy reply"));
     await expect(main(page).getByRole("status")).toHaveText("Copied.");
     // As it was typed, and nothing of the page around it. Windows itself ends
@@ -417,6 +422,12 @@ test.describe("the first ticket, on a phone, by keyboard alone", () => {
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     expect(copied.replaceAll("\r\n", "\n")).toBe(lines.join("\n"));
     await inspect(page, "a case with a copied reply");
+
+    await press(nav("Cases"));
+    await expect(page).toHaveURL(/\/cases$/);
+    // One for the names of the columns: two presses were one case.
+    await expect(caseRows(page)).toHaveCount(2);
+    await inspect(page, "Cases of a store");
 
     // The order it is about is there, in the store's own currency.
     await page.goto("/shop/1007");
@@ -453,7 +464,7 @@ test("a press whose answer is lost keeps what was typed, and the next one opens 
   await button(page, "Open a case").click();
   const problem = main(page).getByRole("alert").filter({ hasText: "went" });
   await expect(problem).toHaveText(
-    "Something went wrong. Press the button once more. It opens no second case.",
+    "Something went wrong, and the ticket may be stored already. Wait a minute, then press the button once more. It opens no second case.",
   );
   await expect(problem).toBeFocused();
   await expect(field(page, "Message")).toHaveValue("It came torn.");
@@ -476,6 +487,124 @@ test("going back from the case does not lead to the form that opened it", async 
   // A new form is a new case, whatever is in it.
   await main(page).getByRole("link", { name: "New ticket" }).click();
   await expect(field(page, "Message")).toHaveValue("");
+});
+
+/** Opens the case of the ticket in the form, and gives its address. */
+async function openCase(page: Page) {
+  await button(page, "Open a case").click();
+  await expect(page).toHaveURL(/\/cases\/case_/);
+  return new URL(page.url()).pathname;
+}
+/** Writes the reply on the ask that is open, and says yes to it. */
+async function reply(page: Page, text: string) {
+  await button(page, "Finish it yourself").click({ timeout: 30_000 });
+  await field(page, "Reply").fill(text);
+  await button(page, "Approve reply").click();
+}
+
+test("a yes to a typed ticket leads to its case, until it is taken back or another ask is answered", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await atForm(page);
+  const first = await openCase(page);
+  await page.goto("/cases/new");
+  await field(page, "Customer's email").fill("mara@example.com");
+  await field(page, "Subject").fill("Lost hat");
+  await field(page, "Message").fill("It never came.");
+  const second = await openCase(page);
+  await page.goto("/asks");
+  await expect(main(page)).toContainText("2 waiting", { timeout: 30_000 });
+  const said = main(page).getByRole("status").first();
+  const link = main(page).getByRole("link", { name: "Open the case" });
+
+  await reply(page, "A new hat is on its way.");
+  await expect(said).toContainText(`Approved. ${COPY_THERE}`);
+  await expect(link).toHaveAttribute("href", first);
+  await button(page, "Undo").click();
+  await expect(said).toHaveText("Stopped. The case was not closed.");
+  await expect(link).toHaveCount(0);
+
+  // An undo that gets no answer took nothing back that anyone knows of.
+  await expect(main(page)).toContainText("It never came.");
+  await reply(page, "We are looking for it.");
+  await expect(link).toHaveAttribute("href", second);
+  await page.route("**/asks**", (route) =>
+    route.request().method() === "POST" ? route.abort() : route.fallback(),
+  );
+  await button(page, "Undo").click();
+  await expect(said).toHaveText(
+    /^No reply came back, .* Once the case is closed, you copy the reply there\. Open the case$/,
+  );
+  await expect(link).toHaveAttribute("href", second);
+  await page.unroute("**/asks**");
+
+  // The first one is asked again, and this time a person takes it.
+  await button(page, "Take over").click({ timeout: 30_000 });
+  await expect(said).toHaveText("Taken over. Shepley stopped working on it.");
+  await expect(link).toHaveCount(0);
+  await page.goto(first);
+  await expect(main(page)).toContainText("Taken over");
+  await expect(button(page, "Copy reply")).toHaveCount(0);
+});
+
+test("the reply is there to copy once it has gone through, and a browser that refuses says so", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await atForm(page);
+  await openCase(page);
+  await page.goto("/asks");
+  await reply(page, "A new hat is on its way.");
+  // At once, while it could still be taken back.
+  await main(page).getByRole("link", { name: "Open the case" }).click();
+  await expect(main(page)).toContainText(
+    "Running. This page updates by itself",
+  );
+  const copy = button(page, "Copy reply");
+  await expect(copy).toHaveCount(0);
+  await expect(copy).toBeVisible({ timeout: 30_000 });
+
+  await page.evaluate(() => {
+    const refuses = { writeText: () => Promise.reject(new Error("no")) };
+    Object.defineProperty(navigator, "clipboard", { get: () => refuses });
+  });
+  await copy.click();
+  await expect(main(page).getByRole("status")).toHaveText(
+    "Your browser didn't allow it. Select the text and copy it.",
+  );
+  await expect(main(page).getByText("Copied.", { exact: true })).toHaveCount(0);
+  await inspect(page, "a reply that could not be copied");
+});
+
+test("an admin whose policy was changed meanwhile reads that, though the new one is confirmed", async ({
+  page,
+}) => {
+  await atOrders(page);
+  await page.goto("/policy");
+  await expect(button(page, "This is our policy")).toBeVisible();
+  const other = await page.context().newPage();
+  await other.goto("/policy");
+  await main(other).getByRole("link", { name: "Change the policy" }).click();
+  await button(other, "Add a clause").click();
+  await main(other).getByRole("textbox").last().fill("Be kind.");
+  await button(other, "Save policy").click();
+  await expect(main(other)).toContainText("Confirmed by you on ");
+
+  await button(page, "This is our policy").click();
+  // The form further down names what changed. This stands where they pressed.
+  const changed = main(page).getByRole("alert").filter({ hasText: "again" });
+  await expect(changed).toHaveText(
+    "The policy has changed since you opened this page. Read it again.",
+  );
+  await expect(changed).toBeFocused();
+  // The text to read again is the new one.
+  await expect(main(page)).toContainText("Confirmed by you on ");
+  await expect(main(page)).toContainText("Version 2, in use");
+  await expect(main(page)).toContainText("Be kind.");
+  // The form scrolls to its own message when a version comes in.
+  await expect(changed).toBeInViewport();
+  await inspect(page, "a policy that was changed before the yes");
 });
 
 test("an admin who signed in a day ago does it once more before the policy counts", async ({
@@ -628,6 +757,11 @@ test("the page of a question follows the order in Shopify, and a yes to the old 
   await expect(main(page)).toContainText("Nothing needs you.", {
     timeout: 30_000,
   });
+  // The shop's own system sent this one, and fetches the reply itself.
+  await expect(main(page)).toContainText("Approved.");
+  await expect(
+    main(page).getByRole("link", { name: "Open the case" }),
+  ).toHaveCount(0);
   await page.goto(`/cases/${caseId}`);
   await expect(main(page)).toContainText("It arrived five days ago.");
 });

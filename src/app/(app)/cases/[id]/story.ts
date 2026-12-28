@@ -13,7 +13,7 @@ import {
   proposals,
   shopCustomers,
 } from "@/db/schema";
-import { day, leftAsIs, money, passesOn } from "@/lib/format";
+import { day, leftAsIs, money, underReply } from "@/lib/format";
 import { latestVersion, usedOn } from "@/memory/queries";
 import { bookOf } from "@/shop/book";
 import { type Currency, storeOf } from "@/shop/store";
@@ -290,7 +290,7 @@ export async function story(tx: Tx, caseId: string, member: Member) {
       text: done(x.p, currency),
       quote: tells ? x.p.reply : undefined,
       reply: tells,
-      details: arrived ? [passesOn[arrived]] : undefined,
+      details: arrived ? [underReply[arrived]] : undefined,
     });
   }
   for (const { answer: a, at } of await usedOn(tx, caseId)) {

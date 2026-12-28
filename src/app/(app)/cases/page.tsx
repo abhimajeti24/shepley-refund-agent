@@ -6,9 +6,9 @@ import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
 import { caseEvents, cases, proposals, shopCustomers } from "@/db/schema";
 import { day, money } from "@/lib/format";
-import { firstSteps } from "@/shop/ready";
+import { setUp } from "@/shop/ready";
 import { currencyIn, storeOf } from "@/shop/store";
-import { allDone, FirstSteps } from "../shop/first-steps";
+import { FirstSteps } from "../shop/first-steps";
 import { NewTicketLink } from "./new/new-ticket";
 import { type CaseState, cost, StateWord, states } from "./state";
 
@@ -34,7 +34,7 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
   const asked = (await searchParams).state;
   const state = filters.find((s) => s === asked);
   const member = await pageMember(state ? `/cases?state=${state}` : "/cases");
-  const { rows, store, steps } = await withWorkspace(
+  const { rows, store, setup } = await withWorkspace(
     member.workspaceId,
     async (tx) => {
       const store = await storeOf(tx);
@@ -56,8 +56,7 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
         .orderBy(desc(cases.createdAt))
         // ponytail: the newest 200; pages when a shop has more.
         .limit(200);
-      const none = !rows.length && !state;
-      return { rows, store, steps: none ? await firstSteps(tx, store) : [] };
+      return { rows, store, setup: await setUp(tx, store) };
     },
   );
   const currency = currencyIn(store);
@@ -66,8 +65,7 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
     <>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <h1 className="text-2xl font-semibold">Cases</h1>
-        {/* The list below says what comes first. */}
-        {store && allDone(steps) && hasRole(member.role, "approver") && (
+        {store && setup.ready && hasRole(member.role, "approver") && (
           <NewTicketLink />
         )}
       </div>
@@ -160,7 +158,9 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
           )}
         </p>
       )}
-      <FirstSteps of={steps} admin={hasRole(member.role, "admin")} />
+      {!rows.length && !state && (
+        <FirstSteps of={setup} admin={hasRole(member.role, "admin")} />
+      )}
     </>
   );
 }

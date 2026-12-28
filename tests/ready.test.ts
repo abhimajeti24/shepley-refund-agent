@@ -475,8 +475,9 @@ describe("a ticket that staff type", () => {
     expect(await finished(viaForm)).toEqual({
       arrived: "typed",
       first: "Typed in by staff",
+      // It is done, so nothing is still to come.
       details: [
-        "Shepley sends your customer nothing. You copy the reply when the case is done.",
+        "Shepley sends your customer nothing. Copy the reply and send it yourself.",
       ],
       served: false,
     });
@@ -579,7 +580,13 @@ describe("the screens of a store", () => {
   const page = {
     orders: async () => words(await OrdersPage(props())),
     asks: async () => words(await AsksPage()),
-    cases: async () => words(await CasesPage(props())),
+    cases: async (state?: string) =>
+      words(
+        await CasesPage({
+          ...props(),
+          searchParams: Promise.resolve({ state }),
+        }),
+      ),
     form: async () => words(await NewTicketPage()),
     policy: async () => words(await PolicyPage()),
     plan: async () => words(await PlanPage()),
@@ -621,6 +628,35 @@ describe("the screens of a store", () => {
     expect(said).toContain("An admin does this.");
   });
 
+  test("a new ticket waits for the shop on every list of Cases", async () => {
+    const { workspaceId: ws, admin } = await shopify.connected();
+    await signedIn(ws, "admin");
+    const waiting = await page.cases("waiting");
+    expect(waiting).toContain("No waiting cases.");
+    expect(waiting).not.toContain("New ticket");
+    // The list stands only where there are no cases at all.
+    expect(waiting).not.toContain(LIST);
+    await inShop(ws, (tx) => confirmPolicy(tx, admin, 1));
+    expect(await page.cases("waiting")).toContain("New ticket");
+  });
+
+  test("a removed store that has cases reads of the next ticket, not of the first", async () => {
+    const { workspaceId: ws } = await shopify.ready();
+    await signedIn(ws, "admin");
+    await opened(ws);
+    await set(ws, "removed_at = now()");
+    for (const show of [page.orders, page.asks, page.form]) {
+      const said = await show();
+      expect(said).toContain("Before the next ticket Connect Shopify");
+      expect(said).not.toContain(LIST);
+    }
+    for (const state of [undefined, "waiting"]) {
+      const said = await page.cases(state);
+      expect(said).not.toContain("Before the");
+      expect(said).not.toContain("New ticket");
+    }
+  });
+
   test("a viewer is offered no form", async () => {
     const { workspaceId: ws } = await shopify.ready();
     await signedIn(ws, "viewer");
@@ -645,6 +681,18 @@ describe("the screens of a store", () => {
     const after = await page.policy();
     expect(after).not.toContain("This is our policy");
     expect(after).toMatch(/Confirmed by P on \d+ \w+ \d{4}\./);
+  });
+
+  test("whoever confirmed the policy is named as the sentence needs it", async () => {
+    const { workspaceId: ws } = await shopify.shop();
+    const colleague = await signedIn(ws, "admin");
+    expect(await confirmPolicyAction(ws, 1)).toBe("ok");
+    expect(await page.policy()).toContain("Confirmed by you on ");
+    await signedIn(ws, "admin");
+    await owner.query('delete from auth."user" where id = $1', [
+      colleague.userId,
+    ]);
+    expect(await page.policy()).toContain("Confirmed by someone on ");
   });
 
   test("none of them speaks of samples, where a sample shop's does", async () => {

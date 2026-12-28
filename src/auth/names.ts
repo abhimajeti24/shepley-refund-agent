@@ -8,16 +8,22 @@ import { dropData } from "@/lib/log";
 export async function nameOf(
   userId: string,
   member: Member,
-  /** False: whoever has no name is not named by their address either. */
-  { address = true } = {},
+  {
+    /** False: whoever has no name is not named by their address either. */
+    address = true,
+    /** The name stands within a sentence, not at its start. */
+    inside = false,
+  } = {},
 ) {
-  if (userId === member.userId) return "You";
+  if (userId === member.userId) return inside ? "you" : "You";
   const [row] = await authDb
     .select({ name: user.name, email: user.email })
     .from(user)
     .where(eq(user.id, userId))
     .catch(dropData);
-  return row?.name || (address && row?.email) || "Someone";
+  return (
+    row?.name || (address && row?.email) || (inside ? "someone" : "Someone")
+  );
 }
 
 /** The same of several people, each asked for once. */

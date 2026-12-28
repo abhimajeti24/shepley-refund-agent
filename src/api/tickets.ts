@@ -110,9 +110,10 @@ const findOrStore = (
  * number for this month is used up: then nothing is stored.
  * Throws when the plan cannot be read, with nothing stored either, and when the
  * run does not start, or an earlier request left one that does not begin. The
- * case is stored then, and stays "working" with no run written down: whoever
- * sent it hears of the error and sends it again, until a run is at work. A
- * sample goes to a person instead, because nobody sends a sample again.
+ * case is stored then, and stays "working" with no run written down until the
+ * same ticket comes again and a run is at work. The shop's own system sends it
+ * again by itself. Staff are told to, and may not. A sample goes to a person
+ * instead, because nobody sends a sample again.
  */
 export async function openTicket(
   shop: Shop,

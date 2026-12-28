@@ -90,6 +90,12 @@ export const passesOn = {
   typed:
     "Shepley sends your customer nothing. You copy the reply when the case is done.",
 };
+/** The same under the reply itself, once it is there to be passed on. */
+export const underReply = {
+  ...passesOn,
+  typed:
+    "Shepley sends your customer nothing. Copy the reply and send it yourself.",
+};
 export const day = (d: Date) => date.format(d);
 /** As in "24 December, 13:05 (UTC)". */
 export const moment = (d: Date) =>

@@ -39,10 +39,13 @@ export function ConfirmPolicy({
     useState<Awaited<ReturnType<typeof confirmPolicyAction>>>();
   const unready = useBeforeScripts();
   const said = useRef<HTMLParagraphElement>(null);
-  // The button that had the focus is gone then.
+  // The button that had the focus is gone then. One frame later, as the form
+  // below scrolls to its own message when it hears of a newer version.
   const answered = came === "ok" || came === "changed";
   useEffect(() => {
-    if (answered && confirmed) said.current?.focus();
+    if (!answered || !confirmed) return;
+    const later = requestAnimationFrame(() => said.current?.focus());
+    return () => cancelAnimationFrame(later);
   }, [answered, confirmed]);
 
   async function confirm() {
@@ -56,12 +59,31 @@ export function ConfirmPolicy({
     setBusy(false);
   }
 
-  if (confirmed)
+  if (confirmed) {
+    // A save confirms too, so what they said yes to can be another text by now.
+    const changed = came === "changed";
     return (
-      <p ref={said} tabIndex={-1} className="mt-2 focus:outline-none">
-        {confirmed}
-      </p>
+      <>
+        {changed && (
+          <p
+            ref={said}
+            role="alert"
+            tabIndex={-1}
+            className="mt-2 text-red focus:outline-none"
+          >
+            {cannot.changed}
+          </p>
+        )}
+        <p
+          ref={changed ? undefined : said}
+          tabIndex={-1}
+          className="mt-2 focus:outline-none"
+        >
+          {confirmed}
+        </p>
+      </>
     );
+  }
   return (
     <div className={`mt-6 py-4 ${note}`}>
       <p>
