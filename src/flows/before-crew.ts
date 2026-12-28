@@ -93,13 +93,10 @@ export async function beforeCrew(
   });
 }
 
-/** The states of an execution that nothing went out for. */
-const HELD_BACK = ["undone", "refused"];
-
 /**
  * Copies a store's orders right before what a person approved on this ask goes
- * out, when the copy is no longer recent: an admin can have stopped all runs for
- * days. The executor then compares. Gives what goes to a person instead, with
+ * out: an admin can have stopped all runs for days. A reply may rest on a copy
+ * that is recent, money may not. The executor then compares. Gives what goes to a person instead, with
  * the draft kept for them to approve later. "stopped" while the site is: then
  * Shopify is not asked, and nothing may go out on that. Throws as `notCopied`
  * does.
@@ -114,7 +111,11 @@ export async function beforeSending(
     const store = await storeOf(tx);
     if (!store) return null;
     const [found] = await tx
-      .select({ proposal: proposals, state: executions.state })
+      .select({
+        proposal: proposals,
+        state: executions.state,
+        sentAt: executions.sentAt,
+      })
       .from(proposals)
       .leftJoin(
         executions,
@@ -124,9 +125,14 @@ export async function beforeSending(
         ),
       )
       .where(eq(proposals.id, proposalId));
-    // Once begun it may have gone out, and then the executor alone says how it
-    // ended. What it held back can be approved again.
-    if (!found || (found.state && !HELD_BACK.includes(found.state)))
+    // Once sent it may have gone out, and then the executor alone says how it
+    // ended. A run can also have died after its claim, before it sent anything,
+    // and what was held back can be approved again: both need a copy.
+    if (
+      !found ||
+      found.sentAt ||
+      ["done", "in_doubt"].includes(found.state ?? "")
+    )
       return null;
     const { proposal } = found;
     // Nothing goes out then, and the executor says why.
@@ -134,17 +140,18 @@ export async function beforeSending(
     if (await siteStopped(tx)) return "stopped";
     // Without an order there is nothing to compare, and a reply that a person
     // wrote rests on their own word. Neither keeps any facts.
-    const facts = await factsAllowed(tx, proposal.caseId, askId, null);
-    return (
-      facts && {
-        caseId: proposal.caseId,
-        wouldDo: inWords(proposal, currencyIn(store)),
-      }
-    );
+    const isReply = proposal.action === "reply_only";
+    if (isReply && !(await factsAllowed(tx, proposal.caseId, askId, null)))
+      return null;
+    return {
+      caseId: proposal.caseId,
+      wouldDo: inWords(proposal, currencyIn(store)),
+      maxAge: isReply ? RECENT : 0,
+    };
   });
   if (!held || held === "stopped") return held;
-  const { caseId, wouldDo } = held;
-  const away = notCopied(await tryCopy(workspaceId, caseId, RECENT), lastTry);
+  const { caseId, wouldDo, maxAge } = held;
+  const away = notCopied(await tryCopy(workspaceId, caseId, maxAge), lastTry);
   if (!away) return null;
   // Shopify can take a while, and the yes can be taken back in the meantime.
   const undone = await withWorkspace(workspaceId, (tx) =>

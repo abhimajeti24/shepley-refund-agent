@@ -217,7 +217,7 @@ async function carryOut(
   ]);
   undo.dispose();
   // The wake is only quick news: the executor reads the undo from the record.
-  let outcome: Awaited<ReturnType<typeof execute>> = "undone";
+  let outcome: Exclude<Awaited<ReturnType<typeof execute>>, object> = "undone";
   while (!undone) {
     const question =
       askId === null
@@ -489,7 +489,19 @@ async function aboutStep(
   facts: Facts | null = null,
 ): Promise<Question> {
   "use step";
-  const about = await withWorkspace(workspaceId, async (tx) => {
+  return about(workspaceId, proposalId, rule, askId, facts);
+}
+
+async function about(
+  workspaceId: string,
+  proposalId: string,
+  rule: "undone" | "unable" | "site_stopped",
+  askId: string | null,
+  facts: Facts | null,
+  /** Why it could not be carried out, where the store said so. */
+  why?: string,
+): Promise<Question> {
+  const found = await withWorkspace(workspaceId, async (tx) => {
     const currency = await currencyOf(tx);
     const [p] = await tx
       .select()
@@ -511,7 +523,7 @@ async function aboutStep(
     const changes = await changedSince(tx, p.caseId, seen, p.orderNumber);
     return { p, currency, changes, held: null };
   });
-  const { p, currency, changes, held } = about;
+  const { p, currency, changes, held } = found;
   if (held) return held;
   return {
     proposalId,
@@ -523,7 +535,7 @@ async function aboutStep(
       site_stopped:
         "Shepley was stopped for all shops before this went out. Nothing went out.",
     }[rule],
-    found: changes.length ? [orderChanged, ...changes] : [],
+    found: why ? [why] : changes.length ? [orderChanged, ...changes] : [],
     wouldDo: inWords(p, currency),
   };
 }
@@ -737,7 +749,11 @@ async function changedQuestion(
   return own ? { ...question, open: verdict.open } : question;
 }
 
-/** Carries it out, or gives what to ask a person when its order cannot be checked. */
+/**
+ * Carries it out, or gives what to ask a person: when its order cannot be
+ * checked, or when Shopify said why not. Should the step die right after that,
+ * the next try has only the general words.
+ */
 async function executeStep(
   workspaceId: string,
   proposalId: string,
@@ -745,8 +761,8 @@ async function executeStep(
   facts: Facts | null,
 ) {
   "use step";
+  const lastTry = getStepMetadata().attempt > TRIES_AGAIN;
   if (askId) {
-    const lastTry = getStepMetadata().attempt > TRIES_AGAIN;
     const ask = await beforeSending(workspaceId, proposalId, askId, lastTry);
     if (ask) return ask === "stopped" ? ask : { ask };
   }
@@ -756,6 +772,7 @@ async function executeStep(
     undefined,
     askId,
     facts,
+    lastTry,
   );
   const [c] = await withWorkspace(workspaceId, (tx) =>
     tx
@@ -768,7 +785,11 @@ async function executeStep(
   // the shop acted, before anyone heard. The retry must not act again.
   if (c.replay?.flaky && getStepMetadata().attempt === 1)
     throw new Error("The connection dropped after the shop acted.");
-  return outcome;
+  if (typeof outcome === "string") return outcome;
+  const { refused } = outcome;
+  return {
+    ask: await about(workspaceId, proposalId, "unable", askId, facts, refused),
+  };
 }
 executeStep.maxRetries = TRIES_AGAIN;
 
@@ -780,10 +801,20 @@ async function handOverStep(
 ): Promise<End> {
   "use step";
   return withWorkspace(workspaceId, async (tx) => {
+    // The case first, as everywhere.
+    await tx
+      .select({ id: cases.id })
+      .from(cases)
+      .where(eq(cases.id, caseId))
+      .for("update");
     // Begun before it was held: the shop may have acted, so they must look.
     // One that did not go out, and was approved again, has not begun.
     const [begun] = await tx
-      .select({ id: executions.id })
+      .select({
+        id: executions.id,
+        state: executions.state,
+        sentAt: executions.sentAt,
+      })
       .from(executions)
       .where(
         and(
@@ -791,11 +822,16 @@ async function handOverStep(
           notInArray(executions.state, ["refused", "undone"]),
         ),
       );
-    const state = begun ? "in_doubt" : "taken_over";
+    // In a store, one that is only claimed sent nothing.
+    const unsent =
+      begun?.state === "pending" &&
+      !begun.sentAt &&
+      (await storeOf(tx)) !== null;
+    const state = begun && !unsent ? "in_doubt" : "taken_over";
     if (begun)
       await tx
         .update(executions)
-        .set({ state: "in_doubt", updatedAt: new Date() })
+        .set({ state: unsent ? "refused" : "in_doubt", updatedAt: new Date() })
         .where(
           and(eq(executions.id, begun.id), eq(executions.state, "pending")),
         );

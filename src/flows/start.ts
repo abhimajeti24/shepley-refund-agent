@@ -25,6 +25,7 @@ import { logError } from "@/lib/log";
 import { allows, inForce, matches } from "@/memory/answers";
 import { everUsed } from "@/memory/queries";
 import { type QuestionFacts, raises } from "@/memory/questions";
+import { canDo } from "@/shop/actions";
 import { builtIn } from "@/shop/policy";
 import { placeOrder } from "@/shop/scenario";
 import { siteStopped } from "@/shop/site-stop";
@@ -335,7 +336,7 @@ async function recheck(
   // Both said before Shopify is asked, as its answer would change nothing.
   if (waiting.stopped) return STOPPED;
   const action = c.choice === "change" ? c.proposal.action : waiting.action;
-  if (action && action !== "reply_only") return NOT_YET;
+  if (action && !canDo(action)) return NOT_YET;
   // Outside of any transaction: Shopify can take its time.
   const copied = await tryCopy(workspaceId, waiting.caseId);
   if (copied === "down")

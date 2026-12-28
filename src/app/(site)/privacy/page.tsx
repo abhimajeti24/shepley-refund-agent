@@ -62,10 +62,12 @@ export default function Privacy() {
           </li>
         </ul>
         <p>
-          It does not ask for a street address, a phone number or notes. The
-          orders are copied again while the message is worked on. {product.name}{" "}
-          no longer works on an order that Shopify shows no more, but its copy
-          stays until the deletion below.
+          It does not ask for a street address, a phone number or the notes on
+          an order or a customer. It reads the note on a refund, to find the
+          refunds it made itself, and does not keep it. The orders are copied
+          again while the message is worked on. {product.name} no longer works
+          on an order that Shopify shows no more, but its copy stays until the
+          deletion below.
         </p>
         <p>
           Everyone who works in the shop&rsquo;s workspace can read this, and so

@@ -636,8 +636,7 @@ describe("the gate of a real shop", () => {
     ).toContain("₹23.33 more was refunded.");
     // Its orders fit: nothing takes them for another currency than its own.
     expect(await s.before()).toBeNull();
-    // A yes that is held keeps its draft. By hand, as nobody can say it yet to a
-    // refund in a store.
+    // A yes that is held keeps its draft. By hand, as the order has changed.
     const { id, proposalId } = await ask(s, refundHat);
     await s.in((tx) =>
       tx.insert(caseEvents).values({
@@ -722,9 +721,8 @@ describe("the gate of a real shop", () => {
 
 const NOT_YET =
   "Shepley can't do this in Shopify yet. Do it there, then take this case over.";
-describe("nothing but a reply, and only by a person", () => {
+describe("nothing but a reply or a refund, and only by a person", () => {
   const actions: Proposal[] = [
-    refundHat,
     { ...refundHat, action: "replacement", amountCents: null },
     { ...refundHat, action: "return_label", amountCents: null },
     { ...refundHat, action: "store_credit", lines: [] },
@@ -753,14 +751,29 @@ describe("nothing but a reply, and only by a person", () => {
     await s.copy();
     const empty = await ask(s, null);
     const facts = await s.in((tx) => factsOf(tx, s.caseId, 1007));
-    expect(
-      await s.answer(empty.id, {
+    const instead = (proposal: Proposal) =>
+      s.answer(empty.id, { choice: "change", proposal, seenHash: "", facts });
+    for (const p of actions)
+      expect(await instead(p), p.action).toMatchObject({ problem: NOT_YET });
+    expect(await instead(refundHat)).toEqual({ ok: true });
+  });
+
+  test("a refund can be, as it was drafted and with another amount", async () => {
+    const s = await store();
+    await s.copy();
+    const drafted = await ask(s, refundHat);
+    expect(await s.answer(drafted.id, drafted.approve)).toEqual({ ok: true });
+    const t = await store();
+    await t.copy();
+    const { id, hash } = await ask(t, refundHat);
+    const change = (amountCents: number) =>
+      t.answer(id, {
         choice: "change",
-        proposal: refundHat,
-        seenHash: "",
-        facts,
-      }),
-    ).toMatchObject({ problem: NOT_YET });
+        proposal: { ...refundHat, amountCents },
+        seenHash: hash,
+      });
+    expect(await change(14887)).toMatchObject({ why: "refused" });
+    expect(await change(2000)).toEqual({ ok: true });
   });
 
   test("a reply can be, also in place of a refund", async () => {
@@ -943,13 +956,14 @@ describe("nothing but a reply, and only by a person", () => {
       ...kept,
     });
 
-    // One that has begun may have gone out, so nobody is asked about it again.
+    // One that was sent may have gone out, so nobody is asked about it again.
     for (const state of ["pending", "done", "in_doubt"] as const) {
       const row = {
         workspaceId: s.workspaceId,
         id: "begun",
         proposalId: drafted.proposalId,
         state,
+        sentAt: state === "pending" ? new Date() : null,
       };
       await s.in((tx) =>
         tx
@@ -957,15 +971,16 @@ describe("nothing but a reply, and only by a person", () => {
           .values(row)
           .onConflictDoUpdate({
             target: [executions.workspaceId, executions.id],
-            set: { state },
+            set: { state, sentAt: row.sentAt },
           }),
       );
       expect(await send(), state).toBeNull();
       expect(s.it.calls).toEqual([]);
     }
-    // One that was held back can be approved again, and that waits as long.
-    for (const state of ["undone", "refused"] as const) {
-      await s.in((tx) => tx.update(executions).set({ state }));
+    // One that was held back can be approved again, and one whose run died after
+    // the claim sent nothing. Both wait as long.
+    for (const state of ["undone", "refused", "pending"] as const) {
+      await s.in((tx) => tx.update(executions).set({ state, sentAt: null }));
       expect(await send(), state).toMatchObject({ rule: "store_gone" });
     }
   });
@@ -1366,20 +1381,25 @@ describe("when a person answers", () => {
     await s.copy();
     s.it.calls = [];
     s.it.next = [503];
-    const refund = await ask(s, refundHat);
-    expect(await s.answer(refund.id, refund.approve)).toEqual(
+    const label: Proposal = {
+      ...refundHat,
+      action: "return_label",
+      amountCents: null,
+    };
+    const drafted = await ask(s, label);
+    expect(await s.answer(drafted.id, drafted.approve)).toEqual(
       refusedWith(NOT_YET),
     );
     const t = await store();
     await t.copy();
     t.it.calls = [];
     t.it.next = [503];
-    const drafted = await ask(t, reply);
+    const other = await ask(t, reply);
     expect(
-      await t.answer(drafted.id, {
+      await t.answer(other.id, {
         choice: "change",
-        proposal: refundHat,
-        seenHash: drafted.hash,
+        proposal: label,
+        seenHash: other.hash,
       }),
     ).toEqual(refusedWith(NOT_YET));
     expect([...s.it.calls, ...t.it.calls]).toEqual([]);

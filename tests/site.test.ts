@@ -15,7 +15,12 @@ import { runCrew } from "@/crew/run";
 import { KEPT } from "@/daily/kept";
 import { closing, invite, subscription } from "@/db/auth-schema";
 import { withWorkspace } from "@/db/client";
-import { askMails, shopCustomers, shopProducts } from "@/db/schema";
+import {
+  askMails,
+  shopActions,
+  shopCustomers,
+  shopProducts,
+} from "@/db/schema";
 import { gate } from "@/gate/gate";
 import { atLimit, defaultLimits } from "@/gate/limits";
 import { dollars, rupees } from "@/lib/format";
@@ -573,7 +578,10 @@ describe("the Privacy page", () => {
     test("what is copied is named, and what is not", () => {
       // Whatever a query asks more, the page has to say first.
       expect(SENDER).toContain("id displayName createdAt");
-      expect(`${SENDER}${ONE_ORDER}${PROBE}`).not.toMatch(
+      const ofRefund = "id processedAt note\n";
+      expect(ONE_ORDER).toContain(ofRefund);
+      const asked = `${SENDER}${ONE_ORDER.replace(ofRefund, "")}${PROBE}`;
+      expect(asked).not.toMatch(
         /address1|street|city|zip|phone|note\b|shippingAddress|billingAddress|clientIp/i,
       );
       expect(Object.keys(getTableColumns(shopCustomers)).sort()).toEqual([
@@ -584,6 +592,7 @@ describe("the Privacy page", () => {
         "name",
         "workspaceId",
       ]);
+      expect(getTableColumns(shopActions)).not.toHaveProperty("note");
       // Four digits, however many Shopify gives.
       const order = orderAtShopify();
       order.transactions[2].paymentDetails = { number: "4000001234564242" };
@@ -594,7 +603,8 @@ describe("the Privacy page", () => {
         "their name, their email address, their number at Shopify, and since when the store has known them",
         `up to ${copiedOrders} of their orders from the last ${shownDays} days`,
         "the last four digits of the card",
-        "It does not ask for a street address, a phone number or notes.",
+        "It does not ask for a street address, a phone number or the notes on an order or a customer.",
+        "It reads the note on a refund, to find the refunds it made itself, and does not keep it.",
         "Shepley no longer works on an order that Shopify shows no more, but its copy stays until the deletion below.",
         "the email addresses of up to ten customers",
       ]);

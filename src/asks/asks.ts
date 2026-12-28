@@ -25,6 +25,7 @@ import { moneyInText } from "@/lib/format";
 import type { OpenQuestion } from "@/memory/questions";
 import { stopAnswersFrom } from "@/memory/save";
 import {
+  canDo,
   checkProposal,
   hashProposal,
   Proposal,
@@ -298,7 +299,7 @@ export const onlyAPerson = async (tx: Tx, caseId: string): Promise<boolean> =>
     and(eq(asks.caseId, caseId), inArray(asks.rule, nobodyReads)),
   )) > 0;
 
-/** What a person reads who approves anything but a reply in a store. */
+/** What a person reads who approves in a store what `canDo` does not name. */
 export const NOT_YET =
   "Shepley can't do this in Shopify yet. Do it there, then take this case over.";
 /** And who approves anything in a store while the site is stopped. */
@@ -460,12 +461,9 @@ export async function decide(
     const seen = c.choice === "approve" ? c.proposalHash : c.seenHash;
     if (original && seen !== original.hash)
       return { ok: false, why: "stale", proposalHash: original.hash };
-    // ponytail: until phase 7c nothing here can act in Shopify, so a person is
-    // not let to believe it. Then this goes, and what `answerAsk` and the
-    // executor have of it.
     const action =
       c.choice === "approve" ? original?.action : c.proposal.action;
-    if (store && action && action !== "reply_only") return refused(NOT_YET);
+    if (store && action && !canDo(action)) return refused(NOT_YET);
     const changes = await changedSince(
       tx,
       ask.caseId,
@@ -582,7 +580,8 @@ async function addLockedEvent(
 /**
  * Stops what a person approved on an ask, unless it has started to go out.
  * The executor claims an action under the same case lock, so either the undo
- * lands first and nothing goes out, or the claim does and it is too late.
+ * lands first and nothing goes out, or the claim does and it is too late. In a
+ * store it has only started once `sent_at` is there, under that lock as well.
  */
 export async function undoDecision(
   tx: Tx,
@@ -614,15 +613,19 @@ export async function undoDecision(
     .for("update");
   if (await wasUndone(tx, approved.caseId, askId)) return "undone";
   const [claimed] = await tx
-    .select({ state: executions.state })
+    .select({ state: executions.state, sentAt: executions.sentAt })
     .from(executions)
     .where(eq(executions.proposalId, approved.proposalId))
     .limit(1);
+  const unsent =
+    claimed?.state === "pending" &&
+    !claimed.sentAt &&
+    (await storeOf(tx)) !== null;
   // One that did not go out may be approved again, and stopped again. But once
   // it was asked about anew, it is the newer answer that sends it or not.
   if (
     claimed &&
-    (!["refused", "undone"].includes(claimed.state) ||
+    ((!unsent && !["refused", "undone"].includes(claimed.state)) ||
       (await newestAsk(tx, approved.caseId)) !== askId)
   )
     return "too_late";

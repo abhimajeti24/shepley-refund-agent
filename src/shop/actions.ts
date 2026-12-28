@@ -43,6 +43,14 @@ export const Proposal = z.object({
 });
 export type Proposal = z.infer<typeof Proposal>;
 
+/**
+ * Whether Shepley carries this out itself in a connected shop. Whoever lets a
+ * person approve it, checks it or sends it asks here, so that they never differ.
+ */
+// ponytail: the others are refused there until each has its own way.
+export const canDo = (action: Proposal["action"]) =>
+  action === "reply_only" || action === "refund";
+
 type Result = { ok: true } | { ok: false; problem: string };
 const no = (problem: string) => ({ ok: false as const, problem });
 

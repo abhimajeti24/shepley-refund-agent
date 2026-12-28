@@ -300,7 +300,7 @@ describe("in a store, while the site is stopped", () => {
     });
   });
 
-  test("it says so of what could not go out anyway, and stores nothing", async () => {
+  test("it says so of what nobody approved too, and stores nothing", async () => {
     const s = await store();
     await stop();
     for (const p of [reply, refund]) {
@@ -329,7 +329,7 @@ describe("in a store, while the site is stopped", () => {
     // Approved again after it was held back.
     "refused",
     "undone",
-    // Its run died after the claim. A reply sends nothing, so it can wait.
+    // Its run died after the claim, before anything was sent.
     "pending",
   ] as const)("one that is %s waits as it is", async (state) => {
     const s = await store();

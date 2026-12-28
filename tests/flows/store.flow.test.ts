@@ -24,7 +24,7 @@ import type { Proposal } from "@/shop/actions";
 import type { Currency } from "@/shop/store";
 import { copyFor } from "@/shopify/copy";
 import { type Misfit, misfits, misfitWords } from "@/shopify/order";
-import { refundAtShopify } from "../../e2e/shopify-stand-in";
+import { refundAtShopify, WORDS } from "../../e2e/shopify-stand-in";
 import { crew, drafts, reply } from "../helpers/crew";
 import { owner } from "../helpers/db";
 import {
@@ -275,20 +275,69 @@ describe.concurrent("a ticket of a real store", () => {
     });
   });
 
-  test("a refund is drafted, and nobody can send it", async () => {
-    const s = await store({ turns: crew(refund) });
-    await s.start();
+  test("a refund that a person approves is made in Shopify, and closes the case", async () => {
+    const order = plain();
+    const s = await store({ order, turns: crew(refund) });
+    const runId = await s.start();
     const ask = await s.asked();
-    expect(await s.approve(ask.id)).toMatchObject({
-      why: "refused",
-      problem:
-        "Shepley can't do this in Shopify yet. Do it there, then take this case over.",
-    });
+    expect(s.it.refunds).toEqual([]);
+    expect(await s.approve(ask.id)).toEqual({ ok: true });
+    await ended(runId);
     expect(await s.look()).toMatchObject({
-      state: "waiting",
-      sent: 0,
-      actions: 0,
+      state: "closed",
+      reply: refund.reply,
+      sent: 1,
+      actions: 1,
     });
+    expect(s.it.refunds).toHaveLength(1);
+    expect(order.refunds).toHaveLength(1);
+    expect(order.totalRefundedSet).toEqual(amount("23.33"));
+  });
+
+  test(
+    "the answer to a refund is lost: the run looks again, and refunds once",
+    {
+      timeout: 110_000,
+    },
+    async () => {
+      const order = plain();
+      const s = await store({ order, turns: crew(refund) });
+      const runId = await s.start();
+      const ask = await s.asked();
+      s.it.on = { Refund: ["lost"], Acted: [503] };
+      expect(await s.approve(ask.id)).toEqual({ ok: true });
+      await vi.waitFor(
+        async () => expect(await getRun(runId).status).toBe("completed"),
+        { timeout: 90_000, interval: 200 },
+      );
+      expect(await s.look()).toMatchObject({ state: "closed", actions: 1 });
+      expect(s.it.refunds).toHaveLength(1);
+      expect(order.refunds).toHaveLength(1);
+      // Nobody was asked twice.
+      expect(await s.in((tx) => tx.$count(asks))).toBe(1);
+    },
+  );
+
+  test("Shopify refuses a refund: a person reads its words, and can approve it again", async () => {
+    const s = await store({ turns: crew(refund) });
+    const runId = await s.start();
+    const first = await s.asked();
+    s.it.on.Refund = ["refused"];
+    expect(await s.approve(first.id)).toEqual({ ok: true });
+    const again = await s.asked(first.id);
+    expect(again).toMatchObject({
+      rule: "unable",
+      proposalId: first.proposalId,
+      question: "This could not be carried out. What should happen?",
+      found: [`Shopify said: ${WORDS}`],
+    });
+    // On the page and in the mail too.
+    expect((await why(s, again.id)).found).toContain(`Shopify said: ${WORDS}`);
+    expect(await s.approve(again.id)).toEqual({ ok: true });
+    await ended(runId);
+    expect(await s.look()).toMatchObject({ state: "closed", actions: 1 });
+    const keys = s.it.refunds.map((r) => r.key);
+    expect(new Set(keys).size).toBe(2);
   });
 
   test.each(

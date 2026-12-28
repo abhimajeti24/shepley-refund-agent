@@ -893,6 +893,50 @@ test("the page of a question follows the order in Shopify, and a yes to the old 
   await expect(main(page)).toContainText("It arrived five days ago.");
 });
 
+test("approve a refund, see it on the order, also where Shopify says no at first", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const store = await storeWithApp();
+  await shopify(`told/${store}`, { orders: [lately()] });
+  await atOrders(page, "admin", store);
+  await button(page, "Connect Shopify").click();
+  await approve(page);
+  await expect(main(page)).toContainText(`Connected to ${store}.`);
+  await confirmPolicy(page);
+  const caseId = await drafted(page, request, store, {
+    message: "One of the hats of order 1007 came torn.",
+    action: "refund",
+    orderNumber: 1007,
+    lines: [{ lineId: "100702", quantity: 1 }],
+    amountCents: 2333,
+    clauses: ["4.1"],
+    reply: "Your refund is on its way.",
+  });
+  await shopify(`told/${store}`, { on: { Refund: ["refused"] } });
+  await page.goto("/asks");
+  const yes = button(page, "Approve refund of $23.33");
+  await expect(yes).toBeVisible({ timeout: 30_000 });
+  await yes.click();
+  await expect(main(page)).toContainText("Shopify said: ", {
+    timeout: 30_000,
+  });
+  await expect(main(page)).toContainText("This could not be carried out.");
+  await inspect(page, "a refund that Shopify refused");
+
+  await yes.click();
+  await expect(main(page)).toContainText("Nothing needs you.", {
+    timeout: 30_000,
+  });
+  await page.goto(`/cases/${caseId}`);
+  await expect(main(page)).toContainText("Your refund is on its way.");
+  await page.goto("/shop/1007");
+  await expect(main(page)).toContainText(/Refunded\s*\$23\.33/);
+  const { refunds } = await shopify(`told/${store}`);
+  expect(refunds).toHaveLength(2);
+});
+
 test("a case whose customer's words were deleted tells what was done and no more, and its question leads to it", async ({
   page,
 }) => {

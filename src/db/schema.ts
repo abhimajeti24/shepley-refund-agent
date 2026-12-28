@@ -436,6 +436,11 @@ export const executions = pgTable(
       enum: ["pending", "done", "in_doubt", "undone", "refused"],
     }).notNull(),
     providerRef: text("provider_ref"),
+    /**
+     * When its first request to Shopify was about to go out. While it is null
+     * nothing was sent. From then on Shopify is asked before anything else.
+     */
+    sentAt: at("sent_at"),
     createdAt: at("created_at").notNull().defaultNow(),
     updatedAt: at("updated_at").notNull().defaultNow(),
   },

@@ -1,7 +1,9 @@
 import { and, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
-import { withWorkspace } from "@/db/client";
+import { type Tx, withWorkspace } from "@/db/client";
 import {
   cases,
+  executions,
+  proposals,
   shopActions,
   shopCustomers,
   shopOrderLines,
@@ -12,6 +14,7 @@ import {
 import { logKind } from "@/lib/log";
 import { storeOf } from "@/shop/store";
 import { asking } from "./access";
+import { executionIn } from "./act";
 import { ShopifyDenied, ShopifyGone } from "./calls";
 import { idOf, type Rows, rowsOf } from "./order";
 import { ONE_ORDER, OneOrder, SENDER, Sender } from "./queries";
@@ -26,6 +29,53 @@ const AT_ONCE = 5;
 /** The new value of a column, for a row that is there already. */
 const given = ({ name }: { name: string }) =>
   sql`excluded.${sql.identifier(name)}`;
+
+/**
+ * Whose of these refunds are ours, by the id of the refund. The note names the
+ * execution, and staff can write one too, so what it did has to fit as well.
+ * This holds on to the cases, which the rows then name. It comes before any other
+ * lock on a customer or an order, as whoever carries a proposal out, or deletes a
+ * case's words, has the case first.
+ */
+async function ours(tx: Tx, copied: Rows[]) {
+  const named = copied.flatMap(({ order, refunds }) =>
+    refunds.flatMap((r) => {
+      const executionId = executionIn(r.note);
+      return executionId ? [{ ...r, number: order.number, executionId }] : [];
+    }),
+  );
+  if (!named.length) return new Map<string, Ours>();
+  const found = await tx
+    .select({
+      executionId: executions.id,
+      caseId: cases.id,
+      number: proposals.orderNumber,
+      amountCents: proposals.amountCents,
+    })
+    .from(executions)
+    .innerJoin(proposals, eq(proposals.id, executions.proposalId))
+    .innerJoin(cases, eq(cases.id, proposals.caseId))
+    .where(
+      and(
+        inArray(
+          executions.id,
+          named.map((r) => r.executionId),
+        ),
+        eq(proposals.action, "refund"),
+      ),
+    )
+    .orderBy(cases.id)
+    .for("key share", { of: cases });
+  return new Map<string, Ours>(
+    named.flatMap((r) => {
+      const e = found.find((e) => e.executionId === r.executionId);
+      return e && e.number === r.number && e.amountCents === r.amountCents
+        ? [[r.id, { caseId: e.caseId, executionId: e.executionId }]]
+        : [];
+    }),
+  );
+}
+type Ours = { caseId: string; executionId: string };
 
 /**
  * Copies the orders of whoever wrote this case. "sample" when the workspace has
@@ -94,6 +144,7 @@ export async function copyFor(
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext(${`copy:${workspaceId}${customerId}`}))`,
     );
+    const tied = await ours(tx, copied);
     // Locked, as `blank_case` deletes the name of whoever has no case left, and
     // the case that keeps it is only written below.
     const [before] = await tx
@@ -198,9 +249,18 @@ export async function copyFor(
     if (lines.length) await tx.insert(shopOrderLines).values(mine(lines));
     const parcels = copied.flatMap((c) => c.shipments);
     if (parcels.length) await tx.insert(shopShipments).values(mine(parcels));
-    const refunds = copied.flatMap((c) => c.refunds);
-    if (refunds.length)
-      await tx.insert(shopActions).values(mine(refunds)).onConflictDoNothing();
+    const refunds = copied
+      .flatMap((c) => c.refunds)
+      .map(({ note, ...refund }) => refund);
+    // A case and an execution have one action at most. So the oldest of those
+    // that name one is ours, and the others are written down without it. Left
+    // out, they would be missing from what is settled on the order.
+    const known = refunds
+      .flatMap((r) => (tied.has(r.id) ? [{ ...r, ...tied.get(r.id) }] : []))
+      .sort((a, b) => +a.createdAt - +b.createdAt);
+    for (const rows of [known, refunds])
+      if (rows.length)
+        await tx.insert(shopActions).values(mine(rows)).onConflictDoNothing();
   });
   return "copied";
 }

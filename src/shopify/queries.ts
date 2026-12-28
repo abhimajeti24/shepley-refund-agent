@@ -103,7 +103,7 @@ export const ONE_ORDER = `query OneOrder($id: ID!) {
       trackingInfo(first: 1) { company }
     }
     refunds(first: ${most.refunds}) {
-      id processedAt
+      id processedAt note
       totalRefundedSet { shopMoney { amount } }
       transactions(first: ${most.refundPayments}) { nodes { kind status } }
       refundLineItems(first: ${most.refundLines}) { nodes { quantity lineItem { id } } }
@@ -165,6 +165,7 @@ const Order = z.object({
     z.object({
       id: Id,
       processedAt: z.string(),
+      note: z.string().nullable(),
       totalRefundedSet: Money,
       transactions: nodes(z.object({ status: z.string() })),
       refundLineItems: nodes(
@@ -194,3 +195,74 @@ const Order = z.object({
 export type ShopifyOrder = z.infer<typeof Order>;
 /** Null for one that is gone, or that Shopify shows no more. */
 export const OneOrder = z.object({ order: Order.nullable() });
+
+/** What an order was paid with. */
+export const PAYMENT = `query Payment($id: ID!) {
+  order(id: $id) {
+    transactions(first: ${most.payments}) { id kind status gateway }
+  }
+}`;
+export const Payment = z.object({
+  order: z
+    .object({
+      transactions: z.array(
+        z.object({
+          id: Id,
+          kind: z.string(),
+          status: z.string(),
+          gateway: z.string().nullable(),
+        }),
+      ),
+    })
+    .nullable(),
+});
+
+/** Shopify remembers a key for 24 hours, and does nothing twice for one. */
+export const REFUND = `mutation Refund($input: RefundInput!, $key: String!) {
+  refundCreate(input: $input) @idempotent(key: $key) {
+    refund { id }
+    userErrors { message }
+  }
+}`;
+export const Refund = z.object({
+  refundCreate: z.object({
+    refund: z.object({ id: Id }).nullable(),
+    userErrors: z.array(z.object({ message: z.string() })),
+  }),
+});
+
+/** What was done to an order, to find in it what we did. */
+export const ACTED = `query Acted($id: ID!) {
+  order(id: $id) {
+    refunds(first: ${most.refunds}) {
+      note
+      totalRefundedSet { shopMoney { amount } }
+      transactions(first: ${most.refundPayments}) {
+        nodes { kind status amountSet { shopMoney { amount } } }
+      }
+      refundLineItems(first: ${most.refundLines}) { nodes { quantity lineItem { id } } }
+    }
+  }
+}`;
+export const Acted = z.object({
+  order: z
+    .object({
+      refunds: z.array(
+        z.object({
+          note: z.string().nullable(),
+          totalRefundedSet: Money,
+          transactions: nodes(
+            z.object({
+              kind: z.string(),
+              status: z.string(),
+              amountSet: Money,
+            }),
+          ),
+          refundLineItems: nodes(
+            z.object({ quantity: z.number(), lineItem: z.object({ id: Id }) }),
+          ),
+        }),
+      ),
+    })
+    .nullable(),
+});

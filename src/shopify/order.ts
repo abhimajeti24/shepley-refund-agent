@@ -52,6 +52,9 @@ export function centsOf(amount: string): number {
   const [, whole, part = ""] = amount.match(/^(\d+)(?:\.(\d{0,2})0*)?$/) ?? [];
   return Number(whole + part.padEnd(2, "0"));
 }
+/** A whole number of cents, as Shopify writes an amount. */
+export const amountOf = (cents: number) =>
+  `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
 type Money = ShopifyOrder["totalPriceSet"];
 const cents = (money: Money) => centsOf(money.shopMoney.amount);
 /** For what a row must hold and no reason can stand for. */
@@ -239,6 +242,7 @@ export function rowsOf(
         quantity: l.quantity,
       })),
       createdAt: new Date(r.processedAt),
+      note: r.note,
     })),
   };
 }

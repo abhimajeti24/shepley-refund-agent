@@ -232,6 +232,7 @@ const row = {
   orderId: "100700",
   kind: "refund",
   createdAt: new Date("2026-12-12T09:00:00Z"),
+  note: null,
 };
 test("refunds with lines and without", () => {
   const { order, refunds } = changed((o) => {

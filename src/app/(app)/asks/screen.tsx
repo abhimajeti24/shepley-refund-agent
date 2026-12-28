@@ -204,7 +204,7 @@ export async function AskView({
         {found.length > 0 ? (
           <>
             <H className="font-semibold">What I found</H>
-            <ul className="mt-2 grid gap-2 tabular-nums">
+            <ul className="mt-2 grid gap-2 wrap-anywhere tabular-nums">
               {found.map((f) => (
                 <Fact key={f}>{f}</Fact>
               ))}

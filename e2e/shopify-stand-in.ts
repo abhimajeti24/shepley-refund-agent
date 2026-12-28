@@ -7,6 +7,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as pause } from "node:timers/promises";
+import type { ShopifyOrder } from "../src/shopify/queries";
 
 type Apps = Record<string, { id: string; secret: string }>;
 
@@ -21,10 +22,29 @@ export const madeUpApps = (count: number, name = "example-store"): Apps =>
 
 /**
  * What comes of a call. "lost": it is done, and its answer never arrives.
- * "throttled": to be asked again in half a second. "refused": understood, and a
- * no. A number is that status with nothing in it.
+ * "unheard": the connection breaks before anything is done. "throttled": to be
+ * asked again in half a second. "refused": understood, and a no. A number is that
+ * status with nothing in it.
  */
-type Answer = "yes" | "lost" | "throttled" | "refused" | number;
+type Answer = "yes" | "lost" | "unheard" | "throttled" | "refused" | number;
+/** What it is sent to make a refund of. */
+type RefundInput = {
+  orderId: string;
+  note?: string;
+  notify?: boolean;
+  refundLineItems?: {
+    lineItemId: string;
+    quantity: number;
+    restockType?: string;
+  }[];
+  transactions?: {
+    orderId: string;
+    parentId?: string;
+    kind: string;
+    gateway: string;
+    amount: string;
+  }[];
+};
 
 export type Told = {
   name: string;
@@ -45,6 +65,19 @@ export type Told = {
   waits: boolean;
   /** What comes of the next calls, one after another. Then it is "yes". */
   next: Answer[];
+  /** The same for the calls of one name, which `next` then does not count. */
+  on: { [name: string]: Answer[] };
+  /**
+   * Calls of these names wait before anything is done, and are done once the
+   * name is taken out, also when nobody waits for the answer any more.
+   */
+  held: string[];
+  /** What becomes of the money of the next refunds. */
+  payments: string;
+  /** Every request for a refund, with its key. */
+  refunds: (RefundInput & { key: string })[];
+  /** What it said to each key. Shopify forgets them after 24 hours. */
+  keys: { [key: string]: { asked: string; said: object | null } };
   /** The codes and tokens that work now, the newest last. */
   codes: string[];
   access: string[];
@@ -65,12 +98,18 @@ export const refundAtShopify = (
   amount: string,
   payments: string[] = ["SUCCESS"],
   lines: { lineId: string; quantity: number }[] = [],
+  note: string | null = null,
 ) => ({
   id: `gid://shopify/Refund/${id}`,
   processedAt: "2026-12-12T09:00:00Z",
+  note,
   totalRefundedSet: { shopMoney: { amount } },
   transactions: {
-    nodes: payments.map((status) => ({ kind: "REFUND", status })),
+    nodes: payments.map((status) => ({
+      kind: "REFUND",
+      status,
+      amountSet: { shopMoney: { amount } },
+    })),
   },
   refundLineItems: {
     nodes: lines.map(({ lineId, quantity }) => ({
@@ -89,7 +128,8 @@ type Fields = { [name: string]: Fields };
 /** What a query names, with what it names of each. */
 function fieldsOf(query: string): Fields {
   const words =
-    query.replace(/\([^()]*\)/g, "").match(/\.\.\. on \w+|\w+|[{}]/g) ?? [];
+    query.replace(/(@\w+)?\([^()]*\)/g, "").match(/\.\.\. on \w+|\w+|[{}]/g) ??
+    [];
   const read = () => {
     const fields: Fields = {};
     let last = "";
@@ -113,6 +153,77 @@ function named(value: unknown, fields: Fields): unknown {
   if (!value || typeof value !== "object" || !names.length) return value;
   const of = value as Record<string, unknown>;
   return Object.fromEntries(names.map((n) => [n, named(of[n], fields[n])]));
+}
+
+/** Its payments, with the ids that Shopify gives them. */
+const paidWith = (order: ShopifyOrder) =>
+  order.transactions.map((t, i) => ({
+    id: `gid://shopify/OrderTransaction/${order.number * 100 + i}`,
+    ...t,
+  }));
+const inCents = (amount: string) => Math.round(Number(amount) * 100);
+let refundsMade = 0;
+const noRefund = (message: string) => ({
+  refund: null,
+  userErrors: [{ field: null, message }],
+});
+/** Makes a refund as Shopify does, or says why not. Never more than was paid. */
+function refunded(it: Told, input: RefundInput) {
+  const order = it.orders.find((o) => o.id === input.orderId) as
+    | ShopifyOrder
+    | undefined;
+  if (!order) return noRefund("Order does not exist");
+  const { transactions = [], refundLineItems = [] } = input;
+  for (const t of transactions) {
+    const paid = paidWith(order).find(({ id }) => id === t.parentId);
+    if (
+      t.kind !== "REFUND" ||
+      t.orderId !== order.id ||
+      !["SALE", "CAPTURE"].includes(paid?.kind ?? "") ||
+      paid?.status !== "SUCCESS" ||
+      paid.gateway !== t.gateway
+    )
+      return noRefund("Transactions must belong to a payment of the order");
+  }
+  const cents = transactions.reduce((sum, t) => sum + inCents(t.amount), 0);
+  const gone = order.refunds.reduce(
+    (sum, r) => sum + inCents(r.totalRefundedSet.shopMoney.amount),
+    0,
+  );
+  if (cents > inCents(order.totalPriceSet.shopMoney.amount) - gone)
+    return noRefund("Refund amount is greater than what is left to refund");
+  for (const { lineItemId, quantity } of refundLineItems) {
+    const before = order.refunds
+      .flatMap((r) => r.refundLineItems.nodes)
+      .filter((l) => l.lineItem.id === lineItemId)
+      .reduce((sum, l) => sum + l.quantity, 0);
+    const line = order.lineItems.nodes.find((l) => l.id === lineItemId);
+    if (!line || quantity > line.quantity - before)
+      return noRefund("Quantity cannot refund more items than were purchased");
+  }
+  const amount = (cents / 100).toFixed(2);
+  // Without a transaction it is there all the same, and gives nothing back.
+  const made = refundAtShopify(
+    8_000_000 + ++refundsMade,
+    amount,
+    transactions.map(() => it.payments),
+    refundLineItems.map((l) => ({
+      lineId: l.lineItemId.replace(/.*\//, ""),
+      quantity: l.quantity,
+    })),
+    input.note ?? null,
+  );
+  made.processedAt = new Date().toISOString();
+  order.refunds.push(made);
+  if (it.payments === "SUCCESS" && cents) {
+    const all = inCents(order.totalRefundedSet.shopMoney.amount) + cents;
+    order.totalRefundedSet = { shopMoney: { amount: (all / 100).toFixed(2) } };
+    order.displayFinancialStatus =
+      all < inCents(order.totalPriceSet.shopMoney.amount)
+        ? "PARTIALLY_REFUNDED"
+        : "REFUNDED";
+  }
+  return { refund: { id: made.id }, userErrors: [] };
 }
 
 /** As Shopify signs the way back. */
@@ -147,6 +258,11 @@ export async function standIn(apps: Apps, port = 0) {
       denied: [],
       waits: false,
       next: [],
+      on: {},
+      held: [],
+      payments: "SUCCESS",
+      refunds: [],
+      keys: {},
       codes: [],
       access: [],
       refresh: [],
@@ -236,7 +352,40 @@ export async function standIn(apps: Apps, port = 0) {
     OneOrder: (it, _, { id }) => ({
       order: it.orders.find((o) => o.id === id) ?? null,
     }),
+    Payment: (it, _, { id }) => {
+      const order = it.orders.find((o) => o.id === id) as ShopifyOrder;
+      return { order: order ? { transactions: paidWith(order) } : null };
+    },
+    Acted: (it, _, { id }) => ({
+      order: it.orders.find((o) => o.id === id) ?? null,
+    }),
   };
+  /**
+   * One key, one refund. Whether Shopify remembers what it refused is not
+   * stated, so this does, which is the worse of the two.
+   */
+  async function refund(
+    it: Told,
+    { input, key }: { input: RefundInput; key: string },
+    no: boolean,
+  ) {
+    it.refunds.push({ ...input, key });
+    const asked = JSON.stringify(input);
+    const before = it.keys[key];
+    if (before)
+      return before.asked !== asked
+        ? noRefund("The same key was used with other parameters")
+        : (before.said ??
+            noRefund("Another request with this key is running. Try again"));
+    const mine: Told["keys"][string] = { asked, said: null };
+    it.keys[key] = mine;
+    await release(it, "Refund");
+    mine.said = no ? noRefund(WORDS) : refunded(it, input);
+    return mine.said;
+  }
+  async function release(it: Told, name: string) {
+    while (it.held.includes(name) && server.listening) await pause(10);
+  }
   const said = (code: string, more: object = {}) => ({
     errors: [{ message: WORDS, extensions: { code } }],
     ...more,
@@ -300,7 +449,8 @@ export async function standIn(apps: Apps, port = 0) {
       : (/(?:query|mutation) (\w+)/.exec(sent.query)?.[1] ?? "");
     it.calls.push(name);
     while (it.waits && !res.closed) await pause(10);
-    const next = it.next.shift() ?? "yes";
+    const next = it.on[name]?.shift() ?? it.next.shift() ?? "yes";
+    if (next === "unheard") return res.destroy();
     if (typeof next === "number") return json(next, { errors: WORDS });
     const give = (answer: object) =>
       next === "lost" ? res.destroy() : json(200, answer);
@@ -330,7 +480,11 @@ export async function standIn(apps: Apps, port = 0) {
       return give(pair(it));
     }
 
-    if (what !== "admin/api/2026-10/graphql.json" || !queries[name])
+    const refunds = name === "Refund";
+    if (
+      what !== "admin/api/2026-10/graphql.json" ||
+      !(refunds || queries[name])
+    )
       return json(404, { errors: WORDS });
     if (!it.access.includes(`${req.headers["x-shopify-access-token"]}`))
       return json(401, { errors: WORDS });
@@ -353,7 +507,9 @@ export async function standIn(apps: Apps, port = 0) {
       );
     if (it.denied.some((field) => sent.query.includes(`${field}(`)))
       return json(200, said("ACCESS_DENIED", { data: null }));
-    if (next === "refused")
+    if (refunds && !/@idempotent\(key: \$key\)/.test(sent.query))
+      return json(200, said("BAD_REQUEST"));
+    if (next === "refused" && !refunds)
       return give(
         name === "Follow"
           ? {
@@ -366,7 +522,10 @@ export async function standIn(apps: Apps, port = 0) {
             }
           : said("MAX_COST_EXCEEDED"),
       );
-    const answer = queries[name](it, first, sent.variables);
+    if (!refunds) await release(it, name);
+    const answer = refunds
+      ? { refundCreate: await refund(it, sent.variables, next === "refused") }
+      : queries[name](it, first, sent.variables);
     give({
       data: named(answer, fieldsOf(sent.query)[name]),
       extensions: {
