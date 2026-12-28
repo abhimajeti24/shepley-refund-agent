@@ -10,7 +10,8 @@ import { connectAction } from "./connect-action";
 
 const problems = new Map<string, string>(
   Object.entries({
-    expired: "That took too long, or was used before. Press Connect again.",
+    expired:
+      "That attempt is over. It took too long, or a newer one began. Start again.",
     not_yours: "That answer was not from your store, so nothing was connected.",
     refused: "Shopify did not accept the connection. Try again.",
     currency:
@@ -20,6 +21,8 @@ const problems = new Map<string, string>(
     customers:
       "Shopify does not show Shepley your customers' email addresses, so it can't match a ticket to an order.",
     down: "Shopify didn't answer. Try again in a minute.",
+    failed:
+      "Something went wrong here, and nothing was connected. Try again in a minute.",
   } satisfies Record<ConnectProblem, string>),
 );
 
@@ -73,23 +76,27 @@ export function StoreCard({
 
   // Until the browser has left: a second press would undo the first.
   const busy = pending || url !== undefined;
+  const off = who === "off";
   const says = {
-    new: `Connect ${address}, and Shepley can read the orders of the people who write to you.`,
+    new: off
+      ? "Shepley isn't set up for this store yet."
+      : `Connect ${address}, and Shepley can read the orders of the people who write to you. Shopify also asks you to let it change orders, which it doesn't do yet.`,
     connected: `Connected to ${address}.`,
-    lost: "Shopify no longer lets Shepley in. Cases go to a person until you connect again.",
-    removed:
-      "The app was removed in Shopify. The names, addresses and messages here are deleted within three days of that, unless you connect again.",
+    // Where there is no button, nothing about connecting again.
+    lost: `Shopify no longer lets Shepley in. Cases go to a person${off ? "" : " until you connect again"}.`,
+    removed: `The app was removed in Shopify. The names, addresses and messages here are deleted within three days of that${off ? "" : ", unless you connect again"}.`,
   };
   const wrong =
     typeof came === "string" ? cannot[came] : problems.get(String(problem));
   return (
     <div className={`mt-6 max-w-prose py-4 ${note}`}>
       <p className="break-words">
-        {who === "off"
-          ? "Shepley isn't set up for this store yet."
-          : says[state]}
+        {says[state]}
+        {off &&
+          state !== "new" &&
+          " Shepley isn't set up for this store at the moment."}
       </p>
-      {who !== "off" && state !== "connected" && (
+      {!off && state !== "connected" && (
         <div className="mt-3">
           {who === "member" && <p>An admin connects it.</p>}
           {who === "stale" && <SignInAgain what="shop" />}

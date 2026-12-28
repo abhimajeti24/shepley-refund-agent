@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { bytesOf } from "@/lib/body";
 import { logError } from "@/lib/log";
 import { removed } from "@/shopify/access";
@@ -7,6 +8,23 @@ import { isShopifysBody } from "@/shopify/signed";
 const MOST_BYTES = 65_536;
 const no = (status: number, error: string, headers?: HeadersInit) =>
   Response.json({ error }, { status, headers });
+
+const Message = z.object({ myshopify_domain: z.unknown().optional() });
+/**
+ * Whether these bytes are a message, and about this store. A right signature
+ * alone does not say so: Shopify signs the address that an admin comes back to
+ * with the same secret, and whoever has one could send it here as a body. That
+ * is no JSON object. A message without the name of the store is taken, as in
+ * Shopify's own example it is null, and a real removal has to be heard.
+ */
+function isAbout(address: string, body: Buffer) {
+  try {
+    const { myshopify_domain: named } = Message.parse(JSON.parse(`${body}`));
+    return typeof named !== "string" || named === address;
+  } catch {
+    return false;
+  }
+}
 
 /** When it happened. By the header, which is not signed: never in the future. */
 function when(header: string | null) {
@@ -27,9 +45,12 @@ export async function POST(req: Request): Promise<Response> {
   const address = req.headers.get("x-shopify-shop-domain") ?? "";
   const app = appOf(address);
   const signature = req.headers.get("x-shopify-hmac-sha256") ?? "";
-  if (!app || !isShopifysBody(body, signature, app.secret))
+  if (
+    !app ||
+    !isShopifysBody(body, signature, app.secret) ||
+    !isAbout(address, body)
+  )
     return no(401, "unauthorized");
-  // Nothing in the body is needed, so it is not read.
   if (req.headers.get("x-shopify-topic") === "app/uninstalled")
     try {
       await removed(address, when(req.headers.get("x-shopify-triggered-at")));

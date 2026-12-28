@@ -2,7 +2,12 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, eq, gt, lte } from "drizzle-orm";
 import type { Member } from "@/auth/guard";
 import { organization } from "@/db/auth-schema";
-import { type AuthTx, authDb, authTransaction } from "@/db/client";
+import {
+  type AuthTx,
+  authDb,
+  authTransaction,
+  renewalTransaction,
+} from "@/db/client";
 import { stores } from "@/db/schema";
 import { env } from "@/lib/env";
 import { dropData, logError } from "@/lib/log";
@@ -18,6 +23,7 @@ import {
   shopifyAt,
   type Tokens,
   tokensFor,
+  within,
 } from "./calls";
 import { FOLLOW, Follow, PROBE, Probe } from "./queries";
 import { seal, unseal } from "./seal";
@@ -33,7 +39,11 @@ export type ConnectProblem =
   | "currency"
   | "permissions"
   | "customers"
-  | "down";
+  | "down"
+  | "failed";
+
+/** What the page does not say, as the owner may have to do something. */
+const log = (why: unknown) => logError("connecting a store", why);
 
 const MINUTE = 60_000;
 /** How long an admin has to approve, and for how long a reload is no problem. */
@@ -116,12 +126,12 @@ export async function finishConnect(
     .where(ofShop(member.workspaceId))
     .catch(dropData);
   const app = store && appOf(store.address);
-  if (
-    !app ||
-    params.get("shop") !== store.address ||
-    !isShopifysWayBack(params, app.secret)
-  )
+  if (!app || params.get("shop") !== store.address) return "not_yours";
+  if (!isShopifysWayBack(params, app.secret)) {
+    // A wrong secret in the settings looks just like this.
+    log("the signature does not fit");
     return "not_yours";
+  }
 
   // Whoever has just connected it loads the page again that Shopify sent them
   // to. That is no problem, though nothing in its address works any more.
@@ -147,7 +157,8 @@ export async function finishConnect(
         gt(stores.stateUntil, now),
       ),
     )
-    .returning({ address: stores.address });
+    .returning({ address: stores.address })
+    .catch(dropData);
   if (!taken) return tooLate;
 
   try {
@@ -155,8 +166,7 @@ export async function finishConnect(
   } catch (e) {
     const denied = e instanceof ShopifyDenied;
     if (!denied && !(e instanceof ShopifyDown)) throw e;
-    // The page does not say why, and the owner may have to do something.
-    logError("connecting a store", e);
+    log(e);
     // All permissions are there by then. So Shopify keeps the customers' data
     // from this app or from this plan of the store.
     return denied ? "customers" : "down";
@@ -177,7 +187,10 @@ async function connect(
     { code, expiring: "1" },
     inTime(),
   );
-  if ("no" in tokens) return "refused";
+  if ("no" in tokens) {
+    log(`Shopify answered ${tokens.status} to the code`);
+    return "refused";
+  }
   const granted = tokens.scope.split(",").map((scope) => scope.trim());
   // Shopify leaves out reading where writing was granted.
   const has = (scope: string) =>
@@ -214,8 +227,10 @@ async function connect(
   );
   // Shopify has no code for the one that says it does so already.
   const already = /already been taken/i;
-  if (followed.userErrors.some(({ message }) => !already.test(message)))
+  if (followed.userErrors.some(({ message }) => !already.test(message))) {
+    log("Shopify refused to tell when the app is removed");
     return "refused";
+  }
 
   await authTransaction(async (tx) => {
     // The workspace first, the order in which deleting one takes them.
@@ -273,7 +288,9 @@ async function tokenOf(
 
   // One at a time for each store: whoever waited finds the new token. The row
   // stays locked while Shopify is asked, which ends with the time of `signal`.
-  const token = await authTransaction(async (tx) => {
+  const renewal = renewalTransaction(async (tx) => {
+    // The connection came too late, and nobody waits for this any more.
+    signal.throwIfAborted();
     const [now] = await tokensIn(tx, workspaceId).for("update");
     const renewed = goodIn(now, refused);
     if (renewed) return renewed;
@@ -307,6 +324,7 @@ async function tokenOf(
       .where(ofShop(workspaceId));
     return null;
   }).catch(dropData);
+  const token = await within(signal, renewal);
   // Not in there, where it would undo what was written down.
   if (!token) throw new ShopifyGone("Shopify refused: invalid_grant");
   return { address, token };

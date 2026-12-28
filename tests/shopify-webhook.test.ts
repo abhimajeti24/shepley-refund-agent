@@ -126,6 +126,52 @@ describe("refused, with nothing changed", () => {
     await refused(res, shop, before);
   });
 
+  test("the address that an admin came back to, sent as a message", async () => {
+    // Shopify signs both with the same secret, once as hex and once as base64.
+    const shop = await shopify.connected();
+    const back = await shopify.approve(shop.admin);
+    const hmac = Buffer.from(back.get("hmac") as string, "hex");
+    back.delete("hmac");
+    const body = `${back}`;
+    const signature = signatureOf(body, shop.address);
+    expect(hmac.toString("base64")).toBe(signature);
+    const before = await rowOf(shop.workspaceId);
+    const res = await send(
+      shop.address,
+      { "x-shopify-hmac-sha256": signature },
+      body,
+    );
+    await refused(res, shop, before);
+  });
+
+  test.for([
+    "",
+    "null",
+    "7",
+    '"made up"',
+    "[]",
+    '[{"myshopify_domain":null}]',
+    "{",
+    '{"myshopify_domain":"other-store.myshopify.com"}',
+    '{"myshopify_domain":""}',
+  ])("a body that is no message about this store, though it is signed: %j", async (body) => {
+    const shop = await shopify.connected();
+    const before = await rowOf(shop.workspaceId);
+    for (const topic of ["app/uninstalled", "orders/create"])
+      await refused(
+        await send(
+          shop.address,
+          {
+            "x-shopify-topic": topic,
+            "x-shopify-hmac-sha256": signatureOf(body, shop.address),
+          },
+          body,
+        ),
+        shop,
+        before,
+      );
+  });
+
   test("a store that has no app here", async () => {
     const shop = await shopify.connected();
     const before = await rowOf(shop.workspaceId);
@@ -187,6 +233,21 @@ test("one triggered before the last connection changes nothing, however late it 
   const next = new Date();
   await send(shop.address, { "x-shopify-triggered-at": next.toISOString() });
   await gone(shop, next);
+});
+
+test("a removal is heard with the name of the store in it, and without", async () => {
+  for (const more of [
+    (address: string) => ({ myshopify_domain: address }),
+    () => ({ myshopify_domain: null }),
+    () => ({}),
+  ]) {
+    const shop = await shopify.connected();
+    const body = JSON.stringify({ id: 1, ...more(shop.address) });
+    const signature = signatureOf(body, shop.address);
+    const headers = { "x-shopify-hmac-sha256": signature };
+    expect((await send(shop.address, headers, body)).status).toBe(200);
+    expect((await rowOf(shop.workspaceId)).access_token).toBeNull();
+  }
 });
 
 test("without a time that has passed, it was removed now", async () => {
