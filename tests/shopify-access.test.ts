@@ -426,6 +426,7 @@ describe("connecting", () => {
     expect(await again(0, second)).toBe("expired");
     expect(await rowOf(shop.workspaceId)).toEqual(before);
     // One that was removed since has to be connected again.
+    Object.assign(shop.it, { access: [], refresh: [] });
     await removed(shop.address, new Date());
     expect(await again(0)).toBe("expired");
   });
@@ -792,6 +793,7 @@ describe("asking", () => {
   test("a store that is new or removed is not asked", async () => {
     const fresh = await shopify.shop();
     const gone = await shopify.connected();
+    Object.assign(gone.it, { access: [], refresh: [] });
     await removed(gone.address, new Date());
     for (const shop of [fresh, gone]) {
       shop.it.calls = [];
@@ -832,12 +834,13 @@ describe("asking", () => {
     expect((await stateOf(shop))?.state).toBe("lost");
   });
 
-  test("a removal during a renewal waits, and then deletes the new tokens", async () => {
+  test("a removal during a renewal waits for what Shopify says to it", async () => {
     const shop = await shopify.connected();
     await wearOut(shop);
     shop.it.waits = true;
-    const asked = ask(shop);
+    const asked = errorOf(ask(shop));
     await vi.waitFor(() => expect(renewals(shop)).toBe(1));
+    Object.assign(shop.it, { access: [], refresh: [] });
     let done = false;
     const gone = removed(shop.address, new Date()).then(() => {
       done = true;
@@ -845,7 +848,8 @@ describe("asking", () => {
     await new Promise((ok) => setTimeout(ok, 200));
     expect(done).toBe(false);
     shop.it.waits = false;
-    await Promise.all([asked, gone]);
+    await gone;
+    expect(await asked).toBeInstanceOf(ShopifyGone);
     expect(await rowOf(shop.workspaceId)).toMatchObject({
       access_token: null,
       refresh_token: null,

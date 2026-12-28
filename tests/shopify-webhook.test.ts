@@ -5,12 +5,15 @@ import {
   beforeEach,
   describe,
   expect,
+  onTestFinished,
   test,
   vi,
 } from "vitest";
 import { POST } from "@/app/api/shopify/webhooks/route";
 import { authDb } from "@/db/client";
-import { finishConnect } from "@/shopify/access";
+import { asking, finishConnect } from "@/shopify/access";
+import { STILL, Still } from "@/shopify/queries";
+import { seal } from "@/shopify/seal";
 import { owner } from "./helpers/db";
 import { rowOf } from "./helpers/shopify";
 
@@ -63,13 +66,56 @@ const refused = async (res: Response, shop: Shop, before: unknown) => {
   expect(await res.json()).toEqual({ error: "unauthorized" });
   expect(await rowOf(shop.workspaceId)).toEqual(before);
   expect(log).not.toHaveBeenCalled();
+  expect(shop.it.calls).not.toContain("Still");
 };
-const gone = async (shop: Shop, at: Date) =>
-  expect(await rowOf(shop.workspaceId)).toMatchObject({
-    access_token: null,
-    refresh_token: null,
-    removed_at: at,
-  });
+/** From now on Shopify refuses our access, as it does once the app is removed. */
+const leave = ({ it }: Shop) =>
+  void Object.assign(it, { access: [], refresh: [] });
+/** Removed, and by our own clock: at this moment or after it. */
+const gone = async (shop: Shop, since: Date) => {
+  const row = await rowOf(shop.workspaceId);
+  expect(row).toMatchObject({ access_token: null, refresh_token: null });
+  expect(+row.removed_at).toBeGreaterThanOrEqual(+since);
+  expect(+row.removed_at).toBeLessThanOrEqual(Date.now());
+};
+/** Answered with 503, so that Shopify sends it again, and one line without a name. */
+const notYet = async (res: Response, why: string) => {
+  expect(res.status).toBe(503);
+  expect(await res.json()).toEqual({ error: "try_again" });
+  expect(log.mock.calls).toEqual([[`POST /api/shopify/webhooks: ${why}`]]);
+  log.mockClear();
+};
+const change = ({ workspaceId }: Shop, set: string, ...values: unknown[]) =>
+  owner.query(`update stores set ${set} where workspace_id = $1`, [
+    workspaceId,
+    ...values,
+  ]);
+
+/**
+ * Sends the message, and while it waits to be written down, `meanwhile` happens
+ * to the row. The store has no tokens any more, so nothing is asked before.
+ */
+async function sendWhile(shop: Shop, meanwhile: string) {
+  await change(shop, "access_token = null, refresh_token = null");
+  const door = await owner.connect();
+  onTestFinished(() => door.query("rollback").then(() => door.release()));
+  await door.query("begin");
+  const { rows } = await door.query(
+    `update stores set ${meanwhile} where workspace_id = $1
+       returning pg_backend_pid() pid`,
+    [shop.workspaceId],
+  );
+  const sent = send(shop.address);
+  await vi.waitFor(async () => {
+    const { rowCount } = await owner.query(
+      "select from pg_stat_activity where $1 = any(pg_blocking_pids(pid))",
+      [rows[0].pid],
+    );
+    expect(rowCount).toBe(1);
+  }, 10_000);
+  await door.query("commit");
+  expect((await sent).status).toBe(200);
+}
 
 test("when the app is removed in Shopify, its tokens are deleted at once", async () => {
   const [shop, other] = [await shopify.connected(), await shopify.connected()];
@@ -102,6 +148,7 @@ describe("refused, with nothing changed", () => {
     });
     await refused(res, shop, before);
     // The same bytes with the right one are taken.
+    leave(shop);
     expect((await send(shop.address)).status).toBe(200);
     expect((await rowOf(shop.workspaceId)).access_token).toBeNull();
   });
@@ -200,6 +247,7 @@ describe("refused, with nothing changed", () => {
     expect(res.status).toBe(400);
     expect(res.headers.get("connection")).toBe("close");
     expect(await rowOf(shop.workspaceId)).toEqual(before);
+    leave(shop);
     expect((await signed(BODY.padEnd(65_536))).status).toBe(200);
   });
 
@@ -214,25 +262,206 @@ describe("refused, with nothing changed", () => {
   });
 });
 
-test("one triggered before the last connection changes nothing, however late it comes", async () => {
-  const shop = await shopify.connected();
-  await owner.query(
-    "update stores set connected_at = now() - interval '1 hour' where workspace_id = $1",
-    [shop.workspaceId],
-  );
-  const removal = new Date(Date.now() - 30_000);
-  await shopify.remove(shop.address, removal);
-  await gone(shop, removal);
-  const back = await shopify.approve(shop.admin);
-  expect(await finishConnect(back, shop.admin)).toBeNull();
-  const before = await rowOf(shop.workspaceId);
-  const late = { "x-shopify-triggered-at": removal.toISOString() };
-  expect((await send(shop.address, late)).status).toBe(200);
-  expect(await rowOf(shop.workspaceId)).toEqual(before);
-  // The next one counts.
-  const next = new Date();
-  await send(shop.address, { "x-shopify-triggered-at": next.toISOString() });
-  await gone(shop, next);
+describe("believed only when Shopify refuses our access", () => {
+  const HOUR = 3_600_000;
+  const ago = (hours: number) => ({
+    "x-shopify-triggered-at": new Date(Date.now() - hours * HOUR).toISOString(),
+  });
+
+  test("one triggered before the last connection changes nothing, however late it comes", async () => {
+    const shop = await shopify.connected();
+    const before = await rowOf(shop.workspaceId);
+    leave(shop);
+    expect((await send(shop.address, ago(1))).status).toBe(200);
+    expect(await rowOf(shop.workspaceId)).toEqual(before);
+    expect(shop.it.calls).not.toContain("Still");
+  });
+
+  test("while the access still works nothing changes, and the next try counts", async () => {
+    const shop = await shopify.connected();
+    const before = await rowOf(shop.workspaceId);
+    await notYet(await send(shop.address), "The access still works");
+    expect(await rowOf(shop.workspaceId)).toEqual(before);
+    leave(shop);
+    const since = new Date();
+    expect((await send(shop.address)).status).toBe(200);
+    await gone(shop, since);
+  });
+
+  test("the hour of a token is over, and a new one is given: it still works", async () => {
+    const shop = await shopify.connected();
+    shop.it.access = [];
+    await notYet(await send(shop.address), "The access still works");
+    expect(await rowOf(shop.workspaceId)).toMatchObject({
+      access_token: expect.any(String),
+      lost_at: null,
+      removed_at: null,
+    });
+    // Also where ours is due, though Shopify would still take it.
+    await change(shop, "access_until = now()");
+    shop.it.calls = [];
+    await notYet(await send(shop.address), "The access still works");
+    expect(shop.it.calls).toEqual(["Still"]);
+  });
+
+  test("with a time three days back, nothing is due at once", async () => {
+    const shop = await shopify.connected();
+    await change(shop, "connected_at = now() - interval '9 days'");
+    const before = await rowOf(shop.workspaceId);
+    await notYet(await send(shop.address, ago(72)), "The access still works");
+    expect(await rowOf(shop.workspaceId)).toEqual(before);
+    // And a real one counts from when we heard of it.
+    leave(shop);
+    const since = new Date();
+    expect((await send(shop.address, ago(72))).status).toBe(200);
+    await gone(shop, since);
+  });
+
+  test("sent again after the removal, it does not move the time, and asks nothing", async () => {
+    const shop = await shopify.connected();
+    leave(shop);
+    expect((await send(shop.address)).status).toBe(200);
+    const before = await rowOf(shop.workspaceId);
+    shop.it.calls = [];
+    expect((await send(shop.address)).status).toBe(200);
+    expect(await rowOf(shop.workspaceId)).toEqual(before);
+    expect(shop.it.calls).toEqual([]);
+  });
+
+  test("two at once count once", async () => {
+    const shop = await shopify.connected();
+    // The other one was faster.
+    await sendWhile(shop, "removed_at = '2026-12-01T00:00:00Z'");
+    expect((await rowOf(shop.workspaceId)).removed_at).toEqual(
+      new Date("2026-12-01T00:00:00Z"),
+    );
+  });
+
+  test("the store connects again while Shopify is asked: that connection stays", async () => {
+    const shop = await shopify.connected();
+    leave(shop);
+    shop.it.waits = true;
+    const sent = send(shop.address);
+    await vi.waitFor(() => expect(shop.it.calls).toContain("Still"));
+    shop.it.waits = false;
+    const back = await shopify.approve(shop.admin);
+    expect(await finishConnect(back, shop.admin)).toBeNull();
+    const before = await rowOf(shop.workspaceId);
+    await sent;
+    expect(await rowOf(shop.workspaceId)).toEqual(before);
+  });
+
+  test("the store connects again after Shopify refused: that connection stays", async () => {
+    const shop = await shopify.connected();
+    await sendWhile(
+      shop,
+      `access_token = 'new', refresh_token = 'new',
+         connected_at = connected_at + interval '1 ms'`,
+    );
+    expect(await rowOf(shop.workspaceId)).toMatchObject({
+      access_token: "new",
+      removed_at: null,
+    });
+  });
+
+  test("Shopify hangs: the answer comes within 5 seconds, and nothing changes", async () => {
+    const shop = await shopify.connected();
+    const before = await rowOf(shop.workspaceId);
+    shop.it.waits = true;
+    const began = Date.now();
+    const res = await send(shop.address);
+    expect(Date.now() - began).toBeLessThan(5_000);
+    await notYet(res, "Shopify did not answer in time");
+    expect(await rowOf(shop.workspaceId)).toEqual(before);
+  });
+
+  test("the 3 seconds are for the question and the renewal together", async () => {
+    const shop = await shopify.connected();
+    leave(shop);
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    expect((await send(shop.address)).status).toBe(200);
+    expect(timeout.mock.calls).toEqual([[3_000]]);
+  });
+
+  test.for([
+    402, 403, 423, 500, 503,
+  ])("a store that answers %i is not removed: frozen, locked or away", async (status) => {
+    const shop = await shopify.connected();
+    const before = await rowOf(shop.workspaceId);
+    // To the question, and to the renewal after a 401.
+    for (const next of [[status], [401, status]]) {
+      shop.it.next = [...next];
+      await notYet(await send(shop.address), `Shopify answered ${status}`);
+      expect(await rowOf(shop.workspaceId)).toEqual(before);
+    }
+  });
+
+  test("a missing permission is no refusal of the access", async () => {
+    const shop = await shopify.connected();
+    const before = await rowOf(shop.workspaceId);
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json({ errors: [{ extensions: { code: "ACCESS_DENIED" } }] }),
+    );
+    await notYet(await send(shop.address), "Shopify refused: ACCESS_DENIED");
+    expect(await rowOf(shop.workspaceId)).toEqual(before);
+  });
+
+  test.for([
+    400, 401,
+  ])("a renewal refused with %i and no word for it counts here, and nowhere else", async (status) => {
+    const shop = await shopify.connected();
+    const before = await rowOf(shop.workspaceId);
+    shop.it.next = [401, status];
+    await expect(asking(shop.workspaceId)(STILL, {}, Still)).rejects.toThrow(
+      `Shopify answered ${status}`,
+    );
+    expect(await rowOf(shop.workspaceId)).toEqual(before);
+    shop.it.next = [401, status];
+    const since = new Date();
+    expect((await send(shop.address)).status).toBe(200);
+    await gone(shop, since);
+  });
+
+  test("a store that was lost before: 48 hours count from now, and nothing is asked", async () => {
+    const shop = await shopify.connected();
+    leave(shop);
+    await expect(asking(shop.workspaceId)(STILL, {}, Still)).rejects.toThrow(
+      "invalid_grant",
+    );
+    shop.it.calls = [];
+    const since = new Date();
+    expect((await send(shop.address)).status).toBe(200);
+    await gone(shop, since);
+    expect(shop.it.calls).toEqual([]);
+  });
+
+  test("tokens that nobody can read any more, as after a new key: that is no access either", async () => {
+    // .env.example says to remove the app then, and to connect again.
+    const shop = await shopify.connected();
+    await change(shop, "access_token = $2", seal("made up", "another key"));
+    shop.it.calls = [];
+    const since = new Date();
+    expect((await send(shop.address)).status).toBe(200);
+    await gone(shop, since);
+    expect(shop.it.calls).toEqual([]);
+    const back = await shopify.approve(shop.admin);
+    expect(await finishConnect(back, shop.admin)).toBeNull();
+  });
+
+  test("another signed message with the topic of a removal changes nothing", async () => {
+    // The topic is not signed: whoever has any message of Shopify's could say so.
+    const shop = await shopify.connected();
+    const before = await rowOf(shop.workspaceId);
+    const body = JSON.stringify({ id: 1, total_price: "10.00" });
+    const headers = {
+      "x-shopify-hmac-sha256": signatureOf(body, shop.address),
+    };
+    await notYet(
+      await send(shop.address, headers, body),
+      "The access still works",
+    );
+    expect(await rowOf(shop.workspaceId)).toEqual(before);
+  });
 });
 
 test("a removal is heard with the name of the store in it, and without", async () => {
@@ -245,6 +474,7 @@ test("a removal is heard with the name of the store in it, and without", async (
     const body = JSON.stringify({ id: 1, ...more(shop.address) });
     const signature = signatureOf(body, shop.address);
     const headers = { "x-shopify-hmac-sha256": signature };
+    leave(shop);
     expect((await send(shop.address, headers, body)).status).toBe(200);
     expect((await rowOf(shop.workspaceId)).access_token).toBeNull();
   }
@@ -258,12 +488,11 @@ test("without a time that has passed, it was removed now", async () => {
     new Date(Date.now() + 86_400_000).toISOString(),
   ]) {
     const shop = await shopify.connected();
-    const before = Date.now();
+    leave(shop);
+    const since = new Date();
     const sent = await send(shop.address, { "x-shopify-triggered-at": time });
     expect(sent.status).toBe(200);
-    const { removed_at } = await rowOf(shop.workspaceId);
-    expect(+removed_at).toBeGreaterThanOrEqual(before);
-    expect(+removed_at).toBeLessThanOrEqual(Date.now());
+    await gone(shop, since);
   }
 });
 
@@ -282,21 +511,19 @@ test("a store that was never connected stays new", async () => {
   const before = await rowOf(shop.workspaceId);
   expect((await send(shop.address)).status).toBe(200);
   expect(await rowOf(shop.workspaceId)).toEqual(before);
+  expect(shop.it.calls).toEqual([]);
 });
 
 test("a database that is gone: 503, so that Shopify sends it again", async () => {
   const shop = await shopify.connected();
+  await change(shop, "access_token = null, refresh_token = null");
   vi.spyOn(authDb, "update").mockImplementationOnce(() => {
     throw new Error(`Failed query: ${shop.address}`, {
       cause: new Error("connection lost"),
     });
   });
-  const res = await send(shop.address);
-  expect(res.status).toBe(503);
-  expect(await res.json()).toEqual({ error: "try_again" });
-  expect(log.mock.calls).toEqual([
-    ["POST /api/shopify/webhooks: connection lost"],
-  ]);
+  await notYet(await send(shop.address), "connection lost");
+  const since = new Date();
   expect((await send(shop.address)).status).toBe(200);
-  expect((await rowOf(shop.workspaceId)).access_token).toBeNull();
+  await gone(shop, since);
 });

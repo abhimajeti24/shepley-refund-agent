@@ -26,7 +26,10 @@ function isAbout(address: string, body: Buffer) {
   }
 }
 
-/** When it happened. By the header, which is not signed: never in the future. */
+/**
+ * When it happened. By the header, which is not signed: never in the future. It
+ * only says whether the message is older than the connection.
+ */
 function when(header: string | null) {
   const at = Date.parse(header ?? "");
   return new Date(Math.min(Number.isNaN(at) ? Infinity : at, Date.now()));
@@ -55,7 +58,8 @@ export async function POST(req: Request): Promise<Response> {
     try {
       await removed(address, when(req.headers.get("x-shopify-triggered-at")));
     } catch (e) {
-      // Shopify sends it again, up to 8 times in 4 hours.
+      // Our access still works, or something is down. Shopify sends it again, up
+      // to 8 times in 4 hours.
       logError("POST /api/shopify/webhooks", e);
       return no(503, "try_again");
     }

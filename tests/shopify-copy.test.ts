@@ -747,9 +747,12 @@ describe("when it cannot be copied, nothing changes and the reason is told", () 
   });
 
   test("the app was removed, or a permission is missing", async () => {
-    expect(await after((s) => removed(s.address, new Date()))).toBeInstanceOf(
-      ShopifyGone,
-    );
+    expect(
+      await after((s) => {
+        Object.assign(s.it, { access: [], refresh: [] });
+        return removed(s.address, new Date());
+      }),
+    ).toBeInstanceOf(ShopifyGone);
     expect(
       await after((s) => {
         s.it.denied = ["customerByIdentifier"];
