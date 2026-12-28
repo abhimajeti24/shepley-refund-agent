@@ -1,10 +1,13 @@
 import type { When } from "@/memory/answers";
 import type { Proposal } from "@/shop/actions";
+import type { Currency } from "@/shop/store";
 
-const money = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-});
+const grouped: Record<Currency, Intl.NumberFormat> = {
+  USD: new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }),
+  INR: new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }),
+};
+/** What stands before an amount, also in a field. */
+export const signs: Record<Currency, string> = { USD: "$", INR: "₹" };
 const date = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
   month: "short",
@@ -28,26 +31,42 @@ const inr = new Intl.NumberFormat("en-IN", {
 });
 const DAY = 86_400_000;
 
-export const dollars = (cents: number) => money.format(cents / 100);
+/** An amount of a shop for a screen or a mail, as in "$1,234.50" and "₹1,23,456.50". */
+export const money = (cents: number, currency: Currency) =>
+  grouped[currency].format(cents / 100);
 /** Without the cents when there are none, as in "$1,000" and "$12.50". */
-export const shortDollars = (cents: number) =>
-  dollars(cents).replace(/\.00$/, "");
+export const shortMoney = (cents: number, currency: Currency) =>
+  money(cents, currency).replace(/\.00$/, "");
+/**
+ * As the gate, the questions and the book of the crew write it: "$1234.50". No
+ * commas, so there is one spelling to quote.
+ */
+export const plainMoney = (cents: number, currency: Currency) =>
+  `${signs[currency]}${(cents / 100).toFixed(2)}`;
+/**
+ * For what is in dollars for good: what the models cost, the sample shop's list
+ * of orders and this site's own pages.
+ */
+export const dollars = (cents: number) => money(cents, "USD");
+/** What a plan costs. It has no paise. */
 export const rupees = (paise: number) => inr.format(paise / 100);
+const typed: Record<Currency, RegExp> = {
+  USD: /^\$?((?:\d{1,7}|[1-9]\d{0,2},\d{3}|[1-9],\d{3},\d{3})(?:\.\d{1,2})?)$/,
+  // Grouped by lakhs, as in 1,50,000, or by thousands, as in 150,000.
+  INR: /^(?:(?:₹|Rs\.?)\s?)?((?:\d{1,8}|[1-9]\d?(?:,\d{2})*,\d{3}|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d{1,2})?)$/i,
+};
+/** The most that a column of the database holds. */
+const MOST = 2_147_483_647;
 /**
  * An amount a person typed, in cents: "42", "42.5", "$42" or "1,000.50". Null
- * for anything else. A comma only ever groups thousands, so "100,50" is never
- * read as $10,050.
+ * for anything else, and for more than can be stored. A comma only ever groups,
+ * so "100,50" is never read as $10,050.
  */
-export function centsIn(text: string): number | null {
-  const [, plain] =
-    text
-      .trim()
-      .match(
-        /^\$?((?:\d{1,7}|[1-9]\d{0,2},\d{3}|[1-9],\d{3},\d{3})(?:\.\d{1,2})?)$/,
-      ) ?? [];
-  return plain === undefined
-    ? null
-    : Math.round(Number(plain.replaceAll(",", "")) * 100);
+export function centsIn(text: string, currency: Currency): number | null {
+  const [, plain] = text.trim().match(typed[currency]) ?? [];
+  if (plain === undefined) return null;
+  const cents = Math.round(Number(plain.replaceAll(",", "")) * 100);
+  return cents <= MOST ? cents : null;
 }
 
 /** What a person's answer did, as in "Sam approved this". */

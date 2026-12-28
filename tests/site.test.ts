@@ -992,10 +992,10 @@ describe("the front page", () => {
       expect(shown).toContain(said);
     // Both send money back, and each has a limit of its own.
     for (const action of ["refund", "cancel_order"] as const) {
-      expect(atLimit(defaultLimits, action, limits[action])).toBeNull();
-      expect(atLimit(defaultLimits, action, limits[action] + 1)?.rule).toBe(
-        "over_limit",
-      );
+      expect(atLimit(defaultLimits, action, limits[action], "USD")).toBeNull();
+      expect(
+        atLimit(defaultLimits, action, limits[action] + 1, "USD")?.rule,
+      ).toBe("over_limit");
     }
     expect(promises.map((p) => p.text).join()).toContain(
       "holds every action that has not begun to go out",

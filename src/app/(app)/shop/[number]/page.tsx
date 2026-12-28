@@ -4,13 +4,14 @@ import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { pageMember } from "@/auth/page";
 import { withWorkspace } from "@/db/client";
-import { day, daysLate, dollars, statusWords } from "@/lib/format";
+import { day, daysLate, money, statusWords } from "@/lib/format";
 import {
   getOrder,
   type OrderDetail,
   parseOrderNumber,
   storeCreditOf,
 } from "@/shop/queries";
+import { type Currency, currencyOf } from "@/shop/store";
 
 const band = "border-t border-line px-4 py-5 sm:px-6";
 const firstCell = "py-3 pl-4 sm:pl-6";
@@ -35,7 +36,11 @@ export default async function Order({ params }: PageProps<"/shop/[number]">) {
       : await withWorkspace(member.workspaceId, async (tx) => {
           const found = await getOrder(tx, number);
           return (
-            found && { ...found, creditCents: await storeCreditOf(tx, number) }
+            found && {
+              ...found,
+              creditCents: await storeCreditOf(tx, number),
+              currency: await currencyOf(tx),
+            }
           );
         });
   if (!order) notFound();
@@ -123,7 +128,12 @@ const Fact = ({ name, children }: { name: string; children: ReactNode }) => (
   </div>
 );
 
-function Lines({ order }: { order: OrderDetail & { creditCents: number } }) {
+function Lines({
+  order,
+}: {
+  order: OrderDetail & { creditCents: number; currency: Currency };
+}) {
+  const amount = (cents: number) => money(cents, order.currency);
   return (
     <table className="w-full border-t border-line text-left tabular-nums">
       <thead className="text-sm text-slate">
@@ -157,22 +167,26 @@ function Lines({ order }: { order: OrderDetail & { creditCents: number } }) {
               )}
             </td>
             <td className={`${middleCell} ${wide}`}>
-              {dollars(line.unitCents)}
+              {amount(line.unitCents)}
             </td>
             <td className={middleCell}>{line.quantity}</td>
             <td className={lastCell}>
-              {dollars(line.quantity * line.unitCents)}
+              {amount(line.quantity * line.unitCents)}
             </td>
           </tr>
         ))}
       </tbody>
       <tfoot>
-        <Sum name="Total" cents={order.totalCents} className="font-semibold" />
+        <Sum
+          name="Total"
+          amount={amount(order.totalCents)}
+          className="font-semibold"
+        />
         {order.refundedCents > 0 && (
-          <Sum name="Refunded" cents={order.refundedCents} />
+          <Sum name="Refunded" amount={amount(order.refundedCents)} />
         )}
         {order.creditCents > 0 && (
-          <Sum name="Store credit" cents={order.creditCents} />
+          <Sum name="Store credit" amount={amount(order.creditCents)} />
         )}
       </tfoot>
     </table>
@@ -181,11 +195,11 @@ function Lines({ order }: { order: OrderDetail & { creditCents: number } }) {
 
 const Sum = ({
   name,
-  cents,
+  amount,
   className = "font-normal",
 }: {
   name: string;
-  cents: number;
+  amount: string;
   className?: string;
 }) => (
   <tr className={className}>
@@ -194,6 +208,6 @@ const Sum = ({
     </th>
     <td className={wide} />
     <td />
-    <td className={lastCell}>{dollars(cents)}</td>
+    <td className={lastCell}>{amount}</td>
   </tr>
 );

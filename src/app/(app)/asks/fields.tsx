@@ -1,4 +1,6 @@
 import { typed } from "@/asks/limits";
+import { signs } from "@/lib/format";
+import type { Currency } from "@/shop/store";
 
 export const field =
   "block min-h-11 w-full rounded-sm border border-slate bg-paper px-3 py-2.5 text-ink aria-invalid:border-red";
@@ -13,11 +15,13 @@ export const Problem = ({ of, text }: { of: string; text?: string }) =>
 
 export function AmountField({
   id,
+  currency,
   value,
   problem,
   onChange,
 }: {
   id: string;
+  currency: Currency;
   value: string;
   problem?: string;
   onChange: (text: string) => void;
@@ -32,7 +36,7 @@ export function AmountField({
           aria-hidden
           className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-slate"
         >
-          $
+          {signs[currency]}
         </span>
         <input
           id={id}

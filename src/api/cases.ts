@@ -3,6 +3,7 @@ import type { Tx } from "@/db/client";
 import { asks, cases, decisions, shopActions, shopOrders } from "@/db/schema";
 import type { Action } from "@/gate/limits";
 import { env } from "@/lib/env";
+import { type Currency, currencyOf } from "@/shop/store";
 import type { caseStates } from "./facts";
 
 /** A case as the shop's own system sees it, without what the customer sent. */
@@ -16,6 +17,8 @@ export type ApiCase = {
     type: Action;
     orderNumber: number | null;
     amountCents: number | null;
+    /** What the shop sells in, so what the amount is in. */
+    currency: Currency;
   } | null;
   /**
    * Once the case has closed on it. Shepley sends a customer nothing: the
@@ -75,7 +78,7 @@ export async function apiCase(tx: Tx, id: string): Promise<ApiCase | null> {
     state,
     subject: found.subject,
     openedAt: found.createdAt.toISOString(),
-    action: action ?? null,
+    action: action ? { ...action, currency: await currencyOf(tx) } : null,
     reply: found.reply,
     question:
       state === "waiting" && question !== null && askedAt && !answered

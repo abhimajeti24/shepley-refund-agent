@@ -117,12 +117,15 @@ test("only a policy source is listed as found, and every claim still shows", () 
 
 test("a list of clauses reads as a list", () => {
   const under = (...clauses: string[]) =>
-    proposed({
-      action: "reply_only",
-      orderNumber: null,
-      amountCents: null,
-      clauses,
-    });
+    proposed(
+      {
+        action: "reply_only",
+        orderNumber: null,
+        amountCents: null,
+        clauses,
+      },
+      "USD",
+    );
   const reply = "a reply without changing anything";
   expect(under()).toBe(reply);
   expect(under("4.1")).toBe(`${reply} under 4.1`);

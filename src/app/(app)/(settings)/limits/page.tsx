@@ -1,13 +1,15 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { pageMember, signedInLately } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
-import { defaultLimits, type Limits, limitVersions } from "@/gate/limits";
+import { type Limits, limitVersions, startingLimits } from "@/gate/limits";
 import { limitChanges, limited, limitNames, shopDayNote } from "@/lib/changes";
-import { plural, shortDollars } from "@/lib/format";
+import { plural, shortMoney } from "@/lib/format";
 import { builtIn } from "@/shop/policy";
+import { type Currency, currencyIn, storeOf } from "@/shop/store";
 import { sheet } from "../../asks/screen";
-import { note } from "../setting";
+import { CONNECT_FIRST, note } from "../setting";
 import { KeepOpen, SignInAgain } from "../sign-in-again";
 import { Versions } from "../versions";
 import { EditLimits } from "./limits-form";
@@ -16,8 +18,33 @@ export const metadata: Metadata = { title: "Limits" };
 
 export default async function LimitsPage() {
   const member = await pageMember("/limits");
-  const versions = await withWorkspace(member.workspaceId, limitVersions);
-  const start = { version: builtIn.limitsVersion, limits: defaultLimits };
+  const { store, versions } = await withWorkspace(
+    member.workspaceId,
+    async (tx) => ({
+      store: await storeOf(tx),
+      versions: await limitVersions(tx),
+    }),
+  );
+  // No amount without a currency.
+  if (store && !store.currency)
+    return (
+      <div className="max-w-2xl">
+        <h1 className="text-2xl font-semibold">Limits</h1>
+        <p className="mt-2">{CONNECT_FIRST}</p>
+        <Link
+          href="/shop"
+          prefetch={false}
+          className="mt-2 inline-flex min-h-11 items-center text-carbon underline underline-offset-4 hover:no-underline"
+        >
+          Open Orders
+        </Link>
+      </div>
+    );
+  const currency = currencyIn(store);
+  const start = {
+    version: builtIn.limitsVersion,
+    limits: startingLimits(currency),
+  };
   const { version, limits } = versions[0] ?? start;
   const admin = hasRole(member.role, "admin");
   return (
@@ -36,6 +63,7 @@ export default async function LimitsPage() {
             <EditLimits
               workspace={member.workspaceId}
               limits={limits}
+              currency={currency}
               version={version}
             />
           }
@@ -44,7 +72,7 @@ export default async function LimitsPage() {
               <div className={`mt-6 py-1 ${note}`}>
                 <SignInAgain what="limits" />
               </div>
-              <Values limits={limits} />
+              <Values limits={limits} currency={currency} />
             </>
           }
         />
@@ -53,15 +81,23 @@ export default async function LimitsPage() {
           <p className={`mt-6 py-3 ${note}`}>
             Only an admin can change limits.
           </p>
-          <Values limits={limits} />
+          <Values limits={limits} currency={currency} />
         </>
       )}
       <Versions
         all={versions.map((v, i) => ({
           ...v,
-          changes: limitChanges((versions[i + 1] ?? start).limits, v.limits),
+          changes: limitChanges(
+            (versions[i + 1] ?? start).limits,
+            v.limits,
+            currency,
+          ),
         }))}
-        none="None yet. These are the limits every shop starts with."
+        none={
+          limits.unset
+            ? "None yet."
+            : "None yet. These are the limits every shop starts with."
+        }
         member={member}
       />
     </div>
@@ -69,17 +105,18 @@ export default async function LimitsPage() {
 }
 
 /** The limits as text, for someone who cannot change them now. */
-function Values({ limits }: { limits: Limits }) {
+function Values({ limits, currency }: { limits: Limits; currency: Currency }) {
   const { customerActions90d, workspaceDailyCents } = limits.volume;
+  const amount = (cents: number, before = "") =>
+    limits.unset ? "Not set yet." : before + shortMoney(cents, currency);
   const rows = [
     ...limited.map((action) => {
       const { maxCents, alwaysAsk } = limits[action];
-      const alone =
-        maxCents === null ? "Allowed" : `Up to ${shortDollars(maxCents)}`;
+      const alone = maxCents === null ? "Allowed" : amount(maxCents, "Up to ");
       return [limitNames[action], alwaysAsk ? "Always ask" : alone];
     }),
     ["One customer in 90 days", plural(customerActions90d, "action")],
-    ["The whole shop in a day", shortDollars(workspaceDailyCents), shopDayNote],
+    ["The whole shop in a day", amount(workspaceDailyCents), shopDayNote],
   ];
   return (
     <dl className={`mt-6 divide-y divide-line ${sheet}`}>

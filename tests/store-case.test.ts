@@ -42,6 +42,7 @@ import {
   decisions,
   executions,
   misfits as kept,
+  limits,
   shopActions,
   shopOrders,
   shopProducts,
@@ -51,7 +52,7 @@ import { answerAsk, undo } from "@/flows/start";
 import { gate } from "@/gate/gate";
 import { type Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
-import { storeOf } from "@/shop/store";
+import { type Currency, storeOf } from "@/shop/store";
 import { copyFor } from "@/shopify/copy";
 import { namedOrders, orderBehind, unseen } from "@/shopify/seen";
 import { refundAtShopify, WORDS } from "../e2e/shopify-stand-in";
@@ -60,7 +61,7 @@ import { lateYes } from "./helpers/answers";
 import { newEmail, signIn } from "./helpers/auth";
 import { owner } from "./helpers/db";
 import { shop as sampleShop } from "./helpers/shop";
-import { amount, lately, orderAtShopify } from "./helpers/shopify";
+import { amount, inRupees, lately, orderAtShopify } from "./helpers/shopify";
 
 const shopify = await vi.hoisted(async () =>
   (await import("./helpers/shopify")).startShopify(),
@@ -105,8 +106,9 @@ async function store(
   orders: Order[] = [orderAtShopify()],
   message = "My hat came torn.",
   subject = "Torn hat",
+  currency: Currency = "USD",
 ) {
-  const shop = await shopify.ready();
+  const shop = await shopify.ready(currency);
   shop.it.orders = orders;
   const { workspaceId } = shop;
   const caseId = await withWorkspace(workspaceId, (tx) =>
@@ -583,8 +585,54 @@ describe("the gate of a real shop", () => {
     expect(verdict).toMatchObject(personApproves);
     // What it settled is not told as if it were open.
     expect(
-      questionFor({ ...refundTent, id: "prop1" }, verdict, []).found,
+      questionFor({ ...refundTent, id: "prop1" }, verdict, [], "USD").found,
     ).toEqual([personApproves.why]);
+  });
+
+  test("a store that sells in rupees is told of rupees, whatever changes", async () => {
+    const order = inRupees(lately());
+    const s = await store([order], undefined, undefined, "INR");
+    await s.copy();
+    const low = async (tx: Tx) => {
+      await tx.insert(limits).values({
+        workspaceId: s.workspaceId,
+        version: 1,
+        values: { refund: { maxCents: 1000, alwaysAsk: false } },
+        author: "u1",
+      });
+    };
+    expect(await judged(s, refundHat, low)).toMatchObject({
+      rule: "over_limit",
+      why: "₹23.33 is above the ₹10.00 limit for refunds.",
+    });
+    const before = await s.in((tx) => factsOf(tx, s.caseId, 1007));
+    refundAt(order, "23.33");
+    await s.copy();
+    expect(
+      await s.in((tx) => changedSince(tx, s.caseId, before, 1007)),
+    ).toContain("₹23.33 more was refunded.");
+    // Its orders fit: nothing takes them for another currency than its own.
+    expect(await s.before()).toBeNull();
+    // A yes that is held keeps its draft. By hand, as nobody can say it yet to a
+    // refund in a store.
+    const { id, proposalId } = await ask(s, refundHat);
+    await s.in((tx) =>
+      tx.insert(caseEvents).values({
+        workspaceId: s.workspaceId,
+        caseId: s.caseId,
+        seq: 1,
+        kind: "decision",
+        data: { askId: id, facts: before },
+      }),
+    );
+    await age(s, 61);
+    s.it.next = [503];
+    expect(
+      await beforeSending(s.workspaceId, proposalId, id, true),
+    ).toMatchObject({
+      rule: "shopify_down",
+      wouldDo: expect.stringContaining("Refund ₹23.33 on order 1007"),
+    });
   });
 
   test("a rule that asks by itself keeps its word", async () => {
@@ -834,7 +882,7 @@ describe("nothing but a reply, and only by a person", () => {
     const kept = {
       proposalId: drafted.proposalId,
       found: [],
-      wouldDo: inWords(reply),
+      wouldDo: inWords(reply, "USD"),
     };
     s.it.next = [503];
     expect(await send(true)).toEqual({

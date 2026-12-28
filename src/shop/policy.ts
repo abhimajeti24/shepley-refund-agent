@@ -1,5 +1,6 @@
-import { actionNouns, plural } from "@/lib/format";
+import { actionNouns, plainMoney, plural } from "@/lib/format";
 import type { Proposal } from "./actions";
+import type { Currency } from "./store";
 
 /** The day counts of the policy. */
 export type Days = {
@@ -29,6 +30,8 @@ export type Amounts = Record<keyof typeof limits, number>;
 export type Book = {
   policyVersion: number;
   limitsVersion: number;
+  /** What the shop sells in, and so what every amount of the case is in. */
+  currency: Currency;
   days: Days;
   policy: string;
   limits: string;
@@ -87,9 +90,6 @@ export const partsOf = (policy: string) =>
     return { ...line(title), clauses: clauses.map(line) };
   });
 
-const dollars = (cents: number) =>
-  `$${cents % 100 ? (cents / 100).toFixed(2) : cents / 100}`;
-
 const list = new Intl.ListFormat("en-GB");
 
 /**
@@ -98,17 +98,20 @@ const list = new Intl.ListFormat("en-GB");
  */
 export function writeLimits(
   amounts: Amounts,
+  currency: Currency,
   days: Days,
   always: Proposal["action"][] = [],
 ): string {
+  const amount = (action: keyof Amounts) =>
+    plainMoney(amounts[action], currency).replace(/\.00$/, "");
   const seen = always.length
     ? `\nWhatever the amount, a person sees every ${list.format(always.map((a) => actionNouns[a]))}.`
     : "";
   return `Above these amounts a person decides:
-- Refund: ${dollars(amounts.refund)}
-- Store credit: ${dollars(amounts.store_credit)}
-- Replacement: ${dollars(amounts.replacement)}, counting the price paid for the items sent again
-- Cancelling an order: ${dollars(amounts.cancel_order)}${seen}
+- Refund: ${amount("refund")}
+- Store credit: ${amount("store_credit")}
+- Replacement: ${amount("replacement")}, counting the price paid for the items sent again
+- Cancelling an order: ${amount("cancel_order")}${seen}
 
 An amount equal to the limit is fine. Only the limit for the action itself counts: a cancellation has the cancelling limit and not the refund limit, and a return label has none, even when a refund follows later. The shop's system checks every amount, so a limit is never a gap in the policy.
 
@@ -119,9 +122,10 @@ An amount equal to the limit is fine. Only the limit for the action itself count
 export const builtIn: Book = {
   policyVersion: 1,
   limitsVersion: 0,
+  currency: "USD",
   days: builtInDays,
   policy: writePolicy(builtInDays, []),
-  limits: writeLimits(limits, builtInDays),
+  limits: writeLimits(limits, "USD", builtInDays),
 };
 
 /** A clause's sentence, without its number, or null when there is no such clause. */

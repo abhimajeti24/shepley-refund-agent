@@ -2,7 +2,8 @@
 import type { Limits } from "@/gate/limits";
 import type { Days } from "@/shop/policy";
 import type { PolicyDraft } from "@/shop/policy-save";
-import { plural, shortDollars } from "./format";
+import type { Currency } from "@/shop/store";
+import { plural, shortMoney } from "./format";
 
 /** The actions that can have a limit, in the order of the screen. */
 export const limited = [
@@ -23,11 +24,15 @@ export const limitNames: Record<(typeof limited)[number], string> = {
 export const shopDayNote =
   "Counts money. Replacements and return labels add nothing to it.";
 
-const amount = (cents: number | null) =>
-  cents === null ? "no limit" : shortDollars(cents);
-
 /** Each difference in a line of its own, such as "Refund: $100 to $50". */
-export function limitChanges(before: Limits, after: Limits): string[] {
+export function limitChanges(
+  before: Limits,
+  after: Limits,
+  currency: Currency,
+): string[] {
+  if (before.unset) return ["Set for the first time."];
+  const amount = (cents: number | null) =>
+    cents === null ? "no limit" : shortMoney(cents, currency);
   const lines = limited.flatMap((action) => {
     const [was, is] = [before[action], after[action]];
     return [

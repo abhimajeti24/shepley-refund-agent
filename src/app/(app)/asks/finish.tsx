@@ -7,7 +7,7 @@ import {
   actionNames,
   centsIn,
   day,
-  dollars,
+  money,
   passesOn,
   statusWords,
 } from "@/lib/format";
@@ -19,6 +19,7 @@ import {
   takesAmount,
   takesLines,
 } from "@/shop/left";
+import type { Currency } from "@/shop/store";
 import { AmountField, field, Problem, ReplyField } from "./fields";
 
 type Action = Proposal["action"];
@@ -65,7 +66,7 @@ const chosenOf = (filled: Filled, orders: OwnOrder[]) =>
  * was chosen: the server compares them, so an item that is gone here since does
  * not leave the amount and the reply behind. `changed` when there are none.
  */
-export function read(filled: Filled, orders: OwnOrder[]) {
+export function read(filled: Filled, orders: OwnOrder[], currency: Currency) {
   const { action, reply } = filled;
   // A reply names no order, whatever was chosen before.
   const chosen = action !== "reply_only" && chosenOf(filled, orders);
@@ -87,7 +88,7 @@ export function read(filled: Filled, orders: OwnOrder[]) {
     : action === "cancel_order"
       ? most
       : // Nobody is sent $0.
-        centsIn(amount) || null;
+        centsIn(amount, currency) || null;
 
   const problems: Problems = {};
   if (action !== "reply_only" && !order)
@@ -102,8 +103,8 @@ export function read(filled: Filled, orders: OwnOrder[]) {
   if (moves && amountCents !== null && amountCents > most)
     problems.amount =
       action === "refund"
-        ? `At most ${dollars(most)} is left to refund.`
-        : `At most ${dollars(most)} can be given, which is what the order cost.`;
+        ? `At most ${money(most, currency)} is left to refund.`
+        : `At most ${money(most, currency)} can be given, which is what the order cost.`;
   if (!reply.trim()) problems.reply = "Write the reply first.";
 
   const proposal: Proposal = {
@@ -137,7 +138,11 @@ export const sameProposal = (a: Proposal, b: Proposal) => {
 };
 
 /** The form filled with what a person chose before. */
-export function filledFrom(p: Proposal, orders: OwnOrder[]): Filled {
+export function filledFrom(
+  p: Proposal,
+  orders: OwnOrder[],
+  currency: Currency,
+): Filled {
   const follows: Filled = {
     action: p.action,
     order: p.orderNumber,
@@ -148,12 +153,12 @@ export function filledFrom(p: Proposal, orders: OwnOrder[]): Filled {
     reply: p.reply,
   };
   const filled =
-    p.amountCents === read(follows, orders).proposal.amountCents
+    p.amountCents === read(follows, orders, currency).proposal.amountCents
       ? follows
       : { ...follows, amount: ((p.amountCents ?? 0) / 100).toFixed(2) };
   const now = chosenOf(filled, orders);
   // What no longer fits its order is not dropped without a word.
-  return now && sameProposal(read(filled, orders).proposal, p)
+  return now && sameProposal(read(filled, orders, currency).proposal, p)
     ? { ...filled, facts: now.facts }
     : filled;
 }
@@ -195,6 +200,7 @@ export function FinishForm({
   onFill,
   orders,
   noOrder,
+  currency,
   viaApi,
   tried,
 }: {
@@ -205,12 +211,13 @@ export function FinishForm({
   orders: OwnOrder[];
   /** Why there is no order to choose, if there is none. */
   noOrder: string | null;
+  currency: Currency;
   viaApi: boolean;
   /** Whether it was sent once, so that what is wrong is said. */
   tried: boolean;
 }) {
   const { action } = filled;
-  const now = read(filled, orders);
+  const now = read(filled, orders, currency);
   const { order, amount } = now;
   const problems = tried ? now.problems : {};
   const said =
@@ -287,11 +294,11 @@ export function FinishForm({
               id={`${ids}-order-note`}
               className="mt-1 text-sm text-slate tabular-nums"
             >
-              {dollars(order.totalCents)} paid
+              {money(order.totalCents, currency)} paid
               {order.refundedCents > 0 &&
-                `, ${dollars(order.refundedCents)} refunded before`}
+                `, ${money(order.refundedCents, currency)} refunded before`}
               {order.facts.storeCreditCents > 0 &&
-                `, ${dollars(order.facts.storeCreditCents)} in store credit before`}
+                `, ${money(order.facts.storeCreditCents, currency)} in store credit before`}
             </p>
           )}
           <Problem of={`${ids}-order`} text={said} />
@@ -302,6 +309,7 @@ export function FinishForm({
         <Items
           id={`${ids}-items`}
           order={order}
+          currency={currency}
           filled={filled}
           problem={problems.items}
           onChoose={(line, many) =>
@@ -316,12 +324,14 @@ export function FinishForm({
           <div>
             <p>Amount</p>
             <p className="mt-1 tabular-nums">
-              {dollars(mostCents(order, action))}, all that is left on the order
+              {money(mostCents(order, action), currency)}, all that is left on
+              the order
             </p>
           </div>
         ) : (
           <AmountField
             id={`${ids}-amount`}
+            currency={currency}
             value={amount}
             problem={problems.amount}
             onChange={(text) => fill({ amount: text })}
@@ -360,12 +370,14 @@ const orderInWords = (o: OwnOrder, action: Action) =>
 function Items({
   id,
   order,
+  currency,
   filled,
   problem,
   onChoose,
 }: {
   id: string;
   order: OwnOrder;
+  currency: Currency;
   filled: Filled;
   problem?: string;
   onChoose: (line: string, many: number) => void;
@@ -391,7 +403,8 @@ function Items({
                   id={`${own}-note`}
                   className="text-sm text-slate tabular-nums"
                 >
-                  {dollars(l.paidCents)} each, {l.left} of {l.quantity} left
+                  {money(l.paidCents, currency)} each, {l.left} of {l.quantity}{" "}
+                  left
                 </p>
               </div>
               {l.left > 0 && (

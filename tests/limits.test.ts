@@ -13,10 +13,12 @@ import {
   newestLimits,
   previewLimits,
   saveLimits,
+  startingLimits,
 } from "@/gate/limits";
 import { guestLimits } from "@/guest/limits";
 import { limitChanges } from "@/lib/changes";
 import { type Proposal, saveProposal } from "@/shop/actions";
+import type { Currency } from "@/shop/store";
 import { bareWorkspace, owner } from "./helpers/db";
 import { shop } from "./helpers/shop";
 
@@ -42,7 +44,8 @@ const save = (
 const newest = (ws: string) => withWorkspace(ws, newestLimits);
 
 describe("what a form may hold", () => {
-  const holds = (value: unknown) => LimitsForm.safeParse(value).success;
+  const holds = (value: unknown, currency: Currency = "USD") =>
+    LimitsForm(currency).safeParse(value).success;
   const customers = (customerActions90d: number) => ({
     ...defaultLimits,
     volume: { ...defaultLimits.volume, customerActions90d },
@@ -53,7 +56,7 @@ describe("what a form may hold", () => {
   });
 
   test("the limits every shop starts with", () =>
-    expect(LimitsForm.parse(defaultLimits)).toEqual(defaultLimits));
+    expect(LimitsForm("USD").parse(defaultLimits)).toEqual(defaultLimits));
 
   test("the bounds themselves, and nothing past them", () => {
     for (const cents of [0, 1, 1_000_000])
@@ -67,6 +70,18 @@ describe("what a form may hold", () => {
       expect(holds(aDay(cents)), `${cents}`).toBe(true);
     for (const cents of [-1, 10_000_001, 0.5])
       expect(holds(aDay(cents)), `${cents}`).toBe(false);
+  });
+
+  test("in rupees a hundred times as much, and as many actions for one customer", () => {
+    for (const [value, ok] of [
+      [refundUpTo(100_000_000), true],
+      [refundUpTo(100_000_001), false],
+      [aDay(1_000_000_000), true],
+      [aDay(1_000_000_001), false],
+      [customers(100), true],
+      [customers(101), false],
+    ] as const)
+      expect(holds(value, "INR"), JSON.stringify(value)).toBe(ok);
   });
 
   test("an amount for each action that has one, and for no other", () => {
@@ -140,6 +155,19 @@ describe("saving", () => {
     const ws = await bareWorkspace();
     expect(await save(ws, { ...defaultLimits }, 0)).toBe("same");
     expect((await newest(ws)).version).toBe(0);
+  });
+
+  test("a store of rupees sets its own: also the numbers that hold until then", async () => {
+    const ws = await bareWorkspace();
+    await owner.query(
+      `insert into stores (workspace_id, address, currency)
+       values ($1, $2, 'INR')`,
+      [ws, `example-store-${ws.slice(3)}.myshopify.com`],
+    );
+    // Nobody has seen them, so to choose them is a choice.
+    expect(await save(ws, { ...defaultLimits }, 0)).toBe("ok");
+    expect(await newest(ws)).toEqual({ version: 1, limits: defaultLimits });
+    expect(await save(ws, { ...defaultLimits }, 1)).toBe("same");
   });
 
   test("a guest's shop keeps so many versions, and a real one any number", async () => {
@@ -357,13 +385,15 @@ describe("what a change would have meant", () => {
 
 describe("a change in words", () => {
   test("only what changed, an amount without needless cents", () => {
-    expect(limitChanges(defaultLimits, { ...defaultLimits })).toEqual([]);
-    expect(limitChanges(defaultLimits, refundUpTo(5000))).toEqual([
+    expect(limitChanges(defaultLimits, { ...defaultLimits }, "USD")).toEqual(
+      [],
+    );
+    expect(limitChanges(defaultLimits, refundUpTo(5000), "USD")).toEqual([
       "Refund: $100 to $50",
     ]);
-    expect(limitChanges(refundUpTo(1250), refundUpTo(1_000_000))).toEqual([
-      "Refund: $12.50 to $10,000",
-    ]);
+    expect(
+      limitChanges(refundUpTo(1250), refundUpTo(1_000_000), "USD"),
+    ).toEqual(["Refund: $12.50 to $10,000"]);
   });
 
   test("always ask, on and off", () => {
@@ -371,25 +401,29 @@ describe("a change in words", () => {
       ...defaultLimits,
       return_label: { maxCents: null, alwaysAsk: true },
     };
-    expect(limitChanges(defaultLimits, asks)).toEqual([
+    expect(limitChanges(defaultLimits, asks, "USD")).toEqual([
       "Return labels: always ask",
     ]);
-    expect(limitChanges(asks, defaultLimits)).toEqual([
+    expect(limitChanges(asks, defaultLimits, "USD")).toEqual([
       "Return labels: no longer always ask",
     ]);
   });
 
   test("everything at once, in the order of the screen", () => {
     expect(
-      limitChanges(defaultLimits, {
-        refund: { maxCents: 0, alwaysAsk: true },
-        store_credit: only(4000),
-        replacement: only(4001),
-        cancel_order: only(4200),
-        return_label: { maxCents: null, alwaysAsk: true },
-        reply_only: { maxCents: null, alwaysAsk: false },
-        volume: { customerActions90d: 5, workspaceDailyCents: 100_000 },
-      }),
+      limitChanges(
+        defaultLimits,
+        {
+          refund: { maxCents: 0, alwaysAsk: true },
+          store_credit: only(4000),
+          replacement: only(4001),
+          cancel_order: only(4200),
+          return_label: { maxCents: null, alwaysAsk: true },
+          reply_only: { maxCents: null, alwaysAsk: false },
+          volume: { customerActions90d: 5, workspaceDailyCents: 100_000 },
+        },
+        "USD",
+      ),
     ).toEqual([
       "Refund: $100 to $0",
       "Refund: always ask",
@@ -400,5 +434,15 @@ describe("a change in words", () => {
       "Actions for one customer in 90 days: 3 to 5",
       "Total for one day: $500 to $1,000",
     ]);
+  });
+
+  test("in rupees, and the first that a store of rupees saves", () => {
+    expect(
+      limitChanges(refundUpTo(500_000), refundUpTo(15_000_050), "INR"),
+    ).toEqual(["Refund: ₹5,000 to ₹1,50,000.50"]);
+    expect(
+      limitChanges(startingLimits("INR"), refundUpTo(500_000), "INR"),
+    ).toEqual(["Set for the first time."]);
+    expect(startingLimits("USD")).toEqual(defaultLimits);
   });
 });

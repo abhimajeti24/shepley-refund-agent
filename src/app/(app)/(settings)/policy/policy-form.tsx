@@ -154,7 +154,7 @@ export function EditPolicy({
             unit={about[d].unit}
             field={{
               value: form.days[d],
-              money: false,
+              money: null,
               problem:
                 tried && days[d] === null
                   ? `Use a whole number from 1 to ${most.days}.`

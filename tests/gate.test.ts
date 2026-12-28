@@ -340,6 +340,27 @@ const rows: Row[] = [
     },
   ],
   [
+    "a day of more than a column of the database holds asks too",
+    {},
+    async (tx) => {
+      for (const n of [1, 2])
+        await tx.insert(shopActions).values({
+          workspaceId,
+          id: `huge_${n}`,
+          orderId: "o2",
+          kind: "refund",
+          amountCents: 2_000_000_000,
+          lines: [],
+          createdAt: now,
+        });
+    },
+    {
+      result: "ask",
+      rule: "volume",
+      why: "$40000000.00 has already gone out today, past the $500.00 a day the shop expects.",
+    },
+  ],
+  [
     "money actions older than 90 days do not count",
     {},
     earlier("o1", 10, 40, 91),
@@ -1303,33 +1324,38 @@ describe("an action against its limit", () => {
   };
 
   test("exactly the limit passes, and one cent above does not", () => {
-    expect(atLimit(refunds(5000), "refund", 5000)).toBeNull();
-    expect(atLimit(refunds(5000), "refund", 5001)).toEqual({
+    expect(atLimit(refunds(5000), "refund", 5000, "USD")).toBeNull();
+    expect(atLimit(refunds(5000), "refund", 5001, "USD")).toEqual({
       rule: "over_limit",
       why: "$50.01 is above the $50.00 limit for refunds.",
     });
   });
 
+  test("in rupees it says rupees", () =>
+    expect(atLimit(refunds(15_000_000), "refund", 15_000_050, "INR")?.why).toBe(
+      "₹150000.50 is above the ₹150000.00 limit for refunds.",
+    ));
+
   test("a limit of 0 stops a cent", () =>
-    expect(atLimit(refunds(0), "refund", 1)).toEqual({
+    expect(atLimit(refunds(0), "refund", 1, "USD")).toEqual({
       rule: "over_limit",
       why: "$0.01 is above the $0.00 limit for refunds.",
     }));
 
   test("always ask stops what is under the limit, and what has none", () => {
-    expect(atLimit(refunds(5000, true), "refund", 1)).toEqual({
+    expect(atLimit(refunds(5000, true), "refund", 1, "USD")).toEqual({
       rule: "always_ask",
       why: "The shop asks to see all refunds.",
     });
-    expect(atLimit(labels, "return_label", 0)).toEqual({
+    expect(atLimit(labels, "return_label", 0, "USD")).toEqual({
       rule: "always_ask",
       why: "The shop asks to see all return labels.",
     });
-    expect(atLimit(defaultLimits, "return_label", 0)).toBeNull();
+    expect(atLimit(defaultLimits, "return_label", 0, "USD")).toBeNull();
   });
 
   test("above the limit is said before always ask", () =>
-    expect(atLimit(refunds(5000, true), "refund", 5001)?.rule).toBe(
+    expect(atLimit(refunds(5000, true), "refund", 5001, "USD")?.rule).toBe(
       "over_limit",
     ));
 });

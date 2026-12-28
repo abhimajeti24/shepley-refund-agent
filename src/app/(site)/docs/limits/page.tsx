@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ComponentProps } from "react";
-import { most as mostOfLimits } from "@/gate/bounds";
+import { most as mostIn } from "@/gate/bounds";
 import { defaultLimits } from "@/gate/limits";
 import { guestLimits } from "@/guest/limits";
 import {
@@ -10,7 +10,7 @@ import {
   limitNames,
   shopDayNote,
 } from "@/lib/changes";
-import { plural, shortDollars } from "@/lib/format";
+import { plural, shortMoney } from "@/lib/format";
 import { most } from "@/shop/clause";
 import { builtInDays } from "@/shop/policy";
 import { countedFrom, signInHours, volumeDays } from "@/site/docs";
@@ -21,6 +21,9 @@ export const metadata = metadataOf("/docs/limits");
 type Row = ComponentProps<typeof Numbers>["rows"][number];
 const range = ["Starts at", "At most"] as const;
 const { volume, ...actions } = defaultLimits;
+// Those of the sample shop, which is one of dollars.
+const mostOfLimits = mostIn("USD");
+const shortDollars = (cents: number) => shortMoney(cents, "USD");
 const amounts: Row[] = limited.flatMap((action): Row[] => {
   const { maxCents } = actions[action];
   if (maxCents === null) return [];

@@ -84,6 +84,7 @@ async function told(t: Trace): Promise<Told> {
         open,
       },
       [],
+      "USD",
     );
   const crew = crewRows(builtIn);
   const rows = t.events.flatMap((e) => {
@@ -101,7 +102,7 @@ async function told(t: Trace): Promise<Told> {
   rows.push({
     text: question
       ? `Asked: ${askedAbout[question.rule] ?? question.question}`
-      : done(draft),
+      : done(draft, "USD"),
   });
 
   return {

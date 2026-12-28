@@ -6,7 +6,8 @@ import { useBeforeScripts } from "@/components/use-before-scripts";
 import { most } from "@/gate/bounds";
 import type { Limits } from "@/gate/limits";
 import { limitChanges, limited, limitNames, shopDayNote } from "@/lib/changes";
-import { centsIn, plural, shortDollars } from "@/lib/format";
+import { centsIn, plural, shortMoney, signs } from "@/lib/format";
+import type { Currency } from "@/shop/store";
 import { Row } from "../row";
 import { each, taken } from "../setting";
 import { SaveMessage, usePreview, useSaving } from "../use-saving";
@@ -28,43 +29,44 @@ const names: Record<Field, string> = {
 };
 const list = new Intl.ListFormat("en-GB");
 
-/** Cents, or a number of actions. */
-const savedIn = ({ volume, ...actions }: Limits, field: Field) =>
-  field === "customer"
-    ? volume.customerActions90d
-    : field === "day"
-      ? volume.workspaceDailyCents
-      : actions[field].maxCents;
-const written = (field: Field, n: number | null) =>
+/** Cents, or a number of actions. Null for an amount the shop has not set yet. */
+function savedIn({ volume, unset, ...actions }: Limits, field: Field) {
+  if (field === "customer") return volume.customerActions90d;
+  if (unset) return null;
+  return field === "day" ? volume.workspaceDailyCents : actions[field].maxCents;
+}
+const written = (field: Field, n: number | null, currency: Currency) =>
   n === null
     ? ""
     : field === "customer"
       ? String(n)
-      : shortDollars(n).replace("$", "");
-const mostIn = (field: Field) =>
-  field === "customer"
-    ? most.customerActions
+      : shortMoney(n, currency).replace(signs[currency], "");
+function mostIn(field: Field, currency: Currency) {
+  const { customerActions, dayCents, actionCents } = most(currency);
+  return field === "customer"
+    ? customerActions
     : field === "day"
-      ? most.dayCents
-      : most.actionCents;
+      ? dayCents
+      : actionCents;
+}
 /** What a field says, or null when it is nothing that can be saved. */
-function read(field: Field, text: string): number | null {
+function read(field: Field, text: string, currency: Currency): number | null {
   const n =
     field === "customer"
       ? /^\d{1,3}$/.test(text.trim())
         ? Number(text)
         : null
-      : centsIn(text);
-  return n !== null && n <= mostIn(field) ? n : null;
+      : centsIn(text, currency);
+  return n !== null && n <= mostIn(field, currency) ? n : null;
 }
-const problemIn = (field: Field) =>
+const problemIn = (field: Field, currency: Currency) =>
   field === "customer"
-    ? `Use a whole number from 0 to ${mostIn(field)}.`
-    : `Use an amount like 42.50, up to ${shortDollars(mostIn(field))}.`;
+    ? `Use a whole number from 0 to ${mostIn(field, currency)}.`
+    : `Use an amount like 42.50, up to ${shortMoney(mostIn(field, currency), currency)}.`;
 
 /** What the form holds: the text of each field, and each "Always ask". */
-const formOf = (l: Limits) => ({
-  texts: each(fields, (f) => written(f, savedIn(l, f))),
+const formOf = (l: Limits, currency: Currency) => ({
+  texts: each(fields, (f) => written(f, savedIn(l, f), currency)),
   always: each(limited, (a) => l[a].alwaysAsk),
 });
 type Form = ReturnType<typeof formOf>;
@@ -78,30 +80,35 @@ const merged = (form: Form, before: Form, now: Form): Form => ({
 export function EditLimits({
   workspace,
   limits,
+  currency,
   version,
 }: {
   /** Whose limits these are. */
   workspace: string;
   limits: Limits;
+  /** What the shop sells in. The server reads its own when it saves. */
+  currency: Currency;
   /** The version these are. */
   version: number;
 }) {
   const ids = useId();
-  const [form, setForm] = useState(formOf(limits));
+  const [form, setForm] = useState(formOf(limits, currency));
   const saving = useSaving({
     workspace,
     value: limits,
     version,
     send: saveLimitsAction,
     takeOver: (before, now) =>
-      setForm(merged(form, formOf(before), formOf(now))),
+      setForm(merged(form, formOf(before, currency), formOf(now, currency))),
   });
   const { base, tried } = saving;
   const unready = useBeforeScripts();
 
-  const values = each(fields, (f) => read(f, form.texts[f]));
+  const values = each(fields, (f) => read(f, form.texts[f], currency));
   const wrong = fields.filter((f) => values[f] === null);
   const { always } = form;
+  /** Its first limits, and what is not right yet is only empty. */
+  const toSet = base.value.unset && wrong.every((f) => !form.texts[f].trim());
   const touched =
     fields.some((f) => values[f] !== savedIn(base.value, f)) ||
     limited.some((a) => always[a] !== base.value[a].alwaysAsk);
@@ -123,8 +130,8 @@ export function EditLimits({
 
   const field = (f: Field) => ({
     value: form.texts[f],
-    money: f !== "customer",
-    problem: tried && values[f] === null ? problemIn(f) : undefined,
+    money: f === "customer" ? null : currency,
+    problem: tried && values[f] === null ? problemIn(f, currency) : undefined,
     onChange: (text: string) =>
       setForm({ ...form, texts: { ...form.texts, [f]: text } }),
   });
@@ -137,7 +144,7 @@ export function EditLimits({
         e.preventDefault();
         saving.save(next, wrong.length ? `${ids}-${wrong[0]}` : undefined, () =>
           // Against what was sent, so whatever was changed since the press stays.
-          setForm((now) => merged(now, form, formOf(next))),
+          setForm((now) => merged(now, form, formOf(next, currency))),
         );
       }}
     >
@@ -190,7 +197,9 @@ export function EditLimits({
           <div className="min-h-17 sm:min-h-0">
             <output className="block tabular-nums">
               {wrong.length
-                ? `Fix ${list.format(wrong.map((f) => names[f]))} to see what this would have meant.`
+                ? toSet
+                  ? "Set every amount to see what it would have meant."
+                  : `Fix ${list.format(wrong.map((f) => names[f]))} to see what this would have meant.`
                 : !touched
                   ? "Change a limit to see what it would have meant."
                   : preview === undefined
@@ -206,7 +215,7 @@ export function EditLimits({
           <SaveMessage
             what="limits"
             message={saving.message}
-            changes={limitChanges}
+            changes={(before, after) => limitChanges(before, after, currency)}
             touched={touched}
           />
           <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">

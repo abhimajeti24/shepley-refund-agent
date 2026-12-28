@@ -8,6 +8,7 @@ import {
   saveSetting,
 } from "../save-setting";
 
+const formOf = async () => PolicyForm;
 export type Stops = Awaited<ReturnType<typeof whatStops>>;
 
 /** Saves the policy as a new version, if the one it was made from is still the newest. */
@@ -16,7 +17,7 @@ export async function savePolicyAction(
   next: unknown,
   basedOn: unknown,
 ): Promise<Saved> {
-  return saveSetting("policy", PolicyForm, savePolicy, {
+  return saveSetting("policy", formOf, savePolicy, {
     workspace,
     next,
     basedOn,
@@ -28,5 +29,5 @@ export async function whatStopsAction(
   workspace: unknown,
   next: unknown,
 ): Promise<Stops | Barred | null> {
-  return previewSetting("policy", PolicyForm, whatStops, { workspace, next });
+  return previewSetting("policy", formOf, whatStops, { workspace, next });
 }

@@ -22,10 +22,11 @@ import { most } from "@/gate/bounds";
 import { atVolume } from "@/gate/gate";
 import { type Action, overDefaults, valuesOf } from "@/gate/limits";
 import { guestLimits } from "@/guest/limits";
-import { actionNouns, dollars, plural } from "@/lib/format";
+import { actionNouns, money, plural } from "@/lib/format";
 import { Proposal } from "@/shop/actions";
 import { bookOf, newestVersions } from "@/shop/book";
 import { builtIn, type Days } from "@/shop/policy";
+import { currencyOf } from "@/shop/store";
 import {
   type Answer,
   allAnswers,
@@ -415,15 +416,16 @@ async function behindLimit(
           // None for a replacement: it is written down without an amount.
           workspaceDailyCents: workspaceDailyCents - (ask.goesOut ?? 0),
         };
-  if (await atVolume(tx, { ...limited, volume }, ask.customerId, now))
-    return null;
+  const currency = await currencyOf(tx);
+  const limits = { ...limited, volume };
+  if (await atVolume(tx, limits, ask.customerId, now, currency)) return null;
 
   const { maxCents, alwaysAsk } = limited[drafted.action];
   const [value] = await valuesOf(tx, [drafted]);
   const once: string[] = [];
   if (rule === "over_limit" || (maxCents !== null && value > maxCents)) {
-    if (value > most.actionCents) return null;
-    once.push(`the limit is ${dollars(value)} or more`);
+    if (value > most(currency).actionCents) return null;
+    once.push(`the limit is ${money(value, currency)} or more`);
   }
   if (rule === "always_ask" || alwaysAsk)
     once.push(

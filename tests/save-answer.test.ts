@@ -45,6 +45,7 @@ import { execute } from "@/shop/executor";
 import { builtIn } from "@/shop/policy";
 import { seedAnswer } from "../evals/fixture";
 import { any, lateYes } from "./helpers/answers";
+import { owner } from "./helpers/db";
 import {
   openedUnder,
   parcel,
@@ -836,7 +837,10 @@ describe.concurrent("an ask that a limit stopped before the policy's question", 
     expect(await said(ws, askId)).toBe(once("the limit is $24.00 or more"));
   });
 
-  test("it names no amount that no limit can be set to", async () => {
+  test.each([
+    [null, 1_000_000, "$10,000.00"],
+    ["INR", 100_000_000, "₹10,00,000.00"],
+  ])("it names no amount that no limit can be set to, for a store of %s", async (currency, most, words) => {
     const ws = await shop(parcel(34, 9));
     const at = async (amountCents: number, caseId: string) => {
       await withWorkspace(ws, async (tx) => {
@@ -848,16 +852,22 @@ describe.concurrent("an ask that a limit stopped before the policy's question", 
       const { askId } = await ask(ws, caseId, {
         draft: { ...refundHat, amountCents },
       });
-      return said(ws, askId);
+      return askId;
     };
     await limitTo(ws, {
       ...low,
-      volume: { ...volume, workspaceDailyCents: 10_000_000 },
+      volume: { ...volume, workspaceDailyCents: 10 * most },
     });
-    expect(await at(1_000_000, "case1")).toBe(
-      once("the limit is $10,000.00 or more"),
-    );
-    expect(await at(1_000_001, "case2")).toBeNull();
+    const highest = await at(most, "case1");
+    const above = await at(most + 1, "case2");
+    // After the approvals: these orders are not in a store of Shopify.
+    if (currency)
+      await owner.query(
+        "insert into stores (workspace_id, address, currency) values ($1, $2, $3)",
+        [ws, `example-store-${ws.slice(3)}.myshopify.com`, currency],
+      );
+    expect(await said(ws, highest)).toBe(once(`the limit is ${words} or more`));
+    expect(await said(ws, above)).toBeNull();
   });
 });
 

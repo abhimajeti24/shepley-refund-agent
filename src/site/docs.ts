@@ -116,7 +116,12 @@ export const caseExamples: { waiting: ApiCase; closed: ApiCase } = {
     state: "closed",
     subject: both.subject,
     openedAt: both.openedAt,
-    action: { type: "refund", orderNumber: 10482, amountCents: 8400 },
+    action: {
+      type: "refund",
+      orderNumber: 10482,
+      amountCents: 8400,
+      currency: "USD",
+    },
     reply: "Hi Priya, sorry about the tear. Your $84.00 is on its way back.",
     question: null,
     url: both.url,

@@ -2,7 +2,7 @@
 // written out from the shop's saved numbers.
 import { eq, max } from "drizzle-orm";
 import type { Tx } from "@/db/client";
-import { cases, limits, policyVersions } from "@/db/schema";
+import { cases, limits, policyVersions, stores } from "@/db/schema";
 import { type Action, overDefaults } from "@/gate/limits";
 import {
   type Amounts,
@@ -13,6 +13,7 @@ import {
   writeLimits,
   writePolicy,
 } from "./policy";
+import { type Currency, currencyIn, currencyOf } from "./store";
 
 type Versions = Pick<Book, "policyVersion" | "limitsVersion">;
 
@@ -75,8 +76,9 @@ async function limitsAt(tx: Tx, version: number) {
   return { amounts, always };
 }
 
-async function bookAt(tx: Tx, v: Versions): Promise<Book> {
+async function bookAt(tx: Tx, v: Versions, currency: Currency): Promise<Book> {
   if (
+    currency === builtIn.currency &&
     v.policyVersion === builtIn.policyVersion &&
     v.limitsVersion === builtIn.limitsVersion
   )
@@ -85,24 +87,30 @@ async function bookAt(tx: Tx, v: Versions): Promise<Book> {
   const { amounts, always } = await limitsAt(tx, v.limitsVersion);
   return {
     ...v,
+    currency,
     days,
     policy,
-    limits: writeLimits(amounts, days, always),
+    limits: writeLimits(amounts, currency, days, always),
   };
 }
 
 export async function bookOf(tx: Tx, caseId: string): Promise<Book> {
   const [found] = await tx
     .select({
-      policyVersion: cases.policyVersion,
-      limitsVersion: cases.limitsVersion,
+      versions: {
+        policyVersion: cases.policyVersion,
+        limitsVersion: cases.limitsVersion,
+      },
+      // In one query: the crew asks for its book at every step.
+      store: { currency: stores.currency },
     })
     .from(cases)
+    .leftJoin(stores, eq(stores.workspaceId, cases.workspaceId))
     .where(eq(cases.id, caseId));
   if (!found) throw new Error("No such case");
-  return bookAt(tx, found);
+  return bookAt(tx, found.versions, currencyIn(found.store));
 }
 
 export async function newestBook(tx: Tx): Promise<Book> {
-  return bookAt(tx, await newestVersions(tx));
+  return bookAt(tx, await newestVersions(tx), await currencyOf(tx));
 }

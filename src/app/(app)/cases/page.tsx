@@ -4,8 +4,8 @@ import Link from "next/link";
 import { pageMember } from "@/auth/page";
 import { withWorkspace } from "@/db/client";
 import { caseEvents, cases, proposals, shopCustomers } from "@/db/schema";
-import { day, dollars } from "@/lib/format";
-import { storeOf } from "@/shop/store";
+import { day, money } from "@/lib/format";
+import { currencyIn, storeOf } from "@/shop/store";
 import { type CaseState, cost, StateWord, states } from "./state";
 
 export const metadata: Metadata = { title: "Cases" };
@@ -54,6 +54,7 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
         .limit(200),
     }),
   );
+  const currency = currencyIn(store);
 
   return (
     <>
@@ -115,7 +116,9 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
                     <StateWord state={c.state} />
                   </td>
                   <td className={lastCell}>
-                    {c.amountCents === null ? "–" : dollars(c.amountCents)}
+                    {c.amountCents === null
+                      ? "–"
+                      : money(c.amountCents, currency)}
                   </td>
                   <td className={`${lastCell} ${wide}`}>
                     {cost(c.costMicros)}

@@ -43,7 +43,7 @@ import { recordUses } from "@/memory/answers";
 import type { CaseState } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { stopped } from "@/shop/stop";
-import { storeOf } from "@/shop/store";
+import { currencyOf, storeOf } from "@/shop/store";
 import { cannotSee, orderBehind, unseen } from "@/shopify/seen";
 import { beforeCrew, beforeSending, NOT_COPIED } from "./before-crew";
 
@@ -380,7 +380,7 @@ async function brokenStep(
         ...(changes.length ? [orderChanged, ...changes] : []),
         ...notes.flatMap(({ data }) => noted(data as Note)),
       ],
-      wouldDo: p ? inWords(p) : "",
+      wouldDo: p ? inWords(p, await currencyOf(tx)) : "",
     };
   });
 }
@@ -442,7 +442,7 @@ async function gated(
     .select()
     .from(proposals)
     .where(eq(proposals.id, proposalId));
-  return questionFor(p, verdict, []);
+  return questionFor(p, verdict, [], await currencyOf(tx));
 }
 
 /**
@@ -459,7 +459,8 @@ async function aboutStep(
   facts: Facts | null = null,
 ): Promise<Question> {
   "use step";
-  const { p, changes, held } = await withWorkspace(workspaceId, async (tx) => {
+  const about = await withWorkspace(workspaceId, async (tx) => {
+    const currency = await currencyOf(tx);
     const [p] = await tx
       .select()
       .from(proposals)
@@ -471,13 +472,16 @@ async function aboutStep(
         ? null
         : await gate(tx, p.caseId, proposalId, new Date());
       const held =
-        verdict?.result === "ask" ? questionFor(p, verdict, []) : null;
-      return { p, changes: [], held };
+        verdict?.result === "ask"
+          ? questionFor(p, verdict, [], currency)
+          : null;
+      return { p, currency, changes: [], held };
     }
     const seen = await factsAllowed(tx, p.caseId, askId, facts);
     const changes = await changedSince(tx, p.caseId, seen, p.orderNumber);
-    return { p, changes, held: null };
+    return { p, currency, changes, held: null };
   });
+  const { p, currency, changes, held } = about;
   if (held) return held;
   return {
     proposalId,
@@ -487,7 +491,7 @@ async function aboutStep(
         ? "You stopped this before it went out. What should happen instead?"
         : "This could not be carried out. What should happen?",
     found: changes.length ? [orderChanged, ...changes] : [],
-    wouldDo: inWords(p),
+    wouldDo: inWords(p, currency),
   };
 }
 
@@ -686,10 +690,12 @@ async function changedQuestion(
   // What a person chose alone cites no clause, so the gate always asks about it.
   // Its reasons are meant for a draft. Here the change is the reason.
   const own = verdict.result === "ask" && (await byHand(tx, p));
-  const question = questionFor(p, own ? { result: "act" } : verdict, [
-    orderChanged,
-    ...changes,
-  ]);
+  const question = questionFor(
+    p,
+    own ? { result: "act" } : verdict,
+    [orderChanged, ...changes],
+    await currencyOf(tx),
+  );
   // What the policy leaves open is kept all the same: a no here must hold for it.
   return own ? { ...question, open: verdict.open } : question;
 }

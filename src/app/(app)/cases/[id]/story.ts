@@ -12,10 +12,10 @@ import {
   proposals,
   shopCustomers,
 } from "@/db/schema";
-import { day, dollars, leftAsIs, passesOn } from "@/lib/format";
+import { day, leftAsIs, money, passesOn } from "@/lib/format";
 import { latestVersion, usedOn } from "@/memory/queries";
 import { bookOf } from "@/shop/book";
-import { storeOf } from "@/shop/store";
+import { type Currency, storeOf } from "@/shop/store";
 import { cost } from "../state";
 import { crewRows, proposed, type Row } from "./crew";
 
@@ -79,8 +79,9 @@ const ownReason = [
 /** What a proposal did, once the shop carried it out. */
 export function done(
   p: Pick<Proposal, "action" | "amountCents" | "orderNumber">,
+  currency: Currency,
 ) {
-  const amount = dollars(p.amountCents ?? 0);
+  const amount = money(p.amountCents ?? 0, currency);
   return {
     refund: `Refunded ${amount}`,
     store_credit: `Gave ${amount} in store credit`,
@@ -136,6 +137,7 @@ export async function story(tx: Tx, caseId: string, member: Member) {
   // One after another: the next major version of pg refuses a second query
   // while one is running in the same transaction.
   const book = await bookOf(tx, caseId);
+  const { currency } = book;
   const events = await tx
     .select()
     .from(caseEvents)
@@ -218,8 +220,8 @@ export async function story(tx: Tx, caseId: string, member: Member) {
       at: p.createdAt,
       text:
         p.author === "agent"
-          ? `Proposed ${proposed(p)}`
-          : `Changed it to ${proposed(p)}`,
+          ? `Proposed ${proposed(p, currency)}`
+          : `Changed it to ${proposed(p, currency)}`,
     });
   const store = (await storeOf(tx)) !== null;
   for (const [i, a] of asked.entries()) {
@@ -244,7 +246,10 @@ export async function story(tx: Tx, caseId: string, member: Member) {
     const who = await nameOf(d.userId, member);
     const p = chosen.get(d.askId);
     if (p) {
-      entries.push({ at: d.createdAt, text: `${who} chose ${proposed(p)}` });
+      entries.push({
+        at: d.createdAt,
+        text: `${who} chose ${proposed(p, currency)}`,
+      });
       continue;
     }
     const what = {
@@ -271,7 +276,7 @@ export async function story(tx: Tx, caseId: string, member: Member) {
     const tells = viaApi || alone.has(x.p.id);
     entries.push({
       at: x.at,
-      text: done(x.p),
+      text: done(x.p, currency),
       quote: tells ? x.p.reply : undefined,
       details: viaApi ? [passesOn] : undefined,
     });

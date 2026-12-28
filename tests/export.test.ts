@@ -290,6 +290,7 @@ test("everything the workspace holds, in one object, and nothing that opens it",
   expect(rest).toEqual({
     exportedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.+Z$/),
     workspace: 'Kim\'s "Hats"',
+    currency: "USD",
     plan: {
       name: "Team",
       status: "active",

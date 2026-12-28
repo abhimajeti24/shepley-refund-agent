@@ -42,10 +42,16 @@ export async function admin(
   }
 }
 
+/**
+ * What a form of this workspace may hold, or why it can save none yet. Read from
+ * the database, since the browser cannot be believed about it.
+ */
+type FormOf<V> = (tx: Tx) => Promise<z.ZodType<V> | string>;
+
 /** Saves a new version, if the one it was made from is still the newest. */
 export async function saveSetting<V>(
   what: Setting,
-  form: z.ZodType<V>,
+  formOf: FormOf<V>,
   save: (
     tx: Tx,
     member: Member,
@@ -60,13 +66,18 @@ export async function saveSetting<V>(
   const member = await admin(sent.workspace);
   if (member === "forbidden") return no(member);
   if (typeof member === "string") return member;
-  const next = form.safeParse(sent.next);
   const version = z.int().min(0).safeParse(sent.basedOn);
-  if (!next.success || !version.success) return no("unread");
+  if (!version.success) return no("unread");
   try {
-    const result = await withWorkspace(member.workspaceId, (tx) =>
-      save(tx, member, next.data, version.data),
-    );
+    const result = await withWorkspace(member.workspaceId, async (tx) => {
+      const form = await formOf(tx);
+      if (typeof form === "string") return { problem: form };
+      const next = form.safeParse(sent.next);
+      return next.success
+        ? save(tx, member, next.data, version.data)
+        : "unread";
+    });
+    if (typeof result === "object") return result;
     // Both times the page shows another version than the one in force.
     if (result === "ok" || result === "changed") {
       refresh();
@@ -85,19 +96,20 @@ export async function saveSetting<V>(
  */
 export async function previewSetting<V, P>(
   what: Setting,
-  form: z.ZodType<V>,
+  formOf: FormOf<V>,
   preview: (tx: Tx, next: V, now: Date) => Promise<P>,
   sent: { workspace: unknown; next: unknown },
 ): Promise<P | Barred | null> {
   const member = await admin(sent.workspace);
   if (member === "forbidden") return null;
   if (typeof member === "string") return member;
-  const next = form.safeParse(sent.next);
-  if (!next.success) return null;
   try {
-    return await withWorkspace(member.workspaceId, (tx) =>
-      preview(tx, next.data, new Date()),
-    );
+    return await withWorkspace(member.workspaceId, async (tx) => {
+      const form = await formOf(tx);
+      if (typeof form === "string") return null;
+      const next = form.safeParse(sent.next);
+      return next.success ? preview(tx, next.data, new Date()) : null;
+    });
   } catch (e) {
     logError(`preview ${what}`, e);
     return null;

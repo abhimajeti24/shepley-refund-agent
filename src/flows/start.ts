@@ -278,9 +278,10 @@ async function closedBy(
     ...limits.volume,
     workspaceDailyCents: limits.volume.workspaceDailyCents - approved,
   };
+  // A sample case is only ever run in a sample shop, which is one of dollars.
   const held =
-    atLimit(limits, "refund", product.priceCents) ??
-    (await atVolume(tx, { ...limits, volume }, null, now));
+    atLimit(limits, "refund", product.priceCents, "USD") ??
+    (await atVolume(tx, { ...limits, volume }, null, now, "USD"));
   return held || (await stopped(tx)) ? [] : about.map((a) => a.id);
 }
 
