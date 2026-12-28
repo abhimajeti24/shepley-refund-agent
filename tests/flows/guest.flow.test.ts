@@ -586,14 +586,24 @@ describe("closing a guest shop", () => {
     expect(said(log)).toEqual([]);
   });
 
-  test("someone is answering at that moment: Postgres stops one of the two, and the shop still closes", async () => {
-    const { member } = await open();
-    const { caseId } = await asked(member);
-    // The person's transaction holds the case, as decide does. Once the closing
-    // waits for it, it needs the shop's row, which the closing holds. The
-    // closing has waited longer, so it is the one that is stopped.
-    const answering = owner.query(
-      `do $$ begin
+  // Postgres looks for a deadlock once, a second after a wait began. On a busy
+  // computer the pause below can last longer than that. Then the closing has
+  // looked too early and the person is the one stopped, which shows nothing
+  // here, so the scene is set again.
+  test(
+    "someone is answering at that moment: Postgres stops one of the two, and the shop still closes",
+    {
+      retry: 2,
+    },
+    async () => {
+      const { member } = await open();
+      const { caseId } = await asked(member);
+      // The person's transaction holds the case, as decide does. Once the closing
+      // waits for it, it needs the shop's row, which the closing holds. The
+      // closing has waited longer, so it is the one that is stopped.
+      const answering = owner
+        .query(
+          `do $$ begin
          perform 1 from cases where id = '${caseId}' for update;
          for i in 1..500 loop
            exit when exists (select 1 from pg_locks where not granted
@@ -604,20 +614,25 @@ describe("closing a guest shop", () => {
          insert into limits (workspace_id, version, "values", author)
            values ('${member.workspaceId}', 9, '{}', 'test');
        end $$`,
-    );
-    await until(async () => {
-      const { rows: free } = await owner.query(
-        "select 1 from cases where id = $1 for update skip locked",
-        [caseId],
-      );
-      expect(free).toEqual([]);
-    });
-    vi.mocked(authTransaction).mockClear();
-    await closeShop(member.userId);
-    await answering;
-    expect(authTransaction).toHaveBeenCalledTimes(2);
-    expect(await rowsOf(member)).toEqual([]);
-  });
+        )
+        .then(
+          () => "went through",
+          (e) => e.code,
+        );
+      await until(async () => {
+        const { rows: free } = await owner.query(
+          "select 1 from cases where id = $1 for update skip locked",
+          [caseId],
+        );
+        expect(free).toEqual([]);
+      });
+      vi.mocked(authTransaction).mockClear();
+      await closeShop(member.userId);
+      expect(await answering).toBe("went through");
+      expect(authTransaction).toHaveBeenCalledTimes(2);
+      expect(await rowsOf(member)).toEqual([]);
+    },
+  );
 });
 
 /** What is written down as left to do for this id. */
