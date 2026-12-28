@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
+import type { Facts } from "@/asks/asks";
 
 type Db = Pick<pg.Pool, "query">;
 type State = "closed" | "taken_over" | "waiting" | "working" | "in_doubt";
@@ -126,7 +127,16 @@ export async function caseOf(
     }
   }
   const [order = null] = orders;
-  const facts = { status: "delivered", refundedCents: 0 };
+  const facts = {
+    status: "delivered",
+    refundedCents: 1200,
+    settled: { [`${order}01`]: 1200 },
+    deliveredOn: "2026-12-01",
+    storeCreditCents: 0,
+    returnLabels: 1,
+    misfit: ["edited"],
+    hidden: false,
+  } satisfies Facts;
   await add("cases", {
     id,
     customer_id: customer,

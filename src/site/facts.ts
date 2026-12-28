@@ -146,7 +146,7 @@ export const storePromises: Promised = [
     test: "a store stays in its workspace, and the app reads no token of it",
   },
   {
-    text: "Connecting a store works once for each time an admin begins it, within ten minutes, and only for that admin.",
+    text: "Only the admin who began to connect a store can finish it, and only for their own workspace.",
     file: "tests/shopify-access.test.ts",
     test: "another admin's state is refused, and so is one for another workspace",
   },
@@ -156,9 +156,9 @@ export const storePromises: Promised = [
     test: "a store cannot speak for another one",
   },
   {
-    text: "Such a message that comes late does not end a newer connection.",
+    text: "Even then it counts only when Shopify refuses the access to the store as well. An old message that is sent again ends no connection.",
     file: "tests/shopify-webhook.test.ts",
-    test: "one triggered before the last connection changes nothing, however late it comes",
+    test: "while the access still works nothing changes, and the next try counts",
   },
   {
     text: "Nothing goes out without a person, not even a reply.",
@@ -166,7 +166,7 @@ export const storePromises: Promised = [
     test: "a person approves everything, a reply too",
   },
   {
-    text: "If an order changed in Shopify after a person said yes, the reply is held and a person is asked again. A reply that the person wrote goes out all the same.",
+    text: "If the order that a reply is about changed in Shopify after a person said yes, the reply is held and a person is asked again. Where it is not clear which order that is, nothing is compared. A reply that the person wrote goes out all the same.",
     file: "tests/store-case.test.ts",
     test: "a reply is held against the order as the person saw it, unless it is their own",
   },

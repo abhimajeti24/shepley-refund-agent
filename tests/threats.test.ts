@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { GET } from "@/app/.well-known/security.txt/route";
+import { KEPT } from "@/daily/kept";
 import { defaultLimits } from "@/gate/limits";
 import { product } from "@/lib/product";
 import { RECENT } from "@/shopify/copy";
@@ -115,7 +116,7 @@ describe("docs/THREAT-MODEL.md on a connected store", () => {
     [
       "A late or repeated message that the app was removed",
       "tests/shopify-webhook.test.ts",
-      "one triggered before the last connection changes nothing, however late it comes",
+      "with a time three days back, nothing is due at once",
     ],
     [
       "A store that hangs, to stop everybody",
@@ -167,8 +168,15 @@ describe("docs/THREAT-MODEL.md on a connected store", () => {
       "Whoever has both the database and the server's key",
       `the ${copiedOrders} newest orders of the last ${shownDays} days`,
       "It has not been tried with a real store yet.",
+      "Where it is not clear which order that is, nothing is compared",
+      "A frozen or locked store counts as connected",
+      `after ${KEPT.removedHours} hours in place of ${KEPT.lostDays} days`,
     ])
       expect(model).toContain(said);
+    // Closed, so it stands among the holes and no longer under what is open.
+    const [closed, open] = model.split("## What is left open");
+    expect(closed).toContain("**A time that nobody had signed.**");
+    expect(open).not.toContain("end a newer connection");
     expect(RECENT).toBe(60_000);
   });
 });

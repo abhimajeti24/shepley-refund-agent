@@ -525,7 +525,7 @@ export const stores = pgTable(
     connectedAt: at("connected_at"),
     /** When Shopify said that the access is gone for good. */
     lostAt: at("lost_at"),
-    /** When the app was removed in Shopify. */
+    /** When we heard that the app was removed, and Shopify refused our access. */
     removedAt: at("removed_at"),
     /** The connection that was begun last: its hash, who began it, and its end. */
     stateHash: text("state_hash"),

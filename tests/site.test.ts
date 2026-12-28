@@ -5,6 +5,7 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test, vi } from "vitest";
 import { keyLimits } from "@/api/facts";
+import { Facts } from "@/asks/asks";
 import { MOST_A_DAY } from "@/asks/mail";
 import { plans } from "@/billing/plans";
 import { billingWith } from "@/billing/razorpay";
@@ -594,6 +595,7 @@ describe("the Privacy page", () => {
         `up to ${copiedOrders} of their orders from the last ${shownDays} days`,
         "the last four digits of the card",
         "It does not ask for a street address, a phone number or notes.",
+        "Shepley no longer works on an order that Shopify shows no more, but its copy stays until the deletion below.",
         "the email addresses of up to ten customers",
       ]);
       expect(PROBE).toContain("customers(first: 10)");
@@ -609,10 +611,12 @@ describe("the Privacy page", () => {
         expect(sql).toContain(part);
       said([
         `${endedDays} days after the last thing that happened in a case that has ended`,
-        `${removedHours} hours after the shop removed the app in Shopify`,
-        `${lostDays} days after Shopify stopped letting Shepley in`,
-        "The deletion runs once a day, and goes on the next day with what it did not get to.",
-        "a case that has not ended keeps its customer's words, however old it is",
+        `${removedHours} hours after Shopify tells the site that the shop removed the app, and refuses the site's access`,
+        `${lostDays} days after Shopify says only that the access has ended, as when that message never arrives`,
+        // A frozen or locked store answers with a status that ends nothing.
+        "While the store is connected, also when Shopify has frozen it, a case that has not ended keeps its customer's words, however old it is.",
+        "The last two do not count if the shop connects again before that.",
+        "The deletion runs once a day, and what it does not get to goes some days later.",
       ]);
       expect(privacy).not.toMatch(/at the latest/i);
     });
@@ -621,16 +625,52 @@ describe("the Privacy page", () => {
       said([
         "This stays until the shop deletes its workspace:",
         "what was proposed and done, with the amount, the number of the order and its items",
-        "who decided what and when",
+        "how the order stood when Shepley asked: its state, the day it was delivered, and what had been refunded or given for it",
+        "who decided what and when, and why Shepley asked",
         "the customer's number at Shopify and since when the store has known them",
         "an order on which Shepley did something for a case, with its items, parcels and refunds and the last four digits of the card",
-        "It can quote a customer.",
-        "It stays until the workspace is deleted, also when the shop has stopped using it.",
+        "It can quote a customer, and stays until the workspace is deleted, also when the shop has stopped using it.",
       ]);
+      // How the order stood is in the question and in the event of its answer.
+      // Whatever is added to it, the page has to say first.
+      expect(Object.keys(Facts.shape).sort()).toEqual([
+        "deliveredOn",
+        "hidden",
+        "misfit",
+        "orderNumber",
+        "refundedCents",
+        "returnLabels",
+        "settled",
+        "status",
+        "storeCreditCents",
+      ]);
+      expect(sql).toMatch(/WHEN 'decision' THEN data - 'reason'\r?\n/);
+      expect(sql).not.toMatch(/facts = /);
       // Nothing in the app deletes an answer.
       expect(source("drizzle/0012_answers_security.sql")).not.toMatch(
         /GRANT[^;]*DELETE/i,
       );
+    });
+
+    test("who can read a customer's words, and who stores them", () => {
+      said([
+        "Everyone who works in the shop's workspace can read this, and so can the site's owner.",
+        "An admin can download the messages, the addresses they came from and the replies.",
+        "If the shop's own system sent the message, it can ask for the subject and the reply.",
+        "Neon and Vercel store all of this for the site, and can hold a copy for a short time after it is deleted.",
+      ]);
+      expect(source("src/leaving/export.ts")).toMatch(
+        /from: cases\.fromEmail,\s+subject: cases\.subject,\s+message: cases\.message,/,
+      );
+      const api = source("src/api/cases.ts");
+      expect(api).toContain("subject: found.subject");
+      expect(api).not.toMatch(/cases\.(message|fromEmail)/);
+      const html = renderToStaticMarkup(createElement(Privacy));
+      const part = html.slice(html.indexOf('id="store"'));
+      expect(part.slice(0, part.indexOf("</section>"))).toContain(
+        'href="#hosts"',
+      );
+      expect(html).toContain('id="hosts"');
     });
 
     test("whom to ask, and who gets none of it", () => {
@@ -656,6 +696,19 @@ describe("README.md and SECURITY.md", () => {
     const named = security.match(/(tests|e2e)\/[\w/.-]+\.ts/g) ?? [];
     expect(named.length).toBeGreaterThan(50);
     for (const file of named) expect(existsSync(file), file).toBe(true);
+  });
+
+  test("they say how long a customer's words are kept, as the code has it", () => {
+    const { endedDays, removedHours, lostDays } = KEPT;
+    expect(start).toContain(
+      `A customer's name and messages are deleted ${endedDays} days after a case ended, or sooner if the shop leaves.`,
+    );
+    expect(security).toContain(
+      `${endedDays} days after the last thing that happened in a case that has ended, ${removedHours} hours after Shopify said that the app was removed and refused the access, or ${lostDays} days after Shopify said only that the access has ended`,
+    );
+    expect(readFileSync("docs/PLAN.md", "utf8")).toContain(
+      `${endedDays} days after a case ended, ${removedHours} hours after Shopify said that the app was removed and refused the access, ${lostDays} days after it said only that the access has ended`,
+    );
   });
 
   test("they say of mails and of deleting what the code does", () => {

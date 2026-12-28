@@ -194,9 +194,9 @@ A shop can be invited to connect its Shopify store. None has been invited yet, a
 |---|---|
 | The access to a store is encrypted in the database, with a key that is not in it. The role that reads the shops' data cannot read it | `tests/shopify-access.test.ts`, `tests/tenancy.test.ts` |
 | Only an admin with a sign-in from the last 24 hours can connect the store, and only the one that the workspace was made for | `tests/shopify-access.test.ts` |
-| Only Shopify's signed message for this store ends its connection. The access is deleted at once | `tests/shopify-webhook.test.ts` |
+| A message that the app was removed counts only when it has Shopify's signature for this store, and Shopify refuses the access as well. The access is deleted then. It is also deleted when Shopify says without such a message that it has ended. A store that is frozen or locked stays connected | `tests/shopify-webhook.test.ts`, `tests/shopify-access.test.ts` |
 | Nothing goes out without a person, not even a reply. Shepley cannot refund or change an order there yet | `tests/store-case.test.ts` |
-| A customer's name, address and messages are deleted 90 days after the last thing that happened in a case that has ended, 48 hours after the app was removed, or 30 days after the access was lost. That runs once a day, so it can be some days more | `tests/blank.test.ts`, `tests/daily.test.ts` |
+| A customer's name, address and messages are deleted 90 days after the last thing that happened in a case that has ended, 48 hours after Shopify said that the app was removed and refused the access, or 30 days after Shopify said only that the access has ended, as when that message never arrives. The deletion runs once a day, so it can be some days more | `tests/blank.test.ts`, `tests/daily.test.ts` |
 | No name, address, token or answer of Shopify is in the logs | `tests/shopify-access.test.ts`, `tests/store-case.test.ts` |
 
 ## What to expect from the design
@@ -221,7 +221,7 @@ A shop can be invited to connect its Shopify store. None has been invited yet, a
 | A draft that names a clause the shop wrote itself goes to a person, unless it only sends a reply | `tests/gate.test.ts` |
 | A customer's message cannot write a clause into the policy | `tests/poisoning.test.ts` |
 | A case keeps the policy it opened under. The gate reads the newest limits, also for a case already open, and again right before an action goes out that no person approved | `tests/flows/case.flow.test.ts` |
-| Right before an action goes out, the order is compared once more with what it was when a person or the gate allowed the action. If it changed, nothing goes out and a person is asked. A plain reply is not compared, but in a shop with a connected store | `tests/executor.test.ts`, `tests/flows/case.flow.test.ts` |
+| Right before an action goes out, the order is compared once more with what it was when a person or the gate allowed the action. If it changed, nothing goes out and a person is asked. A plain reply is compared only in a shop with a connected store, and there only where it is clear which order it is about | `tests/executor.test.ts`, `tests/flows/case.flow.test.ts` |
 | The app cannot change or delete a saved answer's words, actions or conditions: the database refuses | `tests/answers.test.ts`, `tests/tenancy.test.ts` |
 | One workspace cannot see, use or change another's saved answers | `tests/tenancy.test.ts`, `tests/save-answer.test.ts` |
 | A saved answer does not get past a flagged message, the Checker's objection or an earlier "no". Nor, unless the draft only sends a reply, past a limit, a clause the shop wrote itself, a missing fact or unusual volume | `tests/gate.test.ts` |
