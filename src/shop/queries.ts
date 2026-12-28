@@ -1,4 +1,4 @@
-import { and, desc, eq, lt, sum } from "drizzle-orm";
+import { and, desc, eq, lt, sql, sum } from "drizzle-orm";
 import type { Tx } from "@/db/client";
 import {
   shopActions,
@@ -32,6 +32,14 @@ const sameCustomer = and(
   eq(shopCustomers.id, shopOrders.customerId),
 );
 
+/**
+ * Today's price of one, which may differ from what was paid. Null when nobody
+ * knows it. A copied line has its own, taxed as the line was.
+ */
+export const priceToday = sql<
+  number | null
+>`coalesce(${shopOrderLines.todayCents}, ${shopProducts.priceCents})`;
+
 /** Newest first. `next` is the cursor for the following page, or null on the last one. */
 export async function listOrders(
   tx: Tx,
@@ -61,6 +69,8 @@ export async function getOrder(tx: Tx, number: number) {
       id: shopOrders.id,
       ...orderRow,
       cardLast4: shopOrders.cardLast4,
+      misfit: shopOrders.misfit,
+      hidden: shopOrders.hidden,
       customer: {
         id: shopCustomers.id,
         name: shopCustomers.name,
@@ -80,8 +90,7 @@ export async function getOrder(tx: Tx, number: number) {
       finalSale: shopProducts.finalSale,
       quantity: shopOrderLines.quantity,
       unitCents: shopOrderLines.unitCents,
-      /** Today's price, which may differ from what was paid. */
-      priceCents: shopProducts.priceCents,
+      priceCents: priceToday,
     })
     .from(shopOrderLines)
     .innerJoin(

@@ -10,8 +10,7 @@ import { connectAction } from "./connect-action";
 
 const problems = new Map<string, string>(
   Object.entries({
-    expired:
-      "That attempt is over. It took too long, or a newer one began. Start again.",
+    expired: "That attempt is over. Start again.",
     not_yours: "That answer was not from your store, so nothing was connected.",
     refused: "Shopify did not accept the connection. Try again.",
     currency:
@@ -80,7 +79,7 @@ export function StoreCard({
   const says = {
     new: off
       ? "Shepley isn't set up for this store yet."
-      : `Connect ${address}, and Shepley can read the orders of the people who write to you. Shopify also asks you to let it change orders, which it doesn't do yet.`,
+      : `Connect ${address}, and Shepley can read the orders of the people who write to you. Shopify also asks you to let Shepley change orders, which it doesn't do yet.`,
     connected: `Connected to ${address}.`,
     // Where there is no button, nothing about connecting again.
     lost: `Shopify no longer lets Shepley in. Cases go to a person${off ? "" : " until you connect again"}.`,

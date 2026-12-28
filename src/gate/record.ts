@@ -13,6 +13,7 @@ import { plural } from "@/lib/format";
 import { daysBetween, type OpenQuestion } from "@/memory/questions";
 import type { Proposal } from "@/shop/actions";
 import type { Days } from "@/shop/policy";
+import { priceToday } from "@/shop/queries";
 import { dollars } from "./limits";
 
 type Action = Exclude<Proposal["action"], "reply_only">;
@@ -54,7 +55,7 @@ async function recordOf(tx: Tx, caseId: string, orderNumber: number) {
       id: shopOrderLines.id,
       quantity: shopOrderLines.quantity,
       paid: shopOrderLines.unitCents,
-      today: shopProducts.priceCents,
+      today: priceToday,
       finalSale: shopProducts.finalSale,
     })
     .from(shopOrderLines)
@@ -199,10 +200,12 @@ export async function offRecord(
     if (record.ordered > days.priceClaimDays)
       return `A price difference can be claimed within ${plural(days.priceClaimDays, "day")} of ordering. This is day ${record.ordered}.`;
     const { credited } = record;
-    const fell = record.lines.reduce(
-      (sum, l) => sum + Math.max(0, l.paid - l.today) * l.kept,
-      0,
-    );
+    let fell = 0;
+    for (const l of record.lines) {
+      if (l.today === null)
+        return "I can't compare today's price of an item in this order with the price paid, so a person decides.";
+      fell += Math.max(0, l.paid - l.today) * l.kept;
+    }
     const on = record.lines.some((l) => l.kept < l.quantity)
       ? "the items still kept"
       : "this order";

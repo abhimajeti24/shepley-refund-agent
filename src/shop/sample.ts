@@ -11,11 +11,12 @@ type Row<T extends { $inferInsert: object }> = Omit<
   "workspaceId"
 >;
 export type SampleShop = {
-  products: Row<typeof shopProducts>[];
+  // Nothing is missing here that a copied order may lack.
+  products: (Row<typeof shopProducts> & { sku: string; priceCents: number })[];
   customers: Row<typeof shopCustomers>[];
   orders: Row<typeof shopOrders>[];
   lines: Row<typeof shopOrderLines>[];
-  shipments: Row<typeof shopShipments>[];
+  shipments: (Row<typeof shopShipments> & { dueAt: Date })[];
 };
 
 const DAY = 86_400_000;

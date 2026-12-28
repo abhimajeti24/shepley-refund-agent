@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt, lte } from "drizzle-orm";
+import { and, eq, gt, lte, sql } from "drizzle-orm";
 import type { Member } from "@/auth/guard";
 import { organization } from "@/db/auth-schema";
 import {
@@ -291,6 +291,8 @@ async function tokenOf(
   const renewal = renewalTransaction(async (tx) => {
     // The connection came too late, and nobody waits for this any more.
     signal.throwIfAborted();
+    // Nor may it wait for the row for longer than a call lasts.
+    await tx.execute(sql`select set_config('lock_timeout', '8000', true)`);
     const [now] = await tokensIn(tx, workspaceId).for("update");
     const renewed = goodIn(now, refused);
     if (renewed) return renewed;
@@ -323,7 +325,12 @@ async function tokenOf(
       .set({ ...deleted, lostAt: asked })
       .where(ofShop(workspaceId));
     return null;
-  }).catch(dropData);
+  }).catch((e) =>
+    // It waited too long for the row.
+    e.cause?.code === "55P03"
+      ? Promise.reject(new ShopifyDown("Another renewal took too long"))
+      : dropData(e),
+  );
   const token = await within(signal, renewal);
   // Not in there, where it would undo what was written down.
   if (!token) throw new ShopifyGone("Shopify refused: invalid_grant");

@@ -50,7 +50,7 @@ function approveLabel(p: Proposal, named: boolean) {
 function inWords(p: Proposal, cardLast4: string | null) {
   const order = `order ${p.orderNumber}`;
   return {
-    refund: `Refund ${money(p.amountCents)} to the card ending ${cardLast4 ?? "on file"}`,
+    refund: `Refund ${money(p.amountCents)} to ${cardLast4 ? `the card ending ${cardLast4}` : "the original payment method"}`,
     store_credit: `Give ${money(p.amountCents)} in store credit`,
     replacement: `Send a replacement for ${order}`,
     return_label: `Send a return label for ${order}`,
@@ -114,6 +114,7 @@ export function Decide({
   wouldDo: string;
   /** The clauses the proposal rests on, each with its words. */
   cited: string[];
+  /** Null when the order was paid in another way, or Shopify does not say. */
   cardLast4: string | null;
   level: 2 | 3;
   /** Why nobody can answer here, if so. */

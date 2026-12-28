@@ -92,7 +92,9 @@ async function ownOrders(
   const orders = await tx
     .select()
     .from(shopOrders)
-    .where(eq(shopOrders.customerId, customerId))
+    .where(
+      and(eq(shopOrders.customerId, customerId), eq(shopOrders.hidden, false)),
+    )
     .orderBy(
       ...(chosen === null ? [] : [desc(eq(shopOrders.number, chosen))]),
       // Without a number this is the constant false, which Postgres cannot sort by.

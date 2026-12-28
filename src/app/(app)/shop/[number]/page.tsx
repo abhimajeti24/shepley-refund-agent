@@ -54,6 +54,11 @@ export default async function Order({ params }: PageProps<"/shop/[number]">) {
             Order {order.number}
           </h1>
           <p>{statusWords[order.status]}</p>
+          {order.hidden && (
+            <p className="basis-full">
+              This order was not in the last copy from Shopify.
+            </p>
+          )}
         </header>
         <Dates order={order} />
         <Lines order={order} />
@@ -62,25 +67,43 @@ export default async function Order({ params }: PageProps<"/shop/[number]">) {
             {order.customer.name}
             <span className="block break-words">{order.customer.email}</span>
           </Fact>
-          <Fact name="Paid with">Card ending {order.cardLast4}</Fact>
+          <Fact name="Paid with">
+            {order.cardLast4
+              ? `Card ending ${order.cardLast4}`
+              : order.misfit?.some((m) => m === "unpaid" || m === "not_online")
+                ? NOT_GIVEN
+                : "Paid online"}
+          </Fact>
         </dl>
       </article>
     </>
   );
 }
 
+const NOT_GIVEN = "Not given by Shopify";
+
 /** Due next to delivered: most questions about a return start with those two. */
-function Dates({ order: { orderedAt, shipment } }: { order: OrderDetail }) {
-  const late = shipment
-    ? daysLate(shipment.dueAt, shipment.deliveredAt ?? new Date())
-    : 0;
+function Dates({
+  order: { orderedAt, shipment, status },
+}: {
+  order: OrderDetail;
+}) {
+  const { dueAt, deliveredAt } = shipment ?? {};
+  // It came, but nobody knows when, so nobody knows whether it was late.
+  const undated = !!shipment && !deliveredAt && status === "delivered";
+  const late =
+    dueAt && !undated ? daysLate(dueAt, deliveredAt ?? new Date()) : 0;
   return (
     <dl className={`grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4 ${band}`}>
       <Fact name="Ordered">{day(orderedAt)}</Fact>
-      <Fact name="Courier">{shipment?.carrier ?? "Not chosen yet"}</Fact>
-      <Fact name="Due">{shipment ? day(shipment.dueAt) : "Not set yet"}</Fact>
+      <Fact name="Courier">
+        {shipment ? (shipment.carrier ?? NOT_GIVEN) : "Not chosen yet"}
+      </Fact>
+      <Fact name="Due">
+        {dueAt ? day(dueAt) : shipment ? NOT_GIVEN : "Not set yet"}
+      </Fact>
       <Fact name="Delivered">
-        {shipment?.deliveredAt ? day(shipment.deliveredAt) : "Not yet"}
+        {deliveredAt ? day(deliveredAt) : undated ? NOT_GIVEN : "Not yet"}
         {late > 0 && (
           <strong className="block font-semibold">
             {late} {late === 1 ? "day" : "days"} late
@@ -122,9 +145,11 @@ function Lines({ order }: { order: OrderDetail & { creditCents: number } }) {
           <tr key={line.id} className="align-top">
             <td className={firstCell}>
               {line.name}
-              <span className="block font-mono text-sm text-slate">
-                {line.sku}
-              </span>
+              {line.sku && (
+                <span className="block font-mono text-sm text-slate">
+                  {line.sku}
+                </span>
+              )}
               {line.finalSale && (
                 <span className="block text-sm">Final sale</span>
               )}

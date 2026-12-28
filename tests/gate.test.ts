@@ -9,6 +9,7 @@ import {
   cases,
   limits,
   shopActions,
+  shopOrderLines,
   shopOrders,
   shopProducts,
 } from "@/db/schema";
@@ -792,6 +793,12 @@ describe("what the order's own record does not bear out", () => {
   const oneStove = [{ lineId: "o1-stove", quantity: 1 }];
   const labelled =
     "A return label was already sent for this item, so a person decides what is still due.";
+  const hatUnknown = async (tx: Tx) => {
+    await tx
+      .update(shopProducts)
+      .set({ priceCents: null })
+      .where(eq(shopProducts.id, "hat"));
+  };
   const finalHat = async (tx: Tx) => {
     await tx
       .update(shopProducts)
@@ -1049,6 +1056,29 @@ describe("what the order's own record does not bear out", () => {
       credit(1),
       stoveAt(5000),
       "The price difference on this order comes to $0.00, and the draft gives $0.01.",
+    ],
+    [
+      "a difference on an order with an item whose price of today nobody knows",
+      {},
+      credit(800),
+      both(stoveAt(3500), hatUnknown),
+      "I can't compare today's price of an item in this order with the price paid, so a person decides.",
+    ],
+    [
+      "today's price of the line itself, which counts before that of its product",
+      {},
+      credit(800),
+      both(hatUnknown, async (tx) => {
+        await tx
+          .update(shopOrderLines)
+          .set({ todayCents: 3500 })
+          .where(eq(shopOrderLines.id, "o1-stove"));
+        await tx
+          .update(shopOrderLines)
+          .set({ todayCents: 2400 })
+          .where(eq(shopOrderLines.id, "o1-hat"));
+      }),
+      null,
     ],
     [
       "the same difference a second time",
