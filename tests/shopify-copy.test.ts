@@ -232,7 +232,7 @@ describe("the first copy", () => {
     expect(s.it.calls).toEqual([]);
   });
 
-  test("an order the shop refunded itself goes when its customer does, and a later ticket brings both back", async () => {
+  test("an order the shop refunded itself goes when its customer does, and a later ticket brings back what Shopify still shows", async () => {
     const order = orderAtShopify();
     refundAt(order, "23.33", 1);
     const s = await store(order);
@@ -583,6 +583,63 @@ describe("several at once", () => {
     again.letGo();
     await nobody;
     expect(await customerOf(s, s.caseId)).toBe("2");
+  });
+
+  test("a customer whose old case is blanked right after a look at them keeps their name for the new case", async () => {
+    const s = await store(orderAtShopify());
+    const next = await ticketFrom(s, "mara@example.com");
+    const { held, letGo } = holdNext("OneOrder");
+    const early = copyFor(s.workspaceId, next);
+    await held;
+    // A later copy is stored first, so the early one writes no customer.
+    await s.copy();
+    await owner.query(
+      "update cases set state = 'closed', created_at = now() - interval '91 days' where id = $1",
+      [s.caseId],
+    );
+    /** Until this many wait for that connection. */
+    const waiting = (pid: number) =>
+      vi.waitFor(async () => {
+        const { rowCount } = await owner.query(
+          "select from pg_stat_activity where $1 = any (pg_blocking_pids(pid))",
+          [pid],
+        );
+        expect(rowCount).toBe(1);
+      });
+    // Whoever holds the new case stops the copy between its look and its next step.
+    let blanking: Promise<unknown> | undefined;
+    await owner.connect().then(async (client) => {
+      try {
+        await client.query("begin");
+        await client.query("select from cases where id = $1 for update", [
+          next,
+        ]);
+        const { rows } = await client.query("select pg_backend_pid() pid");
+        letGo();
+        await waiting(rows[0].pid);
+        const [{ pid: copying }] = (
+          await owner.query(
+            "select pid from pg_stat_activity where $1 = any (pg_blocking_pids(pid))",
+            [rows[0].pid],
+          )
+        ).rows;
+        blanking = withWorkspace(s.workspaceId, (tx) =>
+          tx.execute(sql`select blank_case(${s.caseId})`),
+        );
+        // It waits for the copy, or it is through already.
+        await Promise.race([blanking, waiting(copying)]);
+      } finally {
+        await client.query("rollback");
+        client.release();
+      }
+    });
+    await Promise.all([early, blanking]);
+    expect(await customerOf(s, next)).toBe("1");
+    const { shop_customers, shop_orders } = await rowsIn(s);
+    expect(shop_customers).toMatchObject([
+      { id: "1", name: "Mara Example", email: "mara@example.com" },
+    ]);
+    expect(shop_orders).toHaveLength(1);
   });
 
   test("two of one case, and many of several people with the same products, all end the same", async () => {
