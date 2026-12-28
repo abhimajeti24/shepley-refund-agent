@@ -315,7 +315,7 @@ test("the script says why it got no connection, without the password", async () 
   expect(code).toBe(1);
 });
 
-test("the script adds, lists and removes, and refuses what is no address", async () => {
+test("the script adds, lists and removes", async () => {
   const { hostname, pathname, password } = new URL(
     process.env.AUTH_DATABASE_URL as string,
   );
@@ -347,21 +347,27 @@ test("the script adds, lists and removes, and refuses what is no address", async
     `${database}No invitation for ${email}\n`,
   );
 
-  for (const words of [
-    ["kim"],
-    // Not the same as nothing, which would list everyone.
-    [""],
-    ["--remove"],
-    [email, "kim"],
-    ["--all"],
-  ]) {
-    const { code, said } = await script(...words);
-    expect(code, words.join(" ")).toBe(1);
-    expect(said).toMatch(/^invite: .+\n$/);
-  }
-  expect(await live.link.mayGetLink(email)).toBe(false);
   for (const { said } of [added, all, removed])
     expect(said).not.toContain(password);
+});
+
+test("the script refuses what is no address", async () => {
+  const email = newEmail("kim");
+  await Promise.all(
+    [
+      ["kim"],
+      // Not the same as nothing, which would list everyone.
+      [""],
+      ["--remove"],
+      [email, "kim"],
+      ["--all"],
+    ].map(async (words) => {
+      const { code, said } = await script(...words);
+      expect(code, words.join(" ")).toBe(1);
+      expect(said).toMatch(/^invite: .+\n$/);
+    }),
+  );
+  expect(await live.link.mayGetLink(email)).toBe(false);
 });
 
 test("the script says that an account stays", async () => {
