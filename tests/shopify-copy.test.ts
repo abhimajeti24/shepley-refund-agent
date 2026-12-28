@@ -26,7 +26,7 @@ import { checkProposal, type Proposal, saveProposal } from "@/shop/actions";
 import { removed } from "@/shopify/access";
 import { ShopifyDenied, ShopifyDown, ShopifyGone } from "@/shopify/calls";
 import { copyFor } from "@/shopify/copy";
-import { WORDS } from "../e2e/shopify-stand-in";
+import { refundAtShopify, WORDS } from "../e2e/shopify-stand-in";
 import { newEmail, signIn } from "./helpers/auth";
 import { owner } from "./helpers/db";
 import { shop as sampleShop } from "./helpers/shop";
@@ -129,20 +129,20 @@ const hidden = async (shop: Shop) =>
   Object.fromEntries(
     (await rowsIn(shop)).shop_orders.map((o) => [o.number, o.hidden]),
   );
-/** Refunds this much of an order in Shopify, for these hats. */
-function refundAt(order: Order, text: string, hats = 0) {
-  order.displayFinancialStatus = "PARTIALLY_REFUNDED";
-  order.totalRefundedSet = amount(text);
-  order.refunds.push({
-    id: `gid://shopify/Refund/${order.number}${order.refunds.length}`,
-    createdAt: "2026-12-12T09:00:00Z",
-    totalRefundedSet: amount(text),
-    refundLineItems: {
-      nodes: hats
-        ? [{ quantity: hats, lineItem: { id: order.lineItems.nodes[1].id } }]
-        : [],
-    },
-  });
+/** Staff refund this much of an order in Shopify, for these hats. */
+function refundAt(order: Order, text: string, hats = 0, payment = "SUCCESS") {
+  if (payment === "SUCCESS") {
+    order.displayFinancialStatus = "PARTIALLY_REFUNDED";
+    order.totalRefundedSet = amount(text);
+  }
+  order.refunds.push(
+    refundAtShopify(
+      order.number * 10 + order.refunds.length,
+      text,
+      [payment],
+      hats ? [{ lineId: `${order.number}02`, quantity: hats }] : [],
+    ),
+  );
 }
 
 describe("the first copy", () => {
@@ -372,22 +372,64 @@ describe("a later copy", () => {
     expect(rows.shop_orders).toMatchObject([{ refunded_cents: 700 }]);
     expect(refund.id).toMatch(/10070$/);
   });
+
+  test("a refund is there once its money went back, and not before", async () => {
+    const order = orderAtShopify();
+    refundAt(order, "23.33", 1, "PENDING");
+    const s = await store(order);
+    const now = async () => {
+      await s.copy();
+      const { shop_orders, shop_actions } = await rowsIn(s);
+      return [shop_orders[0].misfit, shop_actions.map((a) => a.id)];
+    };
+    expect(await now()).toEqual([["refund_open"], []]);
+    expect(
+      await tool(s.workspaceId, s.caseId, "get_order", { orderNumber: 1007 }),
+    ).toMatchObject({
+      earlierActions: [],
+      lines: [{ alreadySettled: 0 }, { alreadySettled: 0 }],
+    });
+    // It goes through.
+    order.refunds = [];
+    refundAt(order, "23.33", 1);
+    expect(await now()).toEqual([null, ["10070"]]);
+    expect(await now()).toEqual([null, ["10070"]]);
+    // Another one fails, and staff make it again.
+    refundAt(order, "23.33", 1, "FAILURE");
+    refundAt(order, "23.33", 1);
+    order.totalRefundedSet = amount("46.66");
+    expect(await now()).toEqual([["refund_open"], ["10070", "10072"]]);
+    expect(
+      await tool(s.workspaceId, s.caseId, "get_order", { orderNumber: 1007 }),
+    ).toMatchObject({ lines: [{ alreadySettled: 0 }, { alreadySettled: 2 }] });
+  });
 });
 
 describe("whose orders", () => {
-  test("nobody in Shopify has this address: no customer, and what there was is hidden", async () => {
+  test("nobody in Shopify has this address: the case has no customer, and nothing else changes", async () => {
     const s = await store(orderAtShopify());
     await s.copy();
+    // Whoever it was still exists, with another address and another case.
+    const other = await ticketFrom(s, "mara@example.com");
+    const copiedAt = async () =>
+      (
+        await owner.query(
+          "select copied_at from shop_customers where workspace_id = $1",
+          [s.workspaceId],
+        )
+      ).rows;
+    const before = [await rowsIn(s), await copiedAt()];
     s.it.customers = [{ email: "new-address@example.com" }];
     expect(await s.copy()).toBe("copied");
     expect(await customerOf(s, s.caseId)).toBeNull();
-    expect(await hidden(s)).toEqual({ 1007: true });
+    expect([await rowsIn(s), await copiedAt()]).toEqual(before);
+    expect(await customerOf(s, other)).toBe("1");
     // And once more, now that the case has no customer.
     expect(await s.copy(60_000)).toBe("copied");
+    expect(await customerOf(s, s.caseId)).toBeNull();
     s.it.customers = [{ email: "mara@example.com" }];
     await s.copy();
     expect(await customerOf(s, s.caseId)).toBe("1");
-    expect(await hidden(s)).toEqual({ 1007: false });
   });
 
   test("an address that is another customer's now leads to that one's orders", async () => {
@@ -487,16 +529,20 @@ describe("several at once", () => {
     await early;
     expect(await customerOf(s, s.caseId)).toBe("1");
     expect(await hidden(s)).toEqual({ 1007: false });
-    // The other way round: whoever was found before is not there now.
+    // Nor when the later one found somebody else.
     vi.unstubAllGlobals();
-    const again = holdNext("OneOrder");
-    const found = s.copy();
-    await again.held;
+    const again = holdNext("Sender");
     s.it.customers = [];
+    const nobody = s.copy();
+    await again.held;
+    s.it.customers = [
+      { email: "tom@example.com" },
+      { email: "mara@example.com" },
+    ];
     await s.copy();
     again.letGo();
-    await found;
-    expect(await hidden(s)).toEqual({ 1007: true });
+    await nobody;
+    expect(await customerOf(s, s.caseId)).toBe("2");
   });
 
   test("two of one case, and many of several people with the same products, all end the same", async () => {
@@ -744,9 +790,35 @@ describe("what reads the copied orders", () => {
       dueOn: null,
       daysSinceDue: null,
       deliveredOn: "2026-12-09",
-      deliveredLate: false,
+      deliveredLate: null,
       lines: [{ priceTodayCents: null }, { sku: null }],
     });
+  });
+
+  test("nobody tells the crew that a parcel was on time when a date is missing", async () => {
+    const order = orderAtShopify();
+    const [parcel] = order.fulfillments;
+    const s = await store(order);
+    const late = async (change: Partial<typeof parcel>) => {
+      Object.assign(parcel, change);
+      await s.copy();
+      const { deliveredLate } = await tool(
+        s.workspaceId,
+        s.caseId,
+        "get_order",
+        { orderNumber: 1007 },
+      );
+      return deliveredLate;
+    };
+    const [dueAt, cameAt] = [parcel.estimatedDeliveryAt, parcel.deliveredAt];
+    expect(await late({})).toBe(true);
+    expect(await late({ estimatedDeliveryAt: cameAt })).toBe(false);
+    expect(await late({ estimatedDeliveryAt: null })).toBeNull();
+    expect(await late({ deliveredAt: null })).toBeNull();
+    expect(await late({ estimatedDeliveryAt: dueAt })).toBeNull();
+    // It has not come, so it did not come late.
+    expect(await late({ displayStatus: "IN_TRANSIT" })).toBe(false);
+    expect(await late({ estimatedDeliveryAt: null })).toBe(false);
   });
 
   const refundHat: Proposal = {
@@ -780,12 +852,12 @@ describe("what reads the copied orders", () => {
           found: [],
           wouldDo: "",
         });
-        const orders = (await askDetail(tx, id, true))?.orders;
+        const detail = await askDetail(tx, id, true);
         await tx
           .update(cases)
           .set({ state: "working" })
           .where(eq(cases.id, s.caseId));
-        return orders?.map((o) => o.number);
+        return detail?.noOrder ?? detail?.orders.map((o) => o.number);
       });
     expect(await check(s, refundHat)).toEqual({ ok: true });
     expect(await chosen()).toEqual([1008, 1007]);
@@ -802,6 +874,11 @@ describe("what reads the copied orders", () => {
     });
     expect(await check(s, reply)).toEqual({ ok: true });
     expect(await chosen()).toEqual([1008]);
+    s.it.orders = [];
+    await s.copy();
+    expect(await chosen()).toBe(
+      "None of this customer's orders were in the last copy from Shopify.",
+    );
   });
 
   test("on an order that does not fit only a reply is possible, and the first reason is told", async () => {
@@ -881,10 +958,13 @@ describe("what reads the copied orders", () => {
     );
     expect(missing).toContain("Paid online");
     expect(missing).not.toContain("late");
-    // Nothing is said of a card, nor that it was paid online when it was not.
+    // Nor that it was paid online when it was not.
+    order.displayFinancialStatus = "PENDING";
+    await s.copy();
+    expect(await page(s)).toContain("Paid with Not paid in full");
     order.sourceName = "pos";
     await s.copy();
-    expect(await page(s)).toContain("Paid with Not given by Shopify");
+    expect(await page(s)).toContain("Paid with Not paid online");
 
     s.it.orders = [];
     await s.copy();

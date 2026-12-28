@@ -149,7 +149,10 @@ async function whyNoOrder(
   { customerId, fromEmail }: { customerId: string | null; fromEmail: string },
 ): Promise<string> {
   if (customerId)
-    return "This customer has no orders, so there is none to change.";
+    // They were left out above, so any that there are, are hidden.
+    return (await tx.$count(shopOrders, eq(shopOrders.customerId, customerId)))
+      ? "None of this customer's orders were in the last copy from Shopify."
+      : "This customer has no orders, so there is none to change.";
   const same = await tx.$count(
     shopCustomers,
     sql`lower(${shopCustomers.email}) = lower(${fromEmail})`,

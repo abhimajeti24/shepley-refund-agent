@@ -157,7 +157,13 @@ async function orderInFull(
     daysSinceDue: due && daysBetween(due, now),
     deliveredOn: delivered && isoDay(delivered),
     daysSinceDelivered: delivered && daysBetween(delivered, now),
-    deliveredLate: !!due && !!delivered && daysBetween(due, delivered) > 0,
+    // Null when it came and a date is missing: on time is nothing to guess.
+    deliveredLate:
+      due && delivered
+        ? daysBetween(due, delivered) > 0
+        : order.status === "delivered"
+          ? null
+          : false,
     totalCents: order.totalCents,
     refundedCents: order.refundedCents,
     earlierActions: earlier.map(({ createdAt, ...action }) => ({
