@@ -478,6 +478,7 @@ test("a store stays in its workspace, and the app reads no token of it", async (
     state: "new",
     currency: null,
     policyConfirmedAt: null,
+    policyConfirmedBy: null,
   });
   expect(await confirm(ws)).toBe(1);
   expect((await withWorkspace(ws, storeOf))?.policyConfirmedAt).toEqual(

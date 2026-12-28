@@ -69,6 +69,8 @@ test.describe("signed in", () => {
     ["/policy", "Policy"],
     ["/keys", "API keys"],
     ["/plan", "Plan"],
+    // The orders of a sample shop are made up, so nobody types a ticket there.
+    ["/cases/new", "Page not found"],
     ["/nothing-here", "Page not found"],
   ])
     test(path, async ({ page }) => {

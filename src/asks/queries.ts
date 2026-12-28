@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { arrival } from "@/api/arrival";
 import type { Tx } from "@/db/client";
 import {
   asks,
@@ -32,7 +33,7 @@ export const stillWaits = and(
  * What waits on a person, oldest first.
  * ponytail: all of it, without pages. A ticket is only taken while the open
  * cases and the closed ones of the month are below the plan's number, so at most
- * 250 of these came through the API. Samples count nowhere: a person presses for
+ * 250 of these came in as tickets. Samples count nowhere: a person presses for
  * each, and nothing bounds them in a shop that is not a guest's. If a shop ever
  * piles them up, a limit belongs on the samples.
  */
@@ -179,7 +180,7 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
       customerId: cases.customerId,
       copiedAt: shopCustomers.copiedAt,
       fromEmail: cases.fromEmail,
-      viaApi: sql<boolean>`${cases.idempotencyKey} is not null`,
+      arrived: arrival,
       customer: sql<string>`coalesce(${shopCustomers.name}, ${cases.fromEmail})`,
     })
     .from(asks)

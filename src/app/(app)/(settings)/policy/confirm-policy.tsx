@@ -1,0 +1,90 @@
+"use client";
+
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Button } from "@/components/button";
+import { useBeforeScripts } from "@/components/use-before-scripts";
+import { ifLost } from "../../answers/buttons";
+import { note } from "../setting";
+import { SignInAgain } from "../sign-in-again";
+import { confirmPolicyAction } from "./actions";
+
+const again = <SignInAgain what="policy" to="confirm the policy" newTab />;
+/** Why a press confirmed nothing. */
+const cannot: Record<
+  Exclude<Awaited<ReturnType<typeof confirmPolicyAction>>, "ok">,
+  ReactNode
+> = {
+  stale: again,
+  forbidden: "Only an admin can confirm the policy.",
+  elsewhere:
+    "You are signed in to another workspace now. Reload the page to see its policy.",
+  changed: "The policy has changed since you opened this page. Read it again.",
+  failed: "Something went wrong. Try again.",
+};
+
+/** Until an admin of a store has said that the policy is theirs, and then who did. */
+export function ConfirmPolicy({
+  workspace,
+  version,
+  confirmed,
+}: {
+  workspace: string;
+  /** The version this page shows. */
+  version: number;
+  /** Who confirmed it and when, in a sentence. Null until somebody has. */
+  confirmed: string | null;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [came, setCame] =
+    useState<Awaited<ReturnType<typeof confirmPolicyAction>>>();
+  const unready = useBeforeScripts();
+  const said = useRef<HTMLParagraphElement>(null);
+  // The button that had the focus is gone then.
+  const answered = came === "ok" || came === "changed";
+  useEffect(() => {
+    if (answered && confirmed) said.current?.focus();
+  }, [answered, confirmed]);
+
+  async function confirm() {
+    setBusy(true);
+    setCame(undefined);
+    setCame(
+      await confirmPolicyAction(workspace, version).catch(
+        ifLost("failed" as const),
+      ),
+    );
+    setBusy(false);
+  }
+
+  if (confirmed)
+    return (
+      <p ref={said} tabIndex={-1} className="mt-2 focus:outline-none">
+        {confirmed}
+      </p>
+    );
+  return (
+    <div className={`mt-6 py-4 ${note}`}>
+      <p>
+        Shepley works by this policy. You can change the numbers of days and add
+        clauses. Its own clauses can't be taken out.
+      </p>
+      {came && came !== "ok" && (
+        <div
+          role="alert"
+          className={`mt-3 ${came === "stale" ? "" : "text-red"}`}
+        >
+          {cannot[came]}
+        </div>
+      )}
+      <Button
+        kind="primary"
+        busy={busy}
+        disabled={unready}
+        onClick={confirm}
+        className="mt-3"
+      >
+        This is our policy
+      </Button>
+    </div>
+  );
+}

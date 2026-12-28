@@ -45,7 +45,7 @@ export const test = base.extend({
 
 /** Presses Tab until this has the focus. */
 export async function tabTo(page: Page, target: Locator) {
-  for (let i = 0; i < 15; i++) {
+  for (let i = 0; i < 40; i++) {
     if (await target.evaluate((el) => el === document.activeElement)) return;
     await page.keyboard.press("Tab");
   }

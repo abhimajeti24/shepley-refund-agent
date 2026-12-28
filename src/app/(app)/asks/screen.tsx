@@ -8,6 +8,7 @@ import { hasRole } from "@/auth/roles";
 import { Moss } from "@/components/moss";
 import { didWhat } from "@/lib/format";
 import type { After } from "@/memory/save";
+import { NewTicketLink } from "../cases/new/new-ticket";
 import { Decide, RunSample, type Shown } from "./ask-detail";
 import { Heading, LastChecked } from "./keys";
 
@@ -240,7 +241,7 @@ export async function AskView({
         orders={detail.orders}
         noOrder={detail.noOrder}
         currency={detail.currency}
-        viaApi={detail.viaApi}
+        arrived={detail.arrived}
         after={after}
       />
     </article>
@@ -254,11 +255,14 @@ export function Nothing({
   ever,
   approver,
   samples,
+  newTicket,
 }: {
   ever: boolean;
   approver: boolean;
   /** Whether this workspace has a sample shop. One of a store has none. */
   samples: boolean;
+  /** Whether this person can type in a ticket here. */
+  newTicket: boolean;
 }) {
   return (
     <>
@@ -291,6 +295,7 @@ export function Nothing({
                 ))}
             </>
           )}
+          {newTicket && <NewTicketLink className="mt-4" />}
         </div>
         {/* The picture has an empty edge. Moss stays out of errors. */}
         <div className="-mb-6 -ml-9 shrink-0 group-has-[[data-problem]]:invisible sm:m-0">

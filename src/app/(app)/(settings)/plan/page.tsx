@@ -7,6 +7,7 @@ import { billing } from "@/billing/razorpay";
 import { standing, syncHere } from "@/billing/subscription";
 import { usage } from "@/billing/usage";
 import { withWorkspace } from "@/db/client";
+import { storeOf } from "@/shop/store";
 import { Shown } from "./shown";
 
 export const metadata: Metadata = { title: "Plan" };
@@ -35,9 +36,12 @@ export default async function PlanPage() {
 async function look(member: Member) {
   const now = new Date();
   const { workspaceId } = member;
-  const [plan, used, fresh] = await Promise.all([
+  const [plan, { used, samples }, fresh] = await Promise.all([
     standing(workspaceId, now),
-    withWorkspace(workspaceId, (tx) => usage(tx, now)),
+    withWorkspace(workspaceId, async (tx) => ({
+      used: await usage(tx, now),
+      samples: (await storeOf(tx)) === null,
+    })),
     signedInLately(),
   ]);
   const who = member.guest
@@ -49,7 +53,14 @@ async function look(member: Member) {
         : fresh
           ? "admin"
           : "stale";
-  return { workspace: workspaceId, who, standing: plan, used, now } as const;
+  return {
+    workspace: workspaceId,
+    who,
+    standing: plan,
+    used,
+    samples,
+    now,
+  } as const;
 }
 
 /** The same once Razorpay was asked, which takes up to 8 seconds. */

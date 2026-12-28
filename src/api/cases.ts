@@ -1,9 +1,10 @@
-import { and, desc, eq, isNotNull } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { Tx } from "@/db/client";
 import { asks, cases, decisions, shopActions, shopOrders } from "@/db/schema";
 import type { Action } from "@/gate/limits";
 import { env } from "@/lib/env";
 import { type Currency, currencyOf } from "@/shop/store";
+import { arrival } from "./arrival";
 import type { caseStates } from "./facts";
 
 /** A case as the shop's own system sees it, without what the customer sent. */
@@ -58,7 +59,7 @@ export async function apiCase(tx: Tx, id: string): Promise<ApiCase | null> {
         eq(decisions.askId, asks.id),
       ),
     )
-    .where(and(eq(cases.id, id), isNotNull(cases.idempotencyKey)))
+    .where(and(eq(cases.id, id), eq(arrival, "api")))
     .orderBy(desc(asks.createdAt))
     .limit(1);
   if (!found) return null;

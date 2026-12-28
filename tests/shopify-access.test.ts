@@ -221,6 +221,7 @@ describe("connecting", () => {
       state: "connected",
       currency: "INR",
       policyConfirmedAt: null,
+      policyConfirmedBy: null,
     });
     // 60 characters, without the space in front.
     expect(await nameOf(shop)).toBe(
@@ -1100,7 +1101,10 @@ describe("the card on the orders page", () => {
         params: Promise.resolve({}),
         searchParams: Promise.resolve({ problem }),
       }),
-    ).replace(/<script[\s\S]*?<\/script>/g, "");
+    )
+      .replace(/<script[\s\S]*?<\/script>/g, "")
+      // The list above the card is in ready.test.ts.
+      .replace(/<section aria-labelledby="first-steps"[\s\S]*?<\/section>/, "");
     const text = (part: string) =>
       part
         .replace(/<[^>]*>/g, " ")

@@ -219,6 +219,7 @@ describe("what the page says", () => {
       who = "admin" as Who,
       asked = "answered" as "asking" | "answered" | "silent",
       used = { closed: 9, open: 3 },
+      samples = true,
     } = {},
   ) => {
     const html = renderToStaticMarkup(
@@ -227,6 +228,7 @@ describe("what the page says", () => {
         who,
         standing,
         used,
+        samples,
         now: new Date("2026-12-26T12:00:00Z"),
         asked,
       }),
@@ -473,6 +475,10 @@ describe("what the page says", () => {
     expect(html).toMatch(new RegExp(`<meter [^>]*aria-labelledby="${id}"`));
     expect(html).toMatch(/<meter [^>]*max="50" value="12"/);
     expect(text).not.toContain("New tickets");
+    // A store has no samples.
+    expect(render(none, { samples: false }).text).toContain(
+      "A case counts when it closes without a person taking it over. Cases open now count too, whenever they came.",
+    );
   });
 
   test("all of it used, and more", () => {

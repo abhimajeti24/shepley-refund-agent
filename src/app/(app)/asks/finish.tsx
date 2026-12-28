@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import type { Arrival } from "@/api/arrival";
 import type { Facts } from "@/asks/asks";
 import type { OwnOrder } from "@/asks/queries";
 import {
@@ -201,7 +202,7 @@ export function FinishForm({
   orders,
   noOrder,
   currency,
-  viaApi,
+  arrived,
   tried,
 }: {
   /** Each field's id is this with its name. */
@@ -212,7 +213,7 @@ export function FinishForm({
   /** Why there is no order to choose, if there is none. */
   noOrder: string | null;
   currency: Currency;
-  viaApi: boolean;
+  arrived: Arrival;
   /** Whether it was sent once, so that what is wrong is said. */
   tried: boolean;
 }) {
@@ -342,7 +343,7 @@ export function FinishForm({
         id={`${ids}-reply`}
         value={filled.reply}
         problem={problems.reply}
-        note={viaApi ? passesOn : null}
+        note={arrived && passesOn[arrived]}
         onChange={(reply) => fill({ reply })}
       />
     </div>

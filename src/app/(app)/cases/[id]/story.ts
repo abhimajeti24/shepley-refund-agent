@@ -1,4 +1,5 @@
 import { asc, eq } from "drizzle-orm";
+import { arrival } from "@/api/arrival";
 import { orderChanged } from "@/asks/question";
 import type { Member } from "@/auth/guard";
 import { nameOf } from "@/auth/names";
@@ -29,7 +30,13 @@ type Used = {
   newest: string | null;
   now: "in_use" | "wrong_here" | "stopped";
 };
-type Entry = Row & { at: Date; cost?: string; used?: Used };
+type Entry = Row & {
+  at: Date;
+  cost?: string;
+  used?: Used;
+  /** Whether the quote is the finished reply, for somebody to pass on. */
+  reply?: boolean;
+};
 
 /** Why it asked, short enough to follow "Asked:". */
 export const askedAbout: Record<string, string> = {
@@ -128,7 +135,7 @@ export async function story(tx: Tx, caseId: string, member: Member) {
       createdAt: cases.createdAt,
       customer: shopCustomers.name,
       fromEmail: cases.fromEmail,
-      idempotencyKey: cases.idempotencyKey,
+      arrived: arrival,
     })
     .from(cases)
     .leftJoin(shopCustomers, eq(shopCustomers.id, cases.customerId))
@@ -171,9 +178,14 @@ export async function story(tx: Tx, caseId: string, member: Member) {
   // Rows written in one transaction share a time, so the order they are
   // gathered in breaks ties: the model's steps first, then what came of them.
   const entries: Entry[] = [];
-  // Only the shop's own system sends a ticket under a key.
-  if (found.idempotencyKey !== null)
-    entries.push({ at: found.createdAt, text: "Arrived through the API" });
+  const { arrived } = found;
+  if (arrived)
+    entries.push({
+      at: found.createdAt,
+      text: { api: "Arrived through the API", typed: "Typed in by staff" }[
+        arrived
+      ],
+    });
   const calls = new Map<string, { name: string; input: unknown }>();
   let total = 0;
   const crew = crewRows(book);
@@ -266,19 +278,19 @@ export async function story(tx: Tx, caseId: string, member: Member) {
   const alone = new Set(own.map((p) => p.id));
   for (const { decision: d, about } of decided)
     if (about && alone.has(about) && d.proposalId) alone.add(d.proposalId);
-  const viaApi = found.idempotencyKey !== null;
   for (const x of carried) {
     if (x.state !== "done") {
       entries.push({ at: x.at, text: outcomes[x.state] });
       continue;
     }
     // A reply that a person wrote alone, or that somebody has to pass on.
-    const tells = viaApi || alone.has(x.p.id);
+    const tells = arrived !== null || alone.has(x.p.id);
     entries.push({
       at: x.at,
       text: done(x.p, currency),
       quote: tells ? x.p.reply : undefined,
-      details: viaApi ? [passesOn] : undefined,
+      reply: tells,
+      details: arrived ? [passesOn[arrived]] : undefined,
     });
   }
   for (const { answer: a, at } of await usedOn(tx, caseId)) {

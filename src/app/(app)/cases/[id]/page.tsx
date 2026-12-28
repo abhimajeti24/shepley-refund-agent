@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { pageMember } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
+import { CopyText } from "@/components/copy-text";
 import { withWorkspace } from "@/db/client";
 import { day } from "@/lib/format";
 import { builtIn } from "@/shop/policy";
@@ -131,6 +132,9 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
               <blockquote className="mt-2 max-w-prose rounded-sm border border-line bg-sheet px-3 py-2 whitespace-pre-wrap">
                 {e.quote}
               </blockquote>
+            )}
+            {e.reply && e.quote && (
+              <CopyText text={e.quote} name="Copy reply" />
             )}
             {e.used && (
               <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1">

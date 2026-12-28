@@ -1,15 +1,19 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { nameOf } from "@/auth/names";
 import { pageMember, signedInLately } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
 import { policyChanges } from "@/lib/changes";
+import { day } from "@/lib/format";
 import { partsOf, writePolicy } from "@/shop/policy";
 import { savedPolicies, startingPolicy } from "@/shop/policy-save";
+import { storeOf } from "@/shop/store";
 import { sheet } from "../../asks/screen";
 import { note } from "../setting";
 import { KeepOpen, SignInAgain } from "../sign-in-again";
 import { Versions } from "../versions";
+import { ConfirmPolicy } from "./confirm-policy";
 import { EditPolicy } from "./policy-form";
 
 export const metadata: Metadata = { title: "Policy" };
@@ -18,9 +22,20 @@ const link = "text-carbon underline underline-offset-4 hover:no-underline";
 
 export default async function PolicyPage() {
   const member = await pageMember("/policy");
-  const versions = await withWorkspace(member.workspaceId, savedPolicies);
+  const { versions, store } = await withWorkspace(
+    member.workspaceId,
+    async (tx) => ({
+      versions: await savedPolicies(tx),
+      store: await storeOf(tx),
+    }),
+  );
   const { version, policy } = versions[0] ?? startingPolicy;
   const admin = hasRole(member.role, "admin");
+  const by = store?.policyConfirmedBy;
+  const who = by && (by === member.userId ? "you" : await nameOf(by, member));
+  const confirmed =
+    store?.policyConfirmedAt &&
+    `Confirmed by ${who || "someone"} on ${day(store.policyConfirmedAt)}.`;
   return (
     <div className="max-w-2xl">
       <h1 className="text-2xl font-semibold">Policy</h1>
@@ -28,6 +43,14 @@ export default async function PolicyPage() {
         What Shepley reads before it decides. Where it runs out, a person
         decides.
       </p>
+      {store && (admin || confirmed) && (
+        <ConfirmPolicy
+          key={`${member.workspaceId}-confirm`}
+          workspace={member.workspaceId}
+          version={version}
+          confirmed={confirmed || null}
+        />
+      )}
       {admin ? (
         <a
           href="#change"
@@ -38,6 +61,7 @@ export default async function PolicyPage() {
       ) : (
         <p className={`mt-6 py-3 ${note}`}>
           Only an admin can change the policy.
+          {store && !confirmed && " No admin has confirmed it yet."}
         </p>
       )}
       <section aria-labelledby="in-use" className={admin ? "mt-4" : "mt-8"}>
@@ -46,10 +70,12 @@ export default async function PolicyPage() {
         </h2>
         {versions.length > 0 && (
           <div className="mt-1 text-slate">
-            <p>
-              Sample cases are recordings made under the built-in policy, so
-              they keep to it.
-            </p>
+            {!store && (
+              <p>
+                Sample cases are recordings made under the built-in policy, so
+                they keep to it.
+              </p>
+            )}
             <p>
               The published results were measured with the built-in policy.{" "}
               <Link href="/results" prefetch={false} className={link}>

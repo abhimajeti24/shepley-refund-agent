@@ -1693,6 +1693,19 @@ describe.concurrent("answers and the versions of the policy", () => {
     });
   });
 
+  test("a store has no samples that it could count for", async () => {
+    const { ws, askId } = await late();
+    await owner.query(
+      "insert into stores (workspace_id, address) values ($1, $2)",
+      [ws, `example-store-${ws.slice(3)}.myshopify.com`],
+    );
+    await policy(ws, 2);
+    expect(await save(ws, { askId }, await offered(ws, askId))).toMatchObject({
+      ok: true,
+      notForNew: { samples: false, otherCounts: false, otherDays: null },
+    });
+  });
+
   test.each([
     ["kept as a different question", true],
     ["kept, and stopped for new cases itself", false],

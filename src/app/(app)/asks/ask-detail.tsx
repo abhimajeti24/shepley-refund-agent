@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import type { Arrival } from "@/api/arrival";
 import type { Choice, Facts } from "@/asks/asks";
 import { typed } from "@/asks/limits";
 import type { OwnOrder } from "@/asks/queries";
@@ -66,7 +67,7 @@ function inWords(p: Proposal, cardLast4: string | null, currency: Currency) {
 function going(
   askId: string,
   p: Proposal,
-  viaApi: boolean,
+  arrived: Arrival,
   currency: Currency,
 ): Going {
   const amount = amountOf(p, currency);
@@ -79,8 +80,8 @@ function going(
       `Cancelling order ${p.orderNumber}`,
       "The order wasn't cancelled.",
     ],
-    // On a ticket sent with a key, the shop's own system does the sending.
-    reply_only: viaApi
+    // Of a ticket, the shop's own system or its staff does the sending.
+    reply_only: arrived
       ? ["Closing the case with this reply", "The case was not closed."]
       : ["Sending the reply", "Nothing was sent."],
   }[p.action];
@@ -108,7 +109,7 @@ export function Decide({
   orders,
   noOrder,
   currency,
-  viaApi,
+  arrived,
   after,
 }: {
   askId: string;
@@ -135,8 +136,8 @@ export function Decide({
   noOrder: string | null;
   /** What the shop sells in. */
   currency: Currency;
-  /** The shop's own system sent the ticket, and passes the reply on. */
-  viaApi: boolean;
+  /** How the ticket came, which says who passes the reply on. */
+  arrived: Arrival;
   /** The answer to save now that it is approved, or why there is none. */
   after: After | null;
 }) {
@@ -278,7 +279,7 @@ export function Decide({
     desk.decided(
       "Approved.",
       done.stay ? askId : next,
-      going(askId, shown, viaApi, currency),
+      going(askId, shown, arrived, currency),
       done.stay,
     );
   }
@@ -325,7 +326,7 @@ export function Decide({
               orders={orders}
               noOrder={noOrder}
               currency={currency}
-              viaApi={viaApi}
+              arrived={arrived}
               tried={tried}
             />
           ) : mode === "change" && proposal && !closed ? (
@@ -358,7 +359,7 @@ export function Decide({
               <ReplyField
                 id={`${ids}-reply`}
                 value={reply}
-                note={viaApi ? passesOn : null}
+                note={arrived && passesOn[arrived]}
                 onChange={setReply}
               />
             </div>
