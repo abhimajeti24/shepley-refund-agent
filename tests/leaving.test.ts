@@ -315,7 +315,7 @@ describe("the screens", () => {
     // It is gone there, or never was.
     ["connected_at = now(), removed_at = now()", false],
     ["connected_at = null", false],
-  ])("a store whose row says %s: whether its app stays in Shopify", async (set, stays) => {
+  ])("a store whose row says %s: whether it speaks of the app in Shopify", async (set, stays) => {
     const { ws } = await signedIn();
     await owner.query(
       "insert into stores (workspace_id, address) values ($1, $2)",
@@ -326,7 +326,7 @@ describe("the screens", () => {
     expect(shown).toContain("This can’t be undone.");
     expect(
       shown.includes(
-        "This can’t be undone. The app stays in Shopify, so remove it there too.",
+        "This can’t be undone. If the app is still in Shopify, remove it there too.",
       ),
     ).toBe(stays);
   });

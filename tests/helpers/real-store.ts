@@ -217,7 +217,9 @@ export async function tryStore(say: (line: string) => void) {
       say(
         "That is no fault. To see an order that Shepley can work on, place one at the store's checkout, pay there with Shopify's test payment, and run this again.",
       );
-    say("Every question works with this store.");
+    say(
+      "Every question above works with this store. Being told that the app was removed is tried only when a store connects.",
+    );
   } finally {
     globalThis.fetch = real;
   }

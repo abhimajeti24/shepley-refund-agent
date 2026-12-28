@@ -518,8 +518,21 @@ describe.concurrent("a ticket of a real store", () => {
     await ended(runId);
   });
 
-  test("a reply that is stopped before Shopify was ever asked: still nothing is said of what can be seen", async () => {
+  test.each([
+    ["whom nobody knows yet", false],
+    // Opening the case finds them by their address, without asking Shopify.
+    ["who wrote last week", true],
+  ])("a reply that is stopped before Shopify was ever asked, to a customer %s: still nothing is said of what can be seen", async (_, known) => {
     const s = await store({ message: "Where is order 1007?" });
+    if (known)
+      await owner.query(
+        `with c as (
+           insert into shop_customers (workspace_id, id, name, email, created_at, copied_at)
+           select workspace_id, '77', 'Mara', from_email, now(), now() - interval '7 days'
+           from cases where id = $1 returning id
+         ) update cases set customer_id = c.id from c where cases.id = $1`,
+        [s.caseId],
+      );
     await shopify.remove(s.address);
     const runId = await s.start();
     const ask = await s.asked();
