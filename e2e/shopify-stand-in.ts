@@ -23,10 +23,18 @@ export const madeUpApps = (count: number, name = "example-store"): Apps =>
 /**
  * What comes of a call. "lost": it is done, and its answer never arrives.
  * "unheard": the connection breaks before anything is done. "throttled": to be
- * asked again in half a second. "refused": understood, and a no. A number is that
- * status with nothing in it.
+ * asked again in half a second. "refused": understood, and a no. "both": a refund
+ * is made, and an error stands beside it. A number is that status with nothing in
+ * it.
  */
-type Answer = "yes" | "lost" | "unheard" | "throttled" | "refused" | number;
+type Answer =
+  | "yes"
+  | "lost"
+  | "unheard"
+  | "throttled"
+  | "refused"
+  | "both"
+  | number;
 /** What it is sent to make a refund of. */
 type RefundInput = {
   orderId: string;
@@ -74,6 +82,10 @@ export type Told = {
   held: string[];
   /** What becomes of the money of the next refunds. */
   payments: string;
+  /** So many looks at an order still find it as it was before its refund. */
+  late: number;
+  /** That order, as it was. */
+  before: ShopifyOrder | null;
   /** Every request for a refund, with its key. */
   refunds: (RefundInput & { key: string })[];
   /** What it said to each key. Shopify forgets them after 24 hours. */
@@ -155,6 +167,11 @@ function named(value: unknown, fields: Fields): unknown {
   return Object.fromEntries(names.map((n) => [n, named(of[n], fields[n])]));
 }
 
+/** An order as Shopify shows it by now. */
+const shown = (it: Told, id: unknown) =>
+  it.late && it.before?.id === id
+    ? it.before
+    : (it.orders.find((o) => o.id === id) ?? null);
 /** Its payments, with the ids that Shopify gives them. */
 const paidWith = (order: ShopifyOrder) =>
   order.transactions.map((t, i) => ({
@@ -201,6 +218,7 @@ function refunded(it: Told, input: RefundInput) {
     if (!line || quantity > line.quantity - before)
       return noRefund("Quantity cannot refund more items than were purchased");
   }
+  if (it.late) it.before = structuredClone(order);
   const amount = (cents / 100).toFixed(2);
   // Without a transaction it is there all the same, and gives nothing back.
   const made = refundAtShopify(
@@ -261,6 +279,8 @@ export async function standIn(apps: Apps, port = 0) {
       on: {},
       held: [],
       payments: "SUCCESS",
+      late: 0,
+      before: null,
       refunds: [],
       keys: {},
       codes: [],
@@ -349,16 +369,16 @@ export async function standIn(apps: Apps, port = 0) {
               },
       };
     },
-    OneOrder: (it, _, { id }) => ({
-      order: it.orders.find((o) => o.id === id) ?? null,
-    }),
+    OneOrder: (it, _, { id }) => ({ order: shown(it, id) }),
     Payment: (it, _, { id }) => {
       const order = it.orders.find((o) => o.id === id) as ShopifyOrder;
       return { order: order ? { transactions: paidWith(order) } : null };
     },
-    Acted: (it, _, { id }) => ({
-      order: it.orders.find((o) => o.id === id) ?? null,
-    }),
+    Acted: (it, _, { id }) => {
+      const order = shown(it, id);
+      if (it.before && it.late) it.late--;
+      return { order };
+    },
   };
   /**
    * One key, one refund. Whether Shopify remembers what it refused is not
@@ -367,7 +387,7 @@ export async function standIn(apps: Apps, port = 0) {
   async function refund(
     it: Told,
     { input, key }: { input: RefundInput; key: string },
-    no: boolean,
+    next: Answer,
   ) {
     it.refunds.push({ ...input, key });
     const asked = JSON.stringify(input);
@@ -380,7 +400,9 @@ export async function standIn(apps: Apps, port = 0) {
     const mine: Told["keys"][string] = { asked, said: null };
     it.keys[key] = mine;
     await release(it, "Refund");
-    mine.said = no ? noRefund(WORDS) : refunded(it, input);
+    mine.said = next === "refused" ? noRefund(WORDS) : refunded(it, input);
+    if (next === "both")
+      mine.said = { ...mine.said, userErrors: noRefund(WORDS).userErrors };
     return mine.said;
   }
   async function release(it: Told, name: string) {
@@ -524,7 +546,7 @@ export async function standIn(apps: Apps, port = 0) {
       );
     if (!refunds) await release(it, name);
     const answer = refunds
-      ? { refundCreate: await refund(it, sent.variables, next === "refused") }
+      ? { refundCreate: await refund(it, sent.variables, next) }
       : queries[name](it, first, sent.variables);
     give({
       data: named(answer, fieldsOf(sent.query)[name]),

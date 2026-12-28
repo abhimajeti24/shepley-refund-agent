@@ -96,10 +96,10 @@ export async function beforeCrew(
 /**
  * Copies a store's orders right before what a person approved on this ask goes
  * out: an admin can have stopped all runs for days. A reply may rest on a copy
- * that is recent, money may not. The executor then compares. Gives what goes to a person instead, with
- * the draft kept for them to approve later. "stopped" while the site is: then
- * Shopify is not asked, and nothing may go out on that. Throws as `notCopied`
- * does.
+ * that is recent, money may not. The executor then compares. Gives what goes to
+ * a person instead, with the draft kept for them to approve later. "stopped"
+ * while the site is: then Shopify is not asked, and nothing may go out on that.
+ * Throws as `notCopied` does.
  */
 export async function beforeSending(
   workspaceId: string,

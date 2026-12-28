@@ -106,9 +106,13 @@ export async function refund(
     },
     Refund,
   );
-  const said = made.userErrors.map(({ message }) => message).join(" ");
-  if (said) return { refused: [...said].slice(0, MOST_WORDS).join("") };
+  // Before the errors: with one beside it, the money can have moved all the same.
   if (made.refund) return "sent";
+  const said = made.userErrors
+    .map(({ message }) => message)
+    .join(" ")
+    .trim();
+  if (said) return { refused: [...said].slice(0, MOST_WORDS).join("") };
   throw new ShopifyDown("Shopify made no refund and did not say why");
 }
 

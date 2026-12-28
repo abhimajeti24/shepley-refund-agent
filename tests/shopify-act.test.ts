@@ -567,6 +567,119 @@ describe("a refund that a person approved", () => {
     expect((await s.row(asked.proposalId)).state).toBe("pending");
   });
 
+  test("a refund is made, an error stands beside it, and the first look finds nothing: done", async () => {
+    const s = await store();
+    const asked = await s.approved();
+    s.it.on.Refund = ["both"];
+    s.it.late = 1;
+    expect(await s.send(asked)).toBe("done");
+    const { id } = await s.row(asked.proposalId);
+    expect(await s.look()).toEqual({ ...wentOut(id, s.caseId), asked: 1 });
+  });
+
+  test("the same, and it never shows: in doubt, never refused", async () => {
+    const s = await store();
+    const asked = await s.approved();
+    s.it.on.Refund = ["both"];
+    s.it.late = 99;
+    await s.later(asked);
+    expect(s.it.calls.filter((c) => c === "Acted")).toHaveLength(4);
+    await s.age(asked, 31);
+    await s.later(asked);
+    expect(await s.send(asked, true)).toBe("in_doubt");
+    expect(await s.look()).toMatchObject({
+      state: "in_doubt",
+      executions: ["in_doubt"],
+      refunds: 1,
+    });
+    expect((await s.row(asked.proposalId)).sentAt).not.toBeNull();
+  });
+
+  const no = { refund: null, userErrors: [{ message: "No." }] };
+  const made = { refund: { id: "gid://shopify/Refund/1" }, userErrors: [] };
+  const coded = (code: string, refundCreate: object | null) => ({
+    data: { refundCreate },
+    errors: [{ message: "No.", extensions: { code } }],
+  });
+  // One after another, for as often as it is asked. Money can have moved after
+  // each first one, whatever stands beside it or comes later.
+  test.each<[string, unknown[], string]>([
+    [
+      "a refund without an id",
+      [{ data: { refundCreate: { ...no, refund: {} } } }],
+      "later",
+    ],
+    [
+      "an error without words",
+      [{ data: { refundCreate: { ...no, userErrors: [{ message: "" }] } } }],
+      "later",
+    ],
+    [
+      "two errors without words",
+      [
+        {
+          data: {
+            refundCreate: {
+              ...no,
+              userErrors: [{ message: "" }, { message: " " }],
+            },
+          },
+        },
+      ],
+      "later",
+    ],
+    [
+      "no refund and no error",
+      [{ data: { refundCreate: { ...no, userErrors: [] } } }],
+      "later",
+    ],
+    ["errors beside a refund", [coded("INTERNAL_SERVER_ERROR", made)], "later"],
+    ["errors beside a no", [coded("INTERNAL_SERVER_ERROR", no)], "later"],
+    [
+      "a wait beside a refund, and a no after it",
+      [coded("THROTTLED", made), { data: { refundCreate: no } }],
+      "later",
+    ],
+    [
+      "a missing right beside a refund",
+      [coded("ACCESS_DENIED", made)],
+      "in_doubt",
+    ],
+    ["nothing of the refund", [{ data: { refundCreate: null } }], "later"],
+    ["no data", [{ data: null }], "later"],
+    [
+      "a no without its refund",
+      [{ data: { refundCreate: { userErrors: no.userErrors } } }],
+      "later",
+    ],
+    [
+      "a refund without its errors",
+      [{ data: { refundCreate: { refund: made.refund } } }],
+      "later",
+    ],
+    ["no JSON", ["<html>"], "later"],
+  ])("Shopify answers the first request with %s: never refused", async (_, said, ends) => {
+    const s = await store();
+    const asked = await s.approved();
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (...given: Parameters<typeof fetch>) => {
+      if (!`${given[1]?.body}`.includes("refundCreate(")) return real(...given);
+      const next = said.length > 1 ? said.shift() : said[0];
+      return new Response(
+        typeof next === "string" ? next : JSON.stringify(next),
+      );
+    });
+    try {
+      if (ends === "later") await s.later(asked);
+      else expect(await s.send(asked)).toBe(ends);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const row = await s.row(asked.proposalId);
+    expect(row.state).toBe(ends === "later" ? "pending" : ends);
+    expect(row.sentAt).not.toBeNull();
+  });
+
   test("Shopify says no more than 200 letters", async () => {
     const s = await store();
     const asked = await s.approved({ ...refundHat });

@@ -173,7 +173,8 @@ export async function ask<T>(
     const { data: answer } = Answer.safeParse(said);
     if (!answer) throw otherForm();
     const codes = answer.errors.map(({ extensions }) => extensions?.code);
-    if (codes.includes("THROTTLED")) {
+    // With something beside it, it may have been done, and nobody may miss that.
+    if (codes.includes("THROTTLED") && answer.data == null) {
       const cost = answer.extensions?.cost;
       const { currentlyAvailable = 0, restoreRate = 1 } =
         cost?.throttleStatus ?? {};
