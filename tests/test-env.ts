@@ -21,8 +21,11 @@ export function pointAtTestDatabase(database: string) {
   process.env.LIVE_MODEL = "off";
 }
 
-/** Only pnpm test:razorpay may reach Razorpay: no other test has a key for it. */
-export function forgetRazorpay() {
+const forget = (prefix: string) => {
   for (const name of Object.keys(process.env))
-    if (name.startsWith("RAZORPAY_")) delete process.env[name];
-}
+    if (name.startsWith(prefix)) delete process.env[name];
+};
+/** Only pnpm test:razorpay may reach Razorpay: no other test has a key for it. */
+export const forgetRazorpay = () => forget("RAZORPAY_");
+/** No test here has an app of a real store. */
+export const forgetShopify = () => forget("SHOPIFY_");

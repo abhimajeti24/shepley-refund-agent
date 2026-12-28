@@ -1,0 +1,324 @@
+// Stands in for Shopify in the tests: the page to approve on, the tokens, the
+// queries the app asks, each by its name, and the message that the app was
+// removed. Every store is at /{its address}/ with a state of its own, as the
+// tests run side by side. A test in the same process changes what `of` gives.
+// A browser test tells it at /told/{address}, and this file is then a program.
+import { createHmac, randomBytes } from "node:crypto";
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import { setTimeout as pause } from "node:timers/promises";
+
+type Apps = Record<string, { id: string; secret: string }>;
+
+/** Apps of this many made-up stores, in the form of SHOPIFY_APPS. */
+export const madeUpApps = (count: number, name = "example-store"): Apps =>
+  Object.fromEntries(
+    Array.from({ length: count }, (_, i) => [
+      `${name}-${i}.myshopify.com`,
+      { id: `made-up-app-${i}`, secret: `made-up-secret-${i}` },
+    ]),
+  );
+
+/**
+ * What comes of a call. "lost": it is done, and its answer never arrives.
+ * "throttled": to be asked again in half a second. "refused": understood, and a
+ * no. A number is that status with nothing in it.
+ */
+type Answer = "yes" | "lost" | "throttled" | "refused" | number;
+
+export type Told = {
+  name: string;
+  currency: string;
+  /** What it grants, whatever is asked for. */
+  granted: string;
+  /** Without an address when Shopify shows none. */
+  customers: { email: string | null }[];
+  orders: { id: string }[];
+  /** The fields that this app may not read. */
+  denied: string[];
+  /** While true, every call waits. */
+  waits: boolean;
+  /** What comes of the next calls, one after another. Then it is "yes". */
+  next: Answer[];
+  /** The codes and tokens that work now, the newest last. */
+  codes: string[];
+  access: string[];
+  refresh: string[];
+  /** Where it sends the message that the app was removed. */
+  follower: string | null;
+  /** What it was asked, in order. */
+  calls: string[];
+};
+
+/** In every answer that says no. None of it may reach a log or an error. */
+export const WORDS = "Words of Shopify about mara@example.com";
+const SCOPES = "write_orders,read_customers,read_products";
+const made = (kind: string) => `${kind}_${randomBytes(16).toString("hex")}`;
+
+/** As Shopify signs the way back. */
+export function signed(params: URLSearchParams, secret: string) {
+  const all = new URLSearchParams(params);
+  all.delete("hmac");
+  all.sort();
+  const hmac = createHmac("sha256", secret).update(`${all}`).digest("hex");
+  all.set("hmac", hmac);
+  return all;
+}
+
+async function bodyOf(req: IncomingMessage) {
+  let text = "";
+  for await (const chunk of req) text += chunk;
+  return text;
+}
+
+/** Starts it for the stores of these apps. Port 0 is any that is free. */
+export async function standIn(apps: Apps, port = 0) {
+  const stores = new Map<string, Told>();
+  const free = Object.keys(apps);
+  const of = (address: string): Told => {
+    const found = stores.get(address) ?? {
+      name: "Example Store",
+      currency: "USD",
+      granted: SCOPES,
+      customers: [{ email: "mara@example.com" }],
+      orders: [],
+      denied: [],
+      waits: false,
+      next: [],
+      codes: [],
+      access: [],
+      refresh: [],
+      follower: null,
+      calls: [],
+    };
+    stores.set(address, found);
+    return found;
+  };
+
+  /** A new pair. The one before goes on working until this one is used. */
+  const pair = (it: Told) => {
+    it.access.push(made("shpat"));
+    it.refresh.push(made("shprt"));
+    return {
+      access_token: it.access.at(-1),
+      scope: it.granted,
+      expires_in: 3_600,
+      refresh_token: it.refresh.at(-1),
+      refresh_token_expires_in: 7_776_000,
+    };
+  };
+
+  /** What the queries answer, by their names. */
+  const queries: Record<
+    string,
+    (it: Told, address: string, given: { uri: string }) => object
+  > = {
+    Probe: (it, address) => ({
+      shop: {
+        name: it.name,
+        myshopifyDomain: address,
+        currencyCode: it.currency,
+        taxesIncluded: false,
+      },
+      customers: {
+        nodes: it.customers.slice(0, 10).map(({ email }, i) => ({
+          id: `gid://shopify/Customer/${i + 1}`,
+          defaultEmailAddress: email && { emailAddress: email },
+        })),
+      },
+      orders: { nodes: it.orders.slice(0, 1) },
+      products: { nodes: [] },
+    }),
+    Follow: (it, _, { uri }) => {
+      const taken = it.follower === uri;
+      it.follower = uri;
+      return {
+        webhookSubscriptionCreate: {
+          webhookSubscription: taken ? null : { id: "gid://shopify/W/1" },
+          userErrors: taken
+            ? [
+                {
+                  field: ["webhookSubscription", "uri"],
+                  message: "Address for this topic has already been taken",
+                },
+              ]
+            : [],
+        },
+      };
+    },
+  };
+  const said = (code: string, more: object = {}) => ({
+    errors: [{ message: WORDS, extensions: { code } }],
+    ...more,
+  });
+
+  const server = createServer(async (req, res) => {
+    const json = (status: number, answer: object) =>
+      res
+        .writeHead(status, { "content-type": "application/json" })
+        .end(JSON.stringify(answer));
+    const page = (html: string) =>
+      res
+        .writeHead(200, { "content-type": "text/html" })
+        .end(`<!doctype html><html lang="en"><title>Shopify</title>${html}`);
+
+    const body = await bodyOf(req);
+    const { pathname, searchParams } = new URL(req.url ?? "", self.origin);
+    const [, first, second] = pathname.split("/");
+    // For the browser tests: a store that no other test has.
+    if (first === "free") return json(200, { address: free.shift() });
+    if (first === "told")
+      return json(200, Object.assign(of(second), JSON.parse(body || "{}")));
+    if (first === "removed")
+      return json(200, { status: (await remove(second))?.status });
+    const app = apps[first];
+    if (!app) return page("<h1>Nothing here</h1>");
+    const it = of(first);
+    const what = pathname.slice(first.length + 2);
+
+    if (what === "admin/oauth/authorize") {
+      it.calls.push("authorize");
+      if (searchParams.get("client_id") !== app.id)
+        return page("<h1>No such app</h1>");
+      it.codes.push(made("code"));
+      const back = signed(
+        new URLSearchParams({
+          code: it.codes.at(-1) as string,
+          host: "bWFkZS11cA",
+          shop: first,
+          state: searchParams.get("state") ?? "",
+          timestamp: `${Math.floor(Date.now() / 1_000)}`,
+        }),
+        app.secret,
+      );
+      const to = `${searchParams.get("redirect_uri")}?${back}`;
+      return page(
+        `<h1>Install the app</h1><a href="${to.replaceAll("&", "&amp;")}">Approve</a>`,
+      );
+    }
+
+    const tokens = what === "admin/oauth/access_token";
+    const sent = tokens
+      ? Object.fromEntries(new URLSearchParams(body))
+      : JSON.parse(body || "{}");
+    const name: string = tokens
+      ? sent.grant_type === "refresh_token"
+        ? "renewal"
+        : "code"
+      : (/(?:query|mutation) (\w+)/.exec(sent.query)?.[1] ?? "");
+    it.calls.push(name);
+    while (it.waits && !res.closed) await pause(10);
+    const next = it.next.shift() ?? "yes";
+    if (typeof next === "number") return json(next, { errors: WORDS });
+    const give = (answer: object) =>
+      next === "lost" ? res.destroy() : json(200, answer);
+
+    if (tokens) {
+      const no = (status: number, error: string) =>
+        json(status, { error, error_description: WORDS });
+      if (sent.client_id !== app.id || sent.client_secret !== app.secret)
+        return no(400, "invalid_client");
+      if (name === "code") {
+        // One that was used does not work again.
+        const at = it.codes.indexOf(sent.code);
+        if (at < 0 || sent.expiring !== "1") return no(400, "invalid_request");
+        it.codes.splice(at, 1);
+        return give(pair(it));
+      }
+      const at = it.refresh.indexOf(sent.refresh_token);
+      if (at < 0) return no(401, "invalid_grant");
+      // Using one ends those before it, and not the one that is used.
+      it.refresh.splice(0, at);
+      return give(pair(it));
+    }
+
+    if (what !== "admin/api/2026-10/graphql.json" || !queries[name])
+      return json(404, { errors: WORDS });
+    if (!it.access.includes(`${req.headers["x-shopify-access-token"]}`))
+      return json(401, { errors: WORDS });
+    if (next === "throttled")
+      return json(
+        200,
+        said("THROTTLED", {
+          extensions: {
+            cost: {
+              requestedQueryCost: 60,
+              actualQueryCost: null,
+              throttleStatus: {
+                maximumAvailable: 1_000,
+                currentlyAvailable: 10,
+                restoreRate: 100,
+              },
+            },
+          },
+        }),
+      );
+    if (it.denied.some((field) => sent.query.includes(`${field}(`)))
+      return json(200, said("ACCESS_DENIED", { data: null }));
+    if (next === "refused")
+      return give(
+        name === "Follow"
+          ? {
+              data: {
+                webhookSubscriptionCreate: {
+                  webhookSubscription: null,
+                  userErrors: [{ field: null, message: WORDS }],
+                },
+              },
+            }
+          : said("MAX_COST_EXCEEDED"),
+      );
+    give({ data: queries[name](it, first, sent.variables) });
+  });
+
+  /**
+   * Someone removes the app in Shopify: no token works any more, and whoever
+   * follows gets the signed message. Gives its answer.
+   */
+  async function remove(address: string, at = new Date()) {
+    const it = of(address);
+    const uri = it.follower;
+    Object.assign(it, { access: [], refresh: [], follower: null });
+    if (!uri) return;
+    const body = JSON.stringify({
+      name: it.name,
+      email: "mara@example.com",
+      myshopify_domain: address,
+    });
+    return self.deliver(
+      new Request(uri, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-shopify-topic": "app/uninstalled",
+          "x-shopify-shop-domain": address,
+          "x-shopify-triggered-at": at.toISOString(),
+          "x-shopify-hmac-sha256": createHmac("sha256", apps[address].secret)
+            .update(body)
+            .digest("base64"),
+        },
+        body,
+      }),
+    );
+  }
+
+  const self = {
+    origin: "http://localhost",
+    of,
+    remove,
+    /** Sends a message. A test without a server puts the route itself here. */
+    deliver: (message: Request): Promise<Response> => fetch(message),
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+  await new Promise<void>((ok) => server.listen(port, "localhost", ok));
+  self.origin += `:${(server.address() as AddressInfo).port}`;
+  return self;
+}
+
+if (process.argv[1]?.endsWith("shopify-stand-in.ts")) {
+  const { SHOPIFY_APPS = "", SHOPIFY_API = "" } = process.env;
+  await standIn(JSON.parse(SHOPIFY_APPS), Number(new URL(SHOPIFY_API).port));
+}

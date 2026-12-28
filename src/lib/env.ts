@@ -9,6 +9,22 @@ const setting = z
   .optional()
   .transform((value) => (value?.trim() ? value : undefined));
 
+/** The app that the owner made in Shopify for one store. */
+const word = z.string().regex(/^\S+$/);
+const Apps = z.record(
+  // The form that `pnpm invite` takes. It goes into the addresses we call.
+  z.string().regex(/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/),
+  z.object({ id: word, secret: word }),
+);
+/** By the address of the store. Null for a text of another form. */
+function appsIn(text: string) {
+  try {
+    return new Map(Object.entries(Apps.parse(JSON.parse(text))));
+  } catch {
+    return null;
+  }
+}
+
 const schema = z
   .object({
     DATABASE_URL: z.string().min(1),
@@ -28,6 +44,22 @@ const schema = z
     RAZORPAY_TEAM_PLAN: setting,
     /** Stands in for Razorpay in the browser tests. */
     RAZORPAY_API: setting,
+    /** The apps of the stores that may connect. */
+    SHOPIFY_APPS: setting.transform((text, ctx) => {
+      const apps = text === undefined ? undefined : appsIn(text);
+      if (apps !== null) return apps;
+      // Without what Zod says, which names the store.
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "must be JSON with the id and the secret of each store's app, by the store's address in small letters",
+      });
+      return z.NEVER;
+    }),
+    /** What the stores' tokens are encrypted with. */
+    SHOPIFY_TOKEN_KEY: setting,
+    /** Stands in for Shopify in the tests. */
+    SHOPIFY_API: setting,
     /** Who runs the site, for everyone to read. Production needs all four. */
     CONTACT_NAME: setting,
     CONTACT_EMAIL: setting,
@@ -56,11 +88,19 @@ const schema = z
       refuse("RAZORPAY_WEBHOOK_SECRET", "must have 32 characters or more");
     if (e.RAZORPAY_TEAM_PLAN && !/^plan_\w+$/.test(e.RAZORPAY_TEAM_PLAN))
       refuse("RAZORPAY_TEAM_PLAN", "must begin with plan_");
-    if (e.RAZORPAY_API) {
+    if (e.SHOPIFY_APPS && !e.SHOPIFY_TOKEN_KEY)
+      refuse("SHOPIFY_TOKEN_KEY", "needed with SHOPIFY_APPS");
+    if (e.SHOPIFY_TOKEN_KEY && !e.SHOPIFY_APPS)
+      refuse("SHOPIFY_APPS", "needed with SHOPIFY_TOKEN_KEY");
+    if (e.SHOPIFY_TOKEN_KEY && !/^[\da-f]{64}$/i.test(e.SHOPIFY_TOKEN_KEY))
+      refuse("SHOPIFY_TOKEN_KEY", "must be 64 hex digits");
+    for (const name of ["RAZORPAY_API", "SHOPIFY_API"] as const) {
+      const standIn = e[name];
+      if (!standIn) continue;
       // To the end: http://localhost:1@example.com is an address at example.com.
-      if (!/^http:\/\/localhost:\d+$/.test(e.RAZORPAY_API))
-        refuse("RAZORPAY_API", "must be http://localhost: and a port");
-      if (e.VERCEL_ENV) refuse("RAZORPAY_API", "must not be set on Vercel");
+      if (!/^http:\/\/localhost:\d+$/.test(standIn))
+        refuse(name, "must be http://localhost: and a port");
+      if (e.VERCEL_ENV) refuse(name, "must not be set on Vercel");
     }
 
     if (e.REVIEW_LOGIN && !/^[\da-f]{64}$/i.test(e.REVIEW_LOGIN))

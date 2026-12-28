@@ -50,12 +50,16 @@ const canaryTicket = {
 
 // Every exported method of every route file must be listed here.
 // "public" needs no sign-in. "auth" is Better Auth, covered by auth.test.ts.
-// "signed" is opened by a signature over its body, covered by billing-webhook.test.ts.
-const routes: Record<string, "public" | "auth" | "signed" | Case> = {
+// "signed" is opened by a signature over its body, covered by
+// billing-webhook.test.ts and shopify-webhook.test.ts. "back" is where Shopify
+// sends an admin back to, covered by shopify-access.test.ts.
+const routes: Record<string, "public" | "auth" | "signed" | "back" | Case> = {
   "GET health": "public",
   "GET auth/[...all]": "auth",
   "POST auth/[...all]": "auth",
   "POST billing/razorpay": "signed",
+  "GET shopify/callback": "back",
+  "POST shopify/webhooks": "signed",
   "GET shop/orders": { url: () => "/api/shop/orders?limit=100" },
   "GET shop/orders/[number]": {
     url: () => "/api/shop/orders/99001",
@@ -222,8 +226,11 @@ test.each(
     new Headers({ authorization: `Bearer ${a.key}` }),
   ]) {
     const res = await call(key, `/api/${key.split(" ")[1]}`, {}, headers, body);
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "bad_request" });
+    const razorpay = key.includes("razorpay");
+    expect(res.status).toBe(razorpay ? 400 : 401);
+    expect(await res.json()).toEqual({
+      error: razorpay ? "bad_request" : "unauthorized",
+    });
   }
 });
 

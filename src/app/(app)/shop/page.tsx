@@ -3,14 +3,17 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
 import type { Member } from "@/auth/guard";
-import { pageMember } from "@/auth/page";
+import { pageMember, signedInLately } from "@/auth/page";
+import { hasRole } from "@/auth/roles";
 import { Button } from "@/components/button";
 import { TextField } from "@/components/text-field";
 import { withWorkspace } from "@/db/client";
 import { day, dollars, statusWords } from "@/lib/format";
 import { listOrders, parseOrderNumber } from "@/shop/queries";
 import { storeOf } from "@/shop/store";
+import { appOf } from "@/shopify/calls";
 import { FillShop } from "./fill-shop";
+import { StoreCard } from "./store-card";
 
 export const metadata: Metadata = { title: "Orders" };
 
@@ -24,10 +27,12 @@ const pageLink =
   "flex min-h-11 items-center rounded-sm border border-slate bg-paper px-4 transition-colors hover:bg-sheet";
 
 export default async function Orders({ searchParams }: PageProps<"/shop">) {
-  const { cursor, find } = await searchParams;
+  const { cursor, find, problem } = await searchParams;
   const asked = cursor === undefined ? undefined : String(cursor);
+  // Both are there again after a sign-in on the way.
+  const [name, value] = asked ? ["cursor", asked] : ["problem", problem];
   const member = await pageMember(
-    asked ? `/shop?cursor=${encodeURIComponent(asked)}` : "/shop",
+    value ? `/shop?${name}=${encodeURIComponent(String(value))}` : "/shop",
   );
   const before = asked === undefined ? undefined : parseOrderNumber(asked);
   if (before === null) notFound();
@@ -39,9 +44,21 @@ export default async function Orders({ searchParams }: PageProps<"/shop">) {
     return (
       <>
         <h1 className="text-2xl font-semibold">Orders</h1>
-        <p className="mt-1 max-w-prose break-words text-slate">
-          This workspace is for {store.address}. The store isn't connected yet.
-        </p>
+        <StoreCard
+          workspace={member.workspaceId}
+          address={store.address}
+          state={store.state}
+          who={
+            !appOf(store.address)
+              ? "off"
+              : !hasRole(member.role, "admin")
+                ? "member"
+                : (await signedInLately())
+                  ? "admin"
+                  : "stale"
+          }
+          problem={problem}
+        />
       </>
     );
 

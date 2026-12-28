@@ -25,11 +25,12 @@ describe("what the code never does", () => {
     expect(having(/\beval\(|new Function\(/)).toEqual([]);
   });
 
-  test("the server calls Razorpay itself, and nothing else by an address", () => {
+  test("the server calls Razorpay and Shopify itself, and nothing else by an address", () => {
     // The two in components/ run in the browser and ask this site.
     expect(having(/\bfetch\(/).filter((f) => !/components\//.test(f))).toEqual([
       "src/billing/razorpay.ts",
       "src/shop/razorpay.ts",
+      "src/shopify/calls.ts",
     ]);
     expect(having(/from "(node:)?(https?|net|tls|dns|undici)"/)).toEqual([]);
   });

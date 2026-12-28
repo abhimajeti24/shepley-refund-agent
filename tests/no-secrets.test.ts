@@ -16,8 +16,8 @@ test("a connection that a failing test prints shows no password", async () => {
   expect(printed.includes("postgresql://")).toBe(false);
 });
 
-test("no test here has a key of Razorpay's, whatever .env.local holds", () => {
+test("no test here has a key of Razorpay's or Shopify's, whatever .env.local holds", () => {
   // Only names: a failure must not print a value.
   const names = Object.keys(process.env);
-  expect(names.filter((name) => name.startsWith("RAZORPAY_"))).toEqual([]);
+  expect(names.filter((name) => /^(RAZORPAY|SHOPIFY)_/.test(name))).toEqual([]);
 });
