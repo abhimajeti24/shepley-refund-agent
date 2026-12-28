@@ -62,8 +62,9 @@ export async function onFreshOrder<
   const ended = await copyToShow(workspaceId, detail.ask.caseId);
   if (ended !== "down" && ended !== "gone") {
     const now = await read();
-    // It was asked by now, which nothing but this try knows.
-    const nobody = now.detail?.unasked;
+    // It was asked by now, which nothing but this try knows. A customer who is
+    // known has a copy, made up to a minute before the case.
+    const nobody = now.detail?.unasked && now.detail.customerId === null;
     return {
       ...(nobody ? because(now, noneInStore.nobody) : now),
       stale: null,

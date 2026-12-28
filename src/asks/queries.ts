@@ -269,7 +269,7 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
     onlyAPerson: await onlyAPerson(tx, ask.caseId),
     orders,
     noOrder: canFinish && !orders.length ? await none() : null,
-    /** Whether Shopify may never have said who wrote. */
+    /** Whether Shopify may not have been asked about who wrote. */
     unasked,
     order,
     /** What every amount of it is in. */

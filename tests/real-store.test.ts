@@ -92,7 +92,7 @@ test("it asks what the app asks, and prints costs, counts and reasons only", asy
     "Orders: 3. Shepley can work on 1.",
     "Why not, for 2 of them: The order was edited after it was placed. (edited)",
     "Why not, for 1 of them: A return is under way for the order. (returning)",
-    "Every question works with this store.",
+    "Every question above works with this store. Being told that the app was removed is tried only when a store connects.",
   ]);
 });
 
@@ -116,7 +116,7 @@ test("orders that nobody paid at the checkout: it says why, and that it is no fa
     "Orders: 1. Shepley can work on 0.",
     "Why not, for 1 of them: The order wasn't paid online. (not_online)",
     "That is no fault. To see an order that Shepley can work on, place one at the store's checkout, pay there with Shopify's test payment, and run this again.",
-    "Every question works with this store.",
+    "Every question above works with this store. Being told that the app was removed is tried only when a store connects.",
   ]);
   secretFree();
 });

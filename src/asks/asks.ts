@@ -13,6 +13,7 @@ import {
   executions,
   proposals,
   shopActions,
+  shopCustomers,
   shopOrderLines,
   shopOrders,
   shopProducts,
@@ -242,16 +243,22 @@ export type DecideResult =
 /** The rules of the questions that are asked because Shopify could not be. */
 const NOT_COPIED = ["store_gone", "shopify_down"];
 /**
- * Whether it may be that Shopify never said who wrote this case of a store, now
- * that a question with this rule is asked. No customer is written down without a
- * copy, and a run can also break before it makes one.
+ * Whether it may be that Shopify was never asked about whoever wrote this case of
+ * a store, now that a question with this rule is asked. A customer who wrote
+ * before is known from the start, so only a copy since the case opened counts.
+ * And a run can break before it makes one.
  */
 export async function neverCopied(tx: Tx, caseId: string, rule: string) {
   const [c] = await tx
-    .select({ customerId: cases.customerId })
+    .select({
+      copied: sql<
+        boolean | null
+      >`${shopCustomers.copiedAt} >= ${cases.createdAt}`,
+    })
     .from(cases)
+    .leftJoin(shopCustomers, eq(shopCustomers.id, cases.customerId))
     .where(eq(cases.id, caseId));
-  if (c?.customerId) return false;
+  if (c?.copied) return false;
   const before = [...NOT_COPIED, "broken"];
   return (
     before.includes(rule) ||

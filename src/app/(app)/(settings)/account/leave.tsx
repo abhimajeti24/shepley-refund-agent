@@ -50,7 +50,7 @@ export function Leave({
         Its orders, cases, answers, keys and settings are deleted, and so is
         your sign-in. Anyone else in the workspace loses it too, and keeps their
         account. {team && "Team ends at once too. "}This can&rsquo;t be undone.
-        {installed && " The app stays in Shopify, so remove it there too."}
+        {installed && " If the app is still in Shopify, remove it there too."}
       </p>
       {fresh ? (
         <DeleteAll userId={userId} workspace={workspace} warning={warning} />
