@@ -1,4 +1,4 @@
-import { actionNouns, plainMoney, plural } from "@/lib/format";
+import { actionNouns, plural, shortMoney } from "@/lib/format";
 import type { Proposal } from "./actions";
 import type { Currency } from "./store";
 
@@ -103,7 +103,8 @@ export function writeLimits(
   always: Proposal["action"][] = [],
 ): string {
   const amount = (action: keyof Amounts) =>
-    plainMoney(amounts[action], currency).replace(/\.00$/, "");
+    // No commas: the crew quotes this, and a comma ends a word in `quoteFits`.
+    shortMoney(amounts[action], currency).replaceAll(",", "");
   const seen = always.length
     ? `\nWhatever the amount, a person sees every ${list.format(always.map((a) => actionNouns[a]))}.`
     : "";

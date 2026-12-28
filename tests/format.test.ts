@@ -8,7 +8,7 @@ import {
   leftAsIs,
   moment,
   money,
-  plainMoney,
+  moneyInText,
   rupees,
   shortMoney,
   whenInWords,
@@ -26,14 +26,14 @@ test.each([
   ["USD", 123_456_750, "$1,234,567.50", "$1,234,567.50", "$1234567.50"],
   ["USD", 0, "$0.00", "$0", "$0.00"],
   ["INR", 8400, "₹84.00", "₹84", "₹84.00"],
-  ["INR", 123_450, "₹1,234.50", "₹1,234.50", "₹1234.50"],
-  ["INR", 12_345_650, "₹1,23,456.50", "₹1,23,456.50", "₹123456.50"],
-  ["INR", 1_000_000_000, "₹1,00,00,000.00", "₹1,00,00,000", "₹10000000.00"],
+  ["INR", 123_450, "₹1,234.50", "₹1,234.50", "₹1,234.50"],
+  ["INR", 12_345_650, "₹1,23,456.50", "₹1,23,456.50", "₹1,23,456.50"],
+  ["INR", 1_000_000_000, "₹1,00,00,000.00", "₹1,00,00,000", "₹1,00,00,000.00"],
   ["INR", 7, "₹0.07", "₹0.07", "₹0.07"],
-] as const)("a shop that sells in %s says %i as %s, %s and %s", (currency, cents, full, short, plain) => {
+] as const)("a shop that sells in %s says %i as %s, %s and %s", (currency, cents, full, short, inText) => {
   expect(money(cents, currency)).toBe(full);
   expect(shortMoney(cents, currency)).toBe(short);
-  expect(plainMoney(cents, currency)).toBe(plain);
+  expect(moneyInText(cents, currency)).toBe(inText);
 });
 
 test("rupees have no paise", () => expect(rupees(399_900)).toBe("₹3,999"));

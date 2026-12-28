@@ -23,6 +23,7 @@ const range = ["Starts at", "At most"] as const;
 const { volume, ...actions } = defaultLimits;
 // Those of the sample shop, which is one of dollars.
 const mostOfLimits = mostIn("USD");
+const inRupees = mostIn("INR");
 const shortDollars = (cents: number) => shortMoney(cents, "USD");
 const amounts: Row[] = limited.flatMap((action): Row[] => {
   const { maxCents } = actions[action];
@@ -76,7 +77,10 @@ export default function Limits() {
                 Above an amount, a person decides. An amount equal to it is
                 still inside the limit.
               </p>
-              <Numbers head={["Limit", ...range]} rows={amounts} />
+              <Numbers
+                head={["Limit in the sample shop", ...range]}
+                rows={amounts}
+              />
               <p>
                 Each of these, and return labels too, can also be set to{" "}
                 <strong>Always ask</strong>. Then a person sees every one,
@@ -87,7 +91,16 @@ export default function Limits() {
                 Once this much has gone out, a person decides about the next
                 refund, store credit, replacement or cancellation:
               </p>
-              <Numbers head={["In all", ...range]} rows={totals} />
+              <Numbers
+                head={["Total in the sample shop", ...range]}
+                rows={totals}
+              />
+              <p>
+                A shop that sells in rupees sets its own amounts before its
+                first ticket, up to {shortMoney(inRupees.actionCents, "INR")}{" "}
+                for one action and {shortMoney(inRupees.dayCents, "INR")} for a
+                day.
+              </p>
               <p>These are the numbers in the policy:</p>
               <Numbers head={["Policy", ...range]} rows={days} />
             </>

@@ -942,6 +942,25 @@ describe("nothing but a reply, and only by a person", () => {
     );
   });
 
+  test.each([
+    ["does not answer", (s: Store) => s.it.next.push(503)],
+    ["lets nobody in", (s: Store) => s.it.denied.push("customerByIdentifier")],
+  ])("nor is a yes asked about again that is taken back while Shopify %s", async (_, away) => {
+    const s = await store();
+    await s.copy();
+    const { id, proposalId, approve } = await ask(s, reply);
+    expect(await s.answer(id, approve)).toEqual({ ok: true });
+    await age(s, 61);
+    s.it.calls = [];
+    s.it.waits = true;
+    away(s);
+    const sending = beforeSending(s.workspaceId, proposalId, id, true);
+    await vi.waitFor(() => expect(s.it.calls).toEqual(["Sender"]));
+    expect(await undo(s.admin, id)).toBe("undone");
+    s.it.waits = false;
+    expect(await sending).toBeNull();
+  });
+
   test("in a sample shop it does not matter whose the order is", async () => {
     const ws = await sampleShop();
     const hidden = await withWorkspace(ws, async (tx) => {

@@ -8,6 +8,11 @@ const grouped: Record<Currency, Intl.NumberFormat> = {
 };
 /** What stands before an amount, also in a field. */
 export const signs: Record<Currency, string> = { USD: "$", INR: "₹" };
+/** And in words, for who only hears the page. */
+export const currencyNames: Record<Currency, string> = {
+  USD: "US dollars",
+  INR: "Indian rupees",
+};
 const date = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
   month: "short",
@@ -38,11 +43,11 @@ export const money = (cents: number, currency: Currency) =>
 export const shortMoney = (cents: number, currency: Currency) =>
   money(cents, currency).replace(/\.00$/, "");
 /**
- * As the gate, the questions and the book of the crew write it: "$1234.50". No
- * commas, so there is one spelling to quote.
+ * In a sentence of the gate or a question: "$1234.50", which never had commas
+ * there, and "₹1,23,456.50", as a price in rupees soon has seven digits.
  */
-export const plainMoney = (cents: number, currency: Currency) =>
-  `${signs[currency]}${(cents / 100).toFixed(2)}`;
+export const moneyInText = (cents: number, currency: Currency) =>
+  currency === "USD" ? `$${(cents / 100).toFixed(2)}` : money(cents, currency);
 /**
  * For what is in dollars for good: what the models cost, the sample shop's list
  * of orders and this site's own pages.

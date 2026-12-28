@@ -437,7 +437,7 @@ test("a store that sells in rupees reads and types rupees, from its limits to a 
   await button(page, "Save limits").click();
   await expect(day).toBeFocused();
   await expect(day).toHaveAccessibleDescription(
-    /Use an amount like 42\.50, up to ₹1,00,00,000\.$/,
+    "In Indian rupees. Counts money. Replacements and return labels add nothing to it. Use an amount like 42.50, up to ₹1,00,00,000.",
   );
   await inspect(page, "limits of rupees with an empty field");
   await expect(main(page)).toContainText("None yet.");
@@ -464,11 +464,11 @@ test("a store that sells in rupees reads and types rupees, from its limits to a 
   await page.goto("/asks");
   await expect(
     main(page).getByRole("heading", {
-      name: "Refund ₹1234567.50 on order 1007?",
+      name: "Refund ₹12,34,567.50 on order 1007?",
     }),
   ).toBeVisible({ timeout: 30_000 });
   await expect(main(page)).toContainText(
-    "₹1234567.50 is above the ₹150000.00 limit for refunds.",
+    "₹12,34,567.50 is above the ₹1,50,000.00 limit for refunds.",
   );
   await expect(main(page)).toContainText("Refund ₹12,34,567.50 to the card");
   await expect(main(page)).not.toContainText("$");
@@ -482,6 +482,9 @@ test("a store that sells in rupees reads and types rupees, from its limits to a 
   await inspect(page, "the page of a question of rupees");
   await button(page, "Change").click();
   await expect(field("Amount")).toHaveValue("1234567.50");
+  await expect(field("Amount")).toHaveAccessibleDescription(
+    "In Indian rupees.",
+  );
   await field("Amount").fill("1,00,000");
   await expect(button(page, "Approve refund of ₹1,00,000.00")).toBeVisible();
   await inspect(page, "changing a question of rupees");

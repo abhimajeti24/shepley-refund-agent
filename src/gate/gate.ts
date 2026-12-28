@@ -11,7 +11,7 @@ import {
   shopOrders,
   shopShipments,
 } from "@/db/schema";
-import { plainMoney, plural, signs } from "@/lib/format";
+import { moneyInText, plural, signs } from "@/lib/format";
 import {
   allows,
   clears,
@@ -287,7 +287,7 @@ export async function atVolume(
         "volume",
         workspaceDailyCents === 0
           ? `The shop's total for a day is ${signs[currency]}0, so a person decides.`
-          : `${plainMoney(total, currency)} has already gone out today, past the ${plainMoney(workspaceDailyCents, currency)} a day the shop expects.`,
+          : `${moneyInText(total, currency)} has already gone out today, past the ${moneyInText(workspaceDailyCents, currency)} a day the shop expects.`,
       )
     : null;
 }
@@ -338,7 +338,7 @@ function disputed(
   const problem = crew?.checker ?? null;
   if (problem === null) return null;
   const amount =
-    p.amountCents === null ? "" : ` of ${plainMoney(p.amountCents, currency)}`;
+    p.amountCents === null ? "" : ` of ${moneyInText(p.amountCents, currency)}`;
   return ask("checker", "The checker still disagrees.", [
     `The checker says: ${problem || "it disagrees, but gave no reason."}`,
     `Drafted: ${drafted[p.action]}${amount}, with the reply “${p.reply}”`,

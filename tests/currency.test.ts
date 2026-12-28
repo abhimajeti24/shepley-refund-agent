@@ -9,6 +9,7 @@ import {
 } from "@/app/(app)/(settings)/limits/actions";
 import LimitsPage from "@/app/(app)/(settings)/limits/page";
 import AskPage from "@/app/(app)/asks/[id]/page";
+import { AmountField } from "@/app/(app)/asks/fields";
 import { FinishForm, notFilled, read } from "@/app/(app)/asks/finish";
 import { Desk } from "@/app/(app)/asks/keys";
 import { crewRows, proposed } from "@/app/(app)/cases/[id]/crew";
@@ -219,25 +220,41 @@ async function changes(currency: Currency) {
   });
 }
 
-/** The words of a page, and in brackets what its fields hold. */
-async function words(page: ReactNode) {
+async function htmlOf(page: ReactNode) {
   const html = await renderToReadableStream(
     createElement(Desk, {} as { children: ReactNode }, page),
   );
   await html.allReady;
+  return (await new Response(html).text()).replace(/<!--.*?-->/g, "");
+}
+/** What a screen reader says of each field that is typed in, after its name. */
+async function described(page: ReactNode) {
+  const html = await htmlOf(page);
+  return (html.match(/<input[^>]* inputMode="[^>]*>/gi) ?? []).map((field) =>
+    (field.match(/aria-describedby="([^"]*)"/)?.[1].split(" ") ?? [])
+      .map((id) => html.split(` id="${id}"`)[1].match(/>([^<]*)</)?.[1])
+      .join(" "),
+  );
+}
+/** The words of a page, and in brackets what its fields hold. */
+async function words(page: ReactNode) {
   return (
-    (await new Response(html).text())
-      .replace(/<!--.*?-->/g, "")
+    (await htmlOf(page))
+      // Said of a field, and seen by nobody.
+      .replace(/<span[^>]* hidden=""[^>]*>.*?<\/span>/g, "")
       .replace(/<input[^>]*? value="([^"]*)"[^>]*>/g, " [$1] ")
       .replace(/<[^>]*>/g, " ")
       .replaceAll("&#x27;", "'")
-      .replaceAll("&quot;", '"')
-      // The orders are always as old, whenever the tests run.
-      .replace(/\d{1,2} [A-Z][a-z]{2} \d{4}/g, "DAY")
       .replace(/\s+/g, " ")
       .trim()
   );
 }
+/**
+ * Only the amounts, so that a change of the words around them fails no test
+ * about currency. One that is typed is in brackets, as in "$ [100]".
+ */
+const amountsIn = (text = "") =>
+  (text.match(/[$₹](?: \[[^\]]*\]|[\d,.]*\d)/g) ?? []).join(" ");
 async function signedIn(ws: string, role: Role = "approver") {
   const one = await person(ws, role);
   asking = await signIn(one.email);
@@ -293,34 +310,31 @@ async function screens(currency: Currency) {
       state: "done",
     }),
   );
+  const shown = async (page: ReactNode) => amountsIn(await words(page));
   return {
-    ask: await words(await AskPage(props({ id }))),
-    cases: await words(await CasesPage(props({}))),
-    order: await words(await OrderPage(props({ number: "10001" }))),
-    refunding: await words(form({ action: "refund", ...tooMuch })),
-    crediting: await words(form({ action: "store_credit", amount: "1300000" })),
-    cancelling: await words(
+    ask: await shown(await AskPage(props({ id }))),
+    cases: await shown(await CasesPage(props({}))),
+    order: await shown(await OrderPage(props({ number: "10001" }))),
+    refunding: await shown(form({ action: "refund", ...tooMuch })),
+    crediting: await shown(form({ action: "store_credit", amount: "1300000" })),
+    cancelling: await shown(
       form(
         { action: "cancel_order" },
         orders.map((o) => ({ ...o, status: "processing" })),
       ),
     ),
-    problems: (["refund", "store_credit"] as const).map(
-      (action) =>
-        read(
-          {
-            ...notFilled,
-            action,
-            order: 10001,
-            quantities: { "o1-stove": 1 },
-            amount: "2000000",
-          },
-          orders,
-          currency,
-        ).problems.amount,
-    ),
+    problems: (["refund", "store_credit"] as const).map((action) => {
+      const quantities = { "o1-stove": 1 };
+      const filled = { ...notFilled, action, order: 10001, quantities };
+      const { problems } = read(
+        { ...filled, amount: "2000000" },
+        orders,
+        currency,
+      );
+      return amountsIn(problems.amount);
+    }),
     story: (await inShop((tx) => story(tx, "case1", member)))?.entries.map(
-      (e) => e.text,
+      (e) => amountsIn(e.text),
     ),
   };
 }
@@ -520,60 +534,73 @@ describe("a shop of dollars reads as it always did", () => {
   test("the screens", async () => {
     expect(await screens("USD")).toMatchInlineSnapshot(`
       {
-        "ask": "All asks Asks 1 waiting Go ahead? c1 just now Checked just now. Run a sample case Go ahead? c1 · order 10001 · waiting just now Why I stopped What I found Ordered DAY, reported DAY Due DAY, delivered DAY Read their message Help Please help. What I’d do Refund $1,234,567.50 to the card ending 4242 Reply: “Your refund is on its way.” 4.1 If an item arrived damaged or faulty, or is not what was ordered, refund its full price or send a replacement, whichever the customer prefers. If they do not say, refund it. The item does not come back. Approve refund of $1,234,567.50 Change Decline Take over Press Ctrl+Enter or ⌘+Enter to approve.",
-        "cancelling": "Action Refund Store credit Replacement Return label (nothing to send back) Cancel the order Reply only Order Choose an order 10001 · DAY · Being packed $1,234,645.50 paid, $5.00 refunded before, $8.00 in store credit before Amount $1,234,640.50, all that is left on the order Reply Hello.",
-        "cases": "Cases All Waiting Working In doubt Closed Taken over Case State Amount Model cost Started c1 Help Waiting $1,234,567.50 $0.00 DAY",
-        "crediting": "Action Refund Store credit Replacement Return label Cancel the order (nothing left to cancel) Reply only Order Choose an order 10001 · DAY · Delivered $1,234,645.50 paid, $5.00 refunded before, $8.00 in store credit before Amount $ [1300000] At most $1,234,645.50 can be given, which is what the order cost. Reply Hello.",
-        "order": "All orders Order 10001 Delivered Ordered DAY Courier Northline Due DAY Delivered DAY Item Each Quantity Price hat hat $1,234,567.50 1 $1,234,567.50 stove stove $39.00 2 $78.00 Total $1,234,645.50 Refunded $5.00 Store credit $8.00 Customer c1 c1@example.com Paid with Card ending 4242",
+        "ask": "$1,234,567.50 $1,234,567.50",
+        "cancelling": "$1,234,645.50 $5.00 $8.00 $1,234,640.50",
+        "cases": "$1,234,567.50 $0.00",
+        "crediting": "$1,234,645.50 $5.00 $8.00 $ [1300000] $1,234,645.50",
+        "order": "$1,234,567.50 $1,234,567.50 $39.00 $78.00 $1,234,645.50 $5.00 $8.00",
         "problems": [
-          "At most $1,234,640.50 is left to refund.",
-          "At most $1,234,645.50 can be given, which is what the order cost.",
+          "$1,234,640.50",
+          "$1,234,645.50",
         ],
-        "refunding": "Action Refund Store credit Replacement Return label Cancel the order (nothing left to cancel) Reply only Order Choose an order 10001 · DAY · Delivered $1,234,645.50 paid, $5.00 refunded before, $8.00 in store credit before Items hat $1,234,567.50 each, 1 of 1 left 0 1 stove $39.00 each, 2 of 2 left 0 1 2 Amount $ [99999999.99] Use an amount like 42.00. Reply Hello.",
+        "refunding": "$1,234,645.50 $5.00 $8.00 $1,234,567.50 $39.00 $ [99999999.99]",
         "story": [
-          "Asked: over the shop's limit",
-          "Proposed a refund of $1,234,567.50 under 4.1",
-          "Asked: over the shop's limit",
-          "Refunded $1,234,567.50",
+          "",
+          "$1,234,567.50",
+          "",
+          "$1,234,567.50",
         ],
       }
     `);
   });
 
   test("the page of the limits", async () => {
-    expect(await limitsPages("USD")).toMatchInlineSnapshot(`
-      {
-        "first": [
-          "Limits What Shepley may do alone. Above these amounts, a person decides. A saved answer never lifts a limit. Refund $ [100] Always ask Store credit $ [30] Always ask Replacement Counts what was paid for the items $ [150] Always ask Cancelling an order $ [200] Always ask Return labels Always ask When a lot has gone out Once this much has, a person decides, whatever the amount. Return labels still go out, unless Always ask is on for them. One customer [3] actions in 90 days The whole shop Counts money. Replacements and return labels add nothing to it. $ [500] in a day Change a limit to see what it would have meant. Only the amounts and Always ask are counted here. Save limits Earlier versions None yet. These are the limits every shop starts with.",
-          "Limits What Shepley may do alone. Above these amounts, a person decides. A saved answer never lifts a limit. Only an admin can change limits. Refund Up to $100 Store credit Up to $30 Replacement Up to $150 Cancelling an order Up to $200 Return labels Allowed One customer in 90 days 3 actions The whole shop in a day Counts money. Replacements and return labels add nothing to it. $500 Earlier versions None yet. These are the limits every shop starts with.",
+    const { first, later } = await limitsPages("USD");
+    expect(
+      [first, later].map((pages) => pages.map(amountsIn)),
+    ).toMatchInlineSnapshot(`
+      [
+        [
+          "$ [100] $ [30] $ [150] $ [200] $ [500]",
+          "$100 $30 $150 $200 $500",
         ],
-        "later": [
-          "Limits What Shepley may do alone. Above these amounts, a person decides. A saved answer never lifts a limit. Refund $ [1,234,567.50] Always ask Store credit $ [1,234,567.50] Always ask Replacement Counts what was paid for the items $ [4,000] Always ask Cancelling an order $ [200] Always ask Return labels Always ask When a lot has gone out Once this much has, a person decides, whatever the amount. Return labels still go out, unless Always ask is on for them. One customer [5] actions in 90 days The whole shop Counts money. Replacements and return labels add nothing to it. $ [10,000] in a day Fix Refund and Store credit to see what this would have meant. Only the amounts and Always ask are counted here. Save limits Earlier versions Version 2, in use Refund: $12.50 to $1,234,567.50 Someone, DAY Version 1 Refund: $100 to $12.50 Store credit: $30 to $1,234,567.50 Store credit: always ask Replacement: $150 to $4,000 Actions for one customer in 90 days: 3 to 5 Total for one day: $500 to $10,000 Someone, DAY",
-          "Limits What Shepley may do alone. Above these amounts, a person decides. A saved answer never lifts a limit. Only an admin can change limits. Refund Up to $1,234,567.50 Store credit Always ask Replacement Up to $4,000 Cancelling an order Up to $200 Return labels Allowed One customer in 90 days 5 actions The whole shop in a day Counts money. Replacements and return labels add nothing to it. $10,000 Earlier versions Version 2, in use Refund: $12.50 to $1,234,567.50 Someone, DAY Version 1 Refund: $100 to $12.50 Store credit: $30 to $1,234,567.50 Store credit: always ask Replacement: $150 to $4,000 Actions for one customer in 90 days: 3 to 5 Total for one day: $500 to $10,000 Someone, DAY",
+        [
+          "$ [1,234,567.50] $ [1,234,567.50] $ [4,000] $ [200] $ [10,000] $12.50 $1,234,567.50 $100 $12.50 $30 $1,234,567.50 $150 $4,000 $500 $10,000",
+          "$1,234,567.50 $4,000 $200 $10,000 $12.50 $1,234,567.50 $100 $12.50 $30 $1,234,567.50 $150 $4,000 $500 $10,000",
         ],
-      }
+      ]
     `);
   });
 });
 
+const lakhs = new Intl.NumberFormat("en-IN");
 /** A text of a shop of dollars as the same shop says it in rupees. */
 const inRupees = <T>(said: T): T =>
   JSON.parse(
-    JSON.stringify(said)
+    JSON.stringify(said).replace(
       // Also in a field, where the sign stands before it.
-      .replace(/\$( \[)?(\d),(\d)(\d\d),(?=\d{3})/g, "₹$1$2$3,$4,")
-      .replaceAll("$", "₹"),
+      /\$( \[)?([\d,]*\d)/g,
+      (_, field = "", digits: string) =>
+        // What is typed without commas stays as it is.
+        `₹${field}${field && !digits.includes(",") ? digits : lakhs.format(Number(digits.replaceAll(",", "")))}`,
+    ),
   );
 
 describe("a shop of rupees reads the same in rupees", () => {
   test("the book, the gate, the questions, the mails and the rows of a case", async () => {
-    const said = await sentences("INR");
-    expect(JSON.stringify(said)).not.toContain("$");
-    expect(said).toEqual(inRupees(await sentences("USD")));
+    const { start, saved, ...said } = await sentences("INR");
+    expect(JSON.stringify([start, saved, said])).not.toContain("$");
+    const { start: first, saved: then, ...inDollars } = await sentences("USD");
+    expect(said).toEqual(inRupees(inDollars));
+    // No commas in the book: the crew quotes it, and a comma ends a word there.
+    expect([start, saved]).toEqual(
+      [first, then].map((book) => book.replaceAll("$", "₹")),
+    );
+    expect(saved).toContain("\n- Store credit: ₹1234567.50\n");
     expect(said).toMatchObject({
       gate: {
         "above the limit": [
-          "₹1234567.50 is above the ₹12.50 limit for refunds.",
+          "₹12,34,567.50 is above the ₹12.50 limit for refunds.",
         ],
         "a day of nothing": [
           "The shop's total for a day is ₹0, so a person decides.",
@@ -581,18 +608,13 @@ describe("a shop of rupees reads the same in rupees", () => {
       },
       drafted: { text: "Drafted a refund of ₹12,34,567.50 under 4.1" },
     });
-    expect(said.saved).toContain("\n- Store credit: ₹1234567.50\n");
   });
 
   test("the screens, but for what the models cost", async () => {
-    const { ask, cases, ...said } = await screens("INR");
-    const { ask: _, cases: __, ...inDollars } = await screens("USD");
-    expect(JSON.stringify(said)).not.toContain("$");
+    const { cases, ...said } = await screens("INR");
+    const { cases: _, ...inDollars } = await screens("USD");
     expect(said).toEqual(inRupees(inDollars));
-    expect(ask).not.toContain("$");
-    expect(ask).toContain("Refund ₹12,34,567.50 to the card ending 4242");
-    expect(ask).toContain("Approve refund of ₹12,34,567.50");
-    expect(cases).toContain("Waiting ₹12,34,567.50 $0.00 DAY");
+    expect(cases).toBe("₹12,34,567.50 $0.00");
   });
 
   test("the limits: nobody is shown an amount before the shop has set its own", async () => {
@@ -612,14 +634,45 @@ describe("a shop of rupees reads the same in rupees", () => {
     expect(reader).toContain("One customer in 90 days 3 actions");
     expect(reader).toMatch(/Earlier versions None yet\.$/);
     // Once it has, it reads like any other, but for what came before that.
-    const first = /(Version 1 ).*?( Someone, DAY)$/;
     const { later } = await limitsPages("USD");
-    expect(said.later).toEqual(
-      inRupees(later).map((t) =>
-        t.replace(first, "$1Set for the first time.$2"),
-      ),
-    );
+    for (const [i, page] of said.later.entries()) {
+      expect(page).toContain("Version 1 Set for the first time.");
+      expect(inRupees(amountsIn(later[i]))).toBe(
+        `${amountsIn(page)} ₹100 ₹12.50 ₹30 ₹12,34,567.50 ₹150 ₹4,000 ₹500 ₹10,000`,
+      );
+    }
   });
+});
+
+test.each([
+  ["USD", "In US dollars."],
+  ["INR", "In Indian rupees."],
+] as const)("a screen reader hears what an amount is typed in: %s", async (currency, spoken) => {
+  const ws = await shopIn(currency);
+  await signedIn(ws, "admin");
+  const counts =
+    "Counts money. Replacements and return labels add nothing to it.";
+  expect(await described(await LimitsPage())).toEqual([
+    spoken,
+    spoken,
+    `${spoken} Counts what was paid for the items`,
+    spoken,
+    // How many actions, which is no amount.
+    "",
+    `${spoken} ${counts}`,
+  ]);
+  const amount = (problem?: string) =>
+    described(
+      createElement(AmountField, {
+        id: "a",
+        currency,
+        value: "42",
+        problem,
+        onChange: () => {},
+      }),
+    );
+  expect(await amount()).toEqual([spoken]);
+  expect(await amount("Too much.")).toEqual([`${spoken} Too much.`]);
 });
 
 test("what leaves the app names the currency beside the amounts", async () => {
@@ -642,11 +695,11 @@ test("what leaves the app names the currency beside the amounts", async () => {
   for await (const part of exportOf(member, new Date())) parts.push(part);
   const file = parts.join("");
   expect(JSON.parse(file).currency).toBe("INR");
-  expect(file).toContain("Refund ₹1234567.50 on order 10001?");
+  expect(file).toContain("Refund ₹12,34,567.50 on order 10001?");
   expect(file).not.toContain("$");
   expect(await inShop((tx) => apiCase(tx, "case1"))).toMatchObject({
     action: { type: "refund", amountCents: LONG, currency: "INR" },
-    question: { text: "Refund ₹1234567.50 on order 10001?" },
+    question: { text: "Refund ₹12,34,567.50 on order 10001?" },
   });
 });
 
