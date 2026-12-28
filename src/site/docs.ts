@@ -69,6 +69,9 @@ export const mailsADay = 20;
 export const siteMailsADay = 70;
 /** How long ago a sign-in may be for a change of the settings. */
 export const signInHours = 24;
+/** How many of a customer's orders are copied, and from how many days Shopify shows them. */
+export const copiedOrders = 20;
+export const shownDays = 60;
 /** The days in which one customer's actions are counted. */
 export const volumeDays = 90;
 /** From when each day count of the policy counts. */

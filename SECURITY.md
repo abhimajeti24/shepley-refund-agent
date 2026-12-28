@@ -45,12 +45,12 @@ Anyone may open the front page, the docs, the Results page, the page on how it w
 |---|---|
 | Its own run deletes it after 24 hours: the guest, the shop, every row and what the runs were told. The host's own encrypted backups can hold a copy for a short time after that | `tests/flows/guest.flow.test.ts` |
 | The guest can delete it at once on the Account page | `tests/flows/guest.flow.test.ts` |
-| If a run is lost, the next new guest closes up to five shops that are more than 25 hours old, oldest first | `tests/flows/guest.flow.test.ts` |
+| If a run is lost, a daily run closes the shops that are more than 25 hours old. So does the next new guest, up to five of them, oldest first | `tests/flows/guest.flow.test.ts`, `tests/daily.test.ts` |
 | Closing never touches a real account, or any shop but the one made for that guest | `tests/flows/guest.flow.test.ts` |
 | What is left to do is written down in the transaction that deletes the shop: the ids of its runs and of what they wait on, no name and no address. So a crash right after it leaves no run waiting for ever | `tests/flows/guest.flow.test.ts` |
-| What is still written down an hour later is tried again when the next guest shop is opened, five at a time | `tests/flows/guest.flow.test.ts` |
+| What is still written down an hour later is tried again once a day, and when the next guest shop is opened, five at a time | `tests/flows/guest.flow.test.ts`, `tests/daily.test.ts` |
 
-Not covered: the 5 tries are counted by IP address, so an office shares them, and someone with many addresses gets round them. Then the 100 open shops are the wall, and someone who fills them shuts other guests out until those shops close. There is no bot check. Lost runs are looked for only when someone opens a guest shop. Until then a shop can outlive its 24 hours, and what is written down waits.
+Not covered: the 5 tries are counted by IP address, so an office shares them, and someone with many addresses gets round them. Then the 100 open shops are the wall, and someone who fills them shuts other guests out until those shops close. There is no bot check. Lost runs are looked for once a day and when someone opens a guest shop. Until then a shop can outlive its 24 hours, and what is written down waits.
 
 ## Signing in
 
@@ -184,7 +184,20 @@ Not covered: an event with a wrong signature is neither counted nor logged, so a
 | The runs are ended, and a minute later what they stored at the host is deleted. This too is written down in the transaction, and tried again later if it fails | `tests/flows/leaving.flow.test.ts`, `tests/flows/guest.flow.test.ts` |
 | A subscription that has not ended is cancelled at Razorpay, about a minute later. Its id is written down in that same transaction, and kept until Razorpay says that it has ended | `tests/flows/leaving.flow.test.ts`, `e2e/leaving.spec.ts` |
 
-Not covered: the download needs no recent sign-in, so an admin's stolen session is enough for it. If Razorpay does not answer the first few tries after a deletion, the next one comes only when someone opens a guest shop an hour or more later. Until then the subscription goes on at Razorpay, in test mode. The other people in a workspace are not asked before an admin deletes it, or told. The host keeps ids, names of steps, states and times of runs for up to a year. Runs that began on 25 December 2026 or before are ended, but what they stored goes only with the host's own time, within 66 days. If a workspace stays, the user id of whoever worked in it stays there too when their account is deleted, beside what they did and the mails they were sent. The site's owner can restore the database for up to 6 hours.
+Not covered: the download needs no recent sign-in, so an admin's stolen session is enough for it. If Razorpay does not answer the first few tries after a deletion, the next one comes with the daily run, or when someone opens a guest shop an hour or more later. Until then the subscription goes on at Razorpay, in test mode. The other people in a workspace are not asked before an admin deletes it, or told. The host keeps ids, names of steps, states and times of runs for up to a year. Runs that began on 25 December 2026 or before are ended, but what they stored goes only with the host's own time, within 66 days. If a workspace stays, the user id of whoever worked in it stays there too when their account is deleted, beside what they did and the mails they were sent. The site's owner can restore the database for up to 6 hours.
+
+## A connected store
+
+A shop can be invited to connect its Shopify store. None has been invited yet, and this has not been tried with a real store. What could go wrong there, what stops it and what is left open is in the [threat model](docs/THREAT-MODEL.md).
+
+| What holds | Where it is checked |
+|---|---|
+| The access to a store is encrypted in the database, with a key that is not in it. The role that reads the shops' data cannot read it | `tests/shopify-access.test.ts`, `tests/tenancy.test.ts` |
+| Only an admin with a sign-in from the last 24 hours can connect the store, and only the one that the workspace was made for | `tests/shopify-access.test.ts` |
+| Only Shopify's signed message for this store ends its connection. The access is deleted at once | `tests/shopify-webhook.test.ts` |
+| Nothing goes out without a person, not even a reply. Shepley cannot refund or change an order there yet | `tests/store-case.test.ts` |
+| A customer's name, address and messages are deleted 90 days after the last thing that happened in a case that has ended, 48 hours after the app was removed, or 30 days after the access was lost. That runs once a day, so it can be some days more | `tests/blank.test.ts`, `tests/daily.test.ts` |
+| No name, address, token or answer of Shopify is in the logs | `tests/shopify-access.test.ts`, `tests/store-case.test.ts` |
 
 ## What to expect from the design
 
@@ -208,7 +221,7 @@ Not covered: the download needs no recent sign-in, so an admin's stolen session 
 | A draft that names a clause the shop wrote itself goes to a person, unless it only sends a reply | `tests/gate.test.ts` |
 | A customer's message cannot write a clause into the policy | `tests/poisoning.test.ts` |
 | A case keeps the policy it opened under. The gate reads the newest limits, also for a case already open, and again right before an action goes out that no person approved | `tests/flows/case.flow.test.ts` |
-| Right before an action goes out, the order is compared once more with what it was when a person or the gate allowed the action. If it changed, nothing goes out and a person is asked. A plain reply is not compared | `tests/executor.test.ts`, `tests/flows/case.flow.test.ts` |
+| Right before an action goes out, the order is compared once more with what it was when a person or the gate allowed the action. If it changed, nothing goes out and a person is asked. A plain reply is not compared, but in a shop with a connected store | `tests/executor.test.ts`, `tests/flows/case.flow.test.ts` |
 | The app cannot change or delete a saved answer's words, actions or conditions: the database refuses | `tests/answers.test.ts`, `tests/tenancy.test.ts` |
 | One workspace cannot see, use or change another's saved answers | `tests/tenancy.test.ts`, `tests/save-answer.test.ts` |
 | A saved answer does not get past a flagged message, the Checker's objection or an earlier "no". Nor, unless the draft only sends a reply, past a limit, a clause the shop wrote itself, a missing fact or unusual volume | `tests/gate.test.ts` |

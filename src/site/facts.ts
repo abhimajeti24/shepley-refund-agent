@@ -1,4 +1,5 @@
 import type { Role } from "@/crew/models";
+import { KEPT } from "@/daily/kept";
 import type { Rule } from "@/gate/gate";
 import { defaultLimits } from "@/gate/limits";
 import { dollars } from "@/lib/format";
@@ -131,8 +132,53 @@ export const grid: Record<Role | "gate" | "executor", Reach> = {
   executor: { ...none, orders: true, money: true },
 };
 
+type Promised = { text: string; file: string; test: string }[];
+/** What holds of a shop that connected its store, in the same form as `promises`. */
+export const storePromises: Promised = [
+  {
+    text: "The access to a store is stored encrypted.",
+    file: "tests/shopify-access.test.ts",
+    test: "the whole way, and the database holds neither token in plain text",
+  },
+  {
+    text: "The part of Shepley that reads the shops’ data cannot read the access to any store, not even encrypted.",
+    file: "tests/tenancy.test.ts",
+    test: "a store stays in its workspace, and the app reads no token of it",
+  },
+  {
+    text: "Connecting a store works once for each time an admin begins it, within ten minutes, and only for that admin.",
+    file: "tests/shopify-access.test.ts",
+    test: "another admin's state is refused, and so is one for another workspace",
+  },
+  {
+    text: "A message that the app was removed counts only with the signature of that store’s own app.",
+    file: "tests/shopify-webhook.test.ts",
+    test: "a store cannot speak for another one",
+  },
+  {
+    text: "Such a message that comes late does not end a newer connection.",
+    file: "tests/shopify-webhook.test.ts",
+    test: "one triggered before the last connection changes nothing, however late it comes",
+  },
+  {
+    text: "Nothing goes out without a person, not even a reply.",
+    file: "tests/store-case.test.ts",
+    test: "a person approves everything, a reply too",
+  },
+  {
+    text: "If an order changed in Shopify after a person said yes, the reply is held and a person is asked again. A reply that the person wrote goes out all the same.",
+    file: "tests/store-case.test.ts",
+    test: "a reply is held against the order as the person saw it, unless it is their own",
+  },
+  {
+    text: `A customer’s name, address and messages are deleted ${KEPT.endedDays} days or a little more after the last thing that happened in a case that has ended, and sooner if the shop leaves.`,
+    file: "tests/blank.test.ts",
+    test: "nothing of a customer is left in any column of any table, and the rest is",
+  },
+];
+
 /** Each with the title of one test that checks it, word for word. */
-export const promises: { text: string; file: string; test: string }[] = [
+export const promises: Promised = [
   {
     text: "One shop never sees another shop’s data.",
     file: "tests/route-isolation.test.ts",

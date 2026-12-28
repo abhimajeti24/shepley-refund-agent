@@ -65,8 +65,8 @@ export default function SiteLayout({ children }: LayoutProps<"/">) {
       <footer className="border-t border-line">
         <div className="mx-auto max-w-5xl px-4 py-6 text-sm sm:px-6">
           <p className="text-slate">
-            {product.name} is in a pilot, by invitation. The sample shop is made
-            up, and no real money moves.
+            {product.name} is in a pilot, by invitation, and moves no real
+            money. The sample shop is made up.
           </p>
           <nav
             aria-label="Footer"

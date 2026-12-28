@@ -1,8 +1,27 @@
+import Link from "next/link";
 import { product } from "@/lib/product";
-import { promises } from "@/site/facts";
+import { copiedOrders, shownDays } from "@/site/docs";
+import { promises, storePromises } from "@/site/facts";
 import { DocsPage, link, metadataOf } from "../parts";
 
 export const metadata = metadataOf("/docs/security");
+
+const List = ({ of }: { of: typeof promises }) => (
+  <ul className="space-y-6">
+    {of.map(({ text, file, test }) => (
+      <li key={text}>
+        <p>{text}</p>
+        <p className="mt-1 text-sm text-slate">&ldquo;{test}&rdquo;</p>
+        <a
+          href={`${product.repo}/blob/main/${file}`}
+          className={`inline-flex min-h-11 items-center text-sm break-all ${link}`}
+        >
+          {file}
+        </a>
+      </li>
+    ))}
+  </ul>
+);
 
 export default function Security() {
   return (
@@ -19,23 +38,41 @@ export default function Security() {
         {
           id: "promises",
           title: "The promises",
+          body: <List of={promises} />,
+        },
+        {
+          id: "store",
+          title: "When a shop connects its store",
           body: (
-            <ul className="space-y-6">
-              {promises.map(({ text, file, test }) => (
-                <li key={text}>
-                  <p>{text}</p>
-                  <p className="mt-1 text-sm text-slate">
-                    &ldquo;{test}&rdquo;
-                  </p>
-                  <a
-                    href={`${product.repo}/blob/main/${file}`}
-                    className={`inline-flex min-h-11 items-center text-sm break-all ${link}`}
-                  >
-                    {file}
-                  </a>
+            <>
+              <p>
+                A shop can be invited to connect its Shopify store. No shop has
+                done so yet. These promises hold there too:
+              </p>
+              <List of={storePromises} />
+              <p>This is left open:</p>
+              <ul className="list-disc space-y-2 pl-6 marker:text-slate">
+                <li>
+                  Whoever has both the database and the server&rsquo;s key can
+                  read the access to a store.
                 </li>
-              ))}
-            </ul>
+                <li>
+                  {product.name} knows a sender only by the address that staff
+                  typed or the shop&rsquo;s system sent. With the wrong address,
+                  a reply can be about somebody else&rsquo;s orders.
+                </li>
+                <li>
+                  It sees what Shopify shows it: the {copiedOrders} newest
+                  orders of the last {shownDays} days.
+                </li>
+                <li>It has not been tried with a real store yet.</li>
+              </ul>
+              <p>
+                <Link href="/privacy#store" prefetch={false} className={link}>
+                  What is copied from a store, and when it is deleted
+                </Link>
+              </p>
+            </>
           ),
         },
         {

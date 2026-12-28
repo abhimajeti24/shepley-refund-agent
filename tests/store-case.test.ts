@@ -1,5 +1,5 @@
 import { inspect } from "node:util";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { createElement, type ReactNode } from "react";
 import { renderToReadableStream } from "react-dom/server";
 import {
@@ -16,6 +16,7 @@ import { RetryableError } from "workflow";
 import { start } from "workflow/api";
 import { openCase } from "@/agent/cases";
 import { runTool } from "@/agent/tools";
+import { apiCase } from "@/api/cases";
 import { openTicket } from "@/api/tickets";
 import AskPage from "@/app/(app)/asks/[id]/page";
 import { Desk } from "@/app/(app)/asks/keys";
@@ -1666,4 +1667,36 @@ test("the host forgets what the runs of a store stored, and keeps a sample shop'
     [s.workspaceId, 0],
     [ws, "default"],
   ]);
+});
+
+test("once a case's words are deleted the API finds it no more, and the same ticket opens a new one", async () => {
+  const ticket = { from: "mara@example.com", subject: "Hi", message: "Hi." };
+  const { workspaceId } = await store();
+  const send = async () => {
+    const sent = await openTicket({ workspaceId, guest: false }, ticket, "k");
+    if (typeof sent === "string" || !("caseId" in sent))
+      throw new Error("not opened");
+    return sent;
+  };
+  const read = (id: string) =>
+    withWorkspace(workspaceId, (tx) => apiCase(tx, id));
+  const { caseId } = await send();
+  expect(await send()).toEqual({ caseId, repeated: true });
+  expect(await read(caseId)).toMatchObject({ id: caseId });
+
+  const removed = (at: string) =>
+    owner.query(
+      `update stores set removed_at = ${at} where workspace_id = $1`,
+      [workspaceId],
+    );
+  await removed("now() - interval '49 hours'");
+  await withWorkspace(workspaceId, (tx) =>
+    tx.execute(sql`select blank_case(${caseId})`),
+  );
+  await removed("null");
+  expect(await read(caseId)).toBeNull();
+  const again = await send();
+  expect(again.repeated).toBe(false);
+  expect(again.caseId).not.toBe(caseId);
+  expect(await read(again.caseId)).toMatchObject({ id: again.caseId });
 });

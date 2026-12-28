@@ -86,6 +86,7 @@ Three rules hold in every version:
 - **A crew.** A supervisor calls in workers that each do one thing: read the message, read the orders, find the clauses, write the draft, check it. Code compares every quote from the policy with the policy itself. None of them can carry anything out.
 - **An API.** A shop's own system sends tickets with a key and reads what came of them. The [docs](https://shepley-refund-agent.vercel.app/docs/api) say how.
 - **Mail about waiting questions.** Whoever may answer gets a mail after five minutes, and one more 24 hours later if nobody has answered. It names no customer and no order, and nobody can decide from it. Each person can turn it off, and gets 20 a day at most. Of the 100 mails that the whole site may send in a day, at most 70 are of this kind. A guest shop sends none.
+- **A Shopify store, by invitation.** A shop that is invited can connect its store. Shepley then copies the orders of whoever wrote, asks a person before every reply, and refunds nothing there yet. A customer's name and messages are deleted 90 days after a case ended, or sooner if the shop leaves. It has been tested against a stand-in for Shopify, not with a real store, and no shop has been invited yet. The [privacy page](https://shepley-refund-agent.vercel.app/privacy) says what is copied.
 - **Plans, in test mode.** Sandbox is free and covers 50 cases a month. Team covers 250 for ₹3,999. An admin starts and ends it on a Plan page that shows what is used, and pays on Razorpay's own page with a test card, so no money moves. When a plan is used up, new tickets are refused with the reason, and open cases go on. A guest shop has the page too, but stays on Sandbox. The [docs](https://shepley-refund-agent.vercel.app/docs/plans) say what counts.
 - **Leaving.** An admin can download the plan, the limits, the policy, the saved answers and the cases as one JSON file, and can delete the workspace with their account. That also cancels Team at Razorpay. The [privacy page](https://shepley-refund-agent.vercel.app/privacy) says what the hosts still keep for a while.
 - **Cases.** Every case's timeline in words, step by step, with the model cost of each turn. An admin can stop all runs at once.
@@ -179,6 +180,7 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 | 5. Service | The shop's own policy and limits, then API keys, mail about waiting questions and a way to leave, and plans with billing in test mode | Built |
 | 6. Hardening | [Attacks on the gate](docs/THREAT-MODEL.md) with a crew that notices nothing, [40 attack and control cases](evals/README.md#when-a-message-is-an-attack) with the real one, a threat model, code scanning, a case study | Built |
 | 7a. Ready for a payment company's check | Pages that say who runs the site, what it costs and when money is given back. Sign-in links for invited people, a limit on the mails of a day, and a login for the payment company's reviewers. Payments are still a test | Built |
+| 7b. Connect a store | A shop connects its Shopify store by invitation. Its orders are copied, a person approves every reply, and customers' names and messages are deleted by a daily run. No refund goes to Shopify yet | Built, not tried with a real store |
 
 Phase 1 came before the crew on purpose, so that the results could say whether several agents beat one. They say: barely, and mostly on safety. A search over the policy waits until a shop has one too long for the prompt. The [plan](docs/PLAN.md) has the reasoning, the failure cases and the costs.
 
@@ -203,6 +205,7 @@ pnpm test                                   # unit, database and durable-run tes
 pnpm exec playwright install chromium       # once
 pnpm test:e2e                               # the real build in a real browser
 pnpm test:razorpay                          # refunds and a subscription on Razorpay's test mode; needs test keys
+pnpm test:shopify                           # asks a development store of yours what Shepley asks; needs its app in the settings
 ```
 
 The browser tests run in Chromium only. The last of them fail when the front page gets slow on a slowed phone. `pnpm test` and `pnpm test:e2e` use the server in `.env.local` but create their own databases, `shepley_test` and `shepley_e2e`. Your development data is left alone.
@@ -215,6 +218,8 @@ The browser tests run in Chromium only. The last of them fail when the front pag
 | `src/site` | The data behind the front page, the Results page and the docs, and who runs the site |
 | `src/guest` | Guest shops: how one is opened and limited |
 | `src/billing` | The plans, what counts towards them, and the subscription at Razorpay |
+| `src/shopify` | Connecting a Shopify store, and copying its orders |
+| `src/daily` | What is done once a day: deletions, cases that never started, and whether each store is still connected |
 | `src/leaving` | Deleting a guest shop or an account, what is left to do after it, and the download |
 | `src/auth` | Sign-in, who gets a link, roles and the check that runs before every request |
 | `src/review` | The login for the payment company's reviewers, there only while one setting is |

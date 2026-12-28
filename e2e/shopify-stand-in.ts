@@ -33,6 +33,8 @@ export type Told = {
   granted: string;
   /** With tax inside the prices of its products. */
   taxesIncluded: boolean;
+  /** Whether it is a store for trying things out, which sells nothing. */
+  development: boolean;
   /** Without an address when Shopify shows none. Shopify keeps them in small letters. */
   customers: { email: string | null; name?: string }[];
   /** In Shopify's form. `email` says whose it is: the first customer's without one. */
@@ -139,6 +141,7 @@ export async function standIn(apps: Apps, port = 0) {
       currency: "USD",
       granted: SCOPES,
       taxesIncluded: false,
+      development: true,
       customers: [{ email: "mara@example.com" }],
       orders: [],
       denied: [],
@@ -195,6 +198,7 @@ export async function standIn(apps: Apps, port = 0) {
       orders: { nodes: it.orders.slice(0, 1) },
       products: { nodes: [] },
     }),
+    Kind: (it) => ({ shop: { plan: { partnerDevelopment: it.development } } }),
     Still: (it, address) => ({ shop: shopOf(it, address) }),
     Follow: (it, _, { uri }) => {
       const taken = it.follower === uri;
@@ -290,7 +294,9 @@ export async function standIn(apps: Apps, port = 0) {
     const name: string = tokens
       ? sent.grant_type === "refresh_token"
         ? "renewal"
-        : "code"
+        : sent.grant_type === "client_credentials"
+          ? "credentials"
+          : "code"
       : (/(?:query|mutation) (\w+)/.exec(sent.query)?.[1] ?? "");
     it.calls.push(name);
     while (it.waits && !res.closed) await pause(10);
@@ -310,6 +316,12 @@ export async function standIn(apps: Apps, port = 0) {
         if (at < 0 || sent.expiring !== "1") return no(400, "invalid_request");
         it.codes.splice(at, 1);
         return give(pair(it));
+      }
+      // Without a refresh token. Only pnpm test:shopify asks for one like it.
+      if (name === "credentials") {
+        const { access_token, scope } = pair(it);
+        it.refresh.pop();
+        return give({ access_token, scope, expires_in: 86_399 });
       }
       const at = it.refresh.indexOf(sent.refresh_token);
       if (at < 0) return no(401, "invalid_grant");
@@ -355,7 +367,20 @@ export async function standIn(apps: Apps, port = 0) {
           : said("MAX_COST_EXCEEDED"),
       );
     const answer = queries[name](it, first, sent.variables);
-    give({ data: named(answer, fieldsOf(sent.query)[name]) });
+    give({
+      data: named(answer, fieldsOf(sent.query)[name]),
+      extensions: {
+        cost: {
+          requestedQueryCost: 14,
+          actualQueryCost: 6,
+          throttleStatus: {
+            maximumAvailable: 1_000,
+            currentlyAvailable: 994,
+            restoreRate: 100,
+          },
+        },
+      },
+    });
   });
 
   /**

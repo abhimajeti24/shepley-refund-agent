@@ -48,8 +48,9 @@ export default function About() {
           .
         </p>
         <p>
-          {product.name} does not work with real stores yet. Each workspace has
-          a sample shop with made-up orders.
+          A shop can be invited to connect its Shopify store. None has been
+          invited yet, and every other workspace has a sample shop with made-up
+          orders.
         </p>
       </Part>
 

@@ -9,6 +9,7 @@ import { contact } from "@/site/contact";
 import AuthLayout from "../src/app/(auth)/layout";
 import About from "../src/app/(site)/about/page";
 import Contact from "../src/app/(site)/contact/page";
+import SiteLayout from "../src/app/(site)/layout";
 import Pricing from "../src/app/(site)/pricing/page";
 import Privacy from "../src/app/(site)/privacy/page";
 import Refunds from "../src/app/(site)/refunds/page";
@@ -53,12 +54,21 @@ test("Pricing says that a case the staff answer counts, and one they take over d
   );
 });
 
-test("Pricing and About say that no store can be connected yet", () => {
+test("Pricing and About say who can connect a store, and that nobody has yet", () => {
   expect(pricing).toContain(
-    "You cannot connect your own store yet. A workspace comes with a sample shop.",
+    "A shop can be invited to connect its Shopify store, and none has been yet. Any other workspace comes with a sample shop.",
   );
   expect(about).toContain(
-    "Shepley does not work with real stores yet. Each workspace has a sample shop with made-up orders.",
+    "A shop can be invited to connect its Shopify store. None has been invited yet, and every other workspace has a sample shop with made-up orders.",
+  );
+});
+
+test("the foot of every page is true of a sample shop and of a store", () => {
+  const layout = renderToStaticMarkup(
+    SiteLayout({ children: null, params: Promise.resolve({}) }),
+  );
+  expect(words(layout)).toContain(
+    `${product.name} is in a pilot, by invitation, and moves no real money. The sample shop is made up.`,
   );
 });
 
@@ -155,11 +165,11 @@ test("a private question goes by mail, and a security problem to GitHub", () => 
   expect(html(Contact)).toContain(`href="${product.repo}/security"`);
 });
 
-test("Privacy says who runs the site, and that no store is connected", () => {
+test("Privacy says who runs the site, and that no shop has been invited", () => {
   expect(privacy).toContain("Who is behind this");
   expect(privacy).toContain(contact.name);
   expect(html(Privacy)).toContain('href="/contact"');
-  expect(privacy).toContain("No store is connected yet");
+  expect(privacy).toContain("No shop has been invited yet");
 });
 
 test("the sign-in screens say what is true of a sample shop and of a store", () => {

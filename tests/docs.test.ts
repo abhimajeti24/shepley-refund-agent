@@ -10,6 +10,7 @@ import { decide, openAsk } from "@/asks/asks";
 import { askMail, MOST_A_DAY } from "@/asks/mail";
 import { isFresh } from "@/auth/guard";
 import { plans } from "@/billing/plans";
+import { KEPT } from "@/daily/kept";
 import { withWorkspace } from "@/db/client";
 import { cases } from "@/db/schema";
 import { most as mostOfLimits } from "@/gate/bounds";
@@ -31,8 +32,12 @@ import { most } from "@/shop/clause";
 import { execute } from "@/shop/executor";
 import { builtInDays, writePolicy } from "@/shop/policy";
 import { buildSampleShop } from "@/shop/sample";
+import { RECENT } from "@/shopify/copy";
+import { SENDER } from "@/shopify/queries";
+import { cannotSee } from "@/shopify/seen";
 import {
   caseExamples,
+  copiedOrders,
   countedFrom,
   curlCase,
   curlTicket,
@@ -40,6 +45,7 @@ import {
   mailAfterMinutes,
   mailsADay,
   remindAfterHours,
+  shownDays,
   signInHours,
   siteMailsADay,
   states,
@@ -474,7 +480,7 @@ describe("the other pages", () => {
     ]);
     for (const said of [
       "It has the currency of its amounts, the plan with its state, every version of the limits and the policy, the saved answers and every case. A case comes with the customer's email address, the message, the drafts and the saved answers they used, the questions, who decided what, and what was carried out. If the customer's name, address and messages were deleted from it, it says when, and has none of them.",
-      "It leaves out the steps the agents took, the API keys, what is kept about mails, and the customers and orders of the sample shop. Nothing about your own sign-in is in it: no address, no passkeys and no sign-in records.",
+      "It leaves out the steps the agents took, the API keys, what is kept about mails, and the customers and orders of the sample shop or copied from Shopify. Nothing about your own sign-in is in it: no address, no passkeys and no sign-in records.",
       "A colleague without a name is called Someone.",
       "A ticket that comes in during the download, or what is decided during it, may be missing.",
     ])
@@ -664,6 +670,55 @@ describe("the plans", () => {
     expect(real).toContain("On this site no refund goes to Razorpay.");
     expect(real).toContain("The payment for the Team plan.");
     expect(real).not.toContain("no payment provider");
+  });
+});
+
+describe("a shop with a store of its own", () => {
+  const page = (path: string) => shown[path].replaceAll("\u2019", "'");
+
+  test("the numbers the pages say are the code's", () => {
+    expect(SENDER).toContain(`orders(first: ${copiedOrders},`);
+    expect(cannotSee([1007])).toContain(`the last ${shownDays} days`);
+    // "a minute", wherever it is said.
+    expect(RECENT).toBe(60_000);
+    expect(page("/docs/decides")).toContain("older than a minute");
+    expect(page("/docs/api")).toContain(
+      `${KEPT.endedDays} days after the last thing that happened in a case that has ended`,
+    );
+  });
+
+  test("none is said to be here, on any page that speaks of one", () => {
+    for (const path of ["/docs/decides", "/docs/api", "/docs/recorded"])
+      expect(page(path), path).toMatch(
+        /None has been invited yet|no shop has been invited yet/i,
+      );
+    expect(page("/docs/security")).toContain("No shop has done so yet.");
+    for (const text of Object.values(shown)) {
+      expect(text).not.toContain("You cannot connect your own shop");
+      expect(text).not.toContain("only the customers and orders of the sample");
+    }
+  });
+
+  test("the API page says what becomes of a case whose words are deleted", () => {
+    // tests/store-case.test.ts holds the code to it.
+    for (const said of [
+      "From then on reading the case gets not_found",
+      "The same ticket sent again after that opens a new case.",
+      "It opens no second case while the first can still be read.",
+      "A person approves every reply there.",
+    ])
+      expect(page("/docs/api")).toContain(said);
+    expect(html["/docs/api"]).toContain('href="/privacy#store"');
+  });
+
+  test("how it decides there: a person approves all of it, a reply too", () => {
+    // tests/store-case.test.ts holds the code to it.
+    for (const said of [
+      "Every draft goes to a person there, a plain reply too.",
+      "That holds for a plain reply too, but not for one that the person wrote.",
+      "It does not refund or change an order in Shopify yet.",
+    ])
+      expect(page("/docs/decides")).toContain(said);
   });
 });
 

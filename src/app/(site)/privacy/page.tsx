@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { keyLimits } from "@/api/facts";
+import { KEPT } from "@/daily/kept";
 import { guestLimits } from "@/guest/limits";
 import { product } from "@/lib/product";
 import { contact } from "@/site/contact";
+import { copiedOrders, shownDays } from "@/site/docs";
 import { link, Part } from "../part";
 
 export const metadata: Metadata = {
@@ -11,6 +13,7 @@ export const metadata: Metadata = {
   description: "What this site keeps about you, and for how long.",
 };
 
+const list = "list-disc space-y-1 pl-6 marker:text-slate";
 // As on the guest button.
 const tries = ({ 5: "five" } as const)[guestLimits.perDay];
 
@@ -35,10 +38,104 @@ export default function Privacy() {
         </p>
       </Part>
 
-      <Part title="Real shops">
+      <Part id="store" title="When a shop connects its store">
         <p>
-          No store is connected yet, so the site gets no orders or customers
-          from one.
+          No shop has been invited yet, so the site gets no orders or customers
+          from one. This part says what happens once a shop connects its Shopify
+          store. It is for the shop&rsquo;s customers too, who never signed up
+          for anything here.
+        </p>
+        <p>
+          When the shop brings a customer&rsquo;s message here, the site keeps
+          the message, its subject and the email address it came from. It looks
+          that address up in the shop&rsquo;s store. If it finds a customer, it
+          copies:
+        </p>
+        <ul className={list}>
+          <li>
+            their name, their email address, their number at Shopify, and since
+            when the store has known them
+          </li>
+          <li>
+            up to {copiedOrders} of their orders from the last {shownDays} days,
+            with the items, prices, parcels and refunds, and the last four
+            digits of the card
+          </li>
+        </ul>
+        <p>
+          It does not ask for a street address, a phone number or notes. While
+          the message is worked on, the orders are copied again, so that nobody
+          decides from old ones. An order that Shopify shows no more is not
+          used, but its copy stays until the deletion below.
+        </p>
+        <p>
+          When the store is connected, the site reads the email addresses of up
+          to ten customers to see that it can, and keeps none of them. It keeps
+          who last set out to connect the store, who confirmed the shop&rsquo;s
+          policy, and when.
+        </p>
+        <p>
+          Shopify gives the site an access to the store. It is stored encrypted,
+          and deleted as soon as Shopify tells the site that the shop removed
+          the app.
+        </p>
+        <p>
+          Customers&rsquo; names, addresses and messages, the replies to them
+          and the reasons that staff typed are deleted without anybody asking:
+        </p>
+        <ul className={list}>
+          <li>
+            {KEPT.endedDays} days after the last thing that happened in a case
+            that has ended
+          </li>
+          <li>
+            {KEPT.removedHours} hours after the shop removed the app in Shopify,
+            unless it has connected again
+          </li>
+          <li>
+            {KEPT.lostDays} days after Shopify stopped letting {product.name}{" "}
+            in, unless the shop has connected again
+          </li>
+        </ul>
+        <p>
+          The deletion runs once a day, and goes on the next day with what it
+          did not get to. So it can come some days later than that. While the
+          store is connected, a case that has not ended keeps its
+          customer&rsquo;s words, however old it is. If a customer has several
+          cases, the name, the address and the copied orders go with the last of
+          them.
+        </p>
+        <p>This stays until the shop deletes its workspace:</p>
+        <ul className={list}>
+          <li>
+            the number of the case, its times, how it ended and what the models
+            for it cost
+          </li>
+          <li>
+            what was proposed and done, with the amount, the number of the order
+            and its items
+          </li>
+          <li>who decided what and when, and why {product.name} asked</li>
+          <li>
+            the customer&rsquo;s number at Shopify and since when the store has
+            known them
+          </li>
+          <li>
+            an order on which {product.name} did something for a case, with its
+            items, parcels and refunds and the last four digits of the card
+          </li>
+          <li>the products that were in an order</li>
+        </ul>
+        <p>
+          A shop can also save an answer for the next case like it. Whoever
+          saves it can change its words first. It can quote a customer. It stays
+          until the workspace is deleted, also when the shop has stopped using
+          it.
+        </p>
+        <p>
+          If you are a customer of a shop and want to know what is kept about
+          you, or have it deleted earlier, ask the shop. It decides, and we help
+          it.
         </p>
       </Part>
 
@@ -158,7 +255,12 @@ export default function Privacy() {
         </p>
         <p>
           A revoked key stays in the shop&rsquo;s list. All of this is deleted
-          with the shop.
+          with the shop. In a shop with a store of its own, what came with a
+          ticket is deleted earlier,{" "}
+          <a href="#store" className={link}>
+            as said above
+          </a>
+          .
         </p>
       </Part>
 
@@ -192,9 +294,9 @@ export default function Privacy() {
         <p>
           Once you delete the workspace, the site cancels its subscription at
           Razorpay, about a minute later. If Razorpay does not answer, the site
-          tries again a few times, and after that when a visitor opens a guest
-          shop an hour or more later. Until that is done, it keeps the
-          subscription&rsquo;s id.
+          tries again a few times, and after that every day, and when a visitor
+          opens a guest shop an hour or more later. Until that is done, it keeps
+          the subscription&rsquo;s id.
         </p>
         <p>
           The site cannot delete what Razorpay itself keeps.{" "}
@@ -233,20 +335,22 @@ export default function Privacy() {
           recorded earlier.
         </p>
         <p>
-          The database is with Neon. A deleted shop or account can still be
-          restored by the site&rsquo;s owner for up to 6 hours.
+          The database is with Neon. A deleted shop or account, and what was
+          deleted of a customer, can still be restored by the site&rsquo;s owner
+          for up to 6 hours.
         </p>
         <p>
           Each case is worked by a run at Vercel, which keeps what the run was
           told and found, encrypted, while the run is going or waiting. For a
-          guest shop that is deleted when the run ends. For an account it is
-          deleted within 66 days after.
+          guest shop, and for a shop with a store of its own, that is deleted
+          when the run ends. For any other account it is deleted within 66 days
+          after.
         </p>
         <p>
           Once you delete the account, its runs are ended and this is deleted
-          within minutes. If that fails, it is tried again when a visitor opens
-          a guest shop an hour or more later. For runs that began on 25 December
-          2026 or before, the 66 days still hold.
+          within minutes. If that fails, it is tried again every day, and when a
+          visitor opens a guest shop an hour or more later. For runs that began
+          on 25 December 2026 or before, the 66 days still hold.
         </p>
         <p>
           A copy can stay in Vercel&rsquo;s encrypted backups for a short time

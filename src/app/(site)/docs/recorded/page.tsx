@@ -109,8 +109,14 @@ export default function Recorded() {
           body: (
             <ul className="list-disc space-y-3 pl-6 marker:text-slate">
               <li>
-                You cannot connect your own shop. Every shop here has the sample
-                customers and orders.
+                You cannot connect your own store by yourself. A shop can be
+                invited to connect its Shopify store. None has been invited yet,
+                and every other shop has the sample customers and orders.
+              </li>
+              <li>
+                {product.name} cannot refund or change an order in a connected
+                store. It can only reply, once a person has approved it. This
+                has not been tried with a real store.
               </li>
               <li>
                 You cannot sign up by yourself. An account is by invitation for
