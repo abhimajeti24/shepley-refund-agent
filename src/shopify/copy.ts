@@ -94,10 +94,13 @@ export async function copyFor(
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext(${`copy:${workspaceId}${customerId}`}))`,
     );
+    // Locked, as `blank_case` deletes the name of whoever has no case left, and
+    // the case that keeps it is only written below.
     const [before] = await tx
       .select({ copiedAt: shopCustomers.copiedAt })
       .from(shopCustomers)
-      .where(eq(shopCustomers.id, customerId));
+      .where(eq(shopCustomers.id, customerId))
+      .for("update");
     /** One that began later is stored already. */
     const old = !!before?.copiedAt && before.copiedAt > began;
     if (!sender) {

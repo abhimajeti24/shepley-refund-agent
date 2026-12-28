@@ -152,8 +152,9 @@ BEGIN
   SELECT array_agg(id) INTO gone FROM blank;
 
   -- An order stays as the record of what a case did. A refund that the shop made
-  -- itself in Shopify has no case, and goes with its order. Both come back with
-  -- the next copy, should the customer write again.
+  -- itself in Shopify has no case, and goes with its order. As a rule neither
+  -- comes back when the customer writes again: Shopify shows the orders of the
+  -- last 60 days only.
   DELETE FROM public.shop_actions a USING public.shop_orders o
     WHERE a.workspace_id = ws AND o.workspace_id = ws AND o.id = a.order_id
       AND o.customer_id = ANY (gone)
