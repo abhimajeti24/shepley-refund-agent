@@ -10,8 +10,13 @@ import { limits } from "@/shop/policy";
 
 const { customerActions90d, workspaceDailyCents } = defaultLimits.volume;
 
-/** The gate names each kind of open question by itself. The page has one line for them. */
-type Listed = Exclude<Rule, Kind | "answer_misused"> | "open_question";
+/**
+ * The gate names each kind of open question by itself. The page has one line for
+ * them, and none for the two of a real shop: it tells of the sample shop.
+ */
+type Listed =
+  | Exclude<Rule, Kind | "answer_misused" | "no_due_date" | "real_shop">
+  | "open_question";
 /** The gate's rules in the order it runs them, and which drafts each is held to. */
 export const gateRules: {
   rule: Listed;

@@ -9,6 +9,7 @@ import {
   proposals,
   shopActions,
   shopOrders,
+  shopShipments,
 } from "@/db/schema";
 import { plural } from "@/lib/format";
 import {
@@ -30,6 +31,7 @@ import {
 import { type CaseState, checkProposal, type Proposal } from "@/shop/actions";
 import { bookOf } from "@/shop/book";
 import { type Book, builtIn, clauseText } from "@/shop/policy";
+import { storeOf } from "@/shop/store";
 import {
   type Action,
   atLimit,
@@ -57,7 +59,9 @@ export type Rule =
   | "person_decides"
   | "answer_misused"
   | "off_record"
-  | "declined";
+  | "declined"
+  | "no_due_date"
+  | "real_shop";
 export type GateResult =
   /** With the saved answers it relied on, when there are any. */
   | { result: "act"; used?: Use[] }
@@ -104,6 +108,7 @@ const day = 86_400_000;
  * policy's gaps) is read from its signals; the single agent has none. A reply
  * moves nothing, so it may cite no clause, and skips the own-clause, limit,
  * always-ask, missing-fact, volume and record rules.
+ * In a real shop nothing goes out alone: what passes every rule still asks.
  * Reads only: whoever acts on its word records the answers it used.
  */
 export async function gate(
@@ -128,8 +133,38 @@ export async function gate(
   const crew = await crewSignals(tx, caseId);
   const book = await bookOf(tx, caseId);
   const open = await openQuestions(tx, caseId, proposal, crew, book.days);
-  const verdict = await rules(tx, caseId, proposal, crew, open, now, book);
+  const byRules = await rules(tx, caseId, proposal, crew, open, now, book);
+  const verdict =
+    byRules.result === "act" ? await inStore(tx, proposal, byRules) : byRules;
   return verdict.result === "ask" ? { ...verdict, open } : verdict;
+}
+
+/** What becomes of a draft that no rule stops: in a real shop a person has it. */
+async function inStore(
+  tx: Tx,
+  p: Proposal,
+  act: GateResult,
+): Promise<GateResult> {
+  if (!(await storeOf(tx))) return act;
+  if (p.action !== "reply_only" && p.orderNumber !== null) {
+    const [order] = await tx
+      .select({ status: shopOrders.status, due: shopShipments.dueAt })
+      .from(shopOrders)
+      .leftJoin(
+        shopShipments,
+        and(
+          eq(shopShipments.workspaceId, shopOrders.workspaceId),
+          eq(shopShipments.orderId, shopOrders.id),
+        ),
+      )
+      .where(eq(shopOrders.number, p.orderNumber));
+    if (order?.status === "in_transit" && !order.due)
+      return ask(
+        "no_due_date",
+        "Shopify gives no date for this parcel, so I can't tell whether it is late.",
+      );
+  }
+  return ask("real_shop", "In a real shop a person approves everything.");
 }
 
 /** Rules 2 to 10, for a draft the shop would allow. */

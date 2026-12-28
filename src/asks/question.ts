@@ -32,7 +32,13 @@ function act(p: Proposal): string {
 export const inWords = (p: Proposal) => `${act(p)}, and reply: "${p.reply}"`;
 
 /** Rule 9 says itself what is open, and after it nothing is. */
-const fromRule9 = new Set<string>([...kinds, "answer_misused", "declined"]);
+const fromRule9 = new Set<string>([
+  ...kinds,
+  "answer_misused",
+  "declined",
+  "no_due_date",
+  "real_shop",
+]);
 
 /** The gate's verdict on a proposal as a question for a person. */
 export function questionFor(

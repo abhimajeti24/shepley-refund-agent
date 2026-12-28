@@ -9,12 +9,14 @@ import {
   shopProducts,
   shopShipments,
 } from "@/db/schema";
+import { logKind } from "@/lib/log";
 import { storeOf } from "@/shop/store";
 import { asking } from "./access";
+import { ShopifyDenied, ShopifyGone } from "./calls";
 import { idOf, type Rows, rowsOf } from "./order";
 import { ONE_ORDER, OneOrder, SENDER, Sender } from "./queries";
 
-/** For all questions of one copy together. */
+/** For all questions of one copy together, unless a person waits for a page. */
 const TIME = 20_000;
 /** Shopify charges a question by its size, and these are large. */
 const AT_ONCE = 5;
@@ -32,6 +34,7 @@ export async function copyFor(
   workspaceId: string,
   caseId: string,
   maxAgeMs = 0,
+  timeMs = TIME,
 ): Promise<"sample" | "fresh" | "copied"> {
   const start = await withWorkspace(workspaceId, async (tx) => {
     const store = await storeOf(tx);
@@ -56,7 +59,7 @@ export async function copyFor(
 
   // Everything is asked before anything is written, so that no connection to
   // the database waits for Shopify and no half of a copy is stored.
-  const ask = asking(workspaceId, AbortSignal.timeout(TIME));
+  const ask = asking(workspaceId, AbortSignal.timeout(timeMs));
   // Shopify keeps addresses in small letters.
   const email = start.fromEmail.toLowerCase();
   const { shop, customerByIdentifier: sender } = await ask(
@@ -194,4 +197,27 @@ export async function copyFor(
       await tx.insert(shopActions).values(mine(refunds)).onConflictDoNothing();
   });
   return "copied";
+}
+
+/**
+ * The same for whoever goes on without a copy, and only has to know why there
+ * is none: "gone" when Shopify does not let the app in, or not to all it needs,
+ * "down" for everything else. In a sample shop it is one query, and what breaks
+ * there is thrown.
+ */
+export async function tryCopy(
+  workspaceId: string,
+  caseId: string,
+  maxAgeMs?: number,
+  timeMs?: number,
+): Promise<"sample" | "fresh" | "copied" | "down" | "gone"> {
+  if (!(await withWorkspace(workspaceId, storeOf))) return "sample";
+  try {
+    return await copyFor(workspaceId, caseId, maxAgeMs, timeMs);
+  } catch (e) {
+    logKind("copying orders", e);
+    return e instanceof ShopifyGone || e instanceof ShopifyDenied
+      ? "gone"
+      : "down";
+  }
 }

@@ -83,7 +83,11 @@ const reasons: Record<
   | "broken"
   | "stuck"
   | "model_unavailable"
-  | "recording_over",
+  | "recording_over"
+  | "shopify_down"
+  | "store_gone"
+  | "does_not_fit"
+  | "unseen_order",
   string
 > = {
   refused: "the shop would refuse this.",
@@ -112,6 +116,12 @@ const reasons: Record<
   more_than_one_action: "it needs more than one action.",
   stuck: `${product.name} got stuck on this one.`,
   recording_over: "the recording this case plays has ended.",
+  no_due_date: "the parcel has no date from Shopify.",
+  real_shop: "a person approves everything in a real shop.",
+  shopify_down: "no answer came from Shopify.",
+  store_gone: `${product.name} can no longer read the orders in Shopify.`,
+  does_not_fit: `the customer has an order of a kind ${product.name} cannot work on.`,
+  unseen_order: "the message names an order that Shopify does not show.",
 };
 const reasonOf = new Map(Object.entries(reasons));
 

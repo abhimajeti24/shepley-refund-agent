@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { onFreshOrder } from "@/asks/fresh";
 import { askDetail, openAsks } from "@/asks/queries";
 import { pageMember } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
@@ -15,18 +16,20 @@ export default async function Ask({ params }: PageProps<"/asks/[id]">) {
   const { id } = await params;
   const member = await pageMember(`/asks/${id}`);
   const approver = hasRole(member.role, "approver");
-  const { open, detail, after, store } = await withWorkspace(
-    member.workspaceId,
-    async (tx) => {
-      const detail = await askDetail(tx, id, approver);
-      return {
-        open: await openAsks(tx),
-        detail,
-        after:
-          approver && detail?.decision ? await afterApproval(tx, id) : null,
-        store: await storeOf(tx),
-      };
-    },
+  const { workspaceId } = member;
+  const { open, detail, after, store, stale } = await onFreshOrder(
+    workspaceId,
+    () =>
+      withWorkspace(workspaceId, async (tx) => {
+        const detail = await askDetail(tx, id, approver);
+        return {
+          open: await openAsks(tx),
+          detail,
+          after:
+            approver && detail?.decision ? await afterApproval(tx, id) : null,
+          store: await storeOf(tx),
+        };
+      }),
   );
   if (!detail) notFound();
   const at = open.findIndex((a) => a.id === id);
@@ -58,6 +61,7 @@ export default async function Ask({ params }: PageProps<"/asks/[id]">) {
             level={1}
             next={next}
             after={after}
+            stale={stale}
           />
         }
       />

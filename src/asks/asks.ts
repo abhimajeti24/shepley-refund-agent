@@ -28,6 +28,8 @@ import {
   saveProposal,
   settledByOrder,
 } from "@/shop/actions";
+import { storeOf } from "@/shop/store";
+import { type Misfit, misfitWords } from "@/shopify/order";
 import { byHand } from "./by-hand";
 import { typed } from "./limits";
 
@@ -42,6 +44,11 @@ export const Facts = z.object({
   storeCreditCents: z.int(),
   /** Not in what was stored, or what a page was opened with, before it was counted. */
   returnLabels: z.int().optional(),
+  /** Why it does not fit, and whether Shopify shows it no more. Nor were these. */
+  misfit: z.array(z.string().max(40)).max(40).optional(),
+  hidden: z.boolean().optional(),
+  /** Which order these are of, where the draft rests on one and names none. */
+  orderNumber: z.int().optional(),
 });
 export type Facts = z.infer<typeof Facts>;
 
@@ -50,7 +57,7 @@ export async function factsByOrder(
   tx: Tx,
   orders: Pick<
     typeof shopOrders.$inferSelect,
-    "id" | "status" | "refundedCents"
+    "id" | "status" | "refundedCents" | "misfit" | "hidden"
   >[],
 ): Promise<Map<string, Facts>> {
   const ids = orders.map((o) => o.id);
@@ -81,7 +88,7 @@ export async function factsByOrder(
     kept.find((k) => k.orderId === id && k.kind === kind);
   const settled = await settledByOrder(tx, ids);
   return new Map(
-    orders.map(({ id, status, refundedCents }) => [
+    orders.map(({ id, status, refundedCents, misfit, hidden }) => [
       id,
       {
         status,
@@ -94,6 +101,8 @@ export async function factsByOrder(
             .slice(0, 10) ?? null,
         storeCreditCents: of(id, "store_credit")?.cents ?? 0,
         returnLabels: of(id, "return_label")?.times ?? 0,
+        misfit: misfit ?? [],
+        hidden,
       },
     ]),
   );
@@ -118,6 +127,7 @@ export async function openAsk(
   tx: Tx,
   {
     id = `ask_${randomUUID()}`,
+    restsOn = null,
     ...a
   }: {
     id?: string;
@@ -129,6 +139,8 @@ export async function openAsk(
     wouldDo: string;
     /** From the gate: the judgement questions the draft leaves open. */
     open?: OpenQuestion[];
+    /** The order that a draft rests on which names none itself. */
+    restsOn?: number | null;
   },
 ): Promise<{ id: string }> {
   // A draft can name an order the shop does not have. A person must be asked
@@ -146,7 +158,11 @@ export async function openAsk(
         )
         .where(eq(proposals.id, a.proposalId))
     : [];
-  const facts = order ? await factsOf(tx, order.number) : null;
+  const facts = order
+    ? await factsOf(tx, order.number)
+    : restsOn === null
+      ? null
+      : { ...(await factsOf(tx, restsOn)), orderNumber: restsOn };
   const made = await tx
     .insert(asks)
     .values({
@@ -206,8 +222,17 @@ export type DecideResult =
   | { ok: false; why: "order_changed"; changes: string[]; facts: Facts }
   | { ok: false; why: "refused"; problem: string };
 
-/** What is asked when there is no more recording, or no model. */
-const nobodyReads = ["recording_over", "model_unavailable"];
+/**
+ * What is asked when there is no more recording, no model, or no order that one
+ * may be asked about.
+ */
+const nobodyReads = [
+  "recording_over",
+  "model_unavailable",
+  "does_not_fit",
+  "store_gone",
+  "unseen_order",
+];
 
 /**
  * Whether a case has come to such a question. From then on an answer or a no
@@ -228,20 +253,26 @@ const refused = (problem: string) => ({
 });
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
-/** What changed on the proposal's order since the ask stored its facts, in words. */
+/**
+ * What changed on the proposal's order since the ask stored its facts, in words.
+ * Where the proposal names none, it is the order that the facts are of.
+ */
 export async function changedSince(
   tx: Tx,
   facts: unknown,
   orderNumber: number | null,
 ): Promise<string[]> {
-  if (!facts || orderNumber == null) return [];
-  return differences(tx, facts as Facts, await factsOf(tx, orderNumber));
+  const before = facts as Facts | null | undefined;
+  const number = orderNumber ?? before?.orderNumber;
+  if (!before || number == null) return [];
+  return differences(tx, before, await factsOf(tx, number), number);
 }
 
 async function differences(
   tx: Tx,
   before: Facts,
   now: Facts,
+  orderNumber: number,
 ): Promise<string[]> {
   const changes: string[] = [];
   if (now.status !== before.status)
@@ -293,6 +324,14 @@ async function differences(
     changes.push(
       `The delivery date went from ${before.deliveredOn ?? "none"} to ${now.deliveredOn ?? "none"}.`,
     );
+  const [was, is] = [before.misfit ?? now.misfit ?? [], now.misfit ?? []];
+  const wentAway = was.some((m) => !is.includes(m));
+  if (wentAway) changes.push("What was in the way on this order is gone.");
+  // After that line, what still stands in the way has to be said again.
+  for (const m of wentAway ? is : is.filter((m) => !was.includes(m)))
+    changes.push(misfitWords[m as Misfit](orderNumber));
+  if (now.hidden && before.hidden === false)
+    changes.push("The order is no longer among those Shopify shows me.");
   return changes;
 }
 
@@ -357,6 +396,14 @@ export async function decide(
     const seen = c.choice === "approve" ? c.proposalHash : c.seenHash;
     if (original && seen !== original.hash)
       return { ok: false, why: "stale", proposalHash: original.hash };
+    // ponytail: until phase 7c nothing here can act in Shopify, so a person is
+    // not let to believe it. Then this goes, and the executor's half of it.
+    const action =
+      c.choice === "approve" ? original?.action : c.proposal.action;
+    if (action && action !== "reply_only" && (await storeOf(tx)))
+      return refused(
+        "Shepley can't do this in Shopify yet. Do it there, then take this case over.",
+      );
     const changes = await changedSince(
       tx,
       ask.facts,
@@ -385,7 +432,7 @@ export async function decide(
           );
         // The check locked the order, so nothing changes it until this is stored.
         const facts = await factsOf(tx, orderNumber);
-        const changes = await differences(tx, c.facts, facts);
+        const changes = await differences(tx, c.facts, facts, orderNumber);
         if (changes.length)
           return { ok: false, why: "order_changed", changes, facts };
         orderWas = c.facts;

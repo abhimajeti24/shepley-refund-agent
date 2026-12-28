@@ -1,0 +1,497 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import { desc, eq } from "drizzle-orm";
+import { afterAll, describe, expect, test, vi } from "vitest";
+import { getRun } from "workflow/api";
+import { openCase } from "@/agent/cases";
+import { POST as webhook } from "@/app/api/shopify/webhooks/route";
+import type { Choice } from "@/asks/asks";
+import { askDetail } from "@/asks/queries";
+import { askWords } from "@/asks/words";
+import { crewModels, type Role } from "@/crew/models";
+import { type Tx, withWorkspace } from "@/db/client";
+import {
+  asks,
+  caseEvents,
+  cases,
+  executions,
+  misfits as kept,
+  shopActions,
+} from "@/db/schema";
+import { answerAsk, startCase } from "@/flows/start";
+import type { Proposal } from "@/shop/actions";
+import { copyFor } from "@/shopify/copy";
+import { type Misfit, misfits, misfitWords } from "@/shopify/order";
+import { refundAtShopify } from "../../e2e/shopify-stand-in";
+import { toolUse } from "../helpers/model";
+import { amount, lately, type orderAtShopify, rowOf } from "../helpers/shopify";
+
+// The steps run in this process, from a bundle of their own. It reads the same
+// settings, so they lead to the same stand-in for Shopify.
+const shopify = await vi.hoisted(async () =>
+  (await import("../helpers/shopify")).startShopify(),
+);
+shopify.deliver = (message) => webhook(message);
+afterAll(() => shopify.close());
+
+let ids = 0;
+/** One recorded answer for one of the crew's roles. */
+const answered = (
+  role: Role,
+  block: object,
+  stopReason: Anthropic.StopReason = "end_turn",
+) =>
+  ({
+    id: `msg_${++ids}`,
+    type: "message",
+    role: "assistant",
+    model: crewModels[role],
+    content: [block],
+    stop_reason: stopReason,
+    usage: { input_tokens: 1000, output_tokens: 100 },
+  }) as unknown as Anthropic.Message;
+const json = (role: Role, value: unknown) =>
+  answered(role, { type: "text", text: JSON.stringify(value) });
+const reply: Proposal = {
+  action: "reply_only",
+  orderNumber: 1007,
+  lines: [],
+  amountCents: null,
+  clauses: [],
+  reply: "Which of the two hats is torn?",
+};
+const drafts = (proposal: Proposal) => [
+  answered(
+    "supervisor",
+    toolUse("draft", { goal: "Ask which hat.", open: null, answers: [] }),
+    "tool_use",
+  ),
+  json("resolver", proposal),
+  json("checker", { agree: true, problem: null }),
+];
+/** The crew's turns for one ticket, from Intake to an accepted draft. */
+const crew = (proposal = reply, orderNumbers = [1007]) => [
+  json("intake", {
+    intent: "damaged_or_wrong",
+    orderNumbers,
+    claims: ["A hat arrived torn."],
+    requestedOutcome: "refund",
+    steering: { flagged: false, passage: null },
+  }),
+  ...drafts(proposal),
+];
+const TURNS = crew().length;
+
+type Order = ReturnType<typeof orderAtShopify>;
+/** With nothing on final sale, or the policy's own question about damage is first. */
+function plain(): Order {
+  const order = lately();
+  for (const line of order.lineItems.nodes)
+    line.product = { productType: "Hats", tags: [] };
+  return order;
+}
+/** A connected store with one order, and a ticket of who placed it, not started. */
+async function store({
+  order = plain(),
+  message = "One of the hats came torn.",
+  turns = crew(),
+}: {
+  order?: Order;
+  message?: string;
+  turns?: Anthropic.Message[];
+} = {}) {
+  const shop = await shopify.ready();
+  const { workspaceId, admin } = shop;
+  shop.it.orders = [order];
+  const within = <T>(work: (tx: Tx) => Promise<T>) =>
+    withWorkspace(workspaceId, work);
+  const caseId = await within(async (tx) => {
+    const id = await openCase(tx, {
+      fromEmail: "mara@example.com",
+      subject: "Torn hat",
+      message,
+    });
+    await tx.update(cases).set({ replay: { turns } }).where(eq(cases.id, id));
+    return id;
+  });
+  const answer = (askId: string, c: Choice) => answerAsk(admin, askId, c);
+  return {
+    ...shop,
+    caseId,
+    in: within,
+    start: async () => (await startCase(workspaceId, caseId, true)).runId,
+    /** The question that waits, once there is one that is not `before`. */
+    asked: (before?: string, timeout = 40_000) =>
+      vi.waitFor(
+        () =>
+          within(async (tx) => {
+            const [c] = await tx.select({ state: cases.state }).from(cases);
+            const [ask] = await tx
+              .select()
+              .from(asks)
+              .orderBy(desc(asks.createdAt))
+              .limit(1);
+            expect(c.state).toBe("waiting");
+            expect(ask?.id).toBeDefined();
+            expect(ask.id).not.toBe(before);
+            return ask;
+          }),
+        { timeout, interval: 100 },
+      ),
+    answer,
+    approve: async (askId: string) => {
+      const detail = await within((tx) => askDetail(tx, askId));
+      const proposalHash = detail?.proposal?.hash ?? "";
+      return answer(askId, { choice: "approve", proposalHash });
+    },
+    look: () =>
+      within(async (tx) => {
+        const [c] = await tx
+          .select({ state: cases.state, reply: cases.reply })
+          .from(cases);
+        return {
+          ...c,
+          turns: await tx.$count(caseEvents, eq(caseEvents.kind, "model_turn")),
+          sent: await tx.$count(executions),
+          actions: await tx.$count(shopActions),
+        };
+      }),
+  };
+}
+type Store = Awaited<ReturnType<typeof store>>;
+const ended = (runId: string) =>
+  vi.waitFor(async () => expect(await getRun(runId).status).toBe("completed"), {
+    timeout: 40_000,
+    interval: 100,
+  });
+const tokensOf = async ({ workspaceId }: Store) => {
+  const { access_token, refresh_token } = await rowOf(workspaceId);
+  return [access_token, refresh_token];
+};
+const why = async (s: Store, askId: string) => {
+  const detail = await s.in((tx) => askDetail(tx, askId, true));
+  if (!detail) throw new Error("no such ask");
+  return { ...askWords(detail), changes: detail.changes };
+};
+
+/** An order that does not fit for exactly this reason. */
+const odd: Record<Misfit, (o: Order) => void> = {
+  unpaid: (o) => {
+    o.displayFinancialStatus = "PENDING";
+  },
+  not_online: (o) => {
+    o.sourceName = "pos";
+  },
+  several_payments: (o) => {
+    o.transactions.push({ ...o.transactions[2], kind: "SALE" });
+  },
+  gift_card: (o) => {
+    o.lineItems.nodes[1].isGiftCard = true;
+  },
+  several_parcels: (o) => {
+    o.fulfillments.push({
+      ...o.fulfillments[0],
+      id: "gid://shopify/Fulfillment/100701",
+    });
+  },
+  part_unsent: (o) => {
+    o.lineItems.nodes[1].unfulfilledQuantity = 1;
+  },
+  other_currency: (o) => {
+    o.presentmentCurrencyCode = "CAD";
+  },
+  odd_price: (o) => {
+    o.lineItems.nodes[0].originalTotalSet = amount("100.005");
+  },
+  edited: (o) => {
+    o.edited = true;
+  },
+  duties: (o) => {
+    o.currentTotalDutiesSet = amount("3.0");
+  },
+  returning: (o) => {
+    o.returnStatus = "IN_PROGRESS";
+  },
+  too_long: (o) => {
+    o.lineItems.pageInfo.hasNextPage = true;
+  },
+  over_refunded: (o) => {
+    o.totalRefundedSet = amount("148.87");
+  },
+  refund_open: (o) => {
+    o.refunds = [
+      refundAtShopify(900, "1.0", ["PENDING"]) as Order["refunds"][number],
+    ];
+  },
+  cancelled_unrefunded: (o) => {
+    o.cancelledAt = "2026-12-10T10:00:00Z";
+  },
+};
+
+describe.concurrent("a ticket of a real store", () => {
+  test("on an order that fits: the crew drafts, and a person approves", async () => {
+    const s = await store();
+    const runId = await s.start();
+    const ask = await s.asked();
+    expect(ask).toMatchObject({
+      rule: "real_shop",
+      question: "Reply without changing anything?",
+      facts: { misfit: [], hidden: false },
+    });
+    expect(ask.proposalId).not.toBeNull();
+    expect((await why(s, ask.id)).why).toEqual([
+      "In a real shop a person approves everything.",
+    ]);
+    expect(await s.look()).toMatchObject({ turns: TURNS, sent: 0 });
+    // Nothing goes out by itself after the five seconds for undo either.
+    await new Promise((done) => setTimeout(done, 7_000));
+    expect(await s.look()).toMatchObject({ state: "waiting", sent: 0 });
+    expect(await s.approve(ask.id)).toEqual({ ok: true });
+    await ended(runId);
+    expect(await s.look()).toEqual({
+      state: "closed",
+      reply: reply.reply,
+      turns: TURNS,
+      sent: 1,
+      actions: 0,
+    });
+  });
+
+  test("a refund is drafted, and nobody can send it", async () => {
+    const s = await store({
+      turns: crew({
+        action: "refund",
+        orderNumber: 1007,
+        lines: [{ lineId: "100702", quantity: 1 }],
+        amountCents: 2333,
+        clauses: ["4.1"],
+        reply: "Your refund is on its way.",
+      }),
+    });
+    await s.start();
+    const ask = await s.asked();
+    expect(await s.approve(ask.id)).toMatchObject({
+      why: "refused",
+      problem:
+        "Shepley can't do this in Shopify yet. Do it there, then take this case over.",
+    });
+    expect(await s.look()).toMatchObject({
+      state: "waiting",
+      sent: 0,
+      actions: 0,
+    });
+  });
+
+  test.each(
+    misfits,
+  )("%s: a person has it, and no model was asked", async (reason) => {
+    const order = plain();
+    odd[reason](order);
+    const s = await store({ order });
+    const runId = await s.start();
+    const ask = await s.asked();
+    expect(ask).toMatchObject({
+      rule: "does_not_fit",
+      question: "I can't work on order 1007, so this one is yours.",
+      found: [misfitWords[reason](1007)],
+      proposalId: null,
+    });
+    expect(await s.look()).toMatchObject({ turns: 0, sent: 0 });
+    const counted = await s.in((tx) =>
+      tx.select({ caseId: kept.caseId, reason: kept.reason }).from(kept),
+    );
+    expect(counted).toEqual([{ caseId: s.caseId, reason }]);
+    expect(
+      await s.answer(ask.id, { choice: "decline", reason: "Try." }),
+    ).toMatchObject({ why: "refused" });
+    expect(await s.answer(ask.id, { choice: "take_over" })).toEqual({
+      ok: true,
+    });
+    await ended(runId);
+    expect(await s.look()).toMatchObject({ state: "taken_over", turns: 0 });
+  });
+
+  test("on an order that nobody can see: a person has it, and no model was asked", async () => {
+    const s = await store({ message: "Where is order 1010?" });
+    await s.start();
+    const ask = await s.asked();
+    expect(ask).toMatchObject({
+      rule: "unseen_order",
+      question: "I can't see order 1010. Shopify shows me the last 60 days.",
+      // It is said once.
+      found: [],
+    });
+    expect(await s.look()).toMatchObject({ turns: 0 });
+  });
+
+  test("an order that only the crew's reading names is told with its question, once", async () => {
+    const s = await store({
+      message: "The hat of order number one thousand and ten is torn.",
+      turns: crew({ ...reply, orderNumber: null }, [1010]),
+    });
+    await s.start();
+    const ask = await s.asked();
+    expect(ask).toMatchObject({ rule: "real_shop" });
+    expect(ask.found.filter((f) => f.startsWith("I can't see order"))).toEqual([
+      "I can't see order 1010. Shopify shows me the last 60 days.",
+    ]);
+    // After a no, the reading stands: no model is asked again.
+    expect(
+      await s.answer(ask.id, { choice: "decline", reason: "Not this." }),
+    ).toEqual({ ok: true });
+    expect(await s.asked(ask.id)).toMatchObject({ rule: "unseen_order" });
+    expect(await s.look()).toMatchObject({ turns: TURNS });
+  });
+
+  test("a number that names no order holds nothing up", async () => {
+    const s = await store({ message: "I paid 1007 rupees on 12 2026." });
+    await s.start();
+    const ask = await s.asked();
+    expect(ask).toMatchObject({ rule: "real_shop" });
+    expect(ask.found.join(" ")).not.toContain("can't see");
+  });
+
+  test("after a no, the order is copied anew before the crew goes on", async () => {
+    const order = plain();
+    const s = await store({ order, turns: [...crew(), ...drafts(reply)] });
+    await s.start();
+    const first = await s.asked();
+    order.edited = true;
+    expect(
+      await s.answer(first.id, { choice: "decline", reason: "Not this." }),
+    ).toEqual({ ok: true });
+    expect(await s.asked(first.id)).toMatchObject({ rule: "does_not_fit" });
+    expect(await s.look()).toMatchObject({ turns: TURNS });
+  });
+
+  test(
+    "Shopify is down three times and back: the crew works, and nobody was asked",
+    {
+      timeout: 170_000,
+    },
+    async () => {
+      const s = await store();
+      s.it.next = [503, 503, 503];
+      await s.start();
+      expect(await s.asked(undefined, 150_000)).toMatchObject({
+        rule: "real_shop",
+      });
+      expect(s.it.next).toEqual([]);
+      expect(await s.in((tx) => tx.$count(asks))).toBe(1);
+    },
+  );
+
+  test(
+    "Shopify is down for good: a person has it, and their no tries again",
+    {
+      timeout: 170_000,
+    },
+    async () => {
+      const s = await store();
+      s.it.next = [503, 503, 503, 503];
+      s.it.calls = [];
+      await s.start();
+      const ask = await s.asked(undefined, 150_000);
+      expect(ask).toMatchObject({
+        rule: "shopify_down",
+        question: "Shopify didn't answer, so this one is yours.",
+        proposalId: null,
+      });
+      expect(s.it.calls).toEqual(Array(4).fill("Sender"));
+      expect(await s.look()).toMatchObject({ turns: 0 });
+      expect(
+        await s.answer(ask.id, { choice: "decline", reason: "It is back." }),
+      ).toEqual({ ok: true });
+      expect(await s.asked(ask.id)).toMatchObject({ rule: "real_shop" });
+    },
+  );
+
+  test("the app was removed before the crew starts", async () => {
+    const s = await store();
+    expect((await shopify.remove(s.address))?.status).toBe(200);
+    const runId = await s.start();
+    const ask = await s.asked();
+    expect(ask).toMatchObject({
+      rule: "store_gone",
+      question: "Shopify no longer lets me in, so this one is yours.",
+    });
+    expect(await tokensOf(s)).toEqual([null, null]);
+    expect(await s.look()).toMatchObject({ turns: 0 });
+    expect(await s.answer(ask.id, { choice: "take_over" })).toEqual({
+      ok: true,
+    });
+    await ended(runId);
+  });
+
+  test("the app is removed while the question waits", async () => {
+    const s = await store();
+    const runId = await s.start();
+    const ask = await s.asked();
+    expect((await shopify.remove(s.address))?.status).toBe(200);
+    expect(await tokensOf(s)).toEqual([null, null]);
+    expect(await s.approve(ask.id)).toMatchObject({
+      why: "refused",
+      problem:
+        "Shopify no longer lets Shepley in, so the order can't be checked. Take this case over.",
+    });
+    expect(await s.look()).toMatchObject({ state: "waiting", sent: 0 });
+    // A no sends it back to work, and there a person has it again.
+    expect(
+      await s.answer(ask.id, { choice: "decline", reason: "Not this." }),
+    ).toEqual({ ok: true });
+    const again = await s.asked(ask.id);
+    expect(again).toMatchObject({ rule: "store_gone" });
+    expect(await s.answer(again.id, { choice: "take_over" })).toEqual({
+      ok: true,
+    });
+    await ended(runId);
+    expect(await s.look()).toMatchObject({ turns: TURNS, sent: 0 });
+  });
+
+  test.each([
+    ["names its order", 1007],
+    // The crew names it on some replies and not on others.
+    ["names none", null],
+  ])("staff refund the order while a reply waits that %s: it is asked again", async (_, orderNumber) => {
+    const order = plain();
+    const s = await store({ order, turns: crew({ ...reply, orderNumber }) });
+    const runId = await s.start();
+    const first = await s.asked();
+    expect((await why(s, first.id)).changes).toEqual([]);
+    order.displayFinancialStatus = "PARTIALLY_REFUNDED";
+    order.totalRefundedSet = amount("23.33");
+    order.refunds = [
+      refundAtShopify(
+        900,
+        "23.33",
+        ["SUCCESS"],
+        [{ lineId: "100702", quantity: 1 }],
+      ) as Order["refunds"][number],
+    ];
+    const changes = [
+      "$23.33 more was refunded.",
+      "1 more of Wool hat was refunded or replaced.",
+    ];
+    await copyFor(s.workspaceId, s.caseId);
+    expect((await why(s, first.id)).changes).toEqual(changes);
+    expect(await s.approve(first.id)).toEqual({
+      ok: false,
+      why: "facts_changed",
+      changes,
+    });
+    const again = await s.asked(first.id);
+    expect(again).toMatchObject({
+      rule: "real_shop",
+      proposalId: first.proposalId,
+    });
+    expect(again.found).toEqual([
+      "The order changed while this waited:",
+      ...changes,
+      "In a real shop a person approves everything.",
+    ]);
+    expect(await s.look()).toMatchObject({ state: "waiting", sent: 0 });
+    expect((await why(s, again.id)).changes).toEqual([]);
+    expect(await s.approve(again.id)).toEqual({ ok: true });
+    await ended(runId);
+    expect(await s.look()).toMatchObject({ state: "closed", sent: 1 });
+  });
+});

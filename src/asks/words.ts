@@ -22,6 +22,8 @@ export const gateRules = new Set([
   "answer_misused",
   "off_record",
   "declined",
+  "no_due_date",
+  "real_shop",
 ]);
 export const reasonWords: Record<string, string> = {
   undone: "You stopped this before it went out.",
@@ -41,6 +43,10 @@ export const reasonWords: Record<string, string> = {
   more_than_one_action: "It needs more than one action.",
   stuck: "I got stuck on this one.",
   recording_over: "This case plays a recording, and there is no more of it.",
+  shopify_down: "I can't work on an order I can't check.",
+  store_gone: "I can't read this shop's orders any more.",
+  does_not_fit: "Some orders are of a kind I can't work on.",
+  unseen_order: "I can only work on orders that Shopify shows me.",
 };
 
 /** What stands over the proposal of an ask, true whoever made it. */

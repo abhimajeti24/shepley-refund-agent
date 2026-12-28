@@ -22,7 +22,12 @@ import { askDetail } from "@/asks/queries";
 import { askWords } from "@/asks/words";
 import { withWorkspace } from "@/db/client";
 import { cases, shopActions, shopOrders } from "@/db/schema";
-import { checkProposal, type Proposal, saveProposal } from "@/shop/actions";
+import {
+  checkProposal,
+  type Proposal,
+  saveProposal,
+  settledLines,
+} from "@/shop/actions";
 import { removed } from "@/shopify/access";
 import { ShopifyDenied, ShopifyDown, ShopifyGone } from "@/shopify/calls";
 import { copyFor } from "@/shopify/copy";
@@ -383,12 +388,17 @@ describe("a later copy", () => {
       return [shop_orders[0].misfit, shop_actions.map((a) => a.id)];
     };
     expect(await now()).toEqual([["refund_open"], []]);
-    expect(
-      await tool(s.workspaceId, s.caseId, "get_order", { orderNumber: 1007 }),
-    ).toMatchObject({
-      earlierActions: [],
-      lines: [{ alreadySettled: 0 }, { alreadySettled: 0 }],
-    });
+    const settled = () =>
+      withWorkspace(s.workspaceId, (tx) => settledLines(tx, "100700"));
+    expect(await settled()).toEqual(new Map());
+    // The crew gets no order that does not fit, by either of its tools.
+    for (const [name, input] of [
+      ["list_orders", {}],
+      ["get_order", { orderNumber: 1007 }],
+    ] as const)
+      await expect(tool(s.workspaceId, s.caseId, name, input)).rejects.toThrow(
+        /does not fit/,
+      );
     // It goes through.
     order.refunds = [];
     refundAt(order, "23.33", 1);
@@ -399,9 +409,7 @@ describe("a later copy", () => {
     refundAt(order, "23.33", 1);
     order.totalRefundedSet = amount("46.66");
     expect(await now()).toEqual([["refund_open"], ["10070", "10072"]]);
-    expect(
-      await tool(s.workspaceId, s.caseId, "get_order", { orderNumber: 1007 }),
-    ).toMatchObject({ lines: [{ alreadySettled: 0 }, { alreadySettled: 2 }] });
+    expect(await settled()).toEqual(new Map([["100702", 2]]));
   });
 });
 

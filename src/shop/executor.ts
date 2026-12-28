@@ -14,6 +14,7 @@ import { atVolume, movesMoney } from "@/gate/gate";
 import { currentLimits } from "@/gate/limits";
 import { examine, type StoredProposal } from "./actions";
 import { type Provider, sampleShopProvider } from "./provider";
+import { storeOf } from "./store";
 
 type Outcome =
   | "done"
@@ -51,6 +52,22 @@ async function approvedSince(tx: Tx, executionId: string, askId: string) {
         eq(executions.id, executionId),
         inArray(executions.state, ["refused", "undone"]),
         eq(decisions.askId, askId),
+      ),
+    );
+  return Boolean(found);
+}
+
+/** Whether a person approved this very proposal on this ask. */
+async function approvedOn(tx: Tx, askId: string | null, proposalId: string) {
+  if (!askId) return false;
+  const [found] = await tx
+    .select({ askId: decisions.askId })
+    .from(decisions)
+    .where(
+      and(
+        eq(decisions.askId, askId),
+        eq(decisions.proposalId, proposalId),
+        inArray(decisions.choice, ["approve", "change"]),
       ),
     );
   return Boolean(found);
@@ -94,6 +111,8 @@ async function pastVolume(tx: Tx, caseId: string): Promise<boolean> {
  * as the person saw it, or as in `facts` where the gate let it through alone.
  * What the gate let through alone is also refused past the shop's volume.
  * What did not go out stays so until a person approves it again.
+ * In a real shop nothing goes out but a reply, and none without a person's
+ * approval of this very one: whoever calls this, the rest is refused.
  * Throws when the action surely did not happen, so the caller may try again.
  */
 export async function execute(
@@ -115,6 +134,14 @@ export async function execute(
       .from(cases)
       .where(eq(cases.id, p.caseId))
       .for("update");
+    // ponytail: nothing here can act in Shopify yet, and to act on the copy
+    // would tell a customer of money that never moved. Phase 7c brings a
+    // provider for Shopify, and then the first half of this goes.
+    if (
+      (await storeOf(tx)) &&
+      (p.action !== "reply_only" || !(await approvedOn(tx, askId, proposalId)))
+    )
+      return "refused";
     const [mine] = await tx
       .select({ id: executions.id, state: executions.state })
       .from(executions)

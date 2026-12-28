@@ -17,6 +17,15 @@ export function logError(where: string, error: unknown) {
 }
 
 /**
+ * The same without what the error quotes. Postgres names the value it could not
+ * take, and that can be one of a customer.
+ */
+export function logKind(where: string, error: unknown) {
+  // Without its end where the line was cut.
+  console.error(`${where}: ${reason(error).replace(/"[^"]*("|$)/g, "…")}`);
+}
+
+/**
  * For `.catch()`: passes a failure on with its reason alone. Next.js prints
  * whatever a page throws, causes included.
  */

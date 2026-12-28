@@ -56,6 +56,12 @@ export const askedAbout: Record<string, string> = {
   more_than_one_action: "it needs more than one action",
   stuck: "it got stuck",
   recording_over: "the recording ended",
+  no_due_date: "the parcel has no due date",
+  real_shop: "a person approves everything in a real shop",
+  shopify_down: "Shopify didn't answer",
+  store_gone: "Shopify no longer lets it in",
+  does_not_fit: "an order it can't work on",
+  unseen_order: "an order it can't see",
   checker: "the checker still disagrees",
 };
 
