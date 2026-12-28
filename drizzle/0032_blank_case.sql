@@ -48,7 +48,7 @@ CREATE POLICY blanking ON shop_orders TO CURRENT_USER
 --> statement-breakpoint
 -- True when it deleted. False for everything else, without saying why: no such
 -- case, one of another workspace or of a sample shop, one that is not due, one
--- that is done. The three times stand in src/daily/due.ts too, and a test holds
+-- that is done. The three times stand in src/daily/kept.ts too, and a test holds
 -- both to the same.
 CREATE FUNCTION blank_case(which text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''

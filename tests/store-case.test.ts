@@ -154,6 +154,7 @@ const ask = (s: Pick<Store, "in" | "caseId">, p: Proposal | null) =>
       question: "Go ahead?",
       found: [],
       wouldDo: "",
+      restsOn: made && (await orderBehind(tx, s.caseId, made.id)),
     });
     return {
       id,
@@ -842,6 +843,25 @@ describe("nothing but a reply, and only by a person", () => {
       expect((await stateOf(s)).state).toBe(
         outcome === "done" ? "closed" : "working",
       );
+    }
+  });
+
+  test("where it is not clear which order a reply is about, nothing is compared", async () => {
+    const unnamed = { ...reply, orderNumber: null };
+    for (const [orders, outcome] of [
+      [1, "changed"],
+      [2, "done"],
+    ] as const) {
+      const order = orderAtShopify();
+      const s = await store([order, orderAtShopify(1008)].slice(0, orders));
+      await s.copy();
+      const drafted = await ask(s, unnamed);
+      expect(await s.answer(drafted.id, drafted.approve)).toEqual({ ok: true });
+      refundAt(order, "23.33");
+      await s.copy();
+      expect(
+        await execute(s.workspaceId, drafted.proposalId, undefined, drafted.id),
+      ).toBe(outcome);
     }
   });
 

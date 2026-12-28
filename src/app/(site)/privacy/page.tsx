@@ -41,9 +41,8 @@ export default function Privacy() {
       <Part id="store" title="When a shop connects its store">
         <p>
           No shop has been invited yet, so the site gets no orders or customers
-          from one. This part says what happens once a shop connects its Shopify
-          store. It is for the shop&rsquo;s customers too, who never signed up
-          for anything here.
+          from one. Once a shop connects its Shopify store, this holds, also for
+          its customers, who never signed up here.
         </p>
         <p>
           When the shop brings a customer&rsquo;s message here, the site keeps
@@ -63,21 +62,28 @@ export default function Privacy() {
           </li>
         </ul>
         <p>
-          It does not ask for a street address, a phone number or notes. While
-          the message is worked on, the orders are copied again, so that nobody
-          decides from old ones. An order that Shopify shows no more is not
-          used, but its copy stays until the deletion below.
+          It does not ask for a street address, a phone number or notes. The
+          orders are copied again while the message is worked on. {product.name}{" "}
+          no longer works on an order that Shopify shows no more, but its copy
+          stays until the deletion below.
+        </p>
+        <p>
+          Everyone who works in the shop&rsquo;s workspace can read this, and so
+          can the site&rsquo;s owner. An admin can download the messages, the
+          addresses they came from and the replies. If the shop&rsquo;s own
+          system sent the message, it can ask for the subject and the reply.
+          Neon and Vercel store all of this for the site, and{" "}
+          <a href="#hosts" className={link}>
+            can hold a copy for a short time
+          </a>{" "}
+          after it is deleted.
         </p>
         <p>
           When the store is connected, the site reads the email addresses of up
           to ten customers to see that it can, and keeps none of them. It keeps
           who last set out to connect the store, who confirmed the shop&rsquo;s
-          policy, and when.
-        </p>
-        <p>
-          Shopify gives the site an access to the store. It is stored encrypted,
-          and deleted as soon as Shopify tells the site that the shop removed
-          the app.
+          policy, and when. The access to the store is stored encrypted, and
+          deleted once the site learns that Shopify has ended it.
         </p>
         <p>
           Customers&rsquo; names, addresses and messages, the replies to them
@@ -89,21 +95,21 @@ export default function Privacy() {
             that has ended
           </li>
           <li>
-            {KEPT.removedHours} hours after the shop removed the app in Shopify,
-            unless it has connected again
+            {KEPT.removedHours} hours after Shopify tells the site that the shop
+            removed the app, and refuses the site&rsquo;s access
           </li>
           <li>
-            {KEPT.lostDays} days after Shopify stopped letting {product.name}{" "}
-            in, unless the shop has connected again
+            {KEPT.lostDays} days after Shopify says only that the access has
+            ended, as when that message never arrives
           </li>
         </ul>
         <p>
-          The deletion runs once a day, and goes on the next day with what it
-          did not get to. So it can come some days later than that. While the
-          store is connected, a case that has not ended keeps its
-          customer&rsquo;s words, however old it is. If a customer has several
-          cases, the name, the address and the copied orders go with the last of
-          them.
+          The last two do not count if the shop connects again before that. The
+          deletion runs once a day, and what it does not get to goes some days
+          later. While the store is connected, also when Shopify has frozen it,
+          a case that has not ended keeps its customer&rsquo;s words, however
+          old it is. If a customer has several cases, the name, the address and
+          the copied orders go with the last of them.
         </p>
         <p>This stays until the shop deletes its workspace:</p>
         <ul className={list}>
@@ -114,6 +120,10 @@ export default function Privacy() {
           <li>
             what was proposed and done, with the amount, the number of the order
             and its items
+          </li>
+          <li>
+            how the order stood when {product.name} asked: its state, the day it
+            was delivered, and what had been refunded or given for it
           </li>
           <li>who decided what and when, and why {product.name} asked</li>
           <li>
@@ -127,10 +137,9 @@ export default function Privacy() {
           <li>the products that were in an order</li>
         </ul>
         <p>
-          A shop can also save an answer for the next case like it. Whoever
-          saves it can change its words first. It can quote a customer. It stays
-          until the workspace is deleted, also when the shop has stopped using
-          it.
+          A shop can also save an answer for the next case like it. It can quote
+          a customer, and stays until the workspace is deleted, also when the
+          shop has stopped using it.
         </p>
         <p>
           If you are a customer of a shop and want to know what is kept about
@@ -329,7 +338,7 @@ export default function Privacy() {
         </p>
       </Part>
 
-      <Part title="What the hosts keep">
+      <Part id="hosts" title="What the hosts keep">
         <p>
           The site calls no AI model. What the agent says in the shop was
           recorded earlier.

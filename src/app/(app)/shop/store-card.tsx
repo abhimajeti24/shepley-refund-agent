@@ -86,8 +86,8 @@ export function StoreCard({
       ? "Shepley isn't set up for this store yet."
       : `Connect ${address}, and Shepley can read the orders of the people who write to you. Shopify also asks you to let Shepley change orders, which it doesn't do yet.`,
     connected: `Connected to ${address}.`,
-    lost: `Shopify no longer lets Shepley in. Cases go to a person${off ? "" : " until you connect again"}. ${goes(`${KEPT.lostDays} days`)}`,
-    removed: `The app was removed in Shopify. ${goes(`${KEPT.removedHours} hours`)}`,
+    lost: `Shopify has ended Shepley's access to the store. Cases go to a person${off ? "" : " until you connect again"}. ${goes(`${KEPT.lostDays} days`)}`,
+    removed: `Shopify says that the app was removed. ${goes(`${KEPT.removedHours} hours`)}`,
   };
   const wrong =
     typeof came === "string" ? cannot[came] : problems.get(String(problem));

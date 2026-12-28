@@ -176,7 +176,7 @@ test.describe("connecting a store", () => {
     expect(await shopify(`removed/${store}`)).toEqual({ status: 200 });
     await page.reload();
     await expect(main(page)).toContainText(
-      "The app was removed in Shopify. The names, addresses and messages here are deleted 48 hours after that or a little later, unless you connect again.",
+      "Shopify says that the app was removed. The names, addresses and messages here are deleted 48 hours after that or a little later, unless you connect again.",
     );
     await inspect(page, "a store whose app was removed");
 
@@ -186,7 +186,9 @@ test.describe("connecting a store", () => {
     });
     const other = await context.newPage();
     await atOrders(other, "approver", store);
-    await expect(main(other)).toContainText("The app was removed in Shopify.");
+    await expect(main(other)).toContainText(
+      "Shopify says that the app was removed.",
+    );
     await expect(main(other)).toContainText("An admin connects it.");
     await expect(main(other).getByRole("button")).toHaveCount(0);
     await context.close();

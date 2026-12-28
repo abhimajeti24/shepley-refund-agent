@@ -682,6 +682,13 @@ describe("a shop with a store of its own", () => {
     // "a minute", wherever it is said.
     expect(RECENT).toBe(60_000);
     expect(page("/docs/decides")).toContain("older than a minute");
+    for (const path of ["/docs/decides", "/docs/security"])
+      expect(page(path), path).toContain(
+        "Where it is not clear which order that is, nothing is compared.",
+      );
+    expect(page("/docs/security")).toContain(
+      `after ${KEPT.removedHours} hours in place of ${KEPT.lostDays} days`,
+    );
     expect(page("/docs/api")).toContain(
       `${KEPT.endedDays} days after the last thing that happened in a case that has ended`,
     );
@@ -715,7 +722,7 @@ describe("a shop with a store of its own", () => {
     // tests/store-case.test.ts holds the code to it.
     for (const said of [
       "Every draft goes to a person there, a plain reply too.",
-      "That holds for a plain reply too, but not for one that the person wrote.",
+      "If the order that the reply is about has changed, a person is asked again. Where it is not clear which order that is, nothing is compared. Nor is a reply that the person wrote.",
       "It does not refund or change an order in Shopify yet.",
     ])
       expect(page("/docs/decides")).toContain(said);

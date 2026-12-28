@@ -920,9 +920,9 @@ The roadmap above ends with Phase 6. 7a is new. It makes the site ready for a ch
 | The agents read the shop's orders | They read a copy of what Shopify shows for the address on the ticket: the 20 newest orders of the last 60 days | Shopify gives an app like this one no older orders. No transaction waits for Shopify |
 | Inside its rules the gate acts alone | In a connected store a person approves everything, a reply too, and nothing but a reply can go out | Refunds in Shopify are the next part |
 | Not in this plan: an order that the rows here cannot say truly | It is copied with the reasons, and a person gets the case | A guess would be about somebody's money |
-| Right before money goes out the order is compared once more | In a connected store it is copied again first, and a reply is compared too | Staff work in Shopify at the same time |
+| Right before money goes out the order is compared once more | In a connected store it is copied again first, and a reply is compared too, where it is clear which order it is about | Staff work in Shopify at the same time |
 | Dollars | Dollars or rupees, by what the store sells in | Shops of the pilot can sell in either |
-| Real delete, when a workspace is deleted | Customers' names, addresses and messages are also deleted by themselves: 90 days after a case ended, 48 hours after the app was removed, 30 days after the access was lost. Amounts, times and decisions stay | A shop's customers never signed up here |
+| Real delete, when a workspace is deleted | Customers' names, addresses and messages are also deleted by themselves: 90 days after a case ended, 48 hours after Shopify said that the app was removed and refused the access, 30 days after it said only that the access has ended. Amounts, times and decisions stay | A shop's customers never signed up here |
 | Not in this plan: work that nobody's visit starts | A run once a day does the deletions, starts cases whose run never started, and asks each store whether it is still connected | A shop that has left opens no page |
 
 **State, 28 December 2026.** 7b is built, and it is not online yet. It has been tested against a stand-in for Shopify on the same computer, and not with a real store. A person does that with `pnpm test:shopify`. It made no model call, and the crew is still `crew-c544bbcd`.

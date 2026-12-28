@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { KEPT } from "@/daily/kept";
 import { product } from "@/lib/product";
 import { copiedOrders, shownDays } from "@/site/docs";
 import { promises, storePromises } from "@/site/facts";
@@ -55,6 +56,12 @@ export default function Security() {
                 <li>
                   Whoever has both the database and the server&rsquo;s key can
                   read the access to a store.
+                </li>
+                <li>
+                  Whoever has a message that Shopify once signed for the app of
+                  a store can send it again. If Shopify has ended the access by
+                  then, customers&rsquo; words are deleted after{" "}
+                  {KEPT.removedHours} hours in place of {KEPT.lostDays} days.
                 </li>
                 <li>
                   {product.name} knows a sender only by the address that staff

@@ -1141,13 +1141,13 @@ describe("the card on the orders page", () => {
     lost: {
       set: "connected_at = now(), lost_at = now()",
       says: () =>
-        `Shopify no longer lets Shepley in. Cases go to a person until you connect again. ${goes(`${KEPT.lostDays} days`)}, unless you connect again.`,
+        `Shopify has ended Shepley's access to the store. Cases go to a person until you connect again. ${goes(`${KEPT.lostDays} days`)}, unless you connect again.`,
       button: "Connect again",
     },
     removed: {
       set: "connected_at = now(), lost_at = now(), removed_at = now()",
       says: () =>
-        `The app was removed in Shopify. ${goes(`${KEPT.removedHours} hours`)}, unless you connect again.`,
+        `Shopify says that the app was removed. ${goes(`${KEPT.removedHours} hours`)}, unless you connect again.`,
       button: "Connect again",
     },
   };
@@ -1187,8 +1187,8 @@ describe("the card on the orders page", () => {
     for (const [state, words] of Object.entries({
       new: "Shepley isn't set up for this store yet.",
       connected: `Connected to ${address}. ${now}`,
-      lost: `Shopify no longer lets Shepley in. Cases go to a person. ${goes("30 days")}. ${now}`,
-      removed: `The app was removed in Shopify. ${goes("48 hours")}. ${now}`,
+      lost: `Shopify has ended Shepley's access to the store. Cases go to a person. ${goes("30 days")}. ${now}`,
+      removed: `Shopify says that the app was removed. ${goes("48 hours")}. ${now}`,
     })) {
       await change(shop, states[state as keyof typeof states].set);
       for (const headers of askers) {

@@ -31,20 +31,21 @@ export const forgetRazorpay = () => forget("RAZORPAY_");
 export const forgetShopify = () => forget("SHOPIFY_");
 
 /**
- * Why pnpm test:shopify asks nothing, in a sentence that names no store. Null
+ * Why pnpm test:shopify asks nothing, and what to do about it. It names no store. Null
  * when it may ask the first thing: whether the store is a development store.
  */
 export function whyNoStore(settings: NodeJS.ProcessEnv): string | null {
   const names = ["SHOPIFY_TEST_STORE", "SHOPIFY_APPS", "SHOPIFY_TOKEN_KEY"];
   const missing = names.find((name) => !settings[name]);
-  if (missing) return `${missing} is not set. See .env.example.`;
+  if (missing)
+    return `${missing} is not set. Set it in .env.local, as .env.example says.`;
   let apps: unknown;
   try {
     apps = JSON.parse(settings.SHOPIFY_APPS as string);
   } catch {}
   if (!apps || typeof apps !== "object")
-    return "SHOPIFY_APPS can't be read. See .env.example.";
+    return "SHOPIFY_APPS can't be read. Write it on one line, in the form that .env.example shows.";
   return Object.hasOwn(apps, settings.SHOPIFY_TEST_STORE as string)
     ? null
-    : "SHOPIFY_TEST_STORE is not one of the stores in SHOPIFY_APPS.";
+    : "SHOPIFY_TEST_STORE is not one of the stores in SHOPIFY_APPS. Write the same address in both, in small letters and without https://.";
 }

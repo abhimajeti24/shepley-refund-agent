@@ -278,8 +278,9 @@ export default function Decides() {
                 When a person approves, {product.name} asks Shopify for the
                 order once more. It does so again right before the reply goes
                 out, if its copy is older than a minute by then. If the order
-                has changed, a person is asked again. That holds for a plain
-                reply too, but not for one that the person wrote.
+                that the reply is about has changed, a person is asked again.
+                Where it is not clear which order that is, nothing is compared.
+                Nor is a reply that the person wrote.
               </p>
             </>
           ),

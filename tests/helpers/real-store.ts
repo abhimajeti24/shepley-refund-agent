@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Currency } from "@/shop/store";
-import { appOf, ask, inTime, shopifyAt } from "@/shopify/calls";
+import { appOf, ask, inTime, ShopifyDenied, shopifyAt } from "@/shopify/calls";
 import { misfits, rowsOf } from "@/shopify/order";
 import {
   ONE_ORDER,
@@ -44,11 +44,16 @@ async function tokenOf(address: string) {
     redirect: "error",
     signal: inTime(),
   }).catch(() => null);
-  if (!res) throw new Error("The connection to Shopify failed.");
+  if (!res)
+    throw new Error(
+      "The connection to Shopify failed. Check the connection of this computer and run this again.",
+    );
   const said = await res.json().catch(() => null);
   const { data } = z.object({ access_token: z.string() }).safeParse(said);
   if (!res.ok || !data)
-    throw new Error(`Shopify gave no token. It answered ${res.status}.`);
+    throw new Error(
+      `Shopify gave no token. It answered ${res.status}. Check the client id and secret in SHOPIFY_APPS, and that the app is installed in this store and belongs to the same organisation.`,
+    );
   return data.access_token;
 }
 
@@ -95,7 +100,13 @@ export async function tryStore(say: (line: string) => void) {
         variables,
         z.unknown(),
         inTime(),
-      );
+      ).catch((e: Error) => {
+        const next =
+          e instanceof ShopifyDenied
+            ? "Give the app write_orders, read_customers and read_products, and access to protected customer data. Install it again, and run this again."
+            : "Run this again in a few minutes.";
+        throw new Error(`${name}: ${e.message.replace(/\.?$/, ".")} ${next}`);
+      });
       most = Math.max(most, cost?.requestedQueryCost ?? 0);
       charged = Math.max(charged, cost?.actualQueryCost ?? 0);
       const { data, error } = shape.safeParse(answer);
@@ -120,7 +131,9 @@ export async function tryStore(say: (line: string) => void) {
     const kind = await asked(KIND, Kind);
     // Not said, but seen: then it must not go on either.
     if (!kind.fit[0]?.shop.plan.partnerDevelopment)
-      throw new Error("This is no development store. Nothing else was asked.");
+      throw new Error(
+        "Shopify does not call this a development store, and nothing else was asked. Make one in Shopify's Dev Dashboard, and put its address in SHOPIFY_TEST_STORE and its app in SHOPIFY_APPS. If it is one, the query Kind in tests/helpers/real-store.ts has to change.",
+      );
     kind.report();
 
     const probe = await asked(PROBE, Probe);
@@ -129,6 +142,7 @@ export async function tryStore(say: (line: string) => void) {
     const emails = people.flatMap(
       (c) => c.defaultEmailAddress?.emailAddress.toLowerCase() ?? [],
     );
+    say(`Customers with an address: ${emails.length} of ${people.length}.`);
     const senders = await asked(
       SENDER,
       Sender,
@@ -144,13 +158,19 @@ export async function tryStore(say: (line: string) => void) {
       ids.map((id) => ({ id })),
     );
     orders.report();
-    if (otherForm) throw new Error("An answer had another form.");
+    if (otherForm)
+      throw new Error(
+        "An answer had another form. The lines above say where. Change src/shopify/queries.ts before a shop connects.",
+      );
+    if (!emails.length)
+      throw new Error(
+        "Shopify shows no email address for any of the first ten customers, so no order was looked for. Give one of them an address in Shopify, and let the app read protected customer data, with names and email addresses. Then run this again.",
+      );
     if (!ids.length)
       throw new Error(
-        "No order was found, so the largest query was not tried. Place a test order in the store and run this again.",
+        "The customers with an address have no order from the last 60 days, so the largest query was not tried. Place a test order for one of them and run this again. Only the first ten customers are looked at.",
       );
 
-    say(`Customers with an address: ${emails.length} of ${people.length}.`);
     const { currencyCode, taxesIncluded } = senders.fit[0].shop;
     const reasons = orders.fit.flatMap(({ order }) =>
       order
