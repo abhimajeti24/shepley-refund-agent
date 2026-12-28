@@ -8,6 +8,7 @@ import {
   builtIn,
   limits as builtInAmounts,
   builtInDays,
+  quoteFits,
   writeLimits,
   writePolicy,
 } from "@/shop/policy";
@@ -71,9 +72,10 @@ const stamped = (ws: string, caseId: string) =>
 const saved = {
   policyVersion: 2,
   limitsVersion: 1,
+  currency: "USD",
   days,
   policy: writePolicy(days, [clause]),
-  limits: writeLimits({ ...builtInAmounts, refund: 1250 }, days, [
+  limits: writeLimits({ ...builtInAmounts, refund: 1250 }, "USD", days, [
     "return_label",
   ]),
 };
@@ -112,7 +114,7 @@ describe.concurrent("the book a case runs under", () => {
     expect(await book(ws, await open(ws))).toEqual({
       ...saved,
       limitsVersion: 0,
-      limits: writeLimits(builtInAmounts, days),
+      limits: writeLimits(builtInAmounts, "USD", days),
     });
   });
 
@@ -122,9 +124,12 @@ describe.concurrent("the book a case runs under", () => {
     expect(await book(ws, await open(ws))).toEqual({
       ...builtIn,
       limitsVersion: 1,
-      limits: writeLimits({ ...builtInAmounts, refund: 1250 }, builtInDays, [
-        "return_label",
-      ]),
+      limits: writeLimits(
+        { ...builtInAmounts, refund: 1250 },
+        "USD",
+        builtInDays,
+        ["return_label"],
+      ),
     });
   });
 
@@ -149,5 +154,34 @@ describe.concurrent("the book a case runs under", () => {
       [ws],
     );
     expect(await book(ws, "case1")).toEqual(builtIn);
+  });
+
+  test("a store of rupees has the numbers of its versions in rupees, from the first case on", async () => {
+    const ws = await bareWorkspace();
+    await owner.query(
+      `insert into stores (workspace_id, address, currency)
+       values ($1, $2, 'INR')`,
+      [ws, `example-store-${ws.slice(3)}.myshopify.com`],
+    );
+    const first = await open(ws);
+    const start = {
+      ...builtIn,
+      currency: "INR",
+      limits: builtIn.limits.replaceAll("$", "₹"),
+    };
+    expect(start.limits).toContain("\n- Refund: ₹100\n");
+    expect(await book(ws, first)).toEqual(start);
+    expect(await withWorkspace(ws, newestBook)).toEqual(start);
+    await savePolicy(ws, 2);
+    await saveLimits(ws, 1, 12_345_650);
+    const then = await book(ws, await open(ws));
+    expect(then).toMatchObject({ limitsVersion: 1, currency: "INR" });
+    // Without commas, as the crew has to quote it word for word.
+    expect(then.limits).toContain("\n- Refund: ₹123456.50\n");
+    expect(then.limits).not.toContain("$");
+    expect(quoteFits("Limits", "Refund: ₹123456.50", then)).toBe(true);
+    expect(quoteFits("Limits", "Refund: ₹12345", then)).toBe(false);
+    expect(quoteFits("Limits", "Refund: $123456.50", then)).toBe(false);
+    expect(await book(ws, first)).toEqual(start);
   });
 });

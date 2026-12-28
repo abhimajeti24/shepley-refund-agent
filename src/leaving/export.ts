@@ -20,6 +20,7 @@ import { defaultLimits, limitVersions } from "@/gate/limits";
 import { dropData } from "@/lib/log";
 import { builtIn } from "@/shop/policy";
 import { savedPolicies, startingPolicy } from "@/shop/policy-save";
+import { currencyOf } from "@/shop/store";
 
 /** How many cases are read at once. */
 const PAGE = 100;
@@ -107,6 +108,7 @@ export async function* exportOf(
   // After the cases, since no version and no answer is ever deleted: whatever a
   // case names is here, also when the case came in during the download.
   const saved = await read(async (tx) => ({
+    currency: await currencyOf(tx),
     limits: (await limitVersions(tx)).reverse(),
     policies: (await savedPolicies(tx)).reverse(),
     answers: await tx
@@ -124,6 +126,8 @@ export async function* exportOf(
     ]),
   ]);
   const settings = {
+    /** What every amount in the file is in, each in hundredths. */
+    currency: saved.currency,
     // With the built-in ones: a case names the versions it ran under.
     limits: [
       {

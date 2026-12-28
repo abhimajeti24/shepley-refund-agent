@@ -2,9 +2,9 @@ import { eq } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
 import {
   type Filled,
-  filledFrom,
+  filledFrom as filledFromIn,
   notFilled,
-  read,
+  read as readIn,
   sameProposal,
 } from "@/app/(app)/asks/finish";
 import { openAsk } from "@/asks/asks";
@@ -23,6 +23,12 @@ const actions = [
   "cancel_order",
   "reply_only",
 ] as const satisfies Proposal["action"][];
+
+/** The sample shop sells in dollars. */
+const read = (filled: Filled, orders: OwnOrder[]) =>
+  readIn(filled, orders, "USD");
+const filledFrom = (p: Proposal, orders: OwnOrder[]) =>
+  filledFromIn(p, orders, "USD");
 
 /** A shop with an ask nobody drafted anything for, and what the form is given. */
 async function asked(setup: Setup, before?: (tx: Tx, ws: string) => unknown) {

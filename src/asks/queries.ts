@@ -13,7 +13,7 @@ import {
 import { bookOf } from "@/shop/book";
 import { leftOfLine } from "@/shop/left";
 import { getOrder } from "@/shop/queries";
-import { storeOf } from "@/shop/store";
+import { currencyIn, storeOf } from "@/shop/store";
 import { changedSince, type Facts, factsByOrder, onlyAPerson } from "./asks";
 import { byHand } from "./by-hand";
 import { citedWords } from "./words";
@@ -217,6 +217,7 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
   const cited = proposal
     ? citedWords(proposal.clauses, await bookOf(tx, ask.caseId))
     : [];
+  const store = await storeOf(tx);
   const open = !decision && !newer && row.state === "waiting";
   const own = await byHand(tx, proposal);
   const canFinish = approver && open && (!proposal || own);
@@ -243,12 +244,14 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
     orders,
     noOrder: canFinish && !orders.length ? await whyNoOrder(tx, row) : null,
     order,
+    /** What every amount of it is in. */
+    currency: currencyIn(store),
     /**
      * What is not as it was when this was asked, while it waits. Null in a sample
      * shop, where only Shepley changes an order.
      */
     changes:
-      open && (await storeOf(tx))
+      open && store
         ? await changedSince(
             tx,
             ask.caseId,

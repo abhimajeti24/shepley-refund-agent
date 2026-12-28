@@ -6,8 +6,10 @@ import type { Tx } from "@/db/client";
 import { proposals, limits as saved, shopOrderLines } from "@/db/schema";
 import { guestLimits } from "@/guest/limits";
 import { limitChanges } from "@/lib/changes";
+import { plainMoney } from "@/lib/format";
 import type { Proposal } from "@/shop/actions";
 import { builtIn, limits as policy } from "@/shop/policy";
+import { type Currency, currencyOf } from "@/shop/store";
 import { most } from "./bounds";
 
 export type Action = Proposal["action"];
@@ -16,6 +18,11 @@ export type Limits = Record<
   { maxCents: number | null; alwaysAsk: boolean }
 > & {
   volume: { customerActions90d: number; workspaceDailyCents: number };
+  /**
+   * The shop has not set its limits. The amounts hold until it does, but they
+   * were chosen in dollars, so no screen shows them.
+   */
+  unset?: true;
 };
 
 const own = (maxCents: number | null) => ({ maxCents, alwaysAsk: false });
@@ -30,25 +37,32 @@ export const defaultLimits: Limits = {
   volume: { customerActions90d: 3, workspaceDailyCents: 50_000 },
 };
 
+/** What a shop has at version 0. */
+export const startingLimits = (currency: Currency): Limits =>
+  currency === "USD" ? defaultLimits : { ...defaultLimits, unset: true };
+
 const upTo = (max: number) => z.int().min(0).max(max);
-const withAmount = z.object({
-  maxCents: upTo(most.actionCents),
-  alwaysAsk: z.boolean(),
-});
 /** The limits as an admin may save them, in whole cents. */
-export const LimitsForm: z.ZodType<Limits> = z.object({
-  refund: withAmount,
-  store_credit: withAmount,
-  replacement: withAmount,
-  cancel_order: withAmount,
-  return_label: z.object({ maxCents: z.null(), alwaysAsk: z.boolean() }),
-  // The gate lets a reply through before it looks at limits.
-  reply_only: z.object({ maxCents: z.null(), alwaysAsk: z.literal(false) }),
-  volume: z.object({
-    customerActions90d: upTo(most.customerActions),
-    workspaceDailyCents: upTo(most.dayCents),
-  }),
-});
+export function LimitsForm(currency: Currency): z.ZodType<Limits> {
+  const { actionCents, dayCents, customerActions } = most(currency);
+  const withAmount = z.object({
+    maxCents: upTo(actionCents),
+    alwaysAsk: z.boolean(),
+  });
+  return z.object({
+    refund: withAmount,
+    store_credit: withAmount,
+    replacement: withAmount,
+    cancel_order: withAmount,
+    return_label: z.object({ maxCents: z.null(), alwaysAsk: z.boolean() }),
+    // The gate lets a reply through before it looks at limits.
+    reply_only: z.object({ maxCents: z.null(), alwaysAsk: z.literal(false) }),
+    volume: z.object({
+      customerActions90d: upTo(customerActions),
+      workspaceDailyCents: upTo(dayCents),
+    }),
+  });
+}
 
 /** The limits a saved version holds. Without one, the built-in ones. */
 export const overDefaults = (values: unknown): Limits => ({
@@ -97,7 +111,6 @@ const words: Record<Action, string> = {
   cancel_order: "cancellations",
   reply_only: "replies",
 };
-export const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
 /**
  * Why an action worth this much stops at a limit, or null when it does not. The
@@ -107,12 +120,13 @@ export function atLimit(
   limits: Limits,
   action: Action,
   valueCents: number,
+  currency: Currency,
 ): { rule: "over_limit" | "always_ask"; why: string } | null {
   const { maxCents, alwaysAsk } = limits[action];
   if (maxCents !== null && valueCents > maxCents)
     return {
       rule: "over_limit",
-      why: `${dollars(valueCents)} is above the ${dollars(maxCents)} limit for ${words[action]}.`,
+      why: `${plainMoney(valueCents, currency)} is above the ${plainMoney(maxCents, currency)} limit for ${words[action]}.`,
     };
   if (alwaysAsk)
     return {
@@ -170,8 +184,10 @@ export async function saveLimits(
   );
   const { version, limits } = await newestLimits(tx);
   if (version !== basedOn) return "changed";
+  const currency = await currencyOf(tx);
+  const before = version ? limits : startingLimits(currency);
   // Every version in the list says what it changed.
-  if (!limitChanges(limits, next).length) return "same";
+  if (!limitChanges(before, next, currency).length) return "same";
   if (member.guest && version >= guestLimits.versions) return "full";
   await tx.insert(saved).values({
     workspaceId: sql`current_setting('app.workspace_id', true)`,
@@ -209,8 +225,9 @@ export async function previewLimits(
     );
   const values = await valuesOf(tx, drafts);
   const limits = await currentLimits(tx);
+  const currency = await currencyOf(tx);
   const stops = (l: Limits) =>
-    drafts.map((d, i) => atLimit(l, d.action, values[i]) !== null);
+    drafts.map((d, i) => atLimit(l, d.action, values[i], currency) !== null);
   const [before, after] = [stops(limits), stops(next)];
   return {
     of: drafts.length,

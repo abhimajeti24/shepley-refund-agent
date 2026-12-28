@@ -44,7 +44,11 @@ afterEach(() => {
 
 /** Every reason an ask can be stored with. */
 const rules = [...new Set([...gateRules, ...Object.keys(reasonWords)])];
-const refund = { action: "refund" as const, amountCents: 9500 };
+const refund = {
+  action: "refund" as const,
+  amountCents: 9500,
+  currency: "USD" as const,
+};
 const whyIn = (text: string) => text.match(/^Why: (.+)$/m)?.[1];
 
 describe("what the mail says", () => {
@@ -109,11 +113,26 @@ To stop these mails, open ${env.BETTER_AUTH_URL}/account`,
   ])("%s with %s cents", (action, amountCents, words, short) => {
     const { subject, text } = askMail(
       { id: "ask_123", rule: "refused" },
-      { action, amountCents },
+      { action, amountCents, currency: "USD" },
       "first",
     );
     expect(text).toContain(`\nIt would do: ${words}.\n`);
     expect(subject).toBe(`A case is waiting for you: ${short}`);
+  });
+
+  test("a shop of rupees reads its own money", () => {
+    const rupees = {
+      ...refund,
+      amountCents: 12_345_650,
+      currency: "INR" as const,
+    };
+    const { subject, text } = askMail(
+      { id: "ask_123", rule: "over_limit" },
+      rupees,
+      "first",
+    );
+    expect(subject).toBe("A case is waiting for you: refund of ₹1,23,456.50");
+    expect(text).toContain("\nIt would do: a refund of ₹1,23,456.50.\n");
   });
 
   test("every reason has a sentence of its own", () => {
@@ -220,6 +239,20 @@ const { sendMail: send } =
   await vi.importActual<typeof import("@/lib/mail")>("@/lib/mail");
 const now = new Date("2026-12-25T12:00:00Z");
 const at = (iso: string) => new Date(iso);
+
+test("the mail of a store names the amount in the store's currency", async () => {
+  const ws = await bareWorkspace();
+  await owner.query(
+    `insert into stores (workspace_id, address, currency)
+     values ($1, $2, 'INR')`,
+    [ws, `example-store-${ws.slice(3)}.myshopify.com`],
+  );
+  const approver = await person(ws, "approver");
+  await mailAsk(ws, await ask(ws), "first", now);
+  const [{ subject, text }] = mailTo(approver);
+  expect(subject).toBe("A case is waiting for you: refund of ₹95.00");
+  expect(text).not.toContain("$");
+});
 
 describe("who gets it", () => {
   test("approvers and admins who want it, of this shop, and no guest", async () => {

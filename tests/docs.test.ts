@@ -23,7 +23,7 @@ import {
   limitNames,
   shopDayNote,
 } from "@/lib/changes";
-import { rupees, shortDollars } from "@/lib/format";
+import { rupees, shortMoney } from "@/lib/format";
 import { mailLimits } from "@/lib/mail";
 import { product } from "@/lib/product";
 import { checkProposal, saveProposal } from "@/shop/actions";
@@ -402,7 +402,7 @@ describe("the other pages", () => {
   test("a mail has what the page says, and is handed nothing else", () => {
     const { subject, text } = askMail(
       { id: "ask_1", rule: "over_limit" },
-      { action: "refund", amountCents: 9500 },
+      { action: "refund", amountCents: 9500, currency: "USD" },
       "first",
     );
     expect(text).toMatch(/Why: .*\nIt would do: a refund of \$95\.00\./);
@@ -448,6 +448,7 @@ describe("the other pages", () => {
     expect(Object.keys(file).sort()).toEqual([
       "answers",
       "cases",
+      "currency",
       "exportedAt",
       "limits",
       "plan",
@@ -471,7 +472,7 @@ describe("the other pages", () => {
       "subject",
     ]);
     for (const said of [
-      "It has the plan with its state, every version of the limits and the policy, the saved answers and every case. A case comes with the customer's email address, the message, the drafts and the saved answers they used, the questions, who decided what, and what was carried out.",
+      "It has the currency of its amounts, the plan with its state, every version of the limits and the policy, the saved answers and every case. A case comes with the customer's email address, the message, the drafts and the saved answers they used, the questions, who decided what, and what was carried out.",
       "It leaves out the steps the agents took, the API keys, what is kept about mails, and the customers and orders of the sample shop. Nothing about your own sign-in is in it: no address, no passkeys and no sign-in records.",
       "A colleague without a name is called Someone.",
       "A ticket that comes in during the download, or what is decided during it, may be missing.",
@@ -509,35 +510,37 @@ describe("the other pages", () => {
       `now.getTime() - ${volumeDays} * day`,
     );
     const { volume, ...actions } = defaultLimits;
+    const highestIn = mostOfLimits("USD");
     const rows = [
       ...limited.flatMap((a) => {
         const { maxCents } = actions[a];
         return maxCents === null
           ? []
-          : [[limitNames[a], maxCents, mostOfLimits.actionCents]];
+          : [[limitNames[a], maxCents, highestIn.actionCents]];
       }),
       [
         "The whole shop in a day",
         volume.workspaceDailyCents,
-        mostOfLimits.dayCents,
+        highestIn.dayCents,
       ],
     ] as [string, number, number][];
     expect(rows).toHaveLength(5);
     for (const [name, start, highest] of rows)
       expect(shown["/docs/limits"]).toMatch(
         new RegExp(
-          `${name}[^$]* \\${shortDollars(start)} \\${shortDollars(highest)} `,
+          `${name}[^$]* \\${shortMoney(start, "USD")} \\${shortMoney(highest, "USD")} `,
         ),
       );
     expect(shown["/docs/limits"]).toContain(
-      `One customer in ${volumeDays} days ${volume.customerActions90d} actions ${mostOfLimits.customerActions} actions`,
+      `One customer in ${volumeDays} days ${volume.customerActions90d} actions ${highestIn.customerActions} actions`,
     );
     // No higher: the form takes the most, and not one more.
+    const form = LimitsForm("USD");
     const over = structuredClone(defaultLimits);
-    over.refund.maxCents = mostOfLimits.actionCents;
-    expect(LimitsForm.safeParse(over).success).toBe(true);
-    over.refund.maxCents += 1;
-    expect(LimitsForm.safeParse(over).success).toBe(false);
+    over.refund.maxCents = highestIn.actionCents;
+    expect(form.safeParse(over).success).toBe(true);
+    over.refund.maxCents = highestIn.actionCents + 1;
+    expect(form.safeParse(over).success).toBe(false);
   });
 
   test("the policy's numbers are the code's", () => {

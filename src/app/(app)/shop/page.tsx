@@ -100,6 +100,7 @@ export default async function Orders({ searchParams }: PageProps<"/shop">) {
   );
 }
 
+/** Only of the sample shop, which sells in dollars. */
 async function OrderTable({
   member,
   before,

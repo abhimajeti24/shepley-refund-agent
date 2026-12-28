@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Member } from "@/auth/guard";
 import type { Role } from "@/auth/roles";
+import type { Currency } from "@/shop/store";
 import type { ShopifyOrder } from "@/shopify/queries";
 import { madeUpApps, standIn } from "../../e2e/shopify-stand-in";
 import { bareWorkspace, owner } from "./db";
@@ -53,9 +54,10 @@ export async function startShopify() {
     if (!link) throw new Error("nothing to approve");
     return new URL(link).searchParams;
   }
-  /** The same with a store that is connected. */
-  async function connected() {
+  /** The same with a store that is connected and sells in this currency. */
+  async function connected(currency: Currency = "USD") {
     const made = await shop();
+    made.it.currency = currency;
     const { finishConnect } = await import("@/shopify/access");
     const back = await approve(made.admin);
     const problem = await finishConnect(back, made.admin);
@@ -63,8 +65,8 @@ export async function startShopify() {
     return made;
   }
   /** And with the policy confirmed, so that it takes tickets. */
-  async function ready() {
-    const made = await connected();
+  async function ready(currency?: Currency) {
+    const made = await connected(currency);
     await owner.query(
       "update stores set policy_confirmed_at = now(), policy_confirmed_by = $2 where workspace_id = $1",
       [made.workspaceId, made.admin.userId],
@@ -184,6 +186,13 @@ export function lately(number?: number): ShopifyOrder {
   });
   return order;
 }
+
+/** The same order in a store that sells in rupees. */
+export const inRupees = (order: ShopifyOrder): ShopifyOrder => ({
+  ...order,
+  currencyCode: "INR",
+  presentmentCurrencyCode: "INR",
+});
 
 /** The row of this workspace's store, as the database holds it. */
 export async function rowOf(workspaceId: string) {

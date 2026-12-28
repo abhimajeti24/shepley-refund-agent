@@ -840,7 +840,12 @@ describe("what came of a ticket", () => {
     expect(await execute(ws, proposalId)).toBe("done");
     expect(await now()).toMatchObject({
       state: "closed",
-      action: { type: "refund", orderNumber: 10001, amountCents: 2400 },
+      action: {
+        type: "refund",
+        orderNumber: 10001,
+        amountCents: 2400,
+        currency: "USD",
+      },
       reply,
       question: null,
     });

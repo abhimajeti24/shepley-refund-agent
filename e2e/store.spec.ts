@@ -2,9 +2,10 @@ import { execFile } from "node:child_process";
 import { randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { crewModels, type Role } from "../src/crew/models";
-import { amount, lately } from "../tests/helpers/shopify";
+import type { Proposal } from "../src/shop/actions";
+import { amount, inRupees, lately } from "../tests/helpers/shopify";
 import {
   answers,
   copiedEarlier,
@@ -258,18 +259,13 @@ const turn = (role: Role, block: object, stop_reason = "end_turn") => ({
 const says = (role: Role, value: object) =>
   turn(role, { type: "text", text: JSON.stringify(value) });
 
-test("the page of a question follows the order in Shopify, and a yes to the old one is asked again", async ({
-  page,
-  request,
-}) => {
-  test.setTimeout(120_000);
-  const store = await storeWithApp();
-  const order = lately();
-  await shopify(`told/${store}`, { orders: [order] });
-  await atOrders(page, "admin", store);
-  await button(page, "Connect Shopify").click();
-  await approve(page);
-  await expect(main(page)).toContainText(`Connected to ${store}.`);
+/** Mara writes about her order, and the crew drafts this. Gives the case. */
+async function drafted(
+  page: Page,
+  request: APIRequestContext,
+  store: string,
+  { message, ...draft }: { message: string } & Proposal,
+): Promise<string> {
   await page.goto("/keys");
   await main(page).getByRole("textbox", { name: "Name" }).fill("Till");
   await button(page, "Make a key").click();
@@ -287,17 +283,17 @@ test("the page of a question follows the order in Shopify, and a yes to the old 
     data: {
       from: "mara@example.com",
       subject: "My order",
-      message: "Did order 1007 arrive?",
+      message,
     },
   });
   expect(sent.status()).toBe(201);
   const { id: caseId } = await sent.json();
   await answers(caseId, [
     says("intake", {
-      intent: "delivery",
+      intent: "other",
       orderNumbers: [1007],
       claims: [],
-      requestedOutcome: "information",
+      requestedOutcome: "unclear",
       steering: { flagged: false, passage: null },
     }),
     turn(
@@ -306,21 +302,38 @@ test("the page of a question follows the order in Shopify, and a yes to the old 
         type: "tool_use",
         id: `toolu_${randomUUID()}`,
         name: "draft",
-        input: { goal: "Say that it arrived.", open: null, answers: [] },
+        input: { goal: "Answer her.", open: null, answers: [] },
       },
       "tool_use",
     ),
-    says("resolver", {
-      action: "reply_only",
-      orderNumber: 1007,
-      lines: [],
-      amountCents: null,
-      clauses: [],
-      reply: "It arrived five days ago.",
-    }),
+    says("resolver", draft),
     says("checker", { agree: true, problem: null }),
   ]);
   await shopify(`told/${store}`, { waits: false });
+  return caseId;
+}
+
+test("the page of a question follows the order in Shopify, and a yes to the old one is asked again", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const store = await storeWithApp();
+  const order = lately();
+  await shopify(`told/${store}`, { orders: [order] });
+  await atOrders(page, "admin", store);
+  await button(page, "Connect Shopify").click();
+  await approve(page);
+  await expect(main(page)).toContainText(`Connected to ${store}.`);
+  const caseId = await drafted(page, request, store, {
+    message: "Did order 1007 arrive?",
+    action: "reply_only",
+    orderNumber: 1007,
+    lines: [],
+    amountCents: null,
+    clauses: [],
+    reply: "It arrived five days ago.",
+  });
 
   await page.goto("/asks");
   const heading = main(page).getByRole("heading", {
@@ -371,4 +384,116 @@ test("the page of a question follows the order in Shopify, and a yes to the old 
   });
   await page.goto(`/cases/${caseId}`);
   await expect(main(page)).toContainText("It arrived five days ago.");
+});
+
+test("a store that sells in rupees reads and types rupees, from its limits to a question", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const store = await storeWithApp();
+  const order = inRupees(lately());
+  // One tent for far more than anything costs in dollars.
+  const [tent] = order.lineItems.nodes;
+  tent.originalTotalSet = amount("1234567.50");
+  tent.discountAllocations = [];
+  tent.taxLines = [];
+  order.totalPriceSet = amount("1234619.16");
+  for (const paid of order.transactions) paid.amountSet = order.totalPriceSet;
+  await shopify(`told/${store}`, { currency: "INR", orders: [order] });
+  await atOrders(page, "admin", store);
+
+  // Before it is connected nobody knows what its amounts are in.
+  await page.goto("/limits");
+  await expect(main(page)).toContainText(
+    "Connect Shopify first. Limits are in your store's currency.",
+  );
+  await expect(main(page).getByRole("textbox")).toHaveCount(0);
+  await inspect(page, "limits before a store is connected");
+  await main(page).getByRole("link", { name: "Open Orders" }).click();
+  await button(page, "Connect Shopify").click();
+  await approve(page);
+  await expect(main(page)).toContainText(`Connected to ${store}.`);
+
+  await page.goto("/limits");
+  const field = (name: string) =>
+    main(page).getByRole("textbox", { name, exact: true });
+  const typed = {
+    Refund: "1,50,000",
+    "Store credit": "Rs. 2,500.50",
+    Replacement: "150,000",
+    "Cancelling an order": "₹4000",
+  };
+  const day = field("The whole shop in a day");
+  for (const it of [...Object.keys(typed).map(field), day])
+    await expect(it).toHaveValue("");
+  await expect(main(page)).toContainText(
+    "Set every amount to see what it would have meant.",
+  );
+  await inspect(page, "limits of rupees, not set yet");
+  for (const [name, text] of Object.entries(typed))
+    await field(name).fill(text);
+  // An empty field is not a limit of nothing.
+  await button(page, "Save limits").click();
+  await expect(day).toBeFocused();
+  await expect(day).toHaveAccessibleDescription(
+    /Use an amount like 42\.50, up to ₹1,00,00,000\.$/,
+  );
+  await inspect(page, "limits of rupees with an empty field");
+  await expect(main(page)).toContainText("None yet.");
+  await day.fill("10,00,000");
+  await button(page, "Save limits").click();
+  await expect(main(page)).toContainText("Version 1 is saved.");
+  await expect(main(page)).toContainText("Set for the first time.");
+  await expect(field("Replacement")).toHaveValue("1,50,000");
+  await page.reload();
+  await expect(field("Refund")).toHaveValue("1,50,000");
+  await expect(field("Store credit")).toHaveValue("2,500.50");
+  await expect(main(page)).not.toContainText("$");
+  await inspect(page, "limits of rupees");
+
+  const caseId = await drafted(page, request, store, {
+    message: "The tent of order 1007 arrived with a tear.",
+    action: "refund",
+    orderNumber: 1007,
+    lines: [{ lineId: "100701", quantity: 1 }],
+    amountCents: 123_456_750,
+    clauses: ["4.1"],
+    reply: "I'm sorry. ₹12,34,567.50 is on its way back to you.",
+  });
+  await page.goto("/asks");
+  await expect(
+    main(page).getByRole("heading", {
+      name: "Refund ₹1234567.50 on order 1007?",
+    }),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(main(page)).toContainText(
+    "₹1234567.50 is above the ₹150000.00 limit for refunds.",
+  );
+  await expect(main(page)).toContainText("Refund ₹12,34,567.50 to the card");
+  await expect(main(page)).not.toContainText("$");
+  await inspect(page, "a question of rupees");
+  // On the page of its own, which is all a phone shows, with its fields open.
+  await page
+    .getByRole("navigation", { name: "Asks" })
+    .getByRole("link", { name: "Mara Example" })
+    .click();
+  await expect(page).toHaveURL(/\/asks\/ask_/);
+  await inspect(page, "the page of a question of rupees");
+  await button(page, "Change").click();
+  await expect(field("Amount")).toHaveValue("1234567.50");
+  await field("Amount").fill("1,00,000");
+  await expect(button(page, "Approve refund of ₹1,00,000.00")).toBeVisible();
+  await inspect(page, "changing a question of rupees");
+  for (const [path, said] of [
+    ["/cases", "₹12,34,567.50"],
+    ["/shop/1007", "₹12,34,619.16"],
+  ]) {
+    await page.goto(path);
+    await expect(main(page)).toContainText(said);
+    await inspect(page, `${path} of rupees`);
+  }
+  await expect(main(page)).not.toContainText("$");
+  await page.goto(`/cases/${caseId}`);
+  await expect(main(page)).toContainText("Drafted a refund of ₹12,34,567.50");
 });

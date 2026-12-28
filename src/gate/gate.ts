@@ -11,7 +11,7 @@ import {
   shopOrders,
   shopShipments,
 } from "@/db/schema";
-import { plural } from "@/lib/format";
+import { plainMoney, plural, signs } from "@/lib/format";
 import {
   allows,
   clears,
@@ -31,12 +31,11 @@ import {
 import { type CaseState, checkProposal, type Proposal } from "@/shop/actions";
 import { bookOf } from "@/shop/book";
 import { type Book, builtIn, clauseText } from "@/shop/policy";
-import { storeOf } from "@/shop/store";
+import { type Currency, storeOf } from "@/shop/store";
 import {
   type Action,
   atLimit,
   currentLimits,
-  dollars,
   type Limits,
   valuesOf,
 } from "./limits";
@@ -182,7 +181,7 @@ async function rules(
   const last = async () => {
     const judged = await judgement(tx, caseId, p, crew, open, now, book);
     if (judged.result !== "act") return judged;
-    const why = await offRecord(tx, caseId, p, crew, open, book.days);
+    const why = await offRecord(tx, caseId, p, crew, open, book);
     if (why) return ask("off_record", why);
     return (await declined(tx, caseId, p)) ?? judged;
   };
@@ -192,7 +191,7 @@ async function rules(
   if (unknown.length)
     return ask("citation", `The policy has no clause ${unknown.join(" or ")}.`);
   if (p.action === "reply_only")
-    return steered(crew) ?? disputed(crew, p) ?? last();
+    return steered(crew) ?? disputed(crew, p, book) ?? last();
 
   if (!p.clauses.length) return ask("citation", "It cites no policy clause.");
 
@@ -211,7 +210,7 @@ async function rules(
   // 3 and 4. Above the limit, or the shop wants to see every one of these.
   const limits = await currentLimits(tx);
   const [value] = await valuesOf(tx, [p]);
-  const stop = atLimit(limits, p.action, value);
+  const stop = atLimit(limits, p.action, value, book.currency);
   if (stop) return ask(stop.rule, stop.why);
 
   // 5. A worker could not find a fact the answer hangs on.
@@ -230,12 +229,12 @@ async function rules(
       .select({ customerId: cases.customerId })
       .from(cases)
       .where(eq(cases.id, caseId));
-    const unusual = await atVolume(tx, limits, customerId, now);
+    const unusual = await atVolume(tx, limits, customerId, now, book.currency);
     if (unusual) return unusual;
   }
 
   // 8. The Checker still disagrees.
-  const unsettled = disputed(crew, p);
+  const unsettled = disputed(crew, p, book);
   if (unsettled) return unsettled;
 
   return last();
@@ -247,6 +246,7 @@ export async function atVolume(
   { volume: { customerActions90d, workspaceDailyCents } }: Limits,
   customerId: string | null,
   now: Date,
+  currency: Currency,
 ): Promise<GateResult | null> {
   const [{ count }] = await tx
     .select({ count: sql<number>`count(*)::int` })
@@ -277,7 +277,8 @@ export async function atVolume(
   today.setUTCHours(0, 0, 0, 0);
   const [{ total }] = await tx
     .select({
-      total: sql<number>`coalesce(sum(${shopActions.amountCents}), 0)::int`,
+      // Not as an int: a day of rupees can come to more than one holds.
+      total: sql`coalesce(sum(${shopActions.amountCents}), 0)`.mapWith(Number),
     })
     .from(shopActions)
     .where(gte(shopActions.createdAt, today));
@@ -285,8 +286,8 @@ export async function atVolume(
     ? ask(
         "volume",
         workspaceDailyCents === 0
-          ? "The shop's total for a day is $0, so a person decides."
-          : `${dollars(total)} has already gone out today, past the ${dollars(workspaceDailyCents)} a day the shop expects.`,
+          ? `The shop's total for a day is ${signs[currency]}0, so a person decides.`
+          : `${plainMoney(total, currency)} has already gone out today, past the ${plainMoney(workspaceDailyCents, currency)} a day the shop expects.`,
       )
     : null;
 }
@@ -329,10 +330,15 @@ const drafted: Record<Action, string> = {
 };
 
 /** Rule 8, with both positions. An empty problem is still a dispute. */
-function disputed(crew: CrewSignals | null, p: Proposal): GateResult | null {
+function disputed(
+  crew: CrewSignals | null,
+  p: Proposal,
+  { currency }: Book,
+): GateResult | null {
   const problem = crew?.checker ?? null;
   if (problem === null) return null;
-  const amount = p.amountCents === null ? "" : ` of ${dollars(p.amountCents)}`;
+  const amount =
+    p.amountCents === null ? "" : ` of ${plainMoney(p.amountCents, currency)}`;
   return ask("checker", "The checker still disagrees.", [
     `The checker says: ${problem || "it disagrees, but gave no reason."}`,
     `Drafted: ${drafted[p.action]}${amount}, with the reply “${p.reply}”`,

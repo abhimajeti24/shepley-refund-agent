@@ -9,12 +9,11 @@ import {
   shopProducts,
   shopShipments,
 } from "@/db/schema";
-import { plural } from "@/lib/format";
+import { plainMoney, plural } from "@/lib/format";
 import { daysBetween, type OpenQuestion } from "@/memory/questions";
 import type { Proposal } from "@/shop/actions";
-import type { Days } from "@/shop/policy";
+import type { Book } from "@/shop/policy";
 import { priceToday } from "@/shop/queries";
-import { dollars } from "./limits";
 
 type Action = Exclude<Proposal["action"], "reply_only">;
 const given: Record<Action, string> = {
@@ -114,12 +113,13 @@ function givenBefore(
   record: Awaited<ReturnType<typeof recordOf>>,
   action: Action,
   wanted: { labelled: number; open: number; quantity: number }[],
+  money: (cents: number) => string,
 ): string | null {
   // A replacement has the price of what it stands for, so the credit holds.
   if (record.credited && action !== "store_credit" && action !== "replacement")
-    return `This order already had ${dollars(record.credited)} in store credit`;
+    return `This order already had ${money(record.credited)} in store credit`;
   if (record.refunded > record.refundedFor)
-    return `${dollars(record.refunded)} was already refunded on this order, for items that cost ${dollars(record.refundedFor)}`;
+    return `${money(record.refunded)} was already refunded on this order, for items that cost ${money(record.refundedFor)}`;
   if (action === "cancel_order" && record.touched)
     return "Something was already given on this order";
   if (wanted.some((l) => l.labelled && l.quantity > l.open))
@@ -140,12 +140,13 @@ export async function offRecord(
   p: Proposal,
   crew: CrewSignals | null,
   open: OpenQuestion[],
-  days: Days,
+  { days, currency }: Book,
 ): Promise<string | null> {
   const { action, orderNumber } = p;
   if (action === "reply_only") return null;
   if (orderNumber === null) throw new Error("offRecord: a draft of no order");
   const record = await recordOf(tx, caseId, orderNumber);
+  const money = (cents: number) => plainMoney(cents, currency);
   // A draft can name an item on two lines. It wants both.
   const wanted = record.lines.flatMap((line) => {
     const quantity = p.lines.reduce(
@@ -210,10 +211,10 @@ export async function offRecord(
       ? "the items still kept"
       : "this order";
     const given = credited
-      ? ` ${dollars(credited)} in store credit was already given,`
+      ? ` ${money(credited)} in store credit was already given,`
       : "";
     return credited + (p.amountCents ?? 0) > fell
-      ? `The price difference on ${on} comes to ${dollars(fell)},${given} and the draft gives ${dollars(p.amountCents ?? 0)}.`
+      ? `The price difference on ${on} comes to ${money(fell)},${given} and the draft gives ${money(p.amountCents ?? 0)}.`
       : null;
   };
   // The shop's own rules hold the rest: still being packed, and all of it.
@@ -238,11 +239,11 @@ export async function offRecord(
     else why = not;
   }
   if (!borneOut) return why;
-  const before = givenBefore(record, action, wanted);
+  const before = givenBefore(record, action, wanted, money);
   if (before) return `${before}, so a person decides what is still due.`;
   if (action !== "refund") return null;
   const paid = wanted.reduce((sum, l) => sum + l.quantity * l.paid, 0);
   return p.amountCents === paid
     ? null
-    : `The items cost ${dollars(paid)}, and the draft refunds ${dollars(p.amountCents ?? 0)}.`;
+    : `The items cost ${money(paid)}, and the draft refunds ${money(p.amountCents ?? 0)}.`;
 }

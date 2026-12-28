@@ -17,16 +17,24 @@ import {
   decisions,
   executions,
   misfits as kept,
+  limits,
   shopActions,
 } from "@/db/schema";
 import { answerAsk, startCase, stopAll, undo } from "@/flows/start";
 import type { Proposal } from "@/shop/actions";
+import type { Currency } from "@/shop/store";
 import { copyFor } from "@/shopify/copy";
 import { type Misfit, misfits, misfitWords } from "@/shopify/order";
 import { refundAtShopify } from "../../e2e/shopify-stand-in";
 import { owner } from "../helpers/db";
 import { toolUse } from "../helpers/model";
-import { amount, lately, type orderAtShopify, rowOf } from "../helpers/shopify";
+import {
+  amount,
+  inRupees,
+  lately,
+  type orderAtShopify,
+  rowOf,
+} from "../helpers/shopify";
 
 // The steps run in this process, from a bundle of their own. It reads the same
 // settings, so they lead to the same stand-in for Shopify.
@@ -61,6 +69,14 @@ const reply: Proposal = {
   amountCents: null,
   clauses: [],
   reply: "Which of the two hats is torn?",
+};
+const refund: Proposal = {
+  action: "refund",
+  orderNumber: 1007,
+  lines: [{ lineId: "100702", quantity: 1 }],
+  amountCents: 2333,
+  clauses: ["4.1"],
+  reply: "Your refund is on its way.",
 };
 const drafts = (proposal: Proposal) => [
   answered(
@@ -97,12 +113,14 @@ async function store({
   order = plain(),
   message = "One of the hats came torn.",
   turns = crew(),
+  currency,
 }: {
   order?: Order;
   message?: string;
   turns?: Anthropic.Message[];
+  currency?: Currency;
 } = {}) {
-  const shop = await shopify.ready();
+  const shop = await shopify.ready(currency);
   const { workspaceId, admin } = shop;
   shop.it.orders = [order];
   const within = <T>(work: (tx: Tx) => Promise<T>) =>
@@ -312,16 +330,7 @@ describe.concurrent("a ticket of a real store", () => {
   });
 
   test("a refund is drafted, and nobody can send it", async () => {
-    const s = await store({
-      turns: crew({
-        action: "refund",
-        orderNumber: 1007,
-        lines: [{ lineId: "100702", quantity: 1 }],
-        amountCents: 2333,
-        clauses: ["4.1"],
-        reply: "Your refund is on its way.",
-      }),
-    });
+    const s = await store({ turns: crew(refund) });
     await s.start();
     const ask = await s.asked();
     expect(await s.approve(ask.id)).toMatchObject({
@@ -404,6 +413,33 @@ describe.concurrent("a ticket of a real store", () => {
     const ask = await s.asked();
     expect(ask).toMatchObject({ rule: "real_shop" });
     expect(ask.found.join(" ")).not.toContain("can't see");
+  });
+
+  test.each([
+    ["real_shop", "Refund ₹23.33 on order 1007?"],
+    ["broken", "I couldn't finish this one. What should happen?"],
+  ])("a store of rupees is asked in rupees: %s", async (rule, question) => {
+    const s = await store({
+      order: inRupees(plain()),
+      turns: crew(refund),
+      currency: "INR",
+    });
+    // The case has its book already, so only the gate stumbles over these.
+    if (rule === "broken")
+      await s.in((tx) =>
+        tx.insert(limits).values({
+          workspaceId: s.workspaceId,
+          version: 1,
+          values: { refund: null },
+          author: "u1",
+        }),
+      );
+    await s.start();
+    expect(await s.asked()).toMatchObject({
+      rule,
+      question,
+      wouldDo: expect.stringContaining("Refund ₹23.33 on order 1007"),
+    });
   });
 
   test("after a no, the order is copied anew before the crew goes on", async () => {

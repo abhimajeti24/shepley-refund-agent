@@ -1,6 +1,8 @@
 import type { GateResult } from "@/gate/gate";
+import { plainMoney } from "@/lib/format";
 import { kinds, type OpenQuestion } from "@/memory/questions";
 import type { Proposal } from "@/shop/actions";
+import type { Currency } from "@/shop/store";
 
 /** Stands before what changed on the order, in what an ask found. */
 export const orderChanged = "The order changed while this waited:";
@@ -14,22 +16,23 @@ export type Question = {
   wouldDo: string;
   open?: OpenQuestion[];
 };
-const dollars = (cents: number | null) => `$${((cents ?? 0) / 100).toFixed(2)}`;
 /** What a proposal would do to the order, like "Refund $84.00 on order 10482". */
-function act(p: Proposal): string {
+function act(p: Proposal, currency: Currency): string {
   const order = `order ${p.orderNumber}`;
+  const amount = plainMoney(p.amountCents ?? 0, currency);
   return {
-    refund: `Refund ${dollars(p.amountCents)} on ${order}`,
-    store_credit: `Give ${dollars(p.amountCents)} in store credit`,
+    refund: `Refund ${amount} on ${order}`,
+    store_credit: `Give ${amount} in store credit`,
     replacement: `Send a replacement for ${order}`,
     return_label: `Send a return label for ${order}`,
-    cancel_order: `Cancel ${order} and refund ${dollars(p.amountCents)}`,
+    cancel_order: `Cancel ${order} and refund ${amount}`,
     reply_only: "Reply without changing anything",
   }[p.action];
 }
 
 /** What a proposal would do, for the person deciding. */
-export const inWords = (p: Proposal) => `${act(p)}, and reply: "${p.reply}"`;
+export const inWords = (p: Proposal, currency: Currency) =>
+  `${act(p, currency)}, and reply: "${p.reply}"`;
 
 /** Rule 9 says itself what is open, and after it nothing is. */
 const fromRule9 = new Set<string>([
@@ -45,6 +48,7 @@ export function questionFor(
   p: Proposal & { id: string },
   verdict: GateResult,
   found: string[],
+  currency: Currency,
 ): Question {
   const open = verdict.result === "ask" ? verdict.open : undefined;
   return {
@@ -53,7 +57,7 @@ export function questionFor(
     question:
       verdict.result === "refuse"
         ? "The shop would refuse this. What should happen?"
-        : `${act(p)}?`,
+        : `${act(p, currency)}?`,
     found:
       verdict.result === "act"
         ? found
@@ -65,7 +69,7 @@ export function questionFor(
             ),
             verdict.why,
           ],
-    wouldDo: inWords(p),
+    wouldDo: inWords(p, currency),
     open,
   };
 }

@@ -5,7 +5,7 @@ import { factsAllowed } from "@/asks/asks";
 import { inWords, type Question } from "@/asks/question";
 import { withWorkspace } from "@/db/client";
 import { cases, executions, misfits, proposals, shopOrders } from "@/db/schema";
-import { storeOf } from "@/shop/store";
+import { currencyIn, storeOf } from "@/shop/store";
 import { RECENT, tryCopy } from "@/shopify/copy";
 import { misfitWords } from "@/shopify/order";
 import { cannotSee, orders, unseen } from "@/shopify/seen";
@@ -107,8 +107,9 @@ export async function beforeSending(
   askId: string,
   lastTry: boolean,
 ): Promise<Question | null> {
-  const p = await withWorkspace(workspaceId, async (tx) => {
-    if (!(await storeOf(tx))) return null;
+  const held = await withWorkspace(workspaceId, async (tx) => {
+    const store = await storeOf(tx);
+    if (!store) return null;
     const [found] = await tx
       .select({ proposal: proposals, state: executions.state })
       .from(proposals)
@@ -130,9 +131,15 @@ export async function beforeSending(
     // Without an order there is nothing to compare, and a reply that a person
     // wrote rests on their own word. Neither keeps any facts.
     const facts = await factsAllowed(tx, proposal.caseId, askId, null);
-    return facts && proposal;
+    return (
+      facts && {
+        caseId: proposal.caseId,
+        wouldDo: inWords(proposal, currencyIn(store)),
+      }
+    );
   });
-  if (!p) return null;
-  const away = notCopied(await tryCopy(workspaceId, p.caseId, RECENT), lastTry);
-  return away && { ...away, proposalId, wouldDo: inWords(p) };
+  if (!held) return null;
+  const { caseId, wouldDo } = held;
+  const away = notCopied(await tryCopy(workspaceId, caseId, RECENT), lastTry);
+  return away && { ...away, proposalId, wouldDo };
 }

@@ -239,6 +239,7 @@ export async function AskView({
         onlyAPerson={detail.onlyAPerson}
         orders={detail.orders}
         noOrder={detail.noOrder}
+        currency={detail.currency}
         viaApi={detail.viaApi}
         after={after}
       />

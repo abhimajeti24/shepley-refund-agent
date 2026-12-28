@@ -96,7 +96,9 @@ async function pastVolume(tx: Tx, caseId: string): Promise<boolean> {
     .from(cases)
     .where(eq(cases.id, caseId));
   const limits = await currentLimits(tx);
-  const past = await atVolume(tx, limits, c.customerId, new Date(c.now));
+  const then = new Date(c.now);
+  // Nobody reads why, so the currency of the words does not matter.
+  const past = await atVolume(tx, limits, c.customerId, then, "USD");
   return past !== null;
 }
 

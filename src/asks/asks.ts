@@ -20,6 +20,7 @@ import {
   stores,
 } from "@/db/schema";
 import { guestLimits } from "@/guest/limits";
+import { plainMoney } from "@/lib/format";
 import type { OpenQuestion } from "@/memory/questions";
 import { stopAnswersFrom } from "@/memory/save";
 import {
@@ -29,7 +30,7 @@ import {
   saveProposal,
   settledByOrder,
 } from "@/shop/actions";
-import { storeOf } from "@/shop/store";
+import { currencyOf, storeOf } from "@/shop/store";
 import { type Misfit, misfitWords } from "@/shopify/order";
 import { byHand } from "./by-hand";
 import { typed } from "./limits";
@@ -270,7 +271,6 @@ const refused = (problem: string) => ({
   why: "refused" as const,
   problem,
 });
-const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
 /**
  * What changed on the proposal's order since the ask stored its facts, in words.
@@ -295,13 +295,16 @@ async function differences(
   orderNumber: number,
 ): Promise<string[]> {
   const changes: string[] = [];
+  // Asked for where an amount is said alone: a page looks every few seconds.
+  const amount = async (cents: number) =>
+    plainMoney(cents, await currencyOf(tx));
   if (now.status !== before.status)
     changes.push(`The order went from ${before.status} to ${now.status}.`);
   const more = now.refundedCents - before.refundedCents;
-  if (more > 0) changes.push(`${dollars(more)} more was refunded.`);
+  if (more > 0) changes.push(`${await amount(more)} more was refunded.`);
   else if (more < 0)
     changes.push(
-      `The refunded total went from ${dollars(before.refundedCents)} to ${dollars(now.refundedCents)}.`,
+      `The refunded total went from ${await amount(before.refundedCents)} to ${await amount(now.refundedCents)}.`,
     );
   const lines = Object.keys({ ...before.settled, ...now.settled }).filter(
     (id) => (now.settled[id] ?? 0) !== (before.settled[id] ?? 0),
@@ -329,10 +332,11 @@ async function differences(
   // Asks stored before store credit was a fact have none to compare.
   const credit =
     now.storeCreditCents - (before.storeCreditCents ?? now.storeCreditCents);
-  if (credit > 0) changes.push(`${dollars(credit)} in store credit was given.`);
+  if (credit > 0)
+    changes.push(`${await amount(credit)} in store credit was given.`);
   else if (credit < 0)
     changes.push(
-      `The store credit went from ${dollars(before.storeCreditCents)} to ${dollars(now.storeCreditCents)}.`,
+      `The store credit went from ${await amount(before.storeCreditCents)} to ${await amount(now.storeCreditCents)}.`,
     );
   // Nor do those from before return labels were one.
   const labels = before.returnLabels ?? now.returnLabels;

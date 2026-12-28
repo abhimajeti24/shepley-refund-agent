@@ -45,7 +45,8 @@ const other: Book = {
   limitsVersion: 1,
   days,
   policy: writePolicy(days, [giftWrap]),
-  limits: writeLimits({ ...limits, refund: 5000 }, days),
+  currency: "USD",
+  limits: writeLimits({ ...limits, refund: 5000 }, "USD", days),
 };
 
 const form = {

@@ -3,10 +3,11 @@ import { type CrewTurn, parse } from "@/crew/call";
 import { IntakeForm, Verdict, WorkerResult } from "@/crew/forms";
 import { type Note, SAVED_ANSWERS } from "@/crew/noted";
 import { ANSWER, quoted } from "@/crew/workers";
-import { dollars } from "@/lib/format";
+import { money } from "@/lib/format";
 import type { Shown } from "@/memory/answers";
 import { Proposal } from "@/shop/actions";
 import { type Book, clauseText } from "@/shop/policy";
+import type { Currency } from "@/shop/store";
 
 /** One row of the timeline, with what it rests on under it. */
 export type Row = { text: string; quote?: string; details?: string[] };
@@ -16,8 +17,9 @@ const list = new Intl.ListFormat("en-GB");
 /** What a proposal would do, after "Proposed" or "Drafted". */
 export function proposed(
   p: Pick<Proposal, "action" | "amountCents" | "orderNumber" | "clauses">,
+  currency: Currency,
 ) {
-  const amount = dollars(p.amountCents ?? 0);
+  const amount = money(p.amountCents ?? 0, currency);
   const what = {
     refund: `a refund of ${amount}`,
     store_credit: `${amount} in store credit`,
@@ -134,7 +136,7 @@ export function crewRows(book: Book) {
         return said(
           turn,
           Proposal,
-          (p) => ({ text: `Drafted ${proposed(p)}` }),
+          (p) => ({ text: `Drafted ${proposed(p, book.currency)}` }),
           "The resolver",
         );
       case "checker":

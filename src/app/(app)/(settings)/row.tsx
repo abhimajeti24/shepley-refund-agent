@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { signs } from "@/lib/format";
+import type { Currency } from "@/shop/store";
 
 export const box =
   "min-h-11 w-full rounded-sm border border-slate bg-paper px-3 text-ink tabular-nums caret-carbon aria-invalid:border-red";
@@ -21,7 +23,8 @@ export function Row({
   /** Null for what has no amount. */
   field: {
     value: string;
-    money: boolean;
+    /** What an amount is in. Null for a number of something else. */
+    money: Currency | null;
     problem?: string;
     onChange: (text: string) => void;
   } | null;
@@ -50,7 +53,7 @@ export function Row({
               aria-hidden
               className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-slate"
             >
-              $
+              {signs[field.money]}
             </span>
           )}
           <input

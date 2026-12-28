@@ -7,10 +7,11 @@ import type { Choice, Facts } from "@/asks/asks";
 import { typed } from "@/asks/limits";
 import type { OwnOrder } from "@/asks/queries";
 import { Button } from "@/components/button";
-import { actionNames, centsIn, didWhat, dollars, passesOn } from "@/lib/format";
+import { actionNames, centsIn, didWhat, money, passesOn } from "@/lib/format";
 import type { After } from "@/memory/save";
 import type { Proposal } from "@/shop/actions";
 import { takesAmount, takesLines } from "@/shop/left";
+import type { Currency } from "@/shop/store";
 import { SavePanel } from "../answers/answer-form";
 import { ifLost, noReply } from "../answers/buttons";
 import { decideAction, runSampleAction } from "./actions";
@@ -27,45 +28,51 @@ import { type Going, useDesk, usePanelFocus } from "./keys";
 type Action = Proposal["action"];
 export type Shown = Proposal & { hash: string };
 
-const money = (cents: number | null) => (cents === null ? "" : dollars(cents));
+const amountOf = ({ amountCents }: Proposal, currency: Currency) =>
+  amountCents === null ? "" : money(amountCents, currency);
 
 /**
  * The button says what it does and how much, never just "Approve". `named` adds
  * the order, where a person chose it among several.
  */
-function approveLabel(p: Proposal, named: boolean) {
-  const amount = p.amountCents === null ? "" : ` of ${dollars(p.amountCents)}`;
+function approveLabel(p: Proposal, named: boolean, currency: Currency) {
+  const amount = amountOf(p, currency);
+  const of = amount && ` of ${amount}`;
   const order = named && p.orderNumber !== null ? p.orderNumber : null;
   const on = order === null ? "" : ` for order ${order}`;
   return {
-    refund: `Approve refund${amount}${on}`,
-    store_credit: `Approve store credit${amount}${on}`,
+    refund: `Approve refund${of}${on}`,
+    store_credit: `Approve store credit${of}${on}`,
     replacement: `Approve replacement${on}`,
     return_label: `Approve return label${on}`,
-    cancel_order: `Approve cancelling${order === null ? "" : ` order ${order}`} and refunding${amount && ` ${money(p.amountCents)}`}`,
+    cancel_order: `Approve cancelling${order === null ? "" : ` order ${order}`} and refunding${amount && ` ${amount}`}`,
     reply_only: "Approve reply",
   }[p.action];
 }
 
-function inWords(p: Proposal, cardLast4: string | null) {
+function inWords(p: Proposal, cardLast4: string | null, currency: Currency) {
+  const amount = amountOf(p, currency);
   const order = `order ${p.orderNumber}`;
   return {
-    refund: `Refund ${money(p.amountCents)} to ${cardLast4 ? `the card ending ${cardLast4}` : "the original payment method"}`,
-    store_credit: `Give ${money(p.amountCents)} in store credit`,
+    refund: `Refund ${amount} to ${cardLast4 ? `the card ending ${cardLast4}` : "the original payment method"}`,
+    store_credit: `Give ${amount} in store credit`,
     replacement: `Send a replacement for ${order}`,
     return_label: `Send a return label for ${order}`,
-    cancel_order: `Cancel ${order} and refund ${money(p.amountCents)}`,
+    cancel_order: `Cancel ${order} and refund ${amount}`,
     reply_only: "Reply without changing anything",
   }[p.action];
 }
 
-function going(askId: string, p: Proposal, viaApi: boolean): Going {
+function going(
+  askId: string,
+  p: Proposal,
+  viaApi: boolean,
+  currency: Currency,
+): Going {
+  const amount = amountOf(p, currency);
   const [doing, stopped] = {
-    refund: [`Refunding ${money(p.amountCents)}`, "Nothing was refunded."],
-    store_credit: [
-      `Giving ${money(p.amountCents)} in store credit`,
-      "No credit was given.",
-    ],
+    refund: [`Refunding ${amount}`, "Nothing was refunded."],
+    store_credit: [`Giving ${amount} in store credit`, "No credit was given."],
     replacement: ["Sending a replacement", "Nothing was sent."],
     return_label: ["Sending a return label", "Nothing was sent."],
     cancel_order: [
@@ -100,6 +107,7 @@ export function Decide({
   onlyAPerson,
   orders,
   noOrder,
+  currency,
   viaApi,
   after,
 }: {
@@ -125,6 +133,8 @@ export function Decide({
   orders: OwnOrder[];
   /** Why there are none, where there could be. */
   noOrder: string | null;
+  /** What the shop sells in. */
+  currency: Currency;
   /** The shop's own system sent the ticket, and passes the reply on. */
   viaApi: boolean;
   /** The answer to save now that it is approved, or why there is none. */
@@ -151,7 +161,8 @@ export function Decide({
       : null;
   const [filled, setFilled] = useState(
     () =>
-      kept ?? (byHand && proposal ? filledFrom(proposal, orders) : notFilled),
+      kept ??
+      (byHand && proposal ? filledFrom(proposal, orders, currency) : notFilled),
   );
   const [tried, setTried] = useState(false);
   const why = useRef<HTMLTextAreaElement>(null);
@@ -168,12 +179,12 @@ export function Decide({
     orderNumber: action === "reply_only" ? null : proposal.orderNumber,
     lines: takesLines(action) ? proposal.lines : [],
     // Nobody is sent $0: that is refused beside the field, like any odd amount.
-    amountCents: takesAmount(action) ? centsIn(amount) || null : null,
+    amountCents: takesAmount(action) ? centsIn(amount, currency) || null : null,
     reply,
   };
   /** Nobody drafted anything, and a person fills it in, or does so again. */
   const finishing = mode === "change" && (!proposal || byHand) && !closed;
-  const finish = read(filled, orders);
+  const finish = read(filled, orders, currency);
   const shown: Proposal | null = finishing
     ? finish.proposal
     : mode === "change" && edited
@@ -267,7 +278,7 @@ export function Decide({
     desk.decided(
       "Approved.",
       done.stay ? askId : next,
-      going(askId, shown, viaApi),
+      going(askId, shown, viaApi, currency),
       done.stay,
     );
   }
@@ -313,6 +324,7 @@ export function Decide({
               onFill={setFilled}
               orders={orders}
               noOrder={noOrder}
+              currency={currency}
               viaApi={viaApi}
               tried={tried}
             />
@@ -337,6 +349,7 @@ export function Decide({
               {takesAmount(action) && (
                 <AmountField
                   id={`${ids}-amount`}
+                  currency={currency}
                   value={amount}
                   problem={amountProblem}
                   onChange={setAmount}
@@ -353,7 +366,9 @@ export function Decide({
             <div className="mt-2">
               {shown ? (
                 <>
-                  <p className="tabular-nums">{inWords(shown, cardLast4)}</p>
+                  <p className="tabular-nums">
+                    {inWords(shown, cardLast4, currency)}
+                  </p>
                   {shown.reply.length > 140 ? (
                     <details className="group mt-2">
                       <summary className="flex min-h-11 cursor-pointer items-start gap-x-2">
@@ -465,7 +480,7 @@ export function Decide({
                     }}
                     onKeyUp={(e) => e.key === " " && e.preventDefault()}
                   >
-                    {approveLabel(shown, finishing || byHand)}
+                    {approveLabel(shown, finishing || byHand, currency)}
                   </Button>
                 )}
                 {!proposal && !finishing && answer}

@@ -6,7 +6,7 @@ import { offRecord } from "@/gate/record";
 import { openQuestions } from "@/memory/questions";
 import { checkProposal, type Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
-import { builtInDays, limits } from "@/shop/policy";
+import { builtIn, builtInDays, limits } from "@/shop/policy";
 import { buildSampleShop } from "@/shop/sample";
 import { cases } from "../evals/cases";
 import { buildCase, type EvalCase, evalNow } from "../evals/fixture";
@@ -163,7 +163,7 @@ test.concurrent.for(
     // One of the clauses that give an action must give this one.
     const p = { ...input, clauses: ["2.1", "4.1", "5.1", "6.1", "7.1"] };
     const open = await openQuestions(tx, caseId, p, null, builtInDays);
-    expect(await offRecord(tx, caseId, p, null, open, builtInDays)).toBeNull();
+    expect(await offRecord(tx, caseId, p, null, open, builtIn)).toBeNull();
     return saveProposal(tx, caseId, input, "agent");
   });
   expect(await execute(ws, saved.id)).toBe("done");

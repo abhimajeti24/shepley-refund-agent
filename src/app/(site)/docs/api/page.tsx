@@ -178,7 +178,7 @@ export default function Api() {
                   },
                   {
                     name: "action",
-                    means: `What the shop did, once it has. \`type\` is ${types}. \`amountCents\` is in US cents, and null for a replacement or a return label.`,
+                    means: `What the shop did, once it has. \`type\` is ${types}. \`amountCents\` counts hundredths of \`currency\`, which is \`USD\` or \`INR\`. It is null for a replacement or a return label.`,
                   },
                   {
                     name: "reply",

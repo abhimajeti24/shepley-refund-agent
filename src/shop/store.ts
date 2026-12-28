@@ -36,6 +36,13 @@ export async function storeOf(tx: Tx): Promise<Store | null> {
   return { ...store, state };
 }
 
+/** What this store sells in. Dollars in a sample shop, and until a store is connected. */
+export const currencyIn = (store: Pick<Store, "currency"> | null): Currency =>
+  store?.currency ?? "USD";
+/** What every amount of this workspace is in. */
+export const currencyOf = async (tx: Tx): Promise<Currency> =>
+  currencyIn(await storeOf(tx));
+
 /** Throws in the workspace of a store. Nothing made up may get into one. */
 export async function sampleShopOnly(tx: Tx): Promise<void> {
   if (await storeOf(tx))

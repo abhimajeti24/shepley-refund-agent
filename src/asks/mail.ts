@@ -7,10 +7,11 @@ import { askMails, asks, cases, decisions, proposals } from "@/db/schema";
 import type { Rule } from "@/gate/gate";
 import type { Action } from "@/gate/limits";
 import { env } from "@/lib/env";
-import { dollars } from "@/lib/format";
+import { money } from "@/lib/format";
 import { dropData, logError } from "@/lib/log";
 import { MailRefused, sendMail } from "@/lib/mail";
 import { product } from "@/lib/product";
+import { type Currency, currencyOf } from "@/shop/store";
 import { stillWaits } from "./queries";
 
 export type MailKind = "first" | "reminder";
@@ -125,9 +126,12 @@ const reasons: Record<
 };
 const reasonOf = new Map(Object.entries(reasons));
 
-function inWords(action: Action, amountCents: number | null): string {
+/** What a draft would do, and what its shop sells in. */
+type Draft = { action: Action; amountCents: number | null; currency: Currency };
+
+function inWords({ action, amountCents, currency }: Draft): string {
   // The shop refuses a draft without its amount, and then a person is asked.
-  const amount = amountCents === null ? null : dollars(amountCents);
+  const amount = amountCents === null ? null : money(amountCents, currency);
   return {
     refund: amount ? `a refund of ${amount}` : "a refund",
     store_credit: amount ? `${amount} in store credit` : "store credit",
@@ -146,10 +150,10 @@ function inWords(action: Action, amountCents: number | null): string {
  */
 export function askMail(
   ask: { id: string; rule: string },
-  p: { action: Action; amountCents: number | null } | null,
+  p: Draft | null,
   kind: MailKind,
 ): { subject: string; text: string } {
-  const would = p && inWords(p.action, p.amountCents);
+  const would = p && inWords(p);
   const short = would?.replace(/^a /, "");
   const why = reasonOf.get(ask.rule) ?? "It needs a person's answer.";
   const first = kind === "first";
@@ -213,12 +217,12 @@ async function mailOne(
 ): Promise<void> {
   const about = await takePlace(workspaceId, askId, kind, now, userId);
   if (!about) return;
-  const { rule, action, amountCents } = about;
+  const { rule, action, ...rest } = about;
   try {
     await sendMail({
       about: "case",
       to: email,
-      ...askMail({ id: askId, rule }, action && { action, amountCents }, kind),
+      ...askMail({ id: askId, rule }, action && { action, ...rest }, kind),
       key: `ask-mail/${askId}/${userId}/${kind}`,
     });
   } catch (e) {
@@ -257,7 +261,7 @@ const takePlace = (
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext(${`ask-mail:${userId}`}))`,
     );
-    const [about] = await tx
+    const [found] = await tx
       .select({
         rule: asks.rule,
         action: proposals.action,
@@ -268,7 +272,8 @@ const takePlace = (
       .leftJoin(decisions, eq(decisions.askId, asks.id))
       .leftJoin(proposals, eq(proposals.id, asks.proposalId))
       .where(and(eq(asks.id, askId), stillWaits));
-    if (!about) return null;
+    if (!found) return null;
+    const about = { ...found, currency: await currencyOf(tx) };
     const [earlier] = await tx
       .select({ createdAt: askMails.createdAt, doneAt: askMails.doneAt })
       .from(askMails)

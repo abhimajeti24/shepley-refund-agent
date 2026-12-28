@@ -70,16 +70,18 @@ const other: Book = {
   limitsVersion: 1,
   days,
   policy: writePolicy(days, own),
-  limits: writeLimits(limits, days),
+  currency: "USD",
+  limits: writeLimits(limits, "USD", days),
 };
 
 describe("a policy written from numbers", () => {
   test("the built-in numbers give version 1, byte for byte", () => {
     expect(writePolicy(builtInDays, [])).toBe(read("policy-v1.txt"));
-    expect(writeLimits(limits, builtInDays)).toBe(read("limits-v1.txt"));
+    expect(writeLimits(limits, "USD", builtInDays)).toBe(read("limits-v1.txt"));
     expect(builtIn).toEqual({
       policyVersion: 1,
       limitsVersion: 0,
+      currency: "USD",
       days: builtInDays,
       policy: read("policy-v1.txt"),
       limits: read("limits-v1.txt"),
@@ -135,6 +137,7 @@ describe("a policy written from numbers", () => {
   test("an amount is written in dollars, with cents only when it has some", () => {
     const text = writeLimits(
       { ...limits, refund: 0, store_credit: 1250 },
+      "USD",
       builtInDays,
     );
     expect(text).toContain("- Refund: $0\n");
@@ -142,9 +145,13 @@ describe("a policy written from numbers", () => {
   });
 
   test("what a person always sees is said under the amounts", () => {
-    expect(writeLimits(limits, days, ["refund", "return_label"])).toContain(
+    expect(
+      writeLimits(limits, "USD", days, ["refund", "return_label"]),
+    ).toContain(
       "- Cancelling an order: $200\nWhatever the amount, a person sees every refund and return label.\n\n",
     );
-    expect(writeLimits(limits, days, [])).not.toContain("Whatever the amount");
+    expect(writeLimits(limits, "USD", days, [])).not.toContain(
+      "Whatever the amount",
+    );
   });
 });
