@@ -70,9 +70,11 @@ export default async function Order({ params }: PageProps<"/shop/[number]">) {
           <Fact name="Paid with">
             {order.cardLast4
               ? `Card ending ${order.cardLast4}`
-              : order.misfit?.some((m) => m === "unpaid" || m === "not_online")
-                ? NOT_GIVEN
-                : "Paid online"}
+              : order.misfit?.includes("not_online")
+                ? "Not paid online"
+                : order.misfit?.includes("unpaid")
+                  ? "Not paid in full"
+                  : "Paid online"}
           </Fact>
         </dl>
       </article>

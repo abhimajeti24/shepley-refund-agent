@@ -108,6 +108,7 @@ export function orderAtShopify(number = 1007): ShopifyOrder {
     currentTotalDutiesSet: null,
     originalTotalDutiesSet: null,
     currentTotalAdditionalFeesSet: null,
+    originalTotalAdditionalFeesSet: null,
     transactions: [
       {
         ...payment,

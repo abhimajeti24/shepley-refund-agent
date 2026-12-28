@@ -19,6 +19,8 @@ export const misfits = [
   "returning",
   "too_long",
   "over_refunded",
+  "refund_open",
+  "cancelled_unrefunded",
 ] as const;
 export type Misfit = (typeof misfits)[number];
 
@@ -39,6 +41,10 @@ export const misfitWords: Record<Misfit, (order: number) => string> = {
   returning: (n) => `A return is under way for order ${n}.`,
   too_long: (n) => `Order ${n} is too long for me to read in full.`,
   over_refunded: (n) => `Order ${n} had more refunded than was paid.`,
+  refund_open: (n) =>
+    `Order ${n} has a refund that gave no money back, or not yet.`,
+  cancelled_unrefunded: (n) =>
+    `Order ${n} was cancelled, and not all of the money went back.`,
 };
 
 /** NaN for what is no whole number of cents. Never by way of a fraction. */
@@ -126,6 +132,14 @@ export function rowsOf(
     ["SALE", "CAPTURE"].includes(t.kind),
   );
   const payments = asked.filter((t) => t.status === "SUCCESS");
+  // One is there as soon as it is asked for. A row says that the money went
+  // back, and stays for good.
+  const arrivedRefunds = order.refunds.filter(
+    ({ totalRefundedSet, transactions: { nodes } }) =>
+      nodes.length > 0 &&
+      nodes.every((t) => t.status === "SUCCESS") &&
+      whole(totalRefundedSet) > 0,
+  );
   const digits = payments
     .map((t) => t.paymentDetails?.number?.match(/\d{4}$/)?.[0])
     .find(Boolean);
@@ -163,6 +177,7 @@ export function rowsOf(
         order.currentTotalDutiesSet,
         order.originalTotalDutiesSet,
         order.currentTotalAdditionalFeesSet,
+        order.originalTotalAdditionalFeesSet,
       ].some((money) => money && cents(money) !== 0),
     returning: [
       "IN_PROGRESS",
@@ -175,9 +190,16 @@ export function rowsOf(
       order.fulfillments.length >= most.parcels ||
       order.refunds.length >= most.refunds ||
       order.refunds.some(
-        (r) => r.refundLineItems.nodes.length >= most.refundLines,
+        (r) =>
+          r.refundLineItems.nodes.length >= most.refundLines ||
+          r.transactions.nodes.length >= most.refundPayments,
       ),
     over_refunded: refundedCents > totalCents,
+    refund_open: arrivedRefunds.length < order.refunds.length,
+    // Everything here takes a cancelled order for one that was refunded.
+    cancelled_unrefunded:
+      !!order.cancelledAt &&
+      refundedCents < sum(payments.map((t) => cents(t.amountSet))),
   };
   const misfit = misfits.filter((m) => found[m]);
 
@@ -207,16 +229,16 @@ export function rowsOf(
       dueAt: f.estimatedDeliveryAt ? new Date(f.estimatedDeliveryAt) : null,
       deliveredAt: f.deliveredAt ? new Date(f.deliveredAt) : null,
     })),
-    refunds: order.refunds.map((r) => ({
+    refunds: arrivedRefunds.map((r) => ({
       id: idOf(r.id),
       orderId: id,
       kind: "refund" as const,
-      amountCents: whole(r.totalRefundedSet) || null,
+      amountCents: whole(r.totalRefundedSet),
       lines: r.refundLineItems.nodes.map((l) => ({
         lineId: idOf(l.lineItem.id),
         quantity: l.quantity,
       })),
-      createdAt: new Date(r.createdAt),
+      createdAt: new Date(r.processedAt),
     })),
   };
 }

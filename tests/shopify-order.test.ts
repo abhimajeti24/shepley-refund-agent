@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { centsOf, misfits, misfitWords, rowsOf } from "@/shopify/order";
+import { refundAtShopify as refund } from "../e2e/shopify-stand-in";
 import { amount, orderAtShopify } from "./helpers/shopify";
 
 type Order = ReturnType<typeof orderAtShopify>;
@@ -115,7 +116,7 @@ describe("money, which comes as text", () => {
         o.totalRefundedSet = amount("0.005");
       },
       (o: Order) => {
-        o.refunds = [refund("1.005")];
+        o.refunds = [refund(900, "1.005")];
       },
     ])
       expect(() => changed(change)).toThrow(/no whole number of cents/);
@@ -226,43 +227,69 @@ describe("today's price", () => {
   });
 });
 
-const refund = (
-  total: string,
-  lines: [string, number][] = [],
-): Order["refunds"][number] => ({
-  id: "gid://shopify/Refund/900",
-  createdAt: "2026-12-12T09:00:00Z",
-  totalRefundedSet: amount(total),
-  refundLineItems: {
-    nodes: lines.map(([id, quantity]) => ({
-      quantity,
-      lineItem: { id: `gid://shopify/LineItem/${id}` },
-    })),
-  },
-});
-test("refunds with lines, without lines and of nothing", () => {
+const hat = { lineId: "100702", quantity: 1 };
+const row = {
+  orderId: "100700",
+  kind: "refund",
+  createdAt: new Date("2026-12-12T09:00:00Z"),
+};
+test("refunds with lines and without", () => {
   const { order, refunds } = changed((o) => {
     o.displayFinancialStatus = "PARTIALLY_REFUNDED";
     o.totalRefundedSet = amount("28.33");
     o.refunds = [
-      refund("23.33", [["100702", 1]]),
-      refund("5.00"),
-      refund("0.0", [["100701", 1]]),
+      refund(900, "23.33", ["SUCCESS"], [hat]),
+      // To two cards.
+      refund(901, "5.00", ["SUCCESS", "SUCCESS"]),
     ];
   });
   expect(order).toMatchObject({ refundedCents: 2833, misfit: null });
-  const row = {
-    id: "900",
-    orderId: "100700",
-    kind: "refund",
-    createdAt: new Date("2026-12-12T09:00:00Z"),
-  };
   expect(refunds).toEqual([
-    { ...row, amountCents: 2333, lines: [{ lineId: "100702", quantity: 1 }] },
-    { ...row, amountCents: 500, lines: [] },
-    { ...row, amountCents: null, lines: [{ lineId: "100701", quantity: 1 }] },
+    { ...row, id: "900", amountCents: 2333, lines: [hat] },
+    { ...row, id: "901", amountCents: 500, lines: [] },
   ]);
 });
+
+describe("a refund that gave no money back, or not yet", () => {
+  test.each<[string, string, string[]]>([
+    ["is pending", "23.33", ["PENDING"]],
+    ["failed", "23.33", ["FAILURE"]],
+    ["met an error", "23.33", ["ERROR"]],
+    ["awaits a response", "23.33", ["AWAITING_RESPONSE"]],
+    ["arrived in part", "23.33", ["SUCCESS", "PENDING"]],
+    ["has no payment at all", "23.33", []],
+    ["took items off for nothing", "0.0", ["SUCCESS"]],
+    ["took items off for nothing, without a payment", "0.0", []],
+  ])("one that %s has no row, and the order a reason", (_, text, payments) => {
+    const { order, refunds } = changed((o) => {
+      o.refunds = [refund(900, text, payments, [hat])];
+    });
+    expect(refunds).toEqual([]);
+    expect(order.misfit).toEqual(["refund_open"]);
+  });
+
+  test("one that failed and was made again counts once", () => {
+    const { order, refunds } = changed((o) => {
+      o.displayFinancialStatus = "PARTIALLY_REFUNDED";
+      o.totalRefundedSet = amount("23.33");
+      o.refunds = [
+        refund(900, "23.33", ["FAILURE"], [hat]),
+        refund(901, "23.33", ["SUCCESS"], [hat]),
+      ];
+    });
+    expect(refunds).toEqual([
+      { ...row, id: "901", amountCents: 2333, lines: [hat] },
+    ]);
+    expect(order.misfit).toEqual(["refund_open"]);
+  });
+});
+
+/** Cancels it, and this much of its money goes back. */
+const cancelled = (o: Order, text: string) =>
+  Object.assign(o, {
+    cancelledAt: "2026-12-02T10:00:00Z",
+    totalRefundedSet: amount(text),
+  });
 
 describe("the parcel and where the order is", () => {
   const parcel = (o: Order) => o.fulfillments[0];
@@ -307,7 +334,7 @@ describe("the parcel and where the order is", () => {
       "came, and the order was cancelled",
       "cancelled",
       (o) => {
-        o.cancelledAt = "2026-12-02T10:00:00Z";
+        cancelled(o, "148.86");
       },
     ],
   ])("one that %s is %s", (_, status, change) => {
@@ -538,6 +565,14 @@ describe("why an order does not fit", () => {
     ],
     [
       "duties",
+      "a fee when it was placed, which a return took off",
+      (o) => {
+        o.currentTotalAdditionalFeesSet = amount("0.0");
+        o.originalTotalAdditionalFeesSet = amount("3.0");
+      },
+    ],
+    [
+      "duties",
       "on one item",
       (o) => o.lineItems.nodes[0].duties.push({ id: "gid://shopify/Duty/1" }),
     ],
@@ -559,9 +594,9 @@ describe("why an order does not fit", () => {
     ],
     [
       "too_long",
-      "50 refunds",
+      "10 refunds",
       (o) => {
-        o.refunds = many(refund("0.0"), 50);
+        o.refunds = many(refund(900, "1.0"), 10);
       },
     ],
     [
@@ -569,11 +604,18 @@ describe("why an order does not fit", () => {
       "50 lines in one refund",
       (o) => {
         o.refunds = [
-          refund("0.0"),
-          refund(
-            "0.0",
-            Array.from({ length: 50 }, () => ["100701", 0]),
-          ),
+          refund(900, "1.0"),
+          refund(901, "1.0", ["SUCCESS"], many(hat, 50)),
+        ];
+      },
+    ],
+    [
+      "too_long",
+      "5 payments of one refund",
+      (o) => {
+        o.refunds = [
+          refund(900, "1.0"),
+          refund(901, "1.0", many("SUCCESS", 5)),
         ];
       },
     ],
@@ -597,6 +639,19 @@ describe("why an order does not fit", () => {
         o.totalRefundedSet = amount("148.87");
       },
     ],
+    [
+      "refund_open",
+      "one beside others that arrived",
+      (o) => {
+        o.refunds = [refund(900, "1.0"), refund(901, "1.0", ["PENDING"])];
+      },
+    ],
+    ["cancelled_unrefunded", "no money went back", (o) => cancelled(o, "0.0")],
+    [
+      "cancelled_unrefunded",
+      "all but a cent went back",
+      (o) => cancelled(o, "148.85"),
+    ],
   ])("%s: %s", (reason, _, change) => {
     expect(misfitOf(change)).toEqual([reason]);
   });
@@ -605,11 +660,8 @@ describe("why an order does not fit", () => {
     expect(
       misfitOf((o) => {
         o.refunds = [
-          ...many(refund("0.0"), 48),
-          refund(
-            "0.0",
-            Array.from({ length: 49 }, () => ["100701", 0]),
-          ),
+          ...many(refund(900, "1.0"), 8),
+          refund(901, "1.0", many("SUCCESS", 4), many(hat, 49)),
         ];
         o.transactions.push(...many(o.transactions[0], 16));
         o.fulfillments.push(
@@ -620,8 +672,28 @@ describe("why an order does not fit", () => {
         o.displayFinancialStatus = "REFUNDED";
         o.currentTotalDutiesSet = amount("0.0");
         o.currentTotalAdditionalFeesSet = amount("0.0");
+        o.originalTotalAdditionalFeesSet = amount("0.0");
       }),
     ).toBeNull();
+  });
+
+  test("a cancelled order fits when all that was paid went back", () => {
+    expect(misfitOf((o) => cancelled(o, "148.86"))).toBeNull();
+    // Nothing was paid, so nothing has to go back.
+    expect(
+      misfitOf((o) => {
+        cancelled(o, "0.0");
+        o.displayFinancialStatus = "VOIDED";
+        o.transactions = [];
+      }),
+    ).toEqual(["unpaid"]);
+    // What went back is one of two payments.
+    expect(
+      misfitOf((o) => {
+        cancelled(o, "148.86");
+        o.transactions.push(paymentOf(o));
+      }),
+    ).toEqual(["several_payments", "cancelled_unrefunded"]);
   });
 
   test("a payment on delivery that is still to come was not made online", () => {
@@ -691,6 +763,8 @@ describe("why an order does not fit", () => {
       "A return is under way for order 1007.",
       "Order 1007 is too long for me to read in full.",
       "Order 1007 had more refunded than was paid.",
+      "Order 1007 has a refund that gave no money back, or not yet.",
+      "Order 1007 was cancelled, and not all of the money went back.",
     ]);
   });
 });

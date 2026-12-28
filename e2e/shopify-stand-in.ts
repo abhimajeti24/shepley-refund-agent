@@ -53,6 +53,31 @@ export type Told = {
   calls: string[];
 };
 
+/**
+ * A refund in Shopify's form. One of this amount is there from the moment that
+ * staff ask for it, whatever became of its payments: a pending or failed one,
+ * and one without any, look just like one that arrived.
+ */
+export const refundAtShopify = (
+  id: number,
+  amount: string,
+  payments: string[] = ["SUCCESS"],
+  lines: { lineId: string; quantity: number }[] = [],
+) => ({
+  id: `gid://shopify/Refund/${id}`,
+  processedAt: "2026-12-12T09:00:00Z",
+  totalRefundedSet: { shopMoney: { amount } },
+  transactions: {
+    nodes: payments.map((status) => ({ kind: "REFUND", status })),
+  },
+  refundLineItems: {
+    nodes: lines.map(({ lineId, quantity }) => ({
+      quantity,
+      lineItem: { id: `gid://shopify/LineItem/${lineId}` },
+    })),
+  },
+});
+
 /** In every answer that says no. None of it may reach a log or an error. */
 export const WORDS = "Words of Shopify about mara@example.com";
 const SCOPES = "write_orders,read_customers,read_products";

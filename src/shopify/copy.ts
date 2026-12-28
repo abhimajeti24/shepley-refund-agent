@@ -81,7 +81,7 @@ export async function copyFor(
         );
   }
 
-  // Of nobody, what is left to do is hide the orders of who it was before.
+  // Of nobody, what is left to do is to say so on the case.
   const customerId = sender ? idOf(sender.id) : start.customerId;
   if (!customerId) return "copied";
   await withWorkspace(workspaceId, async (tx) => {
@@ -92,19 +92,20 @@ export async function copyFor(
       .select({ copiedAt: shopCustomers.copiedAt })
       .from(shopCustomers)
       .where(eq(shopCustomers.id, customerId));
-    const setCustomer = () =>
-      tx
-        .update(cases)
-        .set({ customerId: sender ? customerId : null })
-        .where(eq(cases.id, caseId));
-    if (before?.copiedAt && before.copiedAt > began) {
-      // One that began later is stored already. Only who wrote this case may
-      // not be known yet.
-      if (sender) await setCustomer();
+    /** One that began later is stored already. */
+    const old = !!before?.copiedAt && before.copiedAt > began;
+    if (!sender) {
+      // The orders are somebody's who still exists, so they stay as they are.
+      // Nor may this undo what a later copy found.
+      if (!old)
+        await tx
+          .update(cases)
+          .set({ customerId: null })
+          .where(and(eq(cases.id, caseId), eq(cases.customerId, customerId)));
       return;
     }
 
-    if (sender) {
+    if (!old) {
       const row = {
         name: sender.displayName,
         email: sender.defaultEmailAddress?.emailAddress ?? email,
@@ -118,13 +119,10 @@ export async function copyFor(
           target: [shopCustomers.workspaceId, shopCustomers.id],
           set: row,
         });
-    } else
-      await tx
-        .update(shopCustomers)
-        .set({ copiedAt: began })
-        .where(eq(shopCustomers.id, customerId));
+    }
     // The case before its orders, as whoever carries a proposal out locks them.
-    await setCustomer();
+    await tx.update(cases).set({ customerId }).where(eq(cases.id, caseId));
+    if (old) return;
 
     const orderIds = copied.map(({ order }) => order.id);
     await tx

@@ -68,7 +68,13 @@ export const Sender = z.object({
 });
 
 /** How many of each one answer holds. With as many as that, some may be missing. */
-export const most = { payments: 20, parcels: 10, refunds: 50, refundLines: 50 };
+export const most = {
+  payments: 20,
+  parcels: 10,
+  refunds: 10,
+  refundLines: 50,
+  refundPayments: 5,
+};
 export const ONE_ORDER = `query OneOrder($id: ID!) {
   order(id: $id) {
     id number processedAt cancelledAt edited sourceName returnStatus
@@ -78,6 +84,7 @@ export const ONE_ORDER = `query OneOrder($id: ID!) {
     currentTotalDutiesSet { shopMoney { amount } }
     originalTotalDutiesSet { shopMoney { amount } }
     currentTotalAdditionalFeesSet { shopMoney { amount } }
+    originalTotalAdditionalFeesSet { shopMoney { amount } }
     transactions(first: ${most.payments}) {
       kind status gateway manualPaymentGateway
       amountSet { shopMoney { amount } }
@@ -88,8 +95,9 @@ export const ONE_ORDER = `query OneOrder($id: ID!) {
       trackingInfo(first: 1) { company }
     }
     refunds(first: ${most.refunds}) {
-      id createdAt
+      id processedAt
       totalRefundedSet { shopMoney { amount } }
+      transactions(first: ${most.refundPayments}) { nodes { kind status } }
       refundLineItems(first: ${most.refundLines}) { nodes { quantity lineItem { id } } }
     }
     lineItems(first: 50) {
@@ -123,6 +131,7 @@ const Order = z.object({
   currentTotalDutiesSet: Money.nullable(),
   originalTotalDutiesSet: Money.nullable(),
   currentTotalAdditionalFeesSet: Money.nullable(),
+  originalTotalAdditionalFeesSet: Money.nullable(),
   transactions: z.array(
     z.object({
       kind: z.string(),
@@ -147,8 +156,9 @@ const Order = z.object({
   refunds: z.array(
     z.object({
       id: Id,
-      createdAt: z.string(),
+      processedAt: z.string(),
       totalRefundedSet: Money,
+      transactions: nodes(z.object({ status: z.string() })),
       refundLineItems: nodes(
         z.object({ quantity: z.number(), lineItem: z.object({ id: Id }) }),
       ),
