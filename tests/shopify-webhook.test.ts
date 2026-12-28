@@ -114,7 +114,7 @@ async function sendWhile(shop: Shop, meanwhile: string) {
     expect(rowCount).toBe(1);
   }, 10_000);
   await door.query("commit");
-  expect((await sent).status).toBe(200);
+  return sent;
 }
 
 test("when the app is removed in Shopify, its tokens are deleted at once", async () => {
@@ -331,7 +331,8 @@ describe("believed only when Shopify refuses our access", () => {
   test("two at once count once", async () => {
     const shop = await shopify.connected();
     // The other one was faster.
-    await sendWhile(shop, "removed_at = '2026-12-01T00:00:00Z'");
+    const res = await sendWhile(shop, "removed_at = '2026-12-01T00:00:00Z'");
+    expect(res.status).toBe(200);
     expect((await rowOf(shop.workspaceId)).removed_at).toEqual(
       new Date("2026-12-01T00:00:00Z"),
     );
@@ -353,15 +354,54 @@ describe("believed only when Shopify refuses our access", () => {
 
   test("the store connects again after Shopify refused: that connection stays", async () => {
     const shop = await shopify.connected();
-    await sendWhile(
+    const res = await sendWhile(
       shop,
       `access_token = 'new', refresh_token = 'new',
          connected_at = connected_at + interval '1 ms'`,
     );
+    expect(res.status).toBe(200);
     expect(await rowOf(shop.workspaceId)).toMatchObject({
       access_token: "new",
       removed_at: null,
     });
+  });
+
+  test("another question renews the pair after Shopify refused: that one works, and stays", async () => {
+    const shop = await shopify.connected();
+    const res = await sendWhile(
+      shop,
+      "access_token = 'new', refresh_token = 'new'",
+    );
+    await notYet(res, "The access still works");
+    expect(await rowOf(shop.workspaceId)).toMatchObject({
+      access_token: "new",
+      refresh_token: "new",
+      removed_at: null,
+    });
+  });
+
+  test("the row is locked for long: the answer comes within 5 seconds, and the next try counts", async () => {
+    const shop = await shopify.connected();
+    await change(shop, "access_token = null, refresh_token = null");
+    const before = await rowOf(shop.workspaceId);
+    const door = await owner.connect();
+    onTestFinished(() => door.query("rollback").then(() => door.release()));
+    await door.query("begin");
+    await door.query("select from stores where workspace_id = $1 for update", [
+      shop.workspaceId,
+    ]);
+    // After the 3 seconds that the questions may take there are 2 left.
+    const over = setTimeout(() => door.query("rollback"), 6_000);
+    onTestFinished(() => clearTimeout(over));
+    const began = Date.now();
+    const res = await send(shop.address);
+    expect(Date.now() - began).toBeLessThan(2_000);
+    await notYet(res, "canceling statement due to lock timeout");
+    expect(await rowOf(shop.workspaceId)).toEqual(before);
+    await door.query("rollback");
+    const since = new Date();
+    expect((await send(shop.address)).status).toBe(200);
+    await gone(shop, since);
   });
 
   test("Shopify hangs: the answer comes within 5 seconds, and nothing changes", async () => {
@@ -517,7 +557,7 @@ test("a store that was never connected stays new", async () => {
 test("a database that is gone: 503, so that Shopify sends it again", async () => {
   const shop = await shopify.connected();
   await change(shop, "access_token = null, refresh_token = null");
-  vi.spyOn(authDb, "update").mockImplementationOnce(() => {
+  vi.spyOn(authDb, "select").mockImplementationOnce(() => {
     throw new Error(`Failed query: ${shop.address}`, {
       cause: new Error("connection lost"),
     });

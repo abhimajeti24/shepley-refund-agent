@@ -66,7 +66,7 @@ export const askedAbout: Record<string, string> = {
   recording_over: "the recording ended",
   no_due_date: "the parcel has no due date",
   real_shop: "a person approves everything in a real shop",
-  shopify_down: "Shopify didn't answer",
+  shopify_down: "the orders could not be copied from Shopify",
   store_gone: "Shopify no longer lets it in",
   does_not_fit: "an order it can't work on",
   unseen_order: "an order it can't see",

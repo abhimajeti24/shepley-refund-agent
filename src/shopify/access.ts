@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import type { Member } from "@/auth/guard";
 import { organization } from "@/db/auth-schema";
 import {
@@ -386,23 +386,34 @@ export async function removed(address: string, at: Date): Promise<void> {
     .catch(dropData);
   // Never connected, or connected again since.
   if (!store?.connectedAt || store.connectedAt > at) return;
+  const connectedAt = +store.connectedAt;
   const token = readable(store);
   if (token && !(await refuses(store, token, signal)))
     throw new ShopifyDown("The access still works");
-  await authDb
-    .update(stores)
-    .set({ ...deleted, removedAt: new Date() })
-    .where(
-      and(
-        ofShop(store.workspaceId),
-        // Sent again, it does not move the time.
-        isNull(stores.removedAt),
-        // Not one that was made while Shopify was asked. A date here has no
-        // microseconds, and the column does.
-        sql`date_trunc('milliseconds', ${stores.connectedAt}) = ${store.connectedAt.toISOString()}`,
-      ),
-    )
-    .catch(dropData);
+  await authTransaction(async (tx) => {
+    // With the 3 seconds above it stays below Shopify's 5.
+    await tx.execute(sql`select set_config('lock_timeout', '1000', true)`);
+    const [now] = await tx
+      .select({
+        accessToken: stores.accessToken,
+        connectedAt: stores.connectedAt,
+        removedAt: stores.removedAt,
+      })
+      .from(stores)
+      .where(ofShop(store.workspaceId))
+      .for("update");
+    // Sent again, it does not move the time. Nor does it end a connection that
+    // was made while Shopify was asked.
+    if (!now?.connectedAt || now.removedAt || +now.connectedAt !== connectedAt)
+      return;
+    // Another question renewed the pair in the meantime, so it works.
+    if (now.accessToken && now.accessToken !== store.accessToken)
+      throw new ShopifyDown("The access still works");
+    await tx
+      .update(stores)
+      .set({ ...deleted, removedAt: new Date() })
+      .where(ofShop(store.workspaceId));
+  }).catch(dropData);
 }
 
 /**

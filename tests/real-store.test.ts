@@ -8,7 +8,8 @@ import { whyNoStore } from "./test-env";
 const shopify = await vi.hoisted(async () =>
   (await import("./helpers/shopify")).startShopify(),
 );
-const { tryStore } = await import("./helpers/real-store");
+const { reasonIn, tryStore } = await import("./helpers/real-store");
+const { misfits } = await import("@/shopify/order");
 
 const free = Object.keys(shopify.apps);
 let it: ReturnType<typeof shopify.of>;
@@ -83,23 +84,49 @@ test("it asks what the app asks, and prints costs, counts and reasons only", asy
     "OneOrder",
   ]);
   expect(lines).toEqual([
-    "Kind: asked 1 time, and every answer has the form. Shopify counts 14 for one at most, and charged 6.",
-    "Probe: asked 1 time, and every answer has the form. Shopify counts 14 for one at most, and charged 6.",
+    "Kind (what kind of store it is): asked 1 time, and every answer is as Shepley expects. Shopify counts 14 points for one at most, of the 1,000 it allows, and charged 6.",
+    "Probe (what the store lets Shepley see): asked 1 time, and every answer is as Shepley expects. Shopify counts 14 points for one at most, of the 1,000 it allows, and charged 6.",
     "Customers with an address: 1 of 2.",
-    "Sender: asked 1 time, and every answer has the form. Shopify counts 14 for one at most, and charged 6.",
-    "OneOrder: asked 3 times, and every answer has the form. Shopify counts 14 for one at most, and charged 6.",
+    "Sender (a customer and which orders they have): asked 1 time, and every answer is as Shepley expects. Shopify counts 14 points for one at most, of the 1,000 it allows, and charged 6.",
+    "OneOrder (one order in full): asked 3 times, and every answer is as Shepley expects. Shopify counts 14 points for one at most, of the 1,000 it allows, and charged 6.",
     "Orders: 3. Shepley can work on 1.",
-    "Reasons why not: edited 2, returning 1.",
+    "Why not, for 2 of them: The order was edited after it was placed. (edited)",
+    "Why not, for 1 of them: A return is under way for the order. (returning)",
+    "Every question works with this store.",
   ]);
 });
 
 test("an answer of another form says where, and not what is in it", async () => {
   it.orders = [{ ...orderAtShopify(1007), sourceName: 12_345 } as never];
   await expect(run()).rejects.toThrow(
-    "An answer had another form. The lines above say where. Change src/shopify/queries.ts before a shop connects.",
+    "An answer was not as Shepley expects. The lines above say where. Running this again does not help. The code has to change, in src/shopify/queries.ts, before a shop connects.",
   );
-  expect(lines).toContain("OneOrder: order.sourceName: invalid_type");
+  expect(lines).toContain(
+    "OneOrder: Shopify's answer is not as Shepley expects at order.sourceName (invalid_type).",
+  );
   secretFree();
+});
+
+test("orders that nobody paid at the checkout: it says why, and that it is no fault", async () => {
+  const order = orderAtShopify(1007);
+  for (const payment of order.transactions) payment.manualPaymentGateway = true;
+  it.orders = [order];
+  await run();
+  expect(lines.slice(-4)).toEqual([
+    "Orders: 1. Shepley can work on 0.",
+    "Why not, for 1 of them: The order wasn't paid online. (not_online)",
+    "That is no fault. To see an order that Shepley can work on, place one at the store's checkout, pay there with Shopify's test payment, and run this again.",
+    "Every question works with this store.",
+  ]);
+  secretFree();
+});
+
+test("each reason is a sentence of its own, without a number", () => {
+  for (const reason of misfits) {
+    const said = reasonIn(reason);
+    expect(said).toMatch(/^[A-Z][^\d]*\.$/);
+    expect(said).toMatch(/\bthe order\b/i);
+  }
 });
 
 test("without an order that can be found it says how many addresses there are, and what to do", async () => {
@@ -137,6 +164,52 @@ test("each other refusal says what to do next too", async () => {
   it.next = ["yes", "yes", 500];
   expect(await why()).toBe(
     "Probe: Shopify answered 500. Run this again in a few minutes.",
+  );
+  const CHANGE = (file: string) =>
+    `Running this again does not help. The question itself has to change, in ${file}, before a shop connects.`;
+  const code = (code: string) =>
+    Response.json({ errors: [{ message: "m", extensions: { code } }] });
+  /** Shopify answers this to the question after `before` others. */
+  const answered = async (before: number, answer: Response) => {
+    const real = globalThis.fetch;
+    let asked = 0;
+    globalThis.fetch = (...given) =>
+      asked++ === before ? Promise.resolve(answer) : real(...given);
+    const said = await why();
+    globalThis.fetch = real;
+    return said;
+  };
+  it.next = [];
+  for (const no of ["undefinedField", "MAX_COST_EXCEEDED"])
+    expect(await answered(2, code(no))).toBe(
+      `Probe: Shopify refused: ${no}. ${CHANGE("src/shopify/queries.ts")}`,
+    );
+  expect(await answered(1, code("undefinedField"))).toBe(
+    `Kind: Shopify refused: undefinedField. ${CHANGE("tests/helpers/real-store.ts")}`,
+  );
+  // Shopify's own trouble passes.
+  expect(await answered(2, code("INTERNAL_SERVER_ERROR"))).toBe(
+    "Probe: Shopify refused: INTERNAL_SERVER_ERROR. Run this again in a few minutes.",
+  );
+  // So do too many questions.
+  expect(await answered(2, new Response("{}", { status: 429 }))).toBe(
+    "Probe: Shopify answered 429. Run this again in a few minutes.",
+  );
+  it.next = ["yes", "yes", "lost"];
+  expect(await why()).toBe(
+    "Probe: The connection to Shopify failed. Check the connection of this computer and run this again.",
+  );
+  it.next = [];
+  expect(await answered(2, Response.json("made up"))).toBe(
+    `Probe: Shopify sent an answer of another form. ${CHANGE("src/shopify/queries.ts")}`,
+  );
+  for (const status of [401, 402, 403, 404, 423])
+    expect(await answered(2, new Response("{}", { status }))).toBe(
+      `Probe: Shopify answered ${status}. Open the store in Shopify. If it opens there and the app is still installed, run this again.`,
+    );
+  it.next = ["yes", "yes", "lost"];
+  expect(await why()).toBe(
+    "Probe: The connection to Shopify failed. Check the connection of this computer and run this again.",
   );
   it.denied = ["customers"];
   expect(await why()).toBe(

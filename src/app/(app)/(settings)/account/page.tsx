@@ -12,9 +12,11 @@ import { hasRole, type Role } from "@/auth/roles";
 import { auth } from "@/auth/server";
 import { standing } from "@/billing/subscription";
 import { SignOut } from "@/components/sign-out";
+import { withWorkspace } from "@/db/client";
 import { day } from "@/lib/format";
 import { dropData } from "@/lib/log";
 import { REVIEW } from "@/review/plugin";
+import { storeOf } from "@/shop/store";
 import { closeShopAction } from "./actions";
 import { AskMail } from "./ask-mail";
 import { AskOnceMore } from "./ask-once-more";
@@ -33,7 +35,7 @@ export default async function Account() {
   const member = await pageMember("/account");
   // They log in with a password, and no mail can reach their made-up address.
   const reviewer = member.userId === REVIEW;
-  const [user, workspace, passkeys, askMail] = await Promise.all([
+  const [user, workspace, passkeys, askMail, store] = await Promise.all([
     currentUser(),
     currentWorkspace(),
     // Refused to a guest and to a reviewer, who can have none.
@@ -41,6 +43,7 @@ export default async function Account() {
       ? null
       : auth.api.listPasskeys({ headers: await headers() }).catch(dropData),
     reviewer ? null : wantsMail(member),
+    withWorkspace(member.workspaceId, storeOf),
   ]);
   return (
     <div className="max-w-xl">
@@ -117,6 +120,9 @@ export default async function Account() {
                 userId={member.userId}
                 workspace={workspace?.name ?? ""}
                 team={(await standing(member.workspaceId)).plan === "team"}
+                installed={
+                  store?.state === "connected" || store?.state === "lost"
+                }
                 fresh={await signedInLately()}
               />
             ) : (

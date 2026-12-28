@@ -331,7 +331,8 @@ async function recheck(
   // Outside of any transaction: Shopify can take its time.
   const copied = await tryCopy(workspaceId, waiting.caseId);
   if (copied === "down")
-    return "Shopify didn't answer, so nothing was decided. Try again in a minute.";
+    // Some reasons do not pass, such as another currency, so there is a way out.
+    return "The orders could not be copied from Shopify, so nothing was decided. Try again in a minute, or take this case over.";
   if (copied === "gone")
     return "Shopify no longer lets Shepley in, so the order can't be checked. Take this case over.";
   return null;

@@ -17,7 +17,7 @@ import {
   shopActions,
   shopOrders,
 } from "@/db/schema";
-import { defaultLimits, limitVersions } from "@/gate/limits";
+import { limitVersions, startingLimits } from "@/gate/limits";
 import { dropData } from "@/lib/log";
 import { builtIn } from "@/shop/policy";
 import { savedPolicies, startingPolicy } from "@/shop/policy-save";
@@ -133,7 +133,7 @@ export async function* exportOf(
     limits: [
       {
         version: builtIn.limitsVersion,
-        limits: defaultLimits,
+        limits: startingLimits(saved.currency),
         by: itself,
         createdAt: null,
       },

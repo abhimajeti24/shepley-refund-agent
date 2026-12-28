@@ -6,7 +6,7 @@ import { type AskDetail, noneInStore } from "./queries";
 const PATIENCE = 8_000;
 
 const sentences = {
-  down: "Shopify didn't answer, so the order below may be out of date.",
+  down: "The orders could not be copied from Shopify, so the order below may be out of date.",
   gone: "Shopify no longer lets Shepley in. The order below is from the last copy.",
 };
 

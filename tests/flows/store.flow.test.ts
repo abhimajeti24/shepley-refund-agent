@@ -485,7 +485,8 @@ describe.concurrent("a ticket of a real store", () => {
       const ask = await s.asked(undefined, 150_000);
       expect(ask).toMatchObject({
         rule: "shopify_down",
-        question: "Shopify didn't answer, so this one is yours.",
+        question:
+          "I couldn't copy the orders from Shopify, so this one is yours.",
         proposalId: null,
         // Nobody looked, so nothing is said of what can be seen.
         found: [],
@@ -692,7 +693,8 @@ describe.concurrent("a ticket of a real store", () => {
       const again = await s.asked(ask.id, 150_000);
       expect(again).toMatchObject({
         rule: "shopify_down",
-        question: "Shopify didn't answer, so this one is yours.",
+        question:
+          "I couldn't copy the orders from Shopify, so this one is yours.",
         proposalId: ask.proposalId,
         found: [],
         wouldDo: ask.wouldDo,

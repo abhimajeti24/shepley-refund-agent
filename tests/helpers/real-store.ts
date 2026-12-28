@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Currency } from "@/shop/store";
 import { appOf, ask, inTime, ShopifyDenied, shopifyAt } from "@/shopify/calls";
-import { misfits, rowsOf } from "@/shopify/order";
+import { type Misfit, misfits, misfitWords, rowsOf } from "@/shopify/order";
 import {
   ONE_ORDER,
   OneOrder,
@@ -24,6 +24,35 @@ const Cost = z.object({
     }),
   }),
 });
+
+/** What each question is about, for whoever does not know the code. */
+const about: Record<string, string> = {
+  Kind: "what kind of store it is",
+  Probe: "what the store lets Shepley see",
+  Sender: "a customer and which orders they have",
+  OneOrder: "one order in full",
+};
+
+/** What to do after a question that failed, by the words of `ask` for it. */
+function nextStep(name: string, e: Error): string {
+  if (e instanceof ShopifyDenied)
+    return "Give the app write_orders, read_customers and read_products, and access to protected customer data. Install it again, and run this again.";
+  if (/connection/.test(e.message))
+    return "Check the connection of this computer and run this again.";
+  if (/answered 4(?!29)/.test(e.message))
+    return "Open the store in Shopify. If it opens there and the app is still installed, run this again.";
+  // Shopify understood who asks, and does not take the question. Its own
+  // trouble has a code too, and passes.
+  if (/refused: (?!INTERNAL)|another form/.test(e.message))
+    return `Running this again does not help. The question itself has to change, in ${name === "Kind" ? "tests/helpers/real-store.ts" : "src/shopify/queries.ts"}, before a shop connects.`;
+  return "Run this again in a few minutes.";
+}
+
+/** Why Shepley cannot work on an order, without its number. */
+export function reasonIn(reason: Misfit): string {
+  const said = misfitWords[reason](0).replace(/order 0/i, "the order");
+  return said[0].toUpperCase() + said.slice(1);
+}
 
 /**
  * A token for the app's own store. Shopify gives one without anybody pressing
@@ -88,7 +117,7 @@ export async function tryStore(say: (line: string) => void) {
     shape: z.ZodType<T>,
     all: Record<string, unknown>[] = [{}],
   ) {
-    const name = /^query (\w+)/.exec(query)?.[1];
+    const name = /^query (\w+)/.exec(query)?.[1] ?? "";
     const fit: T[] = [];
     let most = 0;
     let charged = 0;
@@ -101,11 +130,7 @@ export async function tryStore(say: (line: string) => void) {
         z.unknown(),
         inTime(),
       ).catch((e: Error) => {
-        const next =
-          e instanceof ShopifyDenied
-            ? "Give the app write_orders, read_customers and read_products, and access to protected customer data. Install it again, and run this again."
-            : "Run this again in a few minutes.";
-        throw new Error(`${name}: ${e.message.replace(/\.?$/, ".")} ${next}`);
+        throw new Error(`${name}: ${e.message}. ${nextStep(name, e)}`);
       });
       most = Math.max(most, cost?.requestedQueryCost ?? 0);
       charged = Math.max(charged, cost?.actualQueryCost ?? 0);
@@ -113,7 +138,9 @@ export async function tryStore(say: (line: string) => void) {
       if (data !== undefined) fit.push(data);
       // Where it is and what kind of thing was wrong, never what was there.
       for (const issue of error?.issues ?? [])
-        say(`${name}: ${issue.path.join(".")}: ${issue.code}`);
+        say(
+          `${name}: Shopify's answer is not as Shepley expects at ${issue.path.join(".")} (${issue.code}).`,
+        );
     }
     return {
       fit,
@@ -121,7 +148,7 @@ export async function tryStore(say: (line: string) => void) {
         const wrong = all.length - fit.length;
         otherForm ||= wrong > 0;
         say(
-          `${name}: asked ${all.length} ${all.length === 1 ? "time" : "times"}, ${wrong ? `and ${wrong} had another form` : "and every answer has the form"}. Shopify counts ${most} for one at most, and charged ${charged}.`,
+          `${name} (${about[name]}): asked ${all.length} ${all.length === 1 ? "time" : "times"}, and ${wrong ? `${wrong} of the answers ${wrong === 1 ? "is" : "are"} not` : "every answer is"} as Shepley expects. Shopify counts ${most} points for one at most, of the 1,000 it allows, and charged ${charged}.`,
         );
       },
     };
@@ -160,7 +187,7 @@ export async function tryStore(say: (line: string) => void) {
     orders.report();
     if (otherForm)
       throw new Error(
-        "An answer had another form. The lines above say where. Change src/shopify/queries.ts before a shop connects.",
+        "An answer was not as Shepley expects. The lines above say where. Running this again does not help. The code has to change, in src/shopify/queries.ts, before a shop connects.",
       );
     if (!emails.length)
       throw new Error(
@@ -182,11 +209,15 @@ export async function tryStore(say: (line: string) => void) {
     );
     const fine = reasons.filter((r) => !r.length).length;
     say(`Orders: ${reasons.length}. Shepley can work on ${fine}.`);
-    const counted = misfits.flatMap((m) => {
+    for (const m of misfits) {
       const n = reasons.filter((r) => r.includes(m)).length;
-      return n ? [`${m} ${n}`] : [];
-    });
-    if (counted.length) say(`Reasons why not: ${counted.join(", ")}.`);
+      if (n) say(`Why not, for ${n} of them: ${reasonIn(m)} (${m})`);
+    }
+    if (!fine)
+      say(
+        "That is no fault. To see an order that Shepley can work on, place one at the store's checkout, pay there with Shopify's test payment, and run this again.",
+      );
+    say("Every question works with this store.");
   } finally {
     globalThis.fetch = real;
   }
