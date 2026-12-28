@@ -801,7 +801,7 @@ test("a case whose customer's words were deleted tells what was done and no more
   });
   await expect(title).toBeVisible();
   await expect(main(page)).toContainText(
-    /The customer’s name, address and messages were deleted on \d+ \w+ \d{4}\./,
+    /The customer’s name, address and messages were deleted from this case on \d+ \w+ \d{4}\./,
   );
   await expect(main(page)).toContainText("Refunded $24.00");
   await expect(main(page)).toContainText(/Approved byYou, \d+ \w+ \d{4}/);

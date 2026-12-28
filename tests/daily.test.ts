@@ -326,6 +326,41 @@ describe("a store that left", () => {
     expect(deletedRuns()).toEqual(["wrun_case1"]);
   });
 
+  test.for([
+    ["wrun_b", "wrun_b"],
+    [null, "wrun_of_case:b"],
+  ])("a case that is still being blanked when the runs are deleted: its run (%s) is not forgotten", async ([
+    written,
+    run,
+  ]) => {
+    const who = anyone();
+    const ws = await workspaceWith(owner, { removed_at: hoursAgo(49) });
+    await caseOf(owner, ws, who, { id: "a", state: "waiting", at: daysAgo(9) });
+    await caseOf(owner, ws, who, { id: "b", state: "waiting", at: daysAgo(8) });
+    await owner.query("update cases set run_id = $1 where id = 'b'", [written]);
+    // Somebody has the second one until the time for blanking is over, and the
+    // host does not answer before that one is blanked too.
+    const holder = await owner.connect();
+    onTestFinished(() => holder.release());
+    await holder.query("begin");
+    await holder.query("select from cases where id = 'b' for update");
+    vi.mocked(deleteRuns).mockImplementationOnce((async (ids: string[]) => {
+      await holder.query("rollback");
+      await vi.waitFor(async () =>
+        expect(await caseIn(ws, "b")).toMatchObject({ blank: true }),
+      );
+      return deletes(ids);
+    }) as never);
+    expect(await aDay(8)).toMatchObject({ failed: 1 });
+    expect(errors.mock.calls).toEqual([["daily: a part ran out of time"]]);
+    expect(await placesOf(owner, who)).toEqual([]);
+    expect(deletedRuns()).toEqual(["wrun_a"]);
+
+    expect(await aDay()).toEqual({ ...nothing, finished: 1 });
+    expect(deletedRuns()).toContain(run);
+    expect((await owner.query("select from auth.closing")).rowCount).toBe(0);
+  });
+
   test("a run that cannot be deleted: it stays written down, and counts", async () => {
     vi.mocked(deleteRuns).mockRejectedValue(new Error("the host is away"));
     const ws = await workspaceWith(owner, { removed_at: hoursAgo(49) });
@@ -512,6 +547,31 @@ describe("a case whose run never started", () => {
     vi.mocked(start).mockRejectedValueOnce(new Error("the host is away"));
     expect(await aDay()).toEqual({ ...nothing, started: 2, failed: 1 });
     expect(await aDay()).toEqual({ ...nothing, started: 1 });
+  });
+
+  // Each can cost seconds, and the part has an end.
+  test("ones that can never be started do not come first every day, nor does their store", async () => {
+    vi.mocked(start).mockRejectedValue(new Error("the host is away"));
+    const shops = [
+      await workspaceWith(owner, {}),
+      await workspaceWith(owner, {}),
+    ];
+    for (const [i, ws] of shops.entries())
+      for (const n of [1, 2, 3]) await stuck(ws, `case-${i}-${n}`, 60 + n);
+    // By chance alone this fails less than once in a million runs.
+    const first = { shops: new Set(), cases: new Set() };
+    for (let day = 0; day < 22; day++) {
+      vi.mocked(start).mockClear();
+      expect(await aDay()).toEqual({ ...nothing, failed: 6 });
+      const [ws, id] = vi.mocked(start).mock.calls[0][1] as unknown as string[];
+      first.shops.add(ws);
+      first.cases.add(id);
+    }
+    expect(first.shops.size).toBe(2);
+    // Not always the same one of each store either.
+    expect(first.cases.size).toBeGreaterThan(2);
+    const cases = vi.mocked(start).mock.calls.map((c) => c[1]);
+    expect(new Set(cases.map(String)).size).toBe(6);
   });
 
   test("of a store removed long ago it is taken over, not started", async () => {

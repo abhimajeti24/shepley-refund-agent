@@ -5,7 +5,7 @@ import { addEvent } from "@/agent/cases";
 import { openAsk } from "@/asks/asks";
 import { usage } from "@/billing/usage";
 import { type Tx, withWorkspace } from "@/db/client";
-import { asks, caseEvents, cases, decisions } from "@/db/schema";
+import { asks, caseEvents, cases, decisions, shopCustomers } from "@/db/schema";
 import { saveProposal } from "@/shop/actions";
 import {
   caseOf,
@@ -48,6 +48,17 @@ const refusal = (work: Promise<unknown>) =>
 const connected = {};
 const MINUTE = 1 / (24 * 60);
 
+/** A refund that the shop made itself in Shopify: a copy stores it without a case. */
+const byTheShop = (db: pg.Pool, ws: string, order: string) =>
+  put(db, "shop_actions", {
+    workspace_id: ws,
+    id: `refund-${order}`,
+    order_id: order,
+    kind: "refund",
+    amount_cents: 500,
+    lines: "[]",
+  });
+
 /** Every place in the database that has something of a customer. */
 const places = [
   "asks.found",
@@ -63,6 +74,7 @@ const places = [
   "cases.reply",
   "cases.subject",
   "decisions.reason",
+  "proposals.clauses",
   "proposals.reply",
   "shop_customers.email",
   "shop_customers.name",
@@ -108,6 +120,7 @@ describe.each([
     const who = someone();
     const ws = await workspaceWith(db, connected);
     await caseOf(db, ws, who);
+    await byTheShop(db, ws, "o1008");
     expect(await placesOf(db, who)).toEqual(places);
     const before = await rowsIn(db, ws);
 
@@ -142,7 +155,13 @@ describe.each([
         ...e,
         data: [{}, {}, {}, decided, e.data][i],
       })),
-      proposals: [{ ...only("proposals"), reply: "" }],
+      proposals: [
+        {
+          ...only("proposals"),
+          reply: "",
+          clauses: ["4.1"],
+        },
+      ],
       asks: [
         { ...only("asks"), question: "", would_do: "", found: [], open: null },
       ],
@@ -154,6 +173,7 @@ describe.each([
       shop_orders: [before.shop_orders[0]],
       shop_order_lines: [before.shop_order_lines[0]],
       shop_shipments: [before.shop_shipments[0]],
+      shop_actions: before.shop_actions.filter((a) => a.case_id),
     });
     expect(before.shop_orders).toHaveLength(2);
 
@@ -250,15 +270,9 @@ describe("a column added later", () => {
     decisions: ["ask_id", "choice", "proposal_hash", "proposal_id", "user_id"],
     executions: ["id", "proposal_id", "provider_ref", "state"],
     misfits: ["case_id", "reason"],
-    proposals: [
-      "action",
-      "author",
-      "case_id",
-      "clauses",
-      "hash",
-      "id",
-      "lines",
-    ],
+    // Of `lines`: a draft is only stored with items of the order. The test is in
+    // actions.test.ts.
+    proposals: ["action", "author", "case_id", "hash", "id", "lines"],
     shop_actions: [
       "case_id",
       "execution_id",
@@ -480,6 +494,67 @@ describe("the customer of several cases", () => {
   });
 });
 
+describe("an order that something was done on", () => {
+  test("stays for what a case did. For what only the shop did it goes with its customer", async () => {
+    const ws = await workspaceWith(owner, connected);
+    const elsewhere = await workspaceWith(owner, { removed_at: daysAgo(9) });
+    await caseOf(owner, ws, someone());
+    // Another customer, who still has an open case.
+    await caseOf(owner, ws, someone(), {
+      id: "case2",
+      state: "waiting",
+      customer: "c2",
+      orders: [2001, 2002],
+    });
+    await caseOf(owner, elsewhere, someone());
+    for (const [shop, order] of [
+      [ws, "o1007"],
+      [ws, "o1008"],
+      [ws, "o2002"],
+      [elsewhere, "o1008"],
+    ])
+      await byTheShop(owner, shop, order);
+    const other = await rowsIn(owner, elsewhere);
+    expect(await blank(ws)).toBe(true);
+    const { shop_orders, shop_actions } = await rowsIn(owner, ws);
+    expect(shop_orders.map((o) => o.id).sort()).toEqual([
+      "o1007",
+      "o2001",
+      "o2002",
+    ]);
+    expect(shop_actions.map((a) => a.id).sort()).toEqual([
+      "case1-act",
+      "case2-act",
+      "refund-o1007",
+      "refund-o2002",
+    ]);
+    expect(await rowsIn(owner, elsewhere)).toEqual(other);
+  });
+});
+
+test("of a draft's clauses, what has another form than a clause's number goes", async () => {
+  const ws = await workspaceWith(owner, connected);
+  await caseOf(owner, ws, someone());
+  await owner.query(
+    `update proposals set clauses = $2 where workspace_id = $1`,
+    [
+      ws,
+      JSON.stringify([
+        "8.10",
+        "4.1 says Mara",
+        "Mara",
+        "4.1\nMara",
+        "",
+        "123.4",
+        "2.1",
+      ]),
+    ],
+  );
+  expect(await blank(ws)).toBe(true);
+  const [draft] = (await rowsIn(owner, ws)).proposals;
+  expect(draft.clauses).toEqual(["8.10", "2.1"]);
+});
+
 describe("the wall around it", () => {
   test("only the app may call it, and it is written to be safe with the owner's rights", async () => {
     const { rows } = await owner.query(
@@ -694,6 +769,67 @@ describe("whoever is at work on a case at that moment", () => {
     const ws = await waiting();
     expect(await during(ws, write, () => blank(ws))).toBe(true);
     expect((await back(ws)).rowCount).toBe(0);
+  });
+
+  /** What a copy does first: it stores the customer. */
+  const copied = (tx: Tx, name: string) =>
+    tx.update(shopCustomers).set({ name }).where(eq(shopCustomers.id, "c1"));
+  const nowOf = (tx: Tx, caseId: string) =>
+    tx.update(cases).set({ customerId: "c1" }).where(eq(cases.id, caseId));
+
+  test("a first copy for a new case of the same customer: that case keeps the name and the orders", async () => {
+    const ws = await workspaceWith(owner, connected);
+    const who = someone();
+    await caseOf(owner, ws, who);
+    await caseOf(owner, ws, someone(), {
+      id: "case2",
+      state: "working",
+      customer: null,
+      orders: [],
+    });
+    const before = await rowsIn(owner, ws);
+    const done = during(
+      ws,
+      async (tx) => {
+        await copied(tx, "Mara Again");
+        await nowOf(tx, "case2");
+      },
+      () => blank(ws),
+    );
+    expect(await done).toBe(true);
+    const after = await rowsIn(owner, ws);
+    expect(after.shop_customers).toEqual([
+      { ...before.shop_customers[0], name: "Mara Again" },
+    ]);
+    expect(after.shop_orders).toEqual(before.shop_orders);
+  });
+
+  // A copy takes the customer and then the case, this the other way round.
+  test("a copy of the same case at that moment: the database stops one of the two, and the next try leaves nothing", async () => {
+    const ws = await workspaceWith(owner, connected);
+    const who = someone();
+    await caseOf(owner, ws, who);
+    let blanking: Promise<unknown> = Promise.resolve();
+    const copying = withWorkspace(ws, async (tx) => {
+      await copied(tx, who.name);
+      const [{ pid }] = (
+        await tx.execute<{ pid: number }>(sql`select pg_backend_pid() pid`)
+      ).rows;
+      blanking = blank(ws);
+      blanking.catch(() => {});
+      await vi.waitFor(async () => {
+        const { rowCount } = await owner.query(
+          "select from pg_stat_activity where $1 = any (pg_blocking_pids(pid))",
+          [pid],
+        );
+        expect(rowCount).toBe(1);
+      });
+      await nowOf(tx, "case1");
+    });
+    const ends = [await refusal(copying), await refusal(blanking)];
+    expect(ends.sort()).toEqual(["deadlock detected", "nothing was refused"]);
+    await blank(ws);
+    expect(await placesOf(owner, who)).toEqual([]);
   });
 
   test("a case that somebody was at work on just before is not due", async () => {

@@ -102,9 +102,11 @@ export async function daily(now: Date, seconds = 240) {
   );
   await part(0.6, () => finishClosing(runs));
 
-  // After the ones of stores that left, which are nobody's to work on.
+  // After the ones of stores that left, which are nobody's to work on. In another
+  // order each day: one that can never be started takes seconds, and must not
+  // hold up the others day after day.
   await part(0.75, async (end) =>
-    each(await shops(), end, async (shop) => {
+    each(await shops(undefined, sql`random()`), end, async (shop) => {
       const stuck = await withWorkspace(shop, (tx) =>
         tx
           .select({ id: cases.id })
@@ -116,7 +118,7 @@ export async function daily(now: Date, seconds = 240) {
               lt(cases.createdAt, hoursAgo(1 / 6)),
             ),
           )
-          .orderBy(asc(cases.createdAt)),
+          .orderBy(sql`random()`),
       );
       await each(stuck, end, async ({ id }) => {
         await startCase(shop, id, true);
@@ -148,13 +150,16 @@ export async function daily(now: Date, seconds = 240) {
   return did;
 }
 
-/** The workspaces with a store. The one whose access was renewed longest ago first. */
-const shops = async (which?: SQL): Promise<string[]> => {
+/** The workspaces with a store. By itself, the one whose access was renewed longest ago first. */
+const shops = async (
+  which?: SQL,
+  first = asc(stores.accessUntil),
+): Promise<string[]> => {
   const found = await authDb
     .select({ id: stores.workspaceId })
     .from(stores)
     .where(which)
-    .orderBy(asc(stores.accessUntil), asc(stores.workspaceId))
+    .orderBy(first, asc(stores.workspaceId))
     .catch(dropData);
   return found.map(({ id }) => id);
 };
