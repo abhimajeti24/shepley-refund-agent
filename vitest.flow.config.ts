@@ -1,13 +1,18 @@
 import { fileURLToPath } from "node:url";
 import { workflow } from "@workflow/vitest";
 import { defineConfig } from "vitest/config";
-import { forgetRazorpay, pointAtTestDatabase } from "./tests/test-env.ts";
+import {
+  forgetRazorpay,
+  forgetShopify,
+  pointAtTestDatabase,
+} from "./tests/test-env.ts";
 
 // Durable runs, in-process. vitest.config.ts runs everything else.
 pointAtTestDatabase(process.env.TEST_DATABASE ?? "shepley_test");
 // No test may spend money: the runs play back recorded answers.
 delete process.env.ANTHROPIC_API_KEY;
 forgetRazorpay();
+forgetShopify();
 
 export default defineConfig({
   plugins: [workflow()],

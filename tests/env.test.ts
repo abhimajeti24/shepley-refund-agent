@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { loadEnv } from "@/lib/env";
+import { shopifyAt } from "@/shopify/calls";
 
 const ok = {
   DATABASE_URL: "postgres://a",
@@ -205,11 +206,16 @@ test("a short webhook secret and a plan of another form are refused, and not pri
   expect(message).not.toMatch(/vvv|MadeUp/);
 });
 
-test("Razorpay's address can only be replaced by one on this computer", () => {
-  const local = { RAZORPAY_API: "http://localhost:3101" };
+const addresses = ["RAZORPAY_API", "SHOPIFY_API"];
+
+test.each(
+  addresses,
+)("%s can only be replaced by one on this computer", (name) => {
+  const local = { [name]: "http://localhost:3101" };
   expect(loadEnv({ ...ok, ...local })).toMatchObject(local);
   for (const other of [
     "https://api.razorpay.com",
+    "https://example-store.myshopify.com",
     "https://localhost:3101",
     "http://localhost.example.com:3101",
     // Each of these begins like the right one and goes elsewhere.
@@ -217,17 +223,99 @@ test("Razorpay's address can only be replaced by one on this computer", () => {
     "http://localhost:@example.com",
     "http://localhost:3101/@example.com",
   ]) {
-    const message = messageOf({ RAZORPAY_API: other });
-    expect(message, other).toMatch(/RAZORPAY_API: /);
+    const message = messageOf({ [name]: other });
+    expect(message, other).toMatch(new RegExp(`${name}: `));
     expect(message).not.toContain(other);
   }
 });
 
-test("Razorpay's address is never replaced on Vercel", () => {
+test.each(addresses)("%s is never replaced on Vercel", (name) => {
   for (const VERCEL_ENV of ["production", "preview", "development"])
-    expect(
-      messageOf({ RAZORPAY_API: "http://localhost:3101", VERCEL_ENV }),
-    ).toMatch(/RAZORPAY_API: /);
+    expect(messageOf({ [name]: "http://localhost:3101", VERCEL_ENV })).toMatch(
+      new RegExp(`${name}: must not be set on Vercel`),
+    );
+});
+
+const store = {
+  SHOPIFY_APPS: JSON.stringify({
+    "example-store.myshopify.com": { id: "made-up-id", secret: "made-up" },
+    "other-store.myshopify.com": { id: "made-up-id-2", secret: "made-up-2" },
+  }),
+  SHOPIFY_TOKEN_KEY: "0123456789abcdefABCDEF0123456789".repeat(2),
+};
+
+test("Shopify may be left out, or has the apps and the key", () => {
+  const { SHOPIFY_APPS, SHOPIFY_TOKEN_KEY } = loadEnv({ ...ok, ...store });
+  expect(SHOPIFY_TOKEN_KEY).toBe(store.SHOPIFY_TOKEN_KEY);
+  expect([...(SHOPIFY_APPS ?? [])]).toEqual(
+    Object.entries(JSON.parse(store.SHOPIFY_APPS)),
+  );
+  const none = { SHOPIFY_APPS: "", SHOPIFY_TOKEN_KEY: " ", SHOPIFY_API: "" };
+  for (const more of [{}, none])
+    expect(loadEnv({ ...ok, ...more }).SHOPIFY_APPS).toBeUndefined();
+  for (const [one, other] of [
+    ["SHOPIFY_APPS", "SHOPIFY_TOKEN_KEY"],
+    ["SHOPIFY_TOKEN_KEY", "SHOPIFY_APPS"],
+  ] as const)
+    expect(messageOf({ [one]: store[one] })).toMatch(
+      new RegExp(`${other}: needed with ${one}$`),
+    );
+});
+
+test("without the stand-in a store is at Shopify itself", () =>
+  // Here and in no file that calls it: no test has this setting by itself.
+  expect(shopifyAt("example-store.myshopify.com", "/oauth/authorize")).toBe(
+    "https://example-store.myshopify.com/admin/oauth/authorize",
+  ));
+
+test("apps of another form stop the start, and nothing of them is printed", () => {
+  const app = { id: "made-up-id", secret: "made-up" };
+  const name = "example-store.myshopify.com";
+  for (const other of [
+    "made-up",
+    "{",
+    "[]",
+    "null",
+    '"made-up"',
+    JSON.stringify([app]),
+    JSON.stringify({ [name]: "made-up" }),
+    JSON.stringify({ [name]: { id: "made-up-id" } }),
+    JSON.stringify({ [name]: { ...app, secret: "" } }),
+    JSON.stringify({ [name]: { ...app, secret: "made up" } }),
+    JSON.stringify({ [name]: { ...app, id: 7 } }),
+    JSON.stringify({ [name]: app, "Example-Store.myshopify.com": app }),
+    ...[
+      "example-store",
+      "example-store.example",
+      `https://${name}`,
+      `example.com/${name}`,
+      `${name}.example`,
+      `${name}\n`,
+      ".myshopify.com",
+    ].map((address) => JSON.stringify({ [address]: app })),
+  ]) {
+    const message = messageOf({ ...store, SHOPIFY_APPS: other });
+    expect(message, other).toContain(
+      "SHOPIFY_APPS: must be JSON with the id and the secret of each store's app, by the store's address in small letters",
+    );
+    // One name, and nothing of what stands in it.
+    expect(message.split("\n")).toHaveLength(2);
+    expect(message).not.toMatch(/made|example/i);
+  }
+});
+
+test("the key for the tokens is 64 hex digits, and is not printed", () => {
+  const key = store.SHOPIFY_TOKEN_KEY;
+  for (const other of [
+    key.slice(1),
+    `${key}0`,
+    `${key}\n`,
+    `x${key.slice(1)}`,
+  ]) {
+    const message = messageOf({ ...store, SHOPIFY_TOKEN_KEY: other });
+    expect(message).toContain("SHOPIFY_TOKEN_KEY: must be 64 hex digits");
+    expect(message).not.toContain("12345");
+  }
 });
 
 test("the reviewers' login may be left out, and is 64 hex digits", () => {

@@ -11,6 +11,7 @@ const toDo = {
   keys: "make a key",
   account: "delete it",
   plan: "change the plan",
+  shop: "connect the store",
 };
 
 /** What an admin cannot do now with a sign-in this old, and the way to. */

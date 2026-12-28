@@ -48,7 +48,7 @@ test("every request gets a new nonce, and the page is told which", () => {
   );
 });
 
-test("only the pictures of Moss and the ways in for tickets and for Razorpay go without the policy, and only the pictures keep for a day", async () => {
+test("only the pictures of Moss and the ways in for tickets, for Razorpay and for Shopify go without the policy, and only the pictures keep for a day", async () => {
   const passes = (url: string) => goesThrough({ config, nextConfig, url });
   const keeps = async (path: string) => {
     const url = `http://localhost${path}`;
@@ -77,6 +77,12 @@ test("only the pictures of Moss and the ways in for tickets and for Razorpay go 
     "/api/billing/razorpay/nope",
     "/api/billing/razorpayx",
     "/a/api/billing/razorpay",
+    // People come to this one, so it is no way in for a machine.
+    "/api/shopify/callback",
+    "/api/shopify",
+    "/api/shopify/webhooks/nope",
+    "/api/shopify/webhooksx",
+    "/a/api/shopify/webhooks",
   ]) {
     expect(passes(page), page).toBe(true);
     expect(await keeps(page), page).toBe(
@@ -87,6 +93,7 @@ test("only the pictures of Moss and the ways in for tickets and for Razorpay go 
   // counted its bytes.
   expect(passes("/api/v1/tickets")).toBe(false);
   expect(passes("/api/billing/razorpay")).toBe(false);
+  expect(passes("/api/shopify/webhooks")).toBe(false);
   expect(await keeps("/api/v1/tickets")).toBe("private, no-store");
   for (const file of ["/moss/gather-00.webp", "/moss/stuck.webp"]) {
     expect(passes(file), file).toBe(false);
