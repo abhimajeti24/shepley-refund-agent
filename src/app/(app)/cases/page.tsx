@@ -82,6 +82,10 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
           </Link>
         ))}
       </nav>
+      {/* Above the cases there are: it says why no new one can come. */}
+      {!state && (
+        <FirstSteps of={setup} admin={hasRole(member.role, "admin")} />
+      )}
       {rows.length ? (
         <div className={sheet}>
           <table className="w-full text-left">
@@ -160,9 +164,6 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
             </>
           )}
         </p>
-      )}
-      {!rows.length && !state && (
-        <FirstSteps of={setup} admin={hasRole(member.role, "admin")} />
       )}
     </>
   );

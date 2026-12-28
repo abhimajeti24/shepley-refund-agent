@@ -1141,7 +1141,7 @@ describe("the card on the orders page", () => {
     lost: {
       set: "connected_at = now(), lost_at = now()",
       says: () =>
-        `Shopify has ended Shepley's access to the store. Cases go to a person until you connect again. ${goes(`${KEPT.lostDays} days`)}, unless you connect again.`,
+        `Shopify has ended Shepley's access to the store. No new ticket is taken until you connect again, and open cases go to a person. ${goes(`${KEPT.lostDays} days`)}, unless you connect again.`,
       button: "Connect again",
     },
     removed: {
@@ -1169,7 +1169,7 @@ describe("the card on the orders page", () => {
     });
     asker = (await signedIn(shop, "approver")).headers;
     expect(await card("expired")).toEqual({
-      words: `Orders ${said}${button ? " An admin connects it." : ""}`,
+      words: `Orders ${said}${button ? ` An admin connects it${button === "Connect again" ? " again" : ""}.` : ""}`,
       buttons: [],
     });
   });
@@ -1187,7 +1187,7 @@ describe("the card on the orders page", () => {
     for (const [state, words] of Object.entries({
       new: "Shepley isn't set up for this store yet.",
       connected: `Connected to ${address}. ${now}`,
-      lost: `Shopify has ended Shepley's access to the store. Cases go to a person. ${goes("30 days")}. ${now}`,
+      lost: `Shopify has ended Shepley's access to the store. No new ticket is taken, and open cases go to a person. ${goes("30 days")}. ${now}`,
       removed: `Shopify says that the app was removed. ${goes("48 hours")}. ${now}`,
     })) {
       await change(shop, states[state as keyof typeof states].set);

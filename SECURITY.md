@@ -197,6 +197,7 @@ A shop can be invited to connect its Shopify store. None has been invited yet, a
 | A message that the app was removed counts only when it has Shopify's signature for this store, and Shopify refuses the access as well. The access is deleted then. It is also deleted when Shopify says without such a message that it has ended. A store that is frozen or locked stays connected | `tests/shopify-webhook.test.ts`, `tests/shopify-access.test.ts` |
 | Nothing goes out without a person, not even a reply. Shepley cannot refund or change an order there yet | `tests/store-case.test.ts` |
 | A customer's name, address and messages are deleted 90 days after the last thing that happened in a case that has ended, 48 hours after Shopify said that the app was removed and refused the access, or 30 days after Shopify said only that the access has ended, as when that message never arrives. The deletion runs once a day, so it can be some days more | `tests/blank.test.ts`, `tests/daily.test.ts` |
+| Once Shepley knows that Shopify has ended the access, the store takes no new ticket until an admin connects it again. One that came in before goes to a person | `tests/ready.test.ts` |
 | No name, address, token or answer of Shopify is in the logs | `tests/shopify-access.test.ts`, `tests/store-case.test.ts` |
 
 ## What to expect from the design

@@ -11,7 +11,7 @@ const steps: Record<Step, [name: string, href: string]> = {
 
 /** What is left before a store's workspace takes tickets. Nothing once all is done. */
 export const FirstSteps = ({
-  of: { steps: left, ready, again },
+  of: { steps: left, ready, again, over },
   admin,
 }: {
   of: Awaited<ReturnType<typeof setUp>>;
@@ -44,6 +44,7 @@ export const FirstSteps = ({
                   className="inline-flex min-h-11 items-center text-carbon underline underline-offset-4 hover:no-underline"
                 >
                   {name}
+                  {step === "connect" && over && " again"}
                 </Link>
               )}
             </li>
