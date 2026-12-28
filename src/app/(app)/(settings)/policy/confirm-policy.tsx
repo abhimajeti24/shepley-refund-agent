@@ -8,12 +8,10 @@ import { note } from "../setting";
 import { SignInAgain } from "../sign-in-again";
 import { confirmPolicyAction } from "./actions";
 
+type Answer = Awaited<ReturnType<typeof confirmPolicyAction>>;
 const again = <SignInAgain what="policy" to="confirm the policy" newTab />;
 /** Why a press confirmed nothing. */
-const cannot: Record<
-  Exclude<Awaited<ReturnType<typeof confirmPolicyAction>>, "ok">,
-  ReactNode
-> = {
+const cannot: Record<Exclude<Answer, "ok">, ReactNode> = {
   stale: again,
   forbidden: "Only an admin can confirm the policy.",
   elsewhere:
@@ -35,8 +33,16 @@ export function ConfirmPolicy({
   confirmed: string | null;
 }) {
   const [busy, setBusy] = useState(false);
-  const [came, setCame] =
-    useState<Awaited<ReturnType<typeof confirmPolicyAction>>>();
+  /** What came of the last press, and which version the page showed then. */
+  const [last, setLast] = useState<{ came: Answer; on: number }>();
+  // It holds for one version only: "changed" for the newer one it tells of,
+  // which reaches this page right before that answer or right after it.
+  const [shown, setShown] = useState(version);
+  if (version !== shown) {
+    setShown(version);
+    if (last?.came !== "changed" || last.on !== shown) setLast(undefined);
+  }
+  const came = last?.came;
   const unready = useBeforeScripts();
   const said = useRef<HTMLParagraphElement>(null);
   // The button that had the focus is gone then. One frame later, as the form
@@ -50,12 +56,11 @@ export function ConfirmPolicy({
 
   async function confirm() {
     setBusy(true);
-    setCame(undefined);
-    setCame(
-      await confirmPolicyAction(workspace, version).catch(
-        ifLost("failed" as const),
-      ),
+    setLast(undefined);
+    const came = await confirmPolicyAction(workspace, version).catch(
+      ifLost("failed" as const),
     );
+    setLast({ came, on: version });
     setBusy(false);
   }
 

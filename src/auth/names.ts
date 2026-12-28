@@ -30,7 +30,7 @@ export async function nameOf(
 export const namesOf = async (
   userIds: string[],
   member: Member,
-  options?: { address: boolean },
+  options?: Parameters<typeof nameOf>[2],
 ) =>
   new Map(
     await Promise.all(

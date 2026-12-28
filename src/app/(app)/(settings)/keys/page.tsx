@@ -53,12 +53,13 @@ async function listed(keys: KeyRow[], member: Member): Promise<Listed[]> {
   const names = await namesOf(
     keys.flatMap((k) => k.by ?? []),
     member,
+    { inside: true },
   );
   return keys.map((k) => ({
     id: k.id,
     name: k.name,
     prefix: k.prefix,
-    by: k.by === member.userId ? "you" : (names.get(k.by ?? "") ?? "someone"),
+    by: names.get(k.by ?? "") ?? "someone",
     made: day(k.createdAt),
     used: k.lastUsedAt ? `Last used ${day(k.lastUsedAt)}` : "Never used",
     revoked: k.revokedAt && day(k.revokedAt),
