@@ -664,13 +664,14 @@ describe.concurrent("the database itself", () => {
       order by tablename collate "C"`);
     const sameWorkspace =
       "(workspace_id = current_setting('app.workspace_id'::text, true))";
-    const reads = ["executions", "shop_actions", "stores"];
+    const reads = ["executions", "stores"];
     const changes = [
       "asks",
       "case_events",
       "cases",
       "decisions",
       "proposals",
+      "shop_actions",
       "shop_customers",
       "shop_orders",
     ];

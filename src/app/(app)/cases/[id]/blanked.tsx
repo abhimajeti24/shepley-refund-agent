@@ -12,9 +12,9 @@ import {
   proposals,
   shopOrders,
 } from "@/db/schema";
-import { longDay } from "@/lib/format";
+import { actionNouns, longDay } from "@/lib/format";
 import { currencyOf } from "@/shop/store";
-import { done, outcomes } from "./story";
+import { done } from "./story";
 
 /**
  * What a case still tells once its customer's words were deleted. Null while
@@ -47,17 +47,28 @@ export async function whatIsLeft(tx: Tx, caseId: string, member: Member) {
   const said = async (d: (typeof decided)[number] | undefined) =>
     d && `${await nameOf(d.userId, member)}, ${longDay(d.at)}`;
   const takenOver = decided.find((d) => d.choice === "take_over");
-  // One that a store left behind was taken over by nobody, on no day of its own.
+  // One that a store left behind, or that a run could not go on with, was taken
+  // over by nobody, on no day of its own.
   const ended = found.state === "closed" ? did?.at : takenOver?.at;
+  const title =
+    found.state === "closed"
+      ? "Case closed"
+      : takenOver
+        ? "Case taken over"
+        : "Case not finished by Shepley";
   const number = did && did.p.action !== "reply_only" && did.p.orderNumber;
   return {
-    title: `Case ${found.state === "closed" ? "closed" : "taken over"}${ended ? ` on ${longDay(ended)}` : ""}`,
+    title: ended ? `${title} on ${longDay(ended)}` : title,
     blankedOn: longDay(found.blankedAt),
+    // No more than Shepley knows. What a person did in the shop is not in here,
+    // nor whether staff passed the reply on.
     done: !did
-      ? "Nothing was changed on an order"
-      : did.state === "done"
-        ? done(did.p, await currencyOf(tx))
-        : outcomes.in_doubt,
+      ? `Shepley changed nothing on an order.${takenOver ? " A person took the case over to finish it." : ""}`
+      : did.state !== "done"
+        ? `The ${actionNouns[did.p.action]} may or may not have gone through. Shepley does not know.`
+        : did.p.action === "reply_only"
+          ? "A reply was written. Shepley changed nothing on an order."
+          : done(did.p, await currencyOf(tx)),
     order: number
       ? {
           number,
@@ -87,8 +98,8 @@ export function Blanked({
     <>
       <h1 className="mt-2 text-2xl font-semibold">{title}</h1>
       <p className="mt-2 max-w-prose">
-        The customer&rsquo;s name, address and messages were deleted on{" "}
-        {blankedOn}.
+        The customer&rsquo;s name, address and messages were deleted from this
+        case on {blankedOn}.
       </p>
       <dl className="-mx-4 mt-6 grid gap-x-6 gap-y-5 border-y border-line bg-paper px-4 py-5 sm:mx-0 sm:grid-cols-2 sm:rounded-sm sm:border-x sm:px-6">
         <Fact name="What was done">{done}</Fact>

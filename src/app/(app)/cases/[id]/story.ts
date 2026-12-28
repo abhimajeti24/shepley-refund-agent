@@ -99,7 +99,7 @@ export function done(
   }[p.action];
 }
 
-export const outcomes = {
+const outcomes = {
   pending: "Carrying it out",
   in_doubt: "It may not have gone through. A person must check the shop.",
   refused: "The shop couldn't carry it out",

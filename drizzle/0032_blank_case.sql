@@ -14,8 +14,9 @@ CREATE POLICY blanking ON stores FOR SELECT TO CURRENT_USER
 CREATE POLICY blanking ON executions FOR SELECT TO CURRENT_USER
   USING (workspace_id = current_setting('app.workspace_id', true));
 --> statement-breakpoint
-CREATE POLICY blanking ON shop_actions FOR SELECT TO CURRENT_USER
-  USING (workspace_id = current_setting('app.workspace_id', true));
+CREATE POLICY blanking ON shop_actions TO CURRENT_USER
+  USING (workspace_id = current_setting('app.workspace_id', true))
+  WITH CHECK (workspace_id = current_setting('app.workspace_id', true));
 --> statement-breakpoint
 CREATE POLICY blanking ON cases TO CURRENT_USER
   USING (workspace_id = current_setting('app.workspace_id', true))
@@ -54,6 +55,8 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = ''
 AS $$
 DECLARE
   ws text := current_setting('app.workspace_id', true);
+  held text[];
+  gone text[];
 BEGIN
   -- First, and for everything below: whoever is adding to this case is waited
   -- for, and whoever comes now waits for this. Each statement after it sees
@@ -94,7 +97,12 @@ BEGIN
       ELSE '{}'
     END
     WHERE workspace_id = ws AND case_id = which;
-  UPDATE public.proposals SET reply = ''
+  -- The model fills the clauses, and could have put the customer's words there. An
+  -- item is only ever stored when the order has it, see checkProposal.
+  UPDATE public.proposals SET reply = '', clauses = (
+      SELECT coalesce(jsonb_agg(c.word ORDER BY c.place), '[]')
+      FROM jsonb_array_elements_text(clauses) WITH ORDINALITY c (word, place)
+      WHERE c.word ~ '^\d{1,2}\.\d{1,2}$')
     WHERE workspace_id = ws AND case_id = which;
   UPDATE public.decisions d SET reason = NULL
     FROM public.asks a
@@ -109,10 +117,21 @@ BEGIN
 
   -- Whoever has no case left that is not blanked. Not only this one's customer:
   -- a copy that finds nobody at Shopify any more takes the customer off a case,
-  -- and that case can still rest on an order of theirs.
-  WITH gone AS (
-    UPDATE public.shop_customers c SET name = '', email = '', copied_at = NULL
+  -- and that case can still rest on an order of theirs. They are locked first, in
+  -- one order, which waits for a copy that is storing one of them for a new case.
+  -- The next statement sees what it stored, and decides.
+  held := ARRAY(
+    SELECT c.id FROM public.shop_customers c
       WHERE c.workspace_id = ws AND (c.name <> '' OR c.email <> '')
+        AND NOT EXISTS (
+          SELECT FROM public.cases k
+          WHERE k.workspace_id = ws AND k.customer_id = c.id
+            AND k.blanked_at IS NULL)
+      ORDER BY c.id
+      FOR UPDATE);
+  WITH blank AS (
+    UPDATE public.shop_customers c SET name = '', email = '', copied_at = NULL
+      WHERE c.workspace_id = ws AND c.id = ANY (held)
         AND NOT EXISTS (
           SELECT FROM public.cases k
           WHERE k.workspace_id = ws AND k.customer_id = c.id
@@ -130,8 +149,20 @@ BEGIN
               WHERE a.workspace_id = ws AND k.blanked_at IS NULL
                 AND a.facts->>'orderNumber' IS NOT NULL))
       RETURNING c.id)
-  DELETE FROM public.shop_orders o USING gone
-    WHERE o.workspace_id = ws AND o.customer_id = gone.id
+  SELECT array_agg(id) INTO gone FROM blank;
+
+  -- An order stays as the record of what a case did. A refund that the shop made
+  -- itself in Shopify has no case, and goes with its order. Both come back with
+  -- the next copy, should the customer write again.
+  DELETE FROM public.shop_actions a USING public.shop_orders o
+    WHERE a.workspace_id = ws AND o.workspace_id = ws AND o.id = a.order_id
+      AND o.customer_id = ANY (gone)
+      AND NOT EXISTS (
+        SELECT FROM public.shop_actions d
+        WHERE d.workspace_id = ws AND d.order_id = o.id
+          AND d.case_id IS NOT NULL);
+  DELETE FROM public.shop_orders o
+    WHERE o.workspace_id = ws AND o.customer_id = ANY (gone)
       AND NOT EXISTS (
         SELECT FROM public.shop_actions a
         WHERE a.workspace_id = ws AND a.order_id = o.id);

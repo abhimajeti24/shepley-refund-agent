@@ -62,7 +62,7 @@ export async function closeShop(userId: string): Promise<void> {
   const left = await leftOf(userId);
   if (!left) return;
   await wakeAll(left.hooks);
-  await forget(userId);
+  await forget(userId, left);
 }
 
 /**
@@ -107,9 +107,10 @@ async function wakeStep(id: string) {
 }
 
 /**
- * Does all that is left of a deletion, and then forgets it. A run that still
- * goes is cancelled: its shop is gone, or its customer's words are, so it has
- * nothing to finish.
+ * Does all that is left of a deletion, and then forgets it. What `runLeft` adds
+ * meanwhile stays written down, and the next sweep does all of it again. A run
+ * that still goes is cancelled: its shop is gone, or its customer's words are, so
+ * it has nothing to finish.
  */
 export async function finishClosing(id: string): Promise<void> {
   "use step";
@@ -134,7 +135,7 @@ export async function finishClosing(id: string): Promise<void> {
   const found = await unwritten(left.hooks, failed);
   await erase([...left.runIds, ...found], failed);
   if (failed.length) throw toThrow(failed);
-  await forget(id);
+  await forget(id, left);
 }
 
 /**
@@ -394,8 +395,18 @@ const leftOf = async (id: string) => {
     .catch(dropData);
   return found;
 };
-const forget = (id: string) =>
-  authDb.delete(closing).where(eq(closing.id, id)).catch(dropData);
+/** Forgets what was read, and nothing that was written down since. */
+const forget = (id: string, read: { hooks: string[]; runIds: string[] }) =>
+  authDb
+    .delete(closing)
+    .where(
+      and(
+        eq(closing.id, id),
+        eq(closing.hooks, read.hooks),
+        eq(closing.runIds, read.runIds),
+      ),
+    )
+    .catch(dropData);
 
 /** `deleteRuns` takes no more at once, and the host is not asked for more either. */
 const AT_ONCE = 100;

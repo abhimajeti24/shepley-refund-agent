@@ -105,7 +105,7 @@ const nothingOf = (who: Someone, text: string) => {
   for (const words of [...Object.values(who), "null", "undefined"])
     expect(text).not.toContain(words);
 };
-const GONE = `The customer's name, address and messages were deleted on ${day(new Date())}.`;
+const GONE = `The customer's name, address and messages were deleted from this case on ${day(new Date())}.`;
 
 describe("the page of the case", () => {
   test("it says when it closed, what was done, on which order, who approved it, and that the rest is deleted", async () => {
@@ -161,11 +161,15 @@ describe("the page of the case", () => {
     await owner.query("delete from shop_actions where workspace_id = $1", [ws]);
     await blank(ws);
     const page = await casePage();
-    expect(page.text).toContain("Replied without changing anything");
+    // Staff pass the reply on. Whether they did is not known here.
+    expect(page.text).toContain(
+      "A reply was written. Shepley changed nothing on an order.",
+    );
+    expect(page.text).not.toMatch(/Replied/);
     expect(page.text).not.toContain("1007");
   });
 
-  test("a person took it over: it says so, and that nothing was done here", async () => {
+  test("a person took it over: it says so, and claims nothing of what they did", async () => {
     const { ws, me } = await store();
     await caseOf(owner, ws, someone(), { state: "taken_over", at: ENDED });
     await said("take_over", me.userId);
@@ -174,7 +178,10 @@ describe("the page of the case", () => {
     await blank(ws);
     const page = await casePage();
     expect(page.title).toBe(`Case taken over on ${day(ENDED)}`);
-    expect(page.text).toContain("Nothing was changed on an order");
+    expect(page.text).toContain(
+      "Shepley changed nothing on an order. A person took the case over to finish it.",
+    );
+    expect(page.text).not.toContain("Nothing was changed");
     expect(page.text).toContain(`Taken over by You, ${day(ENDED)}`);
     expect(page.text).toContain(GONE);
   });
@@ -192,12 +199,29 @@ describe("the page of the case", () => {
     );
     await blank(ws);
     const page = await casePage();
-    expect(page.title).toBe("Case taken over");
+    // Nor that anybody took it over.
+    expect(page.title).toBe("Case not finished by Shepley");
     expect(page.text).toContain(
-      "It may not have gone through. A person must check the shop.",
+      "The refund may or may not have gone through. Shepley does not know.",
     );
+    expect(page.text).not.toMatch(/person|taken over/i);
     expect(page.text).not.toContain("Refunded $24.00");
     expect(page.text).toContain(GONE);
+  });
+
+  test("the store left before anybody decided: nobody is said to have finished it", async () => {
+    const { ws } = await store({ removed_at: hoursAgo(49) });
+    await caseOf(owner, ws, someone(), {
+      state: "taken_over",
+      at: hoursAgo(60),
+    });
+    for (const table of ["decisions", "shop_actions", "executions"])
+      await owner.query(`delete from ${table} where workspace_id = $1`, [ws]);
+    await blank(ws);
+    const page = await casePage();
+    expect(page.title).toBe("Case not finished by Shepley");
+    expect(page.text).toContain("Shepley changed nothing on an order.");
+    expect(page.text).not.toMatch(/person|taken over/i);
   });
 });
 

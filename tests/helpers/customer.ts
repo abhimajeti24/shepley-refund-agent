@@ -113,7 +113,7 @@ export async function caseOf(
       });
       await add("shop_order_lines", {
         ...order,
-        id: `l${number}`,
+        id: `${number}01`,
         product_id: `p-${customer}`,
         quantity: 1,
         unit_cents: 2400,
@@ -145,9 +145,10 @@ export async function caseOf(
     case_id: id,
     action: "refund",
     order_number: order,
-    lines: json(order ? [{ lineId: `l${order}`, quantity: 1 }] : []),
+    lines: json(order ? [{ lineId: `${order}01`, quantity: 1 }] : []),
     amount_cents: 2400,
-    clauses: json(["4.1"]),
+    // The model fills this, and nothing checks what before it is stored.
+    clauses: json(["4.1", all]),
     hash: "x",
     created_at: at,
   };

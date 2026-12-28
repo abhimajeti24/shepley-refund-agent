@@ -1,7 +1,8 @@
 import { asc } from "drizzle-orm";
 import { describe, expect, test } from "vitest";
+import { runTool } from "@/agent/tools";
 import { withWorkspace } from "@/db/client";
-import { cases, shopActions, shopOrders } from "@/db/schema";
+import { cases, proposals, shopActions, shopOrders } from "@/db/schema";
 import { checkProposal, type Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { type Setup, shop } from "./helpers/shop";
@@ -230,6 +231,35 @@ describe.concurrent("what a shop's own system would refuse", () => {
     const after = await look(ws);
     expect(after).toEqual(before);
     expect(after.actions).toEqual([]);
+  });
+
+  // `lines` stays when a customer's words are deleted from a case. So no words
+  // may ever get in. Whoever saves a draft asks this first.
+  test("words of the customer cannot stand where an item's id does, whatever the action", async () => {
+    const ws = await shop();
+    const words = { lineId: "Mara says it came torn", quantity: 1 };
+    for (const [action, amountCents] of [
+      ["refund", 2400],
+      ["replacement", null],
+      ["return_label", null],
+      ["store_credit", 500],
+      ["cancel_order", 2400],
+      ["reply_only", null],
+    ] as const)
+      for (const lines of [[words], [...refundHat.lines, words]]) {
+        const draft = { ...refundHat, action, amountCents, lines };
+        expect(await check(ws, draft)).toEqual({
+          ok: false,
+          problem: expect.stringMatching(/^Extra lines|is not in order/),
+        });
+        const said = await withWorkspace(ws, (tx) =>
+          runTool(tx, "case1", "propose", draft, new Date()),
+        );
+        expect(said.isError).toBe(true);
+      }
+    expect(
+      await withWorkspace(ws, (tx) => tx.select().from(proposals)),
+    ).toEqual([]);
   });
 
   test("the model cannot point at another customer's order", async () => {

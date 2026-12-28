@@ -1,5 +1,5 @@
 import { inspect } from "node:util";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -230,6 +230,29 @@ describe("the first copy", () => {
     const error = await errorOf(copyFor(s.workspaceId, "case_none"));
     expect(error.message).toMatch(/no such case/);
     expect(s.it.calls).toEqual([]);
+  });
+
+  test("an order the shop refunded itself goes when its customer does, and a later ticket brings both back", async () => {
+    const order = orderAtShopify();
+    refundAt(order, "23.33", 1);
+    const s = await store(order);
+    await s.copy();
+    const before = await rowsIn(s);
+    expect(before.shop_actions).toHaveLength(1);
+    await owner.query(
+      "update cases set state = 'closed', created_at = now() - interval '91 days' where id = $1",
+      [s.caseId],
+    );
+    const { rows } = await withWorkspace(s.workspaceId, (tx) =>
+      tx.execute(sql`select blank_case(${s.caseId}) as done`),
+    );
+    expect(rows).toEqual([{ done: true }]);
+    const gone = await rowsIn(s);
+    expect([gone.shop_orders, gone.shop_actions]).toEqual([[], []]);
+
+    const again = await ticketFrom(s, "mara@example.com");
+    expect(await copyFor(s.workspaceId, again)).toBe("copied");
+    expect(await rowsIn(s)).toEqual(before);
   });
 
   test("a case whose customer's words were deleted asks nobody", async () => {
