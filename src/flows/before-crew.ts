@@ -17,8 +17,8 @@ const yours = (
 ): Question => ({ proposalId: null, rule, question, found, wouldDo: "" });
 
 /**
- * What goes to a person when Shopify could not be asked, or null when it was.
- * Throws when it did not answer, so that the step tries again, until its last
+ * What goes to a person when the orders could not be copied, or null when they
+ * were. Throws when trying again may help, so that the step does, until its last
  * try.
  */
 function notCopied(
@@ -36,7 +36,10 @@ function notCopied(
     throw new RetryableError("The orders could not be copied", {
       retryAfter: "30s",
     });
-  return yours("shopify_down", "Shopify didn't answer, so this one is yours.");
+  return yours(
+    "shopify_down",
+    "I couldn't copy the orders from Shopify, so this one is yours.",
+  );
 }
 
 /**

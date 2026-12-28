@@ -31,8 +31,9 @@ export const forgetRazorpay = () => forget("RAZORPAY_");
 export const forgetShopify = () => forget("SHOPIFY_");
 
 /**
- * Why pnpm test:shopify asks nothing, and what to do about it. It names no store. Null
- * when it may ask the first thing: whether the store is a development store.
+ * Why pnpm test:shopify asks nothing, and what to do about it. It names no
+ * store. Null when it may ask the first thing: whether the store is a development
+ * store.
  */
 export function whyNoStore(settings: NodeJS.ProcessEnv): string | null {
   const names = ["SHOPIFY_TEST_STORE", "SHOPIFY_APPS", "SHOPIFY_TOKEN_KEY"];

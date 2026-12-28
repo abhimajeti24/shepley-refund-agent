@@ -21,7 +21,7 @@ import { openTicket } from "@/api/tickets";
 import AskPage from "@/app/(app)/asks/[id]/page";
 import { Desk } from "@/app/(app)/asks/keys";
 import AsksPage from "@/app/(app)/asks/page";
-import { story } from "@/app/(app)/cases/[id]/story";
+import { askedAbout, story } from "@/app/(app)/cases/[id]/story";
 import { POST as webhook } from "@/app/api/shopify/webhooks/route";
 import {
   type Choice,
@@ -31,9 +31,10 @@ import {
   openAsk,
 } from "@/asks/asks";
 import { onFreshOrder } from "@/asks/fresh";
+import { askMail } from "@/asks/mail";
 import { askDetail, openAsks } from "@/asks/queries";
 import { inWords, orderChanged, questionFor } from "@/asks/question";
-import { askWords } from "@/asks/words";
+import { askWords, reasonWords } from "@/asks/words";
 import type { Member } from "@/auth/guard";
 import type { CrewSignals } from "@/crew/run";
 import { type Tx, withWorkspace } from "@/db/client";
@@ -416,7 +417,10 @@ describe("before the crew", () => {
     expect(Math.abs(wait - 30_000)).toBeLessThan(2_000);
     expect(error.cause).toBeUndefined();
     expect(await s.before(true)).toEqual(
-      yours("shopify_down", "Shopify didn't answer, so this one is yours."),
+      yours(
+        "shopify_down",
+        "I couldn't copy the orders from Shopify, so this one is yours.",
+      ),
     );
     expect(await s.before(true)).toBeNull();
     expect(inspect(printed)).toContain("Shopify answered 503");
@@ -428,6 +432,22 @@ describe("before the crew", () => {
     await expect(s.before()).rejects.toMatchObject({ name: "RetryableError" });
     expect(await s.before(true)).toMatchObject({ rule: "shopify_down" });
     expect(inspect(printed)).toContain("another currency");
+    // It did answer, and trying again does not help: no words say otherwise.
+    s.it.currency = "USD";
+    await s.copy();
+    const drafted = await ask(s, reply);
+    s.it.currency = "INR";
+    const said = [
+      (await s.before(true))?.question,
+      await s.answer(drafted.id, drafted.approve),
+      reasonWords.shopify_down,
+      askedAbout.shopify_down,
+      askMail({ id: "a", rule: "shopify_down" }, null, "first").text,
+    ];
+    expect(JSON.stringify(said)).not.toMatch(/didn't answer|no answer/);
+    expect(said[1]).toMatchObject({
+      problem: expect.stringContaining("or take this case over"),
+    });
     s.it.currency = "USD";
     // An amount that no row can hold: Postgres quotes it.
     s.it.orders = [
@@ -908,7 +928,10 @@ describe("nothing but a reply, and only by a person", () => {
     };
     s.it.next = [503];
     expect(await send(true)).toEqual({
-      ...yours("shopify_down", "Shopify didn't answer, so this one is yours."),
+      ...yours(
+        "shopify_down",
+        "I couldn't copy the orders from Shopify, so this one is yours.",
+      ),
       ...kept,
     });
     s.it.denied = ["customerByIdentifier"];
@@ -1231,7 +1254,7 @@ describe("why a question was asked, in the history of its case", () => {
       ),
     ).toEqual([
       "Asked: a person approves everything in a real shop",
-      "Asked: Shopify didn't answer",
+      "Asked: the orders could not be copied from Shopify",
       "Asked: Shopify no longer lets it in",
       "Asked: the shop couldn't carry it out",
     ]);
@@ -1269,7 +1292,7 @@ describe("why a question was asked, in the history of its case", () => {
 
 describe("when a person answers", () => {
   const down =
-    "Shopify didn't answer, so nothing was decided. Try again in a minute.";
+    "The orders could not be copied from Shopify, so nothing was decided. Try again in a minute, or take this case over.";
   const gone =
     "Shopify no longer lets Shepley in, so the order can't be checked. Take this case over.";
   const refusedWith = (problem: string) => ({
@@ -1463,7 +1486,8 @@ describe("the page of a question", () => {
       toFake: ["Date"],
     });
   }
-  const DOWN = "Shopify didn't answer, so the order below may be out of date.";
+  const DOWN =
+    "The orders could not be copied from Shopify, so the order below may be out of date.";
   const GONE =
     "Shopify no longer lets Shepley in. The order below is from the last copy.";
   const CHANGED = "The order changed since this was asked:";

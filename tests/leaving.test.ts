@@ -309,6 +309,28 @@ describe("the screens", () => {
     expect((await page(Account)).split(said)).toHaveLength(times + 1);
   });
 
+  test.each([
+    ["connected_at = now()", true],
+    ["connected_at = now(), lost_at = now()", true],
+    // It is gone there, or never was.
+    ["connected_at = now(), removed_at = now()", false],
+    ["connected_at = null", false],
+  ])("a store whose row says %s: whether its app stays in Shopify", async (set, stays) => {
+    const { ws } = await signedIn();
+    await owner.query(
+      "insert into stores (workspace_id, address) values ($1, $2)",
+      [ws, `example-store-${ws.slice(3)}.myshopify.com`],
+    );
+    await owner.query(`update stores set ${set} where workspace_id = $1`, [ws]);
+    const shown = await page(Account);
+    expect(shown).toContain("This can’t be undone.");
+    expect(
+      shown.includes(
+        "This can’t be undone. The app stays in Shopify, so remove it there too.",
+      ),
+    ).toBe(stays);
+  });
+
   test("an admin finds it last, with the name as it is", async () => {
     await signedIn();
     const shown = await page(Account);
@@ -323,6 +345,7 @@ describe("the screens", () => {
     expect(part).toMatch(/<h3[^>]*>Delete this account and workspace<\/h3>/);
     expect(part).toContain(WARNING);
     expect(part).not.toContain("Team");
+    expect(part).not.toContain("Shopify");
     expect(part.split(/<[^>]+>/).join("")).toContain(`${LABEL}${NAME}`);
     // Two spaces look like one otherwise.
     expect(part).toMatch(new RegExp(`whitespace-pre-wrap[^>]*>${NAME}<`));

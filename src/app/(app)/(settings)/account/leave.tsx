@@ -15,6 +15,7 @@ export function Leave({
   userId,
   workspace,
   team,
+  installed,
   fresh,
 }: {
   /** Whose screen this is. */
@@ -23,6 +24,8 @@ export function Leave({
   workspace: string;
   /** Whether it is on Team. */
   team: boolean;
+  /** Whether it is of a store that may still have our app. */
+  installed: boolean;
   /** Whether the sign-in is recent enough to delete it. */
   fresh: boolean;
 }) {
@@ -47,6 +50,7 @@ export function Leave({
         Its orders, cases, answers, keys and settings are deleted, and so is
         your sign-in. Anyone else in the workspace loses it too, and keeps their
         account. {team && "Team ends at once too. "}This can&rsquo;t be undone.
+        {installed && " The app stays in Shopify, so remove it there too."}
       </p>
       {fresh ? (
         <DeleteAll userId={userId} workspace={workspace} warning={warning} />

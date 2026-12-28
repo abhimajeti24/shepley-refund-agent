@@ -695,6 +695,15 @@ test("what leaves the app names the currency beside the amounts", async () => {
   for await (const part of exportOf(member, new Date())) parts.push(part);
   const file = parts.join("");
   expect(JSON.parse(file).currency).toBe("INR");
+  // The amounts of version 0 were chosen in dollars, and never held here.
+  expect(JSON.parse(file).limits).toEqual([
+    {
+      version: 0,
+      limits: { ...defaultLimits, unset: true },
+      by: "Shepley",
+      createdAt: null,
+    },
+  ]);
   expect(file).toContain("Refund ₹12,34,567.50 on order 10001?");
   expect(file).not.toContain("$");
   expect(await inShop((tx) => apiCase(tx, "case1"))).toMatchObject({
