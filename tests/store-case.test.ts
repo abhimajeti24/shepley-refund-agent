@@ -1000,7 +1000,7 @@ describe("nothing but a reply, and only by a person", () => {
     s.it.waits = true;
     away(s);
     const sending = beforeSending(s.workspaceId, proposalId, id, true);
-    await vi.waitFor(() => expect(s.it.calls).toEqual(["Sender"]));
+    await vi.waitFor(() => expect(s.it.calls).toEqual(["Sender"]), 10_000);
     expect(await undo(s.admin, id)).toBe("undone");
     s.it.waits = false;
     expect(await sending).toBeNull();

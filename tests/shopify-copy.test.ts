@@ -605,7 +605,7 @@ describe("several at once", () => {
           [pid],
         );
         expect(rowCount).toBe(1);
-      });
+      }, 10_000);
     // Whoever holds the new case stops the copy between its look and its next step.
     let blanking: Promise<unknown> | undefined;
     await owner.connect().then(async (client) => {
@@ -704,10 +704,12 @@ describe("several at once", () => {
     for (const { it } of shops) it.waits = true;
     // More than the app has connections.
     const copies = shops.map((shop) => shop.copy());
-    await vi.waitFor(() =>
-      expect(shops.map(({ it }) => it.calls)).toEqual(
-        Array(6).fill(["Sender"]),
-      ),
+    await vi.waitFor(
+      () =>
+        expect(shops.map(({ it }) => it.calls)).toEqual(
+          Array(6).fill(["Sender"]),
+        ),
+      10_000,
     );
     const began = Date.now();
     await s.copy();

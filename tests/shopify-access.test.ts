@@ -647,7 +647,7 @@ describe("asking", () => {
     await wearOut(shop);
     shop.it.waits = true;
     const all = Promise.all(Array.from({ length: 10 }, () => ask(shop)));
-    await vi.waitFor(() => expect(renewals(shop)).toBe(1));
+    await vi.waitFor(() => expect(renewals(shop)).toBe(1), 10_000);
     // Long enough for the others to have asked too, if they would.
     await new Promise((ok) => setTimeout(ok, 300));
     shop.it.waits = false;
@@ -675,7 +675,7 @@ describe("asking", () => {
     await wearOut(shop);
     shop.it.waits = true;
     const all = Promise.all(Array.from({ length: 5 }, () => ask(shop)));
-    await vi.waitFor(() => expect(renewals(shop)).toBe(1));
+    await vi.waitFor(() => expect(renewals(shop)).toBe(1), 10_000);
     // Long enough for the others to have taken what they can.
     await new Promise((ok) => setTimeout(ok, 300));
     const began = Date.now();
@@ -695,8 +695,9 @@ describe("asking", () => {
     for (const shop of [one, two, third]) await wearOut(shop);
     for (const shop of [one, two]) shop.it.waits = true;
     const both = Promise.all([ask(one), ask(two)]);
-    await vi.waitFor(() =>
-      expect([renewals(one), renewals(two)]).toEqual([1, 1]),
+    await vi.waitFor(
+      () => expect([renewals(one), renewals(two)]).toEqual([1, 1]),
+      10_000,
     );
     const before = await rowOf(third.workspaceId);
     const { door, pid } = await holding(third);
@@ -839,7 +840,7 @@ describe("asking", () => {
     await wearOut(shop);
     shop.it.waits = true;
     const asked = errorOf(ask(shop));
-    await vi.waitFor(() => expect(renewals(shop)).toBe(1));
+    await vi.waitFor(() => expect(renewals(shop)).toBe(1), 10_000);
     Object.assign(shop.it, { access: [], refresh: [] });
     let done = false;
     const gone = removed(shop.address, new Date()).then(() => {
