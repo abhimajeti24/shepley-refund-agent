@@ -19,8 +19,10 @@ import {
 } from "@/db/schema";
 import { caseFlow, handOverStep } from "@/flows/case";
 import { answerAsk, undo } from "@/flows/start";
+import { offRecord } from "@/gate/record";
 import { moment } from "@/lib/format";
 import { type Proposal, settledByOrder } from "@/shop/actions";
+import { bookOf } from "@/shop/book";
 import { execute } from "@/shop/executor";
 import { noteOf } from "@/shopify/act";
 import { copyFor } from "@/shopify/copy";
@@ -42,6 +44,7 @@ const {
   refundHat,
   reply,
   shopify,
+  soon,
   step,
   stops,
   store,
@@ -422,6 +425,18 @@ describe("the question", () => {
     expect(ask.found.join("\n")).not.toContain("refunded in all");
   });
 
+  test("Shopify that keeps them waiting: the question comes all the same", async () => {
+    soon();
+    const s = await store(plain());
+    const { askId } = await doubted(s, refundHat, async (id) => {
+      await sent(s, 60, "in_doubt")(id);
+      s.it.held = ["Acted"];
+    });
+    s.it.held = [];
+    const { ask } = await detailOf(s, askId);
+    expect(ask.found.join("\n")).toMatch(/but Shopify didn't answer\./);
+  });
+
   test("a store that sells in rupees", async () => {
     const s = await store(inRupees(plain()), "INR");
     const { found: said } = await found(refundHat, () => {}, s);
@@ -584,6 +599,8 @@ describe("the answers", () => {
       { choice: "decline", reason: "Look again." },
     ] satisfies Choice[])
       expect(await s.answer(id, c), c.choice).toEqual(NOT_YET);
+    // Shopify is not even asked first, as for a yes that could count.
+    expect(s.it.calls).toEqual([]);
     expect(await decisionOf(s, id)).toBeUndefined();
     expect(await s.look()).toMatchObject({
       state: "waiting",
@@ -743,6 +760,48 @@ describe("the answers", () => {
       const settled = await s.in((tx) => settledByOrder(tx, [order]));
       expect(settled.get(order)?.get("100702")).toBe(1);
       expect((await s.look()).refundedInCopy).toBe(2333);
+      // What the gate says of the order counts it once as well.
+      giveBack(s.order, 1000, ["SUCCESS"], []);
+      await s.copy();
+      const why = await s.in(async (tx) =>
+        offRecord(
+          tx,
+          s.caseId,
+          { ...refundHat, lines: [{ lineId: "100701", quantity: 1 }] },
+          null,
+          [],
+          await bookOf(tx, s.caseId),
+        ),
+      );
+      expect(why).toMatch(/^\$33\.33 was already refunded on this order, for/);
+    });
+
+    test("two that stand twice, and a cancellation of the rest that no copy has: all of the money counts", async () => {
+      const s = await store(packing());
+      const other = await s.ticket();
+      await copyFor(s.workspaceId, other);
+      const tent = await asking(s, {
+        ...refundHat,
+        lines: [{ lineId: "100701", quantity: 1 }],
+        amountCents: 9339,
+      });
+      await s.answer(tent.id, { choice: "went_out" });
+      giveBack(
+        s.order,
+        9339,
+        ["SUCCESS"],
+        [{ lineId: "100701", quantity: 1 }],
+        tent.note,
+      );
+      await s.copy();
+      await copyFor(s.workspaceId, other);
+      const rest = await asking(
+        s,
+        { ...cancelIt, amountCents: 14886 - 9339 },
+        { about: other },
+      );
+      await s.answer(rest.id, { choice: "went_out" });
+      await counts(s, 2, 14886);
     });
 
     test("a refund of another amount is not taken for it", async () => {
