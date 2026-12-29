@@ -6,13 +6,7 @@ import {
   WorkflowRunNotFoundError,
 } from "workflow/errors";
 import { openCase } from "@/agent/cases";
-import {
-  type Choice,
-  decide,
-  NOT_YET,
-  STOPPED,
-  undoDecision,
-} from "@/asks/asks";
+import { type Choice, decide, STOPPED, undoDecision } from "@/asks/asks";
 import { stillWaits } from "@/asks/queries";
 import { AuthError, type Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
@@ -25,7 +19,7 @@ import { logError } from "@/lib/log";
 import { allows, inForce, matches } from "@/memory/answers";
 import { everUsed } from "@/memory/queries";
 import { type QuestionFacts, raises } from "@/memory/questions";
-import { canDo } from "@/shop/actions";
+import { doneByHand } from "@/shop/by-hand";
 import { builtIn } from "@/shop/policy";
 import { placeOrder } from "@/shop/scenario";
 import { siteStopped } from "@/shop/site-stop";
@@ -310,7 +304,8 @@ export async function comesNext(tx: Tx, member: Member, now = new Date()) {
 /**
  * Copies the order from Shopify once more before a person's yes to it counts.
  * Gives why it cannot be checked, or null. A reply they wrote rests on their own
- * word, and an ask that no longer waits is turned away without this.
+ * word, as does what staff did in Shopify themselves, and an ask that no longer
+ * waits is turned away without this.
  */
 async function recheck(
   { workspaceId, role }: Member,
@@ -333,10 +328,10 @@ async function recheck(
     return found && { ...found, stopped: await siteStopped(tx) };
   });
   if (!waiting) return null;
-  // Both said before Shopify is asked, as its answer would change nothing.
-  if (waiting.stopped) return STOPPED;
   const action = c.choice === "change" ? c.proposal.action : waiting.action;
-  if (action && !canDo(action)) return NOT_YET;
+  if (action && doneByHand(action)) return null;
+  // Said before Shopify is asked, as its answer would change nothing.
+  if (waiting.stopped) return STOPPED;
   // Outside of any transaction: Shopify can take its time.
   const copied = await tryCopy(workspaceId, waiting.caseId);
   if (copied === "down")

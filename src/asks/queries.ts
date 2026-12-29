@@ -274,6 +274,8 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
     order,
     /** What every amount of it is in. */
     currency: currencyIn(store),
+    /** Whether it is about a connected store, where staff do some things themselves. */
+    inStore: store !== null,
     /**
      * What is not as it was when this was asked, while it waits. Null in a sample
      * shop, where only Shepley changes an order.

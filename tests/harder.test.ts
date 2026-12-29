@@ -84,7 +84,7 @@ async function told(t: Trace): Promise<Told> {
         open,
       },
       [],
-      "USD",
+      null,
     );
   const crew = crewRows(builtIn);
   const rows = t.events.flatMap((e) => {

@@ -12,13 +12,15 @@ import {
 } from "@/db/schema";
 import { atVolume, movesMoney } from "@/gate/gate";
 import { currentLimits } from "@/gate/limits";
-import { canDo, examine, type StoredProposal } from "./actions";
+import { examine, type StoredProposal } from "./actions";
+import { doneByHand } from "./by-hand";
 import {
   executeInStore,
   type Outcome,
   outcome,
   replyInStore,
   type State,
+  writeDown,
 } from "./in-store";
 import { type Provider, sampleShopProvider } from "./provider";
 import { siteStopped } from "./site-stop";
@@ -107,11 +109,13 @@ async function pastVolume(tx: Tx, caseId: string): Promise<boolean> {
  * What the gate let through alone is also refused past the shop's volume.
  * What did not go out stays so until a person approves it again.
  * In a real shop nothing goes out without a person's approval of this very one:
- * whoever calls this, the rest is refused, and so is what `canDo` does not name.
+ * whoever calls this, the rest is refused.
  * There a reply is held against its order too, as the shop's staff can change it.
  * Nor is anything of one claimed while the owner of the site has stopped them
  * all. What has ended is still told as it ended, and what may have reached
  * Shopify is looked up all the same.
+ * What staff did in Shopify themselves is only written down, whatever its order
+ * is like by now. That stop does not hold it, since nothing leaves.
  * Throws when the caller should try again: the action surely did not happen, or
  * in a store nobody can say yet. On the `lastTry` that is in doubt.
  */
@@ -136,7 +140,8 @@ export async function execute(
       .where(eq(cases.id, p.caseId))
       .for("update");
     const store = (await storeOf(tx)) !== null;
-    const siteStop = store && (await siteStopped(tx));
+    const byHand = store && doneByHand(p.action);
+    const siteStop = store && !byHand && (await siteStopped(tx));
     const approved = store && (await approvedOn(tx, askId, proposalId));
     const [mine] = await tx
       .select({
@@ -149,7 +154,7 @@ export async function execute(
     // Whatever holds now, it may have gone out before, and Shopify knows.
     if (store && mine?.state === "pending" && mine.sentAt)
       return { p, id: mine.id, fresh: false, store, approved };
-    if (store && !siteStop && !(canDo(p.action) && approved)) return "refused";
+    if (store && !siteStop && !approved) return "refused";
     const again =
       mine && askId ? await approvedSince(tx, mine.id, askId) : false;
     if (mine && mine.state !== "pending" && !again) return outcome(mine.state);
@@ -216,6 +221,7 @@ export async function execute(
       proposalId,
       state: "pending",
     });
+    if (byHand) return writeDown(tx, { p, id, askId, approved });
     return { p, id, fresh: true, store, approved };
   });
   if (typeof claim === "string") return claim;

@@ -23,7 +23,8 @@ export const leftOfLine = (
 ) =>
   order.status === "cancelled"
     ? 0
-    : line.quantity - (settled.get(line.id) ?? 0);
+    : // In a store staff can send the same item again twice, with their own hands.
+      Math.max(0, line.quantity - (settled.get(line.id) ?? 0));
 
 /** The most an action may move on an order, in cents. */
 export const mostCents = (

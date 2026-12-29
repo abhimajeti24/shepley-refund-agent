@@ -456,7 +456,7 @@ describe("the Privacy page", () => {
     ]);
     for (const said of [
       "Guests get no mail.",
-      `If there is a draft, it says what ${product.name} would do, and the amount, if money moves.`,
+      `If there is a draft, it says what would be done, and the amount, if money moves.`,
       "It does not name the customer or the order, or quote the message.",
       "The site keeps whether you want these mails. For each one it keeps whom it was for, which question it was about, whether it was the first or the reminder, and when the site set out to send it. This is deleted with the workspace.",
       "It gets your address and the text, and keeps sent mail for 30 days, also when you delete your account before that.",

@@ -11,7 +11,8 @@ import { Button } from "@/components/button";
 import { actionNames, centsIn, didWhat, money, passesOn } from "@/lib/format";
 import type { After } from "@/memory/save";
 import type { Proposal } from "@/shop/actions";
-import { takesAmount, takesLines } from "@/shop/left";
+import { doneByHand, firstInShopify } from "@/shop/by-hand";
+import { mostCents, ruledOut, takesAmount, takesLines } from "@/shop/left";
 import type { Currency } from "@/shop/store";
 import { SavePanel } from "../answers/answer-form";
 import { ifLost, noReply } from "../answers/buttons";
@@ -64,13 +65,47 @@ function inWords(p: Proposal, cardLast4: string | null, currency: Currency) {
   }[p.action];
 }
 
+/**
+ * What a person reads above "Done in Shopify", before they go and do it. What
+ * the server would refuse after that is said here instead.
+ */
+function beforeDone(
+  p: Proposal,
+  /** The order that it was changed for. What was asked fitted its own. */
+  order: Pick<OwnOrder, "status" | "totalCents" | "refundedCents"> | null,
+  { filled, again }: { filled: boolean; again: boolean },
+  currency: Currency,
+) {
+  if (!doneByHand(p.action)) return null;
+  const most = order && mostCents(order, p.action);
+  if (most !== null && (p.amountCents ?? 0) > most)
+    return `At most ${money(most, currency)} can be given, which is what the order cost.`;
+  if (!filled)
+    return "Fill this in first. Then do it in Shopify and press this.";
+  return (
+    (order && ruledOut(order, p.action)) ??
+    firstInShopify(p.action, amountOf(p, currency), again)
+  );
+}
+
 function going(
   { askId, caseId }: { askId: string; caseId: string },
   p: Proposal,
   arrived: Arrival,
   currency: Currency,
+  byStaff: boolean,
 ): Going {
   const amount = amountOf(p, currency);
+  // Staff who typed the ticket in also send its reply.
+  const copyFrom = arrived === "typed" && caseId;
+  if (byStaff)
+    return {
+      askId,
+      doing: "Closing the case",
+      stopped: "Take it back in Shopify too.",
+      late: "Too late to undo.",
+      copyFrom,
+    };
   const [doing, stopped] = {
     refund: [`Refunding ${amount}`, "Nothing was refunded."],
     store_credit: [`Giving ${amount} in store credit`, "No credit was given."],
@@ -85,8 +120,7 @@ function going(
       ? ["Closing the case with this reply", "The case was not closed."]
       : ["Sending the reply", "Nothing was sent."],
   }[p.action];
-  // Staff who typed the ticket in also send its reply.
-  return { askId, doing, stopped, copyFrom: arrived === "typed" && caseId };
+  return { askId, doing, stopped, copyFrom };
 }
 
 /** Whether a draft names what an action needs: a change adds no order and no item. */
@@ -101,6 +135,10 @@ export function Decide({
   proposal,
   heading,
   byHand,
+  inStore,
+  order,
+  again,
+  refused,
   wouldDo,
   cited,
   cardLast4,
@@ -121,6 +159,14 @@ export function Decide({
   heading: string;
   /** A person chose the proposal, so all of it can be chosen anew. */
   byHand: boolean;
+  /** Of a connected store, where staff do some things in Shopify themselves. */
+  inStore: boolean;
+  /** The one it is about. */
+  order: Pick<OwnOrder, "status" | "totalCents" | "refundedCents"> | null;
+  /** The proposal was said yes to before, and did not close the case. */
+  again: boolean;
+  /** The shop would refuse the proposal as it is. */
+  refused: boolean;
   wouldDo: string;
   /** The clauses the proposal rests on, each with its words. */
   cited: string[];
@@ -201,6 +247,24 @@ export function Decide({
           edited?.amountCents !== proposal.amountCents ||
           reply !== proposal.reply));
 
+  const byStaff = inStore && shown !== null && doneByHand(shown.action);
+  const first =
+    byStaff &&
+    beforeDone(
+      shown,
+      finishing ? finish.order : changed ? order : null,
+      {
+        filled: finishing
+          ? !Object.keys(finish.problems).length
+          : reply.trim() !== "" &&
+            (!takesAmount(shown.action) || shown.amountCents !== null),
+        again,
+      },
+      currency,
+    );
+  // Nobody is sent to Shopify for what would then be refused here.
+  const offered = shown !== null && !(byStaff && refused && !changed);
+
   /** The decision when it was taken. Otherwise says why not. */
   function result(r: Awaited<ReturnType<typeof decideAction>>) {
     if (r === "forbidden") return setProblem("Only approvers can answer.");
@@ -278,9 +342,9 @@ export function Decide({
     if (!done) return;
     desk.keep(null);
     desk.decided(
-      "Approved.",
+      byStaff ? "Done in Shopify." : "Approved.",
       done.stay ? askId : next,
-      going({ askId, caseId }, shown, arrived, currency),
+      going({ askId, caseId }, shown, arrived, currency, byStaff),
       done.stay,
     );
   }
@@ -370,6 +434,7 @@ export function Decide({
                 <>
                   <p className="tabular-nums">
                     {inWords(shown, cardLast4, currency)}
+                    {byStaff && " in Shopify"}
                   </p>
                   {shown.reply.length > 140 ? (
                     <details className="group mt-2">
@@ -461,63 +526,84 @@ export function Decide({
                 </div>
               </div>
             ) : (
-              <div className="flex flex-wrap items-center gap-3">
-                {shown && (
-                  <Button
-                    kind="primary"
-                    // Its words can take two lines on a phone.
-                    className="py-2"
-                    data-key="approve"
-                    busy={off}
-                    onClick={(e) => {
-                      if (e.detail <= 1) approve();
-                    }}
-                    aria-describedby={`${ids}-hint`}
-                    onKeyDown={(e) => {
-                      if (e.ctrlKey || e.metaKey) return;
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setStray(true);
-                      }
-                    }}
-                    onKeyUp={(e) => e.key === " " && e.preventDefault()}
+              <>
+                {offered && first && (
+                  <p
+                    id={`${ids}-first`}
+                    className="mb-4 max-w-prose tabular-nums"
                   >
-                    {approveLabel(shown, finishing || byHand, currency)}
-                  </Button>
+                    {first}
+                  </p>
                 )}
-                {!proposal && !finishing && answer}
-                {/* One place for both, so the focus stays on it. */}
-                {mode === "change" ? (
+                <div className="flex flex-wrap items-center gap-3">
+                  {offered && (
+                    <Button
+                      kind="primary"
+                      // Its words can take two lines on a phone.
+                      className="py-2"
+                      data-key="approve"
+                      data-by-staff={byStaff || undefined}
+                      busy={off}
+                      onClick={(e) => {
+                        if (e.detail <= 1) approve();
+                      }}
+                      aria-describedby={`${ids}-${byStaff ? "first" : "hint"}`}
+                      onKeyDown={(e) => {
+                        if (e.ctrlKey || e.metaKey) return;
+                        // What to do first is read out with it, so a press is
+                        // meant. A key that is still held down is none.
+                        if (byStaff) {
+                          if (e.repeat) e.preventDefault();
+                          return;
+                        }
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setStray(true);
+                        }
+                      }}
+                      onKeyUp={(e) =>
+                        !byStaff && e.key === " " && e.preventDefault()
+                      }
+                    >
+                      {byStaff
+                        ? "Done in Shopify"
+                        : approveLabel(shown, finishing || byHand, currency)}
+                    </Button>
+                  )}
+                  {!proposal && !finishing && answer}
+                  {/* One place for both, so the focus stays on it. */}
+                  {mode === "change" ? (
+                    <Button
+                      kind="quiet"
+                      onClick={() => {
+                        setMode("look");
+                        setTried(false);
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                  ) : (
+                    <Button
+                      kind={!proposal && onlyAPerson ? "primary" : "secondary"}
+                      data-key="change"
+                      onClick={() => setMode("change")}
+                    >
+                      {proposal ? "Change" : "Finish it yourself"}
+                    </Button>
+                  )}
+                  {(proposal || finishing) && answer}
                   <Button
                     kind="quiet"
-                    onClick={() => {
-                      setMode("look");
-                      setTried(false);
-                    }}
+                    className="sm:ml-auto"
+                    busy={off}
+                    onClick={takeOver}
                   >
-                    Cancel
+                    Take over
                   </Button>
-                ) : (
-                  <Button
-                    kind={!proposal && onlyAPerson ? "primary" : "secondary"}
-                    data-key="change"
-                    onClick={() => setMode("change")}
-                  >
-                    {proposal ? "Change" : "Finish it yourself"}
-                  </Button>
-                )}
-                {(proposal || finishing) && answer}
-                <Button
-                  kind="quiet"
-                  className="sm:ml-auto"
-                  busy={off}
-                  onClick={takeOver}
-                >
-                  Take over
-                </Button>
-              </div>
+                </div>
+              </>
             )}
-            {shown && (
+            {shown && !byStaff && (
               <p
                 id={`${ids}-hint`}
                 className={stray ? "mt-3 text-slate" : "sr-only"}

@@ -746,19 +746,6 @@ describe("before anything is sent", () => {
     await nothingSent(s, asked.proposalId);
   });
 
-  test("what still cannot be done there is refused", async () => {
-    const s = await store();
-    const asked = await s.ask({
-      ...refundHat,
-      action: "store_credit",
-      lines: [],
-    });
-    expect(
-      await s.answer(asked.id, { choice: "approve", proposalHash: asked.hash }),
-    ).toMatchObject({ why: "refused" });
-    expect(await s.send(asked)).toBe("refused");
-  });
-
   test("a run that died between the claim and the request gets a fresh copy, and one that sent does not", async () => {
     const s = await store();
     const asked = await s.approved();

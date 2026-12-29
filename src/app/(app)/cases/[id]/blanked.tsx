@@ -13,7 +13,7 @@ import {
   shopOrders,
 } from "@/db/schema";
 import { actionNouns, longDay } from "@/lib/format";
-import { currencyOf } from "@/shop/store";
+import { currencyIn, storeOf } from "@/shop/store";
 import { done } from "./story";
 
 /**
@@ -56,6 +56,7 @@ export async function whatIsLeft(tx: Tx, caseId: string, member: Member) {
       : takenOver
         ? "Case taken over"
         : "Case not finished by Shepley";
+  const store = await storeOf(tx);
   const number = did && did.p.action !== "reply_only" && did.p.orderNumber;
   return {
     title: ended ? `${title} on ${longDay(ended)}` : title,
@@ -68,7 +69,7 @@ export async function whatIsLeft(tx: Tx, caseId: string, member: Member) {
         ? `The ${actionNouns[did.p.action]} may or may not have gone through. Shepley does not know.`
         : did.p.action === "reply_only"
           ? "A reply was written. Shepley changed nothing on an order."
-          : done(did.p, await currencyOf(tx)),
+          : done(did.p, currencyIn(store), store !== null),
     order: number
       ? {
           number,

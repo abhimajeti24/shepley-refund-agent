@@ -294,6 +294,15 @@ export const askedAgain = (caseId: string) =>
     [caseId],
   );
 
+/** Makes a case's one ask what the gate asks when the shop refuses the draft. */
+export const refusedByShop = (caseId: string) =>
+  changeOne(
+    `update asks set rule = 'refused',
+       question = 'The shop would refuse this. What should happen?'
+     where case_id = $1`,
+    [caseId],
+  );
+
 /** Makes the case of an ask one that was opened under this version of the policy. */
 export const askedUnder = (askId: string, version: number) =>
   changeOne(

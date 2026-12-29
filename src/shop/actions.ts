@@ -44,14 +44,6 @@ export const Proposal = z.object({
 });
 export type Proposal = z.infer<typeof Proposal>;
 
-/**
- * Whether Shepley carries this out itself in a connected shop. Whoever lets a
- * person approve it, checks it or sends it asks here, so that they never differ.
- */
-// ponytail: the others are refused there until each has its own way.
-export const canDo = (action: Proposal["action"]) =>
-  action === "reply_only" || action === "refund" || action === "cancel_order";
-
 const refunds = alias(shopActions, "refunds");
 /**
  * Leaves out what other rows count too. The money of a cancellation in Shopify
@@ -116,8 +108,9 @@ export async function checkProposal(
   proposal: Proposal,
   /** The state the case must be in: waiting while a person decides. */
   expected: CaseState = "working",
+  byHand = false,
 ): Promise<Result> {
-  const checked = await examine(tx, caseId, proposal, expected);
+  const checked = await examine(tx, caseId, proposal, expected, byHand);
   return checked.ok ? { ok: true } : checked;
 }
 
@@ -130,6 +123,11 @@ export async function examine(
   caseId: string,
   proposal: Proposal,
   expected: CaseState = "working",
+  /**
+   * Staff do it in Shopify themselves. Then it is no matter what keeps Shepley
+   * from working on the order, which can be their own doing by now.
+   */
+  byHand = false,
 ): Promise<Checked> {
   const [found] = await tx
     .select({ state: cases.state, customerId: cases.customerId })
@@ -173,8 +171,10 @@ export async function examine(
           .for("update")
       : [];
   // A hidden one is gone from the store, or too old to be copied again.
-  if (!order || order.hidden) return no(`No such order: ${orderNumber}.`);
-  if (order.misfit) return no(misfitWords[order.misfit[0]](order.number));
+  if (!order || (order.hidden && !byHand))
+    return no(`No such order: ${orderNumber}.`);
+  if (order.misfit && !byHand)
+    return no(misfitWords[order.misfit[0]](order.number));
 
   const never = ruledOut(order, action);
   if (never) return no(never);

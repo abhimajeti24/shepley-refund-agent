@@ -120,6 +120,32 @@ To stop these mails, open ${env.BETTER_AUTH_URL}/account`,
     expect(subject).toBe(`A case is waiting for you: ${short}`);
   });
 
+  test("what staff do in Shopify themselves is not said to be done by Shepley", () => {
+    const { subject, text } = askMail(
+      { id: "ask_123", rule: "real_shop" },
+      {
+        action: "store_credit",
+        amountCents: 500,
+        currency: "USD",
+        inStore: true,
+      },
+      "first",
+    );
+    expect(subject).toBe("A case is waiting for you: $5.00 in store credit");
+    expect(text).toContain(
+      "\nYour staff would do this in Shopify: $5.00 in store credit.\n",
+    );
+    expect(text).not.toContain("It would do");
+    // A refund is made by Shepley there too.
+    expect(
+      askMail(
+        { id: "ask_123", rule: "real_shop" },
+        { ...refund, inStore: true },
+        "first",
+      ).text,
+    ).toContain("\nIt would do: a refund of $95.00.\n");
+  });
+
   test("a shop of rupees reads its own money", () => {
     const rupees = {
       ...refund,

@@ -233,9 +233,9 @@ export default function Privacy() {
           </Link>
         </p>
         <p>
-          Such a mail says why the case waits. If there is a draft, it says what{" "}
-          {product.name} would do, and the amount, if money moves. It does not
-          name the customer or the order, or quote the message.
+          Such a mail says why the case waits. If there is a draft, it says what
+          would be done, and the amount, if money moves. It does not name the
+          customer or the order, or quote the message.
         </p>
         <p>
           The site keeps whether you want these mails. For each one it keeps

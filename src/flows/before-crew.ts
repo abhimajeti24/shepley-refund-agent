@@ -5,8 +5,9 @@ import { factsAllowed } from "@/asks/asks";
 import { inWords, type Question } from "@/asks/question";
 import { withWorkspace } from "@/db/client";
 import { cases, executions, misfits, proposals, shopOrders } from "@/db/schema";
+import { doneByHand } from "@/shop/by-hand";
 import { siteStopped } from "@/shop/site-stop";
-import { currencyIn, storeOf } from "@/shop/store";
+import { storeOf } from "@/shop/store";
 import { RECENT, tryCopy } from "@/shopify/copy";
 import { misfitWords } from "@/shopify/order";
 import { cannotSee, orders, unseen } from "@/shopify/seen";
@@ -135,6 +136,8 @@ export async function beforeSending(
     )
       return null;
     const { proposal } = found;
+    // Staff did it in Shopify already, whatever Shopify shows or says now.
+    if (doneByHand(proposal.action)) return null;
     // Nothing goes out then, and the executor says why.
     if (await wasUndone(tx, proposal.caseId, askId)) return null;
     if (await siteStopped(tx)) return "stopped";
@@ -145,7 +148,7 @@ export async function beforeSending(
       return null;
     return {
       caseId: proposal.caseId,
-      wouldDo: inWords(proposal, currencyIn(store)),
+      wouldDo: inWords(proposal, store),
       maxAge: isReply ? RECENT : 0,
     };
   });

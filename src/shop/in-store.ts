@@ -19,6 +19,7 @@ import {
 import { ShopifyDenied, ShopifyGone } from "@/shopify/calls";
 import { copyFor, tryCopy } from "@/shopify/copy";
 import { examine, type StoredProposal } from "./actions";
+import { doneByHand } from "./by-hand";
 import { siteStopped } from "./site-stop";
 import { stopped } from "./stop";
 
@@ -149,6 +150,36 @@ export const replyInStore = (
     await end(tx, c, state);
     return outcome(state);
   });
+
+/**
+ * Writes down what staff did in Shopify with their own hands, and closes its
+ * case. Nothing is sent, so this is part of the claim itself: either all of it is
+ * there or nothing. The order is not looked at again, as what they did has changed
+ * it, and none of it is a refund.
+ */
+export async function writeDown(tx: Tx, c: Claimed): Promise<"done"> {
+  const { p, id } = c;
+  const { action, amountCents, lines } = p;
+  if (!doneByHand(action)) throw new Error(`Not done by hand: ${action}`);
+  const [order] = await tx
+    .select({ id: shopOrders.id, workspaceId: shopOrders.workspaceId })
+    .from(shopOrders)
+    .where(eq(shopOrders.number, p.orderNumber ?? 0));
+  // Nobody could have approved it.
+  if (!order) throw new Error("writeDown: no such order");
+  await tx.insert(shopActions).values({
+    workspaceId: order.workspaceId,
+    id: `act_${randomUUID()}`,
+    caseId: p.caseId,
+    orderId: order.id,
+    kind: action,
+    amountCents,
+    lines,
+    executionId: id,
+  });
+  await end(tx, c, "done");
+  return "done";
+}
 
 /** Another attempt may be at a request that is younger than this. */
 const YOUNG = 30_000;

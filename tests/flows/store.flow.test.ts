@@ -432,6 +432,70 @@ describe.concurrent("a ticket of a real store", () => {
     expect(new Set(keys).size).toBe(2);
   });
 
+  const again: Proposal = {
+    ...refund,
+    action: "replacement",
+    amountCents: null,
+    reply: "A new hat is on its way.",
+  };
+
+  test("a replacement that staff sent in Shopify closes the case, though the order changed and the yes was held", async () => {
+    const order = plain();
+    const s = await store({ order, turns: crew(again) });
+    const { runId, ask } = await held(s, async (askId) => {
+      odd.returning(order);
+      return s.approve(askId);
+    });
+    expect(ask).toMatchObject({
+      rule: "real_shop",
+      question: "Send a replacement for order 1007 in Shopify?",
+      wouldDo:
+        'Send a replacement for order 1007 in Shopify, and reply: "A new hat is on its way."',
+    });
+    expect(await s.look()).toMatchObject({
+      state: "working",
+      reply: null,
+      sent: 0,
+      actions: 0,
+    });
+    // Neither the yes nor what follows asks Shopify anything.
+    s.it.next = [503, 503, 503];
+    await stopAll(s.admin, false);
+    await ended(runId);
+    expect(s.it.calls).toEqual([]);
+    expect(await s.look()).toMatchObject({
+      state: "closed",
+      reply: again.reply,
+      sent: 1,
+      actions: 1,
+    });
+    expect(await s.in((tx) => tx.$count(asks))).toBe(1);
+  });
+
+  test("taken back in time, it is asked again with what to do in Shopify, and can be done after all", async () => {
+    const s = await store({ turns: crew(again) });
+    const runId = await s.start();
+    const first = await s.asked();
+    expect(await s.approve(first.id)).toEqual({ ok: true });
+    expect(await undo(s.admin, first.id)).toBe("undone");
+    const next = await s.asked(first.id);
+    expect(next).toMatchObject({
+      rule: "taken_back",
+      proposalId: first.proposalId,
+      question:
+        "You stopped this before the case closed. Take it back in Shopify too. What should happen instead?",
+      found: [],
+    });
+    expect(await s.look()).toMatchObject({ sent: 0, actions: 0, reply: null });
+    expect(await s.approve(next.id)).toEqual({ ok: true });
+    await ended(runId);
+    expect(await s.look()).toMatchObject({
+      state: "closed",
+      sent: 1,
+      actions: 1,
+    });
+  });
+
   test.each(
     misfits,
   )("%s: a person has it, and no model was asked", async (reason) => {

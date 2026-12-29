@@ -608,7 +608,7 @@ describe("the gate of a real shop", () => {
     expect(verdict).toMatchObject(personApproves);
     // What it settled is not told as if it were open.
     expect(
-      questionFor({ ...refundTent, id: "prop1" }, verdict, [], "USD").found,
+      questionFor({ ...refundTent, id: "prop1" }, verdict, [], null).found,
     ).toEqual([personApproves.why]);
   });
 
@@ -719,44 +719,7 @@ describe("the gate of a real shop", () => {
   });
 });
 
-const NOT_YET =
-  "Shepley can't do this in Shopify yet. Do it there, then take this case over.";
-describe("nothing but a reply, a refund or a cancellation, and only by a person", () => {
-  const actions: Proposal[] = [
-    { ...refundHat, action: "replacement", amountCents: null },
-    { ...refundHat, action: "return_label", amountCents: null },
-    { ...refundHat, action: "store_credit", lines: [] },
-  ];
-
-  test("no other action can be approved, nor chosen instead", async () => {
-    for (const p of actions) {
-      const s = await store();
-      await s.copy();
-      const drafted = await ask(s, p);
-      const no = { ok: false, why: "refused", problem: NOT_YET };
-      expect(await s.answer(drafted.id, drafted.approve), p.action).toEqual(no);
-      expect(
-        await s.answer(drafted.id, {
-          choice: "change",
-          proposal: { ...p, reply: "Another one." },
-          seenHash: drafted.hash,
-        }),
-        p.action,
-      ).toEqual(no);
-      expect(await stateOf(s)).toMatchObject({ state: "waiting", decided: 0 });
-    }
-    // Nor on a ticket that nobody drafted for.
-    const s = await store();
-    await s.copy();
-    const empty = await ask(s, null);
-    const facts = await s.in((tx) => factsOf(tx, s.caseId, 1007));
-    const instead = (proposal: Proposal) =>
-      s.answer(empty.id, { choice: "change", proposal, seenHash: "", facts });
-    for (const p of actions)
-      expect(await instead(p), p.action).toMatchObject({ problem: NOT_YET });
-    expect(await instead(refundHat)).toEqual({ ok: true });
-  });
-
+describe("anything can be approved in a store, and only by a person", () => {
   test("a refund can be, as it was drafted and with another amount", async () => {
     const s = await store();
     await s.copy();
@@ -820,36 +783,6 @@ describe("nothing but a reply, a refund or a cancellation, and only by a person"
         seenHash: drafted.hash,
       }),
     ).toEqual({ ok: true });
-  });
-
-  test("the executor refuses them before it claims anything, even one that was approved", async () => {
-    for (const p of actions) {
-      const s = await store();
-      await s.copy();
-      const drafted = await ask(s, p);
-      // As if it had been taken before this rule stood.
-      await s.in(async (tx) => {
-        await tx.insert(decisions).values({
-          workspaceId: s.workspaceId,
-          askId: drafted.id,
-          choice: "approve",
-          proposalId: drafted.proposalId,
-          proposalHash: drafted.hash,
-          userId: s.admin.userId,
-        });
-        await tx.update(cases).set({ state: "working" });
-      });
-      for (const askId of [drafted.id, null])
-        expect(
-          await execute(s.workspaceId, drafted.proposalId, undefined, askId),
-          p.action,
-        ).toBe("refused");
-      expect(await stateOf(s)).toMatchObject({
-        state: "working",
-        claimed: 0,
-        actions: 0,
-      });
-    }
   });
 
   test("the executor sends a reply only on a person's word for this very one", async () => {
@@ -970,7 +903,7 @@ describe("nothing but a reply, a refund or a cancellation, and only by a person"
     const kept = {
       proposalId: drafted.proposalId,
       found: [],
-      wouldDo: inWords(reply, "USD"),
+      wouldDo: inWords(reply, null),
     };
     s.it.next = [503];
     expect(await send(true)).toEqual({
@@ -1407,35 +1340,6 @@ describe("when a person answers", () => {
     // The page says it too, for as long as the question waits.
     const detail = await s.in((tx) => askDetail(tx, drafted.id));
     expect(detail?.changes).toEqual(changes);
-  });
-
-  test("what a store cannot do yet is refused before Shopify is asked", async () => {
-    const s = await store();
-    await s.copy();
-    s.it.calls = [];
-    s.it.next = [503];
-    const label: Proposal = {
-      ...refundHat,
-      action: "return_label",
-      amountCents: null,
-    };
-    const drafted = await ask(s, label);
-    expect(await s.answer(drafted.id, drafted.approve)).toEqual(
-      refusedWith(NOT_YET),
-    );
-    const t = await store();
-    await t.copy();
-    t.it.calls = [];
-    t.it.next = [503];
-    const other = await ask(t, reply);
-    expect(
-      await t.answer(other.id, {
-        choice: "change",
-        proposal: label,
-        seenHash: other.hash,
-      }),
-    ).toEqual(refusedWith(NOT_YET));
-    expect([...s.it.calls, ...t.it.calls]).toEqual([]);
   });
 
   test("Shopify does not answer, or has shut the door: nothing is decided", async () => {

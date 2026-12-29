@@ -165,6 +165,33 @@ test("a store's reply that was approved comes back with its draft, and goes out 
   });
 });
 
+test("what staff did in Shopify themselves closes its case while the site is stopped", async () => {
+  const { workspaceId, admin, at, caseId } = await ticket(
+    crew({
+      action: "replacement",
+      orderNumber: 1007,
+      lines: [{ lineId: "100702", quantity: 1 }],
+      amountCents: null,
+      clauses: ["4.1"],
+      reply: "A new hat is on its way.",
+    }),
+  );
+  const s = on(admin, caseId);
+  const { runId } = await startCase(workspaceId, caseId, true);
+  const ask = await s.asked();
+  await stop();
+  at.calls = [];
+  expect(await s.approve(ask.id)).toEqual({ ok: true });
+  await ended(runId);
+  expect(at.calls).toEqual([]);
+  expect(await s.look()).toEqual({
+    state: "closed",
+    reply: "A new hat is on its way.",
+    claimed: 1,
+    actions: 1,
+  });
+});
+
 test("a case that met the stopped AI goes back to the crew once the site goes on", async () => {
   await stop();
   const t = await ticket(null);

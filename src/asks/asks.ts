@@ -25,13 +25,13 @@ import { moneyInText } from "@/lib/format";
 import type { OpenQuestion } from "@/memory/questions";
 import { stopAnswersFrom } from "@/memory/save";
 import {
-  canDo,
   checkProposal,
   hashProposal,
   Proposal,
   saveProposal,
   settledByOrder,
 } from "@/shop/actions";
+import { doneByHand } from "@/shop/by-hand";
 import { siteStopped } from "@/shop/site-stop";
 import { currencyOf, storeOf } from "@/shop/store";
 import { type Misfit, misfitWords } from "@/shopify/order";
@@ -299,10 +299,7 @@ export const onlyAPerson = async (tx: Tx, caseId: string): Promise<boolean> =>
     and(eq(asks.caseId, caseId), inArray(asks.rule, nobodyReads)),
   )) > 0;
 
-/** What a person reads who approves in a store what `canDo` does not name. */
-export const NOT_YET =
-  "Shepley can't do this in Shopify yet. Do it there, then take this case over.";
-/** And who approves anything in a store while the site is stopped. */
+/** What a person reads who approves in a store while the site is stopped. */
 export const STOPPED =
   "Shepley is stopped for all shops right now, so nothing was decided. Try again later.";
 const refused = (problem: string) => ({
@@ -412,7 +409,9 @@ async function newestAsk(tx: Tx, caseId: string): Promise<string | undefined> {
 /**
  * Stores a person's answer to an ask. The first answer wins: the case row is
  * the lock, so a second answer waits, then learns who answered first. An
- * approval passes over the gate's rules but never over checkProposal.
+ * approval passes over the gate's rules but never over checkProposal, unless
+ * staff of a store say that they did it in Shopify themselves. That has changed
+ * the order, so it is not compared, and it cannot be undone by a refusal here.
  */
 export async function decide(
   tx: Tx,
@@ -457,29 +456,42 @@ export async function decide(
 
   if (c.choice === "approve" || c.choice === "change") {
     const store = await storeOf(tx);
-    if (store && (await siteStopped(tx))) return refused(STOPPED);
+    const action =
+      c.choice === "approve" ? original?.action : c.proposal.action;
+    const byStaff =
+      store !== null && action !== undefined && doneByHand(action);
+    // Nothing leaves Shepley when staff did it, so the stop does not hold that.
+    if (store && !byStaff && (await siteStopped(tx))) return refused(STOPPED);
     const seen = c.choice === "approve" ? c.proposalHash : c.seenHash;
     if (original && seen !== original.hash)
       return { ok: false, why: "stale", proposalHash: original.hash };
-    const action =
-      c.choice === "approve" ? original?.action : c.proposal.action;
-    if (store && action && !canDo(action)) return refused(NOT_YET);
-    const changes = await changedSince(
-      tx,
-      ask.caseId,
-      ask.facts,
-      original?.orderNumber ?? null,
-    );
+    const changes = byStaff
+      ? []
+      : await changedSince(
+          tx,
+          ask.caseId,
+          ask.facts,
+          original?.orderNumber ?? null,
+        );
     if (changes.length) return { ok: false, why: "facts_changed", changes };
     if (c.choice === "approve") {
       if (!original)
         return refused("Nothing was proposed, so there is nothing to approve.");
-      const check = await checkProposal(tx, ask.caseId, original, "waiting");
-      if (!check.ok) return refused(check.problem);
+      // What the shop refused when it was asked never fitted, whoever does it.
+      if (!byStaff || ask.rule === "refused") {
+        const check = await checkProposal(tx, ask.caseId, original, "waiting");
+        if (!check.ok) return refused(check.problem);
+      }
       chosen = original;
       orderWas = ask.facts;
     } else {
-      const check = await checkProposal(tx, ask.caseId, c.proposal, "waiting");
+      const check = await checkProposal(
+        tx,
+        ask.caseId,
+        c.proposal,
+        "waiting",
+        byStaff,
+      );
       if (!check.ok) return refused(check.problem);
       // The check looks no further at a reply. Where only people chose, the
       // order would be shown as this case's own, and it may be someone else's.
@@ -493,7 +505,9 @@ export async function decide(
           );
         // The check locked the order, so nothing changes it until this is stored.
         const facts = await factsOf(tx, ask.caseId, orderNumber);
-        const changes = await differences(tx, c.facts, facts, orderNumber);
+        const changes = byStaff
+          ? []
+          : await differences(tx, c.facts, facts, orderNumber);
         if (changes.length)
           return { ok: false, why: "order_changed", changes, facts };
         orderWas = c.facts;

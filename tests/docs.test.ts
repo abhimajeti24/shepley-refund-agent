@@ -419,7 +419,7 @@ describe("the other pages", () => {
     ]);
     expect(subject).toContain("refund of $95.00");
     for (const said of [
-      `The mail says why the case waits and has a link to the question. If there is a draft, it says what ${product.name} would do, and the amount, if money moves.`,
+      `The mail says why the case waits and has a link to the question. If there is a draft, it says what would be done, and the amount, if money moves.`,
       "It leaves out the customer, the order number and the message.",
       "Nobody can decide from the mail.",
     ])
@@ -724,8 +724,11 @@ describe("a shop with a store of its own", () => {
       "Every draft goes to a person there, a plain reply too.",
       "If the order that the reply is about has changed, a person is asked again. Where it is not clear which order that is, nothing is compared. Nor is a reply that the person wrote.",
       "It does not refund or change an order in Shopify yet.",
+      // tests/by-hand.test.ts for these two.
+      "Store credit, a replacement and a return label are done by your staff in Shopify. For these the button that approves reads Done in Shopify. It writes down what was done, closes the case and releases the reply. The order is not compared then, because staff have just changed it.",
+      "It also holds for what a person approved, but not for a plain reply, nor for what staff did in Shopify themselves.",
       // tests/site-stop.test.ts and tests/flows/stop.flow.test.ts for this one.
-      "Whoever runs this site can stop Shepley for all these shops at once. Until that ends nothing can be approved there. Meanwhile no new case is read by a model, and a person gets it. A reply that was approved and has not gone out yet comes back as a question. A person can still decline a draft or take a case over.",
+      "Whoever runs this site can stop Shepley for all these shops at once. Until that ends nothing can be approved there, except what staff did in Shopify themselves. Meanwhile no new case is read by a model, and a person gets it. A reply that was approved and has not gone out yet comes back as a question. A person can still decline a draft or take a case over.",
     ])
       expect(page("/docs/decides")).toContain(said);
   });

@@ -28,6 +28,8 @@ export const gateRules = new Set([
 export const reasonWords: Record<string, string> = {
   undone: "You stopped this before it went out.",
   unable: "The shop couldn't carry this out.",
+  taken_back: "You stopped this before the case closed.",
+  not_closed: "Something else on this case may have gone out.",
   broken: "I couldn't finish this one.",
   model_unavailable: "I can't go on without one.",
   over_limit: "It's above what I may do alone.",
@@ -56,7 +58,9 @@ export function headingOf({
   ask,
   proposal,
 }: Pick<AskDetail, "ask" | "proposal">): string {
-  if (ask.rule === "undone") return "What was stopped";
+  if (ask.rule === "undone" || ask.rule === "taken_back")
+    return "What was stopped";
+  if (ask.rule === "not_closed") return "What was done in Shopify";
   if (ask.rule === "unable") return "What was tried";
   return proposal && byPerson(proposal)
     ? "What was chosen"

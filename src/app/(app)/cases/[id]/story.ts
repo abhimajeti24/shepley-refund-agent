@@ -16,6 +16,7 @@ import {
 import { day, leftAsIs, money, underReply } from "@/lib/format";
 import { latestVersion, usedOn } from "@/memory/queries";
 import { bookOf } from "@/shop/book";
+import { doneByHand } from "@/shop/by-hand";
 import { type Currency, storeOf } from "@/shop/store";
 import { cost } from "../state";
 import { crewRows, proposed, type Row } from "./crew";
@@ -50,6 +51,8 @@ export const askedAbout: Record<string, string> = {
   facts_changed: "the order changed while it waited",
   undone: "it was stopped before it went out",
   unable: "the shop couldn't carry it out",
+  taken_back: "it was stopped before the case closed",
+  not_closed: "something else on the case may have gone out",
   broken: "it couldn't finish",
   model_unavailable: "no model is connected",
   policy_silent: "the policy doesn't cover this",
@@ -81,18 +84,28 @@ const ownReason = [
   "undone",
   "broken",
   "unable",
+  "taken_back",
+  "not_closed",
   "shopify_down",
   "store_gone",
   "site_stopped",
   "ai_stopped",
 ];
 
-/** What a proposal did, once the shop carried it out. */
+/** What a proposal did, once the shop or its staff carried it out. */
 export function done(
   p: Pick<Proposal, "action" | "amountCents" | "orderNumber">,
   currency: Currency,
+  /** In a store, staff do some things themselves. */
+  inStore = false,
 ) {
   const amount = money(p.amountCents ?? 0, currency);
+  if (inStore && doneByHand(p.action))
+    return {
+      store_credit: `Staff gave ${amount} in store credit in Shopify`,
+      replacement: `Staff sent a replacement for order ${p.orderNumber} in Shopify`,
+      return_label: `Staff sent a return label for order ${p.orderNumber} in Shopify`,
+    }[p.action];
   return {
     refund: `Refunded ${amount}`,
     store_credit: `Gave ${amount} in store credit`,
@@ -268,9 +281,14 @@ export async function story(tx: Tx, caseId: string, member: Member) {
       });
       continue;
     }
+    const agreed = made.find((p) => p.id === d.proposalId);
+    const yes =
+      store && agreed && doneByHand(agreed.action)
+        ? "said it is done in Shopify"
+        : "approved";
     const what = {
-      approve: "approved",
-      change: "changed it and approved",
+      approve: yes,
+      change: `changed it and ${yes}`,
       decline: d.proposalId
         ? `declined: "${d.reason}"`
         : `answered: "${d.reason}"`,
@@ -291,7 +309,7 @@ export async function story(tx: Tx, caseId: string, member: Member) {
     const tells = arrived !== null || alone.has(x.p.id);
     entries.push({
       at: x.at,
-      text: done(x.p, currency),
+      text: done(x.p, currency, store),
       quote: tells ? x.p.reply : undefined,
       reply: tells,
       details: arrived ? [underReply[arrived]] : undefined,

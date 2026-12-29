@@ -189,9 +189,9 @@ export default function Decides() {
               </p>
               <p>
                 The mail says why the case waits and has a link to the question.
-                If there is a draft, it says what {product.name} would do, and
-                the amount, if money moves. It leaves out the customer, the
-                order number and the message.
+                If there is a draft, it says what would be done, and the amount,
+                if money moves. It leaves out the customer, the order number and
+                the message.
               </p>
               <p>
                 Nobody can decide from the mail. The link leads to the app, and
@@ -235,7 +235,8 @@ export default function Decides() {
                 order once more. If the order has changed since the action was
                 allowed, nothing goes out and a person is asked again. This is
                 not one of the rules above. It also holds for what a person
-                approved, but not for a plain reply.
+                approved, but not for a plain reply, nor for what staff did in
+                Shopify themselves.
               </p>
               <p>
                 What the gate let through alone waits as long, without an Undo
@@ -275,20 +276,27 @@ export default function Decides() {
                 not refund or change an order in Shopify yet.
               </p>
               <p>
-                When a person approves, {product.name} asks Shopify for the
-                order once more. It does so again right before the reply goes
-                out, if its copy is older than a minute by then. If the order
-                that the reply is about has changed, a person is asked again.
-                Where it is not clear which order that is, nothing is compared.
-                Nor is a reply that the person wrote.
+                Store credit, a replacement and a return label are done by your
+                staff in Shopify. For these the button that approves reads{" "}
+                <strong>Done in Shopify</strong>. It writes down what was done,
+                closes the case and releases the reply. The order is not
+                compared then, because staff have just changed it.
+              </p>
+              <p>
+                When a person approves anything else, {product.name} asks
+                Shopify for the order once more. It does so again right before
+                the reply goes out, if its copy is older than a minute by then.
+                If the order that the reply is about has changed, a person is
+                asked again. Where it is not clear which order that is, nothing
+                is compared. Nor is a reply that the person wrote.
               </p>
               <p>
                 Whoever runs this site can stop {product.name} for all these
-                shops at once. Until that ends nothing can be approved there.
-                Meanwhile no new case is read by a model, and a person gets it.
-                A reply that was approved and has not gone out yet comes back as
-                a question. A person can still decline a draft or take a case
-                over.
+                shops at once. Until that ends nothing can be approved there,
+                except what staff did in Shopify themselves. Meanwhile no new
+                case is read by a model, and a person gets it. A reply that was
+                approved and has not gone out yet comes back as a question. A
+                person can still decline a draft or take a case over.
               </p>
             </>
           ),

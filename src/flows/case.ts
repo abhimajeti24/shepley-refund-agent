@@ -51,10 +51,11 @@ import { env } from "@/lib/env";
 import { logError } from "@/lib/log";
 import { recordUses } from "@/memory/answers";
 import type { CaseState } from "@/shop/actions";
+import { doneByHand } from "@/shop/by-hand";
 import { execute } from "@/shop/executor";
 import { siteStopped } from "@/shop/site-stop";
 import { stopped } from "@/shop/stop";
-import { currencyOf, storeOf } from "@/shop/store";
+import { storeOf } from "@/shop/store";
 import { cannotSee, orderBehind, unseen } from "@/shopify/seen";
 import { beforeCrew, beforeSending } from "./before-crew";
 
@@ -410,7 +411,7 @@ async function brokenStep(
         ...(changes.length ? [orderChanged, ...changes] : []),
         ...notes.flatMap(({ data }) => noted(data as Note)),
       ],
-      wouldDo: p ? inWords(p, await currencyOf(tx)) : "",
+      wouldDo: p ? inWords(p, await storeOf(tx)) : "",
     };
   });
 }
@@ -472,7 +473,7 @@ async function gated(
     .select()
     .from(proposals)
     .where(eq(proposals.id, proposalId));
-  return questionFor(p, verdict, [], await currencyOf(tx));
+  return questionFor(p, verdict, [], await storeOf(tx));
 }
 
 /**
@@ -492,6 +493,18 @@ async function aboutStep(
   return about(workspaceId, proposalId, rule, askId, facts);
 }
 
+/** What is asked instead about something that staff did in Shopify themselves. */
+const TAKEN_BACK = {
+  rule: "taken_back",
+  question:
+    "You stopped this before the case closed. Take it back in Shopify too. What should happen instead?",
+};
+const NOT_CLOSED = {
+  rule: "not_closed",
+  question:
+    "I couldn't close this case with what was done in Shopify, as something else on it may have gone out. What should happen?",
+};
+
 async function about(
   workspaceId: string,
   proposalId: string,
@@ -502,7 +515,7 @@ async function about(
   why?: string,
 ): Promise<Question> {
   const found = await withWorkspace(workspaceId, async (tx) => {
-    const currency = await currencyOf(tx);
+    const store = await storeOf(tx);
     const [p] = await tx
       .select()
       .from(proposals)
@@ -514,29 +527,34 @@ async function about(
         ? null
         : await gate(tx, p.caseId, proposalId, new Date());
       const held =
-        verdict?.result === "ask"
-          ? questionFor(p, verdict, [], currency)
-          : null;
-      return { p, currency, changes: [], held };
+        verdict?.result === "ask" ? questionFor(p, verdict, [], store) : null;
+      return { p, store, changes: [], held };
     }
     const seen = await factsAllowed(tx, p.caseId, askId, facts);
     const changes = await changedSince(tx, p.caseId, seen, p.orderNumber);
-    return { p, currency, changes, held: null };
+    return { p, store, changes, held: null };
   });
-  const { p, currency, changes, held } = found;
+  const { p, store, changes, held } = found;
   if (held) return held;
+  // By then staff did it, so nothing here says that it did not happen.
+  const byStaff =
+    store && doneByHand(p.action)
+      ? { undone: TAKEN_BACK, unable: NOT_CLOSED, site_stopped: null }[rule]
+      : null;
   return {
     proposalId,
-    rule,
-    question: {
-      undone:
-        "You stopped this before it went out. What should happen instead?",
-      unable: "This could not be carried out. What should happen?",
-      site_stopped:
-        "Shepley was stopped for all shops before this went out. Nothing went out.",
-    }[rule],
+    ...(byStaff ?? {
+      rule,
+      question: {
+        undone:
+          "You stopped this before it went out. What should happen instead?",
+        unable: "This could not be carried out. What should happen?",
+        site_stopped:
+          "Shepley was stopped for all shops before this went out. Nothing went out.",
+      }[rule],
+    }),
     found: why ? [why] : changes.length ? [orderChanged, ...changes] : [],
-    wouldDo: inWords(p, currency),
+    wouldDo: inWords(p, store),
   };
 }
 
@@ -743,7 +761,7 @@ async function changedQuestion(
     p,
     own ? { result: "act" } : verdict,
     [orderChanged, ...changes],
-    await currencyOf(tx),
+    await storeOf(tx),
   );
   // What the policy leaves open is kept all the same: a no here must hold for it.
   return own ? { ...question, open: verdict.open } : question;

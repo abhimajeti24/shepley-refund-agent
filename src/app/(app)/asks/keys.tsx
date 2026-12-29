@@ -25,6 +25,8 @@ export type Going = {
   askId: string;
   doing: string;
   stopped: string;
+  /** What an undo that comes too late says, where nothing is being carried out. */
+  late?: string;
   /** The case whose reply staff copy once it has gone through, if they do. */
   copyFrom: string | false;
 };
@@ -133,6 +135,9 @@ export function Desk({ children }: { children: ReactNode }) {
         const approve = document.querySelector('[data-key="approve"]');
         if (!shown(approve)) return;
         e.preventDefault();
+        // What staff do in Shopify first is never closed by a habit of the hand:
+        // this leads to the button, which is read out with what to do.
+        if (approve.dataset.byStaff) return approve.focus();
         // Held down, it would press again whatever the first press led to.
         if (!e.repeat) approve.click();
         return;
@@ -330,7 +335,8 @@ function Countdown({
         : result === "undone"
           ? `Stopped. ${going.stopped}`
           : result === "too_late"
-            ? "Too late to undo: it is already being carried out."
+            ? (going.late ??
+              "Too late to undo: it is already being carried out.")
             : "That can't be undone from here.",
       result === "undone",
     );

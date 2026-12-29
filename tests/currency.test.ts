@@ -196,7 +196,7 @@ async function judged(currency: Currency, name: string) {
     for (const make of before) await make(tx);
     const { id } = await saveProposal(tx, "case1", p, "crew");
     const verdict = await gate(tx, "case1", id, new Date());
-    return questionFor({ ...p, id }, verdict, [], currency).found;
+    return questionFor({ ...p, id }, verdict, [], { currency }).found;
   });
 }
 
@@ -377,9 +377,12 @@ async function sentences(currency: Currency) {
         { ...p, id: "pro_1" },
         { result: "act" },
         [],
-        currency,
+        currency === "USD" ? null : { currency },
       );
-      return [q.question, q.wouldDo];
+      // Only a store sells in rupees, and there staff do some of it themselves.
+      return [q.question, q.wouldDo].map((said) =>
+        said.replace(" in Shopify", ""),
+      );
     }),
     mails: each.map(
       (p) =>
@@ -681,7 +684,9 @@ test("what leaves the app names the currency beside the amounts", async () => {
   await inShop(async (tx) => {
     const { id } = await saveProposal(tx, "case1", refund, "crew");
     const verdict = await gate(tx, "case1", id, new Date());
-    const q = questionFor({ ...refund, id }, verdict, [], "INR");
+    const q = questionFor({ ...refund, id }, verdict, [], {
+      currency: "INR",
+    });
     await openAsk(tx, { caseId: "case1", ...q });
     await tx.update(cases).set({ idempotencyKey: "k1" });
     await did("o1", "refund", LONG)(tx);

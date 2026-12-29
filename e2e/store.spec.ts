@@ -12,6 +12,7 @@ import {
   copiedEarlier,
   expect,
   newEmail,
+  refusedByShop,
   signedInADayAgo,
   signInAsNewPerson,
   tabTo,
@@ -440,8 +441,8 @@ test.describe("the first ticket, on a phone, by keyboard alone", () => {
 });
 
 /** The workspace of a store that takes tickets, at the form. */
-async function atForm(page: Page) {
-  const made = await atOrders(page);
+async function atForm(page: Page, store?: string) {
+  const made = await atOrders(page, "admin", store);
   await button(page, "Connect Shopify").click();
   await approve(page);
   await confirmPolicy(page);
@@ -979,6 +980,251 @@ test("approve a cancellation, and see the order cancelled with its money back", 
   expect(cancels).toHaveLength(1);
 });
 
+test.describe("what staff do in Shopify themselves, on a phone, by keyboard alone", () => {
+  test.use({ viewport: { width: 375, height: 700 } });
+  const THEN = "Then press this. It closes the case and releases the reply.";
+
+  test("give store credit there, say so, take it back, and say so again", async ({
+    page,
+    request,
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const store = await storeWithApp();
+    await shopify(`told/${store}`, { orders: [lately()] });
+    await atOrders(page, "admin", store);
+    await button(page, "Connect Shopify").click();
+    await approve(page);
+    await expect(main(page)).toContainText(`Connected to ${store}.`);
+    await confirmPolicy(page);
+    const caseId = await drafted(page, request, store, {
+      message: "The hat of order 1007 is cheaper today.",
+      action: "store_credit",
+      orderNumber: 1007,
+      lines: [],
+      amountCents: 500,
+      clauses: ["7.1"],
+      reply: "We gave you $5.00 in store credit.",
+    });
+    const press = async (target: Locator) => {
+      await tabTo(page, target);
+      await page.keyboard.press("Enter");
+    };
+    const said = main(page).getByRole("status").first();
+    const done = button(page, "Done in Shopify");
+
+    await page.goto("/asks");
+    const list = page.getByRole("navigation", { name: "Asks" });
+    await expect(list).toContainText("Give $5.00 in store credit in Shopify?", {
+      timeout: 30_000,
+    });
+    await press(list.getByRole("link"));
+    await expect(page).toHaveURL(/\/asks\/ask_/);
+    const first = page.url();
+    await expect(done).toHaveAccessibleDescription(
+      `Give $5.00 in store credit in Shopify first. ${THEN}`,
+    );
+    await expect(main(page).getByText(THEN)).toBeVisible();
+    await expect(
+      main(page).getByRole("button", { name: /^Approve/ }),
+    ).toHaveCount(0);
+    await inspect(page, "a question about store credit in a store");
+
+    // The key that approves elsewhere only leads there, however often.
+    await page.keyboard.press("Control+Enter");
+    await expect(done).toBeFocused();
+    await page.keyboard.press("Control+Enter");
+    // Held a moment longer than Ctrl, it presses nothing either.
+    await page.keyboard.down("Control");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Control");
+    await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await expect(done).toBeEnabled();
+    await expect(page).toHaveURL(first);
+    await expect(said).toHaveText("");
+
+    // The words follow what is changed.
+    await page.keyboard.press("c");
+    const amountField = field(page, "Amount");
+    await tabTo(page, amountField);
+    await amountField.selectText();
+    await page.keyboard.insertText("9");
+    await expect(done).toHaveAccessibleDescription(
+      `Give $9.00 in store credit in Shopify first. ${THEN}`,
+    );
+    // Nobody is sent to give what would then be refused.
+    await amountField.selectText();
+    await page.keyboard.insertText("148.87");
+    await expect(done).toHaveAccessibleDescription(
+      "At most $148.86 can be given, which is what the order cost.",
+    );
+    await inspect(page, "too much store credit in a store");
+    await amountField.selectText();
+    await page.keyboard.insertText("nine");
+    await expect(done).toHaveAccessibleDescription(
+      "Fill this in first. Then do it in Shopify and press this.",
+    );
+    await press(button(page, "Cancel"));
+
+    // The reply is nobody's to send before that.
+    const other = await page.context().newPage();
+    await other.goto(`/cases/${caseId}`);
+    await expect(main(other)).toContainText("Waiting on a person.");
+    await expect(
+      main(other).getByText("Your own system passes this on"),
+    ).toHaveCount(0);
+    await other.close();
+
+    await press(done);
+    await expect(said).toContainText("Done in Shopify.");
+    await expect(main(page)).toContainText(/Closing the case in \d s/);
+    await press(button(page, "Undo"));
+    await expect(said).toHaveText("Stopped. Take it back in Shopify too.");
+    await expect(list).toContainText("Take it back in Shopify too.", {
+      timeout: 30_000,
+    });
+    await press(list.getByRole("link"));
+    await expect(page).not.toHaveURL(first);
+    await expect(done).toHaveAccessibleDescription(
+      `Give $5.00 in store credit in Shopify first, if you haven't yet. ${THEN}`,
+    );
+    await expect(main(page)).toContainText(
+      "You stopped this before the case closed. Take it back in Shopify too. What should happen instead?",
+    );
+    await inspect(page, "store credit that was taken back");
+
+    // A viewer reads all of it and presses nothing.
+    const context = await browser.newContext({
+      extraHTTPHeaders: { "x-forwarded-for": `10.8.${randomInt(256)}.9` },
+    });
+    const viewer = await context.newPage();
+    await atOrders(viewer, "viewer", store);
+    await viewer.goto(page.url());
+    await expect(main(viewer)).toContainText("Only approvers can answer.");
+    await expect(button(viewer, "Done in Shopify")).toHaveCount(0);
+    await context.close();
+
+    await press(done);
+    await expect(main(page)).toContainText("Nothing needs you.", {
+      timeout: 30_000,
+    });
+    await page.goto(`/cases/${caseId}`);
+    await expect(main(page)).toContainText(
+      "Staff gave $5.00 in store credit in Shopify",
+      { timeout: 30_000 },
+    );
+    await expect(main(page)).toContainText(
+      "We gave you $5.00 in store credit.",
+    );
+    await inspect(page, "a case that staff closed in Shopify");
+    await page.goto("/shop/1007");
+    await expect(main(page)).toContainText(/Store credit\s*\$5\.00/);
+    await expect(main(page)).not.toContainText("Refunded");
+  });
+
+  test("make a label for a ticket that nobody drafted for", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const store = await storeWithApp();
+    await shopify(`told/${store}`, { orders: [lately()] });
+    await atForm(page, store);
+    await openCase(page);
+    await page.goto("/asks");
+    await expect(main(page)).toContainText("1 waiting", { timeout: 30_000 });
+    await openAsk(page);
+    await tabTo(page, button(page, "Finish it yourself"));
+    await page.keyboard.press("Enter");
+    const done = button(page, "Done in Shopify");
+    const choose = (name: string, value: string) =>
+      main(page).getByLabel(name, { exact: true }).selectOption(value);
+    await choose("Action", "store_credit");
+    const fill = "Fill this in first. Then do it in Shopify and press this.";
+    await expect(done).toHaveAccessibleDescription(fill);
+    await inspect(page, "finishing with store credit, nothing filled in yet");
+    await choose("Order", "1007");
+    await field(page, "Amount").fill("1,00");
+    await field(page, "Reply").fill("Here you are.");
+    await expect(done).toHaveAccessibleDescription(fill);
+    await field(page, "Amount").fill("100");
+    await expect(done).toHaveAccessibleDescription(
+      `Give $100.00 in store credit in Shopify first. ${THEN}`,
+    );
+    await choose("Action", "return_label");
+    await choose("Wool hat", "1");
+    await expect(done).toHaveAccessibleDescription(
+      `Make the return label in Shopify first. ${THEN}`,
+    );
+    await inspect(page, "finishing with a return label");
+    await page.keyboard.press("Control+Enter");
+    await expect(done).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(main(page)).toContainText(`Done in Shopify. ${COPY_THERE}`);
+    await main(page).getByRole("link", { name: "Open the case" }).click();
+    await expect(button(page, "Copy reply")).toBeVisible({ timeout: 30_000 });
+    await expect(main(page)).toContainText(
+      "Staff sent a return label for order 1007 in Shopify",
+    );
+  });
+
+  test("nobody is sent there for what would then be refused", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const store = await storeWithApp();
+    const order = lately();
+    await shopify(`told/${store}`, { orders: [order] });
+    await atOrders(page, "admin", store);
+    await button(page, "Connect Shopify").click();
+    await approve(page);
+    await expect(main(page)).toContainText(`Connected to ${store}.`);
+    await confirmPolicy(page);
+    const caseId = await drafted(page, request, store, {
+      message: "I want to send the hat of order 1007 back.",
+      action: "return_label",
+      orderNumber: 1007,
+      lines: [{ lineId: "100702", quantity: 1 }],
+      amountCents: null,
+      clauses: ["2.1"],
+      reply: "Here is your label.",
+    });
+    await page.goto("/asks");
+    await expect(main(page)).toContainText("1 waiting", { timeout: 30_000 });
+    // The parcel turns out to be on its way still, before the gate looks.
+    Object.assign(order.fulfillments[0], {
+      displayStatus: "IN_TRANSIT",
+      deliveredAt: null,
+    });
+    await shopify(`told/${store}`, { orders: [order] });
+    await refusedByShop(caseId);
+    await copiedEarlier(caseId);
+    await page.reload();
+    await openAsk(page);
+    await expect(main(page)).toContainText(
+      "The shop would refuse this. What should happen?",
+    );
+    const done = button(page, "Done in Shopify");
+    await expect(button(page, "Take over")).toBeVisible();
+    await expect(done).toHaveCount(0);
+    await expect(main(page).getByText(THEN)).toHaveCount(0);
+    await inspect(page, "a label that the shop refuses");
+
+    // Another reply does not make the order arrive. Another action can be done.
+    await button(page, "Change").click();
+    await field(page, "Reply").fill("Your label is on its way.");
+    await expect(done).toHaveAccessibleDescription(
+      "Not delivered, so there is nothing to send back.",
+    );
+    await main(page).getByLabel("Action").selectOption("store_credit");
+    await field(page, "Amount").fill("5");
+    await expect(done).toHaveAccessibleDescription(
+      `Give $5.00 in store credit in Shopify first. ${THEN}`,
+    );
+  });
+});
+
 test("a case whose customer's words were deleted tells what was done and no more, and its question leads to it", async ({
   page,
 }) => {
@@ -1129,6 +1375,10 @@ test("a store that sells in rupees reads and types rupees, from its limits to a 
   await field(page, "Amount").fill("1,00,000");
   await expect(button(page, "Approve refund of ₹1,00,000.00")).toBeVisible();
   await inspect(page, "changing a question of rupees");
+  await main(page).getByLabel("Action").selectOption("store_credit");
+  await expect(button(page, "Done in Shopify")).toHaveAccessibleDescription(
+    /^Give ₹1,00,000\.00 in store credit in Shopify first\. /,
+  );
   for (const [path, said] of [
     ["/cases", "₹12,34,567.50"],
     ["/shop/1007", "₹12,34,619.16"],

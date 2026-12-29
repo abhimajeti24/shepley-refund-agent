@@ -11,7 +11,8 @@ import { money } from "@/lib/format";
 import { dropData, logError } from "@/lib/log";
 import { MailRefused, sendMail } from "@/lib/mail";
 import { product } from "@/lib/product";
-import { type Currency, currencyOf } from "@/shop/store";
+import { doneByHand } from "@/shop/by-hand";
+import { type Currency, currencyIn, storeOf } from "@/shop/store";
 import { stillWaits } from "./queries";
 
 export type MailKind = "first" | "reminder";
@@ -81,6 +82,8 @@ const reasons: Record<
   | "facts_changed"
   | "undone"
   | "unable"
+  | "taken_back"
+  | "not_closed"
   | "broken"
   | "stuck"
   | "model_unavailable"
@@ -114,6 +117,8 @@ const reasons: Record<
   declined: "a person said no to this before.",
   undone: "a person stopped this before it went out.",
   unable: "the shop could not carry this out.",
+  taken_back: "a person stopped this before the case closed.",
+  not_closed: "the case may have had another action already.",
   broken: `${product.name} could not finish this one.`,
   model_unavailable: "no model is connected here.",
   more_than_one_action: "it needs more than one action.",
@@ -131,7 +136,13 @@ const reasons: Record<
 const reasonOf = new Map(Object.entries(reasons));
 
 /** What a draft would do, and what its shop sells in. */
-type Draft = { action: Action; amountCents: number | null; currency: Currency };
+type Draft = {
+  action: Action;
+  amountCents: number | null;
+  currency: Currency;
+  /** Whether it is about a connected store. */
+  inStore?: boolean;
+};
 
 function inWords({ action, amountCents, currency }: Draft): string {
   // The shop refuses a draft without its amount, and then a person is asked.
@@ -159,6 +170,10 @@ export function askMail(
 ): { subject: string; text: string } {
   const would = p && inWords(p);
   const short = would?.replace(/^a /, "");
+  const does =
+    p?.inStore && doneByHand(p.action)
+      ? "Your staff would do this in Shopify"
+      : "It would do";
   const why = reasonOf.get(ask.rule) ?? "It needs a person's answer.";
   const first = kind === "first";
   return {
@@ -169,7 +184,7 @@ export function askMail(
       first
         ? `${product.name} stopped at a case and needs a person.`
         : `This case has waited for a day. ${product.name} stopped at it and needs a person.`,
-      `Why: ${why}${would ? `\nIt would do: ${would}.` : ""}`,
+      `Why: ${why}${would ? `\n${does}: ${would}.` : ""}`,
       `${env.BETTER_AUTH_URL}/asks/${ask.id}`,
       "You decide on that page, where you see the whole case. This mail leaves out the customer and what they wrote.",
       `To stop these mails, open ${env.BETTER_AUTH_URL}/account`,
@@ -277,7 +292,12 @@ const takePlace = (
       .leftJoin(proposals, eq(proposals.id, asks.proposalId))
       .where(and(eq(asks.id, askId), stillWaits));
     if (!found) return null;
-    const about = { ...found, currency: await currencyOf(tx) };
+    const store = await storeOf(tx);
+    const about = {
+      ...found,
+      currency: currencyIn(store),
+      inStore: store !== null,
+    };
     const [earlier] = await tx
       .select({ createdAt: askMails.createdAt, doneAt: askMails.doneAt })
       .from(askMails)
