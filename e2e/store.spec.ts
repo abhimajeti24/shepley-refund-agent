@@ -1222,6 +1222,23 @@ test.describe("what staff do in Shopify themselves, on a phone, by keyboard alon
     await expect(done).toHaveAccessibleDescription(
       `Give $5.00 in store credit in Shopify first. ${THEN}`,
     );
+
+    // An undo that arrives once the case has closed.
+    await done.click();
+    const undo = button(page, "Undo");
+    await expect(undo).toBeVisible();
+    await page.route("**/asks**", async (route) => {
+      if (route.request().method() === "POST")
+        await new Promise((late) => setTimeout(late, 9_000));
+      await route.continue();
+    });
+    await undo.click();
+    const said = main(page).getByRole("status").first();
+    await expect(said).toHaveText("Too late to undo.", { timeout: 30_000 });
+    await page.goto(`/cases/${caseId}`);
+    await expect(main(page)).toContainText(
+      "Staff gave $5.00 in store credit in Shopify",
+    );
   });
 });
 
