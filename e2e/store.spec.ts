@@ -1131,6 +1131,15 @@ test("say that a cancellation didn't go out, and read on its case that it did la
   await inspect(page, "a cancellation that nobody can tell of");
   const note = (await main(page).innerText()).match(/Shepley exe_\S+/)?.[0];
   const no = button(page, "It didn\u2019t");
+  // Nor the end of a double press that began on what stood here before, nor a
+  // key that was held down already.
+  await no.dispatchEvent("click", { detail: 2 });
+  await page.keyboard.down("Enter");
+  await no.focus();
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(no).not.toHaveAttribute("aria-disabled", "true");
+  await expect(no).toBeFocused();
   // Pressed twice, it is still one answer.
   await no.dblclick();
   const said = main(page).getByRole("status").first();
