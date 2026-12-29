@@ -1239,8 +1239,15 @@ describe.concurrent("a case as a durable run", () => {
     });
   });
 
-  test("undo within five seconds: nothing is carried out", async () => {
-    const ws = await replayed(crew(refundHat), {
+  test.each([
+    ["a refund", refundHat],
+    // What staff of a connected store do themselves goes out from here.
+    [
+      "store credit",
+      { ...refundHat, action: "store_credit" as const, lines: [] },
+    ],
+  ])("undo of %s within five seconds: nothing is carried out", async (_, p) => {
+    const ws = await replayed(crew(p), {
       refundLimit: 1000,
     });
     const run = await begin(ws);

@@ -186,13 +186,20 @@ To stop these mails, open ${env.BETTER_AUTH_URL}/account`,
 type Spec = {
   rule?: string;
   draft?: boolean;
+  action?: "refund" | "store_credit";
   words?: string;
   orderNumber?: number;
 };
 /** Asks that wait, each on a case of its own. */
 async function open(ws: string, specs: Spec[]) {
   const made = specs.map(
-    ({ rule = "over_limit", draft = true, words = "x", orderNumber = 1 }) => {
+    ({
+      rule = "over_limit",
+      draft = true,
+      action = "refund",
+      words = "x",
+      orderNumber = 1,
+    }) => {
       const id = `ask_${randomUUID()}`;
       const own = { workspaceId: ws, id };
       return {
@@ -208,7 +215,7 @@ async function open(ws: string, specs: Spec[]) {
         proposal: draft && {
           ...own,
           caseId: id,
-          action: "refund" as const,
+          action,
           orderNumber,
           lines: [{ lineId: words, quantity: 1 }],
           amountCents: 9500,
@@ -266,8 +273,9 @@ const { sendMail: send } =
 const now = new Date("2026-12-25T12:00:00Z");
 const at = (iso: string) => new Date(iso);
 
-test("the mail of a store names the amount in the store's currency", async () => {
+test("the mail of a store names the amount in the store's currency, and who does it", async () => {
   const ws = await bareWorkspace();
+  const sample = await bareWorkspace();
   await owner.query(
     `insert into stores (workspace_id, address, currency)
      values ($1, $2, 'INR')`,
@@ -278,6 +286,17 @@ test("the mail of a store names the amount in the store's currency", async () =>
   const [{ subject, text }] = mailTo(approver);
   expect(subject).toBe("A case is waiting for you: refund of ₹95.00");
   expect(text).not.toContain("$");
+  // Shepley makes the refund, and staff give the credit. In a sample shop it does both.
+  const credit = { action: "store_credit" } as const;
+  await mailAsk(ws, await ask(ws, credit), "first", now);
+  expect(mailTo(approver)[1].text).toContain(
+    "\nYour staff would do this in Shopify: ₹95.00 in store credit.\n",
+  );
+  const other = await person(sample, "approver");
+  await mailAsk(sample, await ask(sample, credit), "first", now);
+  expect(mailTo(other)[0].text).toContain(
+    "\nIt would do: $95.00 in store credit.\n",
+  );
 });
 
 describe("who gets it", () => {

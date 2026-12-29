@@ -5,11 +5,11 @@ import { story } from "@/app/(app)/cases/[id]/story";
 import { factsOf } from "@/asks/asks";
 import { askDetail } from "@/asks/queries";
 import { askWords, headingOf } from "@/asks/words";
-import { asks, cases, decisions, shopActions } from "@/db/schema";
+import { asks, cases, decisions, executions, shopActions } from "@/db/schema";
 import { beforeSending } from "@/flows/before-crew";
 import { caseFlow } from "@/flows/case";
 import { answerAsk, undo } from "@/flows/start";
-import type { Proposal } from "@/shop/actions";
+import { type Proposal, saveProposal } from "@/shop/actions";
 import { firstInShopify } from "@/shop/by-hand";
 import { storeCreditOf } from "@/shop/queries";
 import { crew } from "./helpers/crew";
@@ -277,6 +277,10 @@ describe("taking it back", () => {
         expect(
           await s.answer(askId, { choice: "approve", proposalHash }),
         ).toEqual({ ok: true });
+        // They had done it already, and the order shows it.
+        s.order.returnStatus = "IN_PROGRESS";
+        s.order.edited = true;
+        await s.copy();
         expect(await undo(s.admin, askId)).toBe("undone");
       },
       async (askId) => {
@@ -306,6 +310,52 @@ describe("taking it back", () => {
     const texts = told?.entries.map((e) => e.text) ?? [];
     expect(texts).toContain("Asked: it was stopped before the case closed");
     expect(texts.join("\n")).not.toMatch(/went out|carry|sent/i);
+  });
+
+  test("beside something that may have gone out, it is asked again without saying that it was not done", async () => {
+    const s = await store(plain());
+    await s.in((tx) =>
+      tx.update(cases).set({ replay: { turns: crew(again) } }),
+    );
+    answers.push(
+      async (askId) => {
+        const detail = await s.in((tx) => askDetail(tx, askId));
+        const proposalHash = detail?.proposal?.hash ?? "";
+        await s.answer(askId, { choice: "approve", proposalHash });
+        s.order.returnStatus = "IN_PROGRESS";
+        await s.copy();
+        await s.in(async (tx) => {
+          const { id } = await saveProposal(tx, s.caseId, refundHat, "crew");
+          await tx.insert(executions).values({
+            workspaceId: s.workspaceId,
+            id: `exe_${id}`,
+            proposalId: id,
+            state: "in_doubt",
+          });
+        });
+      },
+      async (askId) => s.answer(askId, { choice: "take_over" }),
+    );
+    expect(await caseFlow(s.workspaceId, s.caseId)).toBe("taken_over");
+    await nothingWritten(s);
+    const [, asked] = await s.in((tx) =>
+      tx.select().from(asks).orderBy(asks.createdAt),
+    );
+    expect(asked).toMatchObject({
+      rule: "not_closed",
+      question:
+        "I couldn't close this case with what was done in Shopify, as something else on it may have gone out. What should happen?",
+    });
+    const detail = await s.in((tx) => askDetail(tx, asked.id));
+    if (!detail) throw new Error("no such ask");
+    expect(headingOf(detail)).toBe("What was done in Shopify");
+    expect(askWords(detail).why).toEqual([
+      "Something else on this case may have gone out.",
+    ]);
+    const told = await s.in((tx) => story(tx, s.caseId, s.admin));
+    expect(told?.entries.map((e) => e.text)).toContain(
+      "Asked: something else on the case may have gone out",
+    );
   });
 
   test("one that was held again and again goes to a person, and nothing says that it did not go out", async () => {
@@ -349,6 +399,18 @@ describe("choosing it instead", () => {
     s.it.calls = [];
     expect(await change(s, asked, p)).toEqual({ ok: true });
     expect(s.it.calls).toEqual([]);
+  });
+
+  test("on an order that the store no longer shows", async () => {
+    const s = await store();
+    const asked = await s.ask(credit);
+    await owner.query(
+      "update shop_orders set hidden = true where workspace_id = $1",
+      [s.workspaceId],
+    );
+    expect(await change(s, asked, { ...credit, amountCents: 900 })).toEqual({
+      ok: true,
+    });
   });
 
   test("another amount is written down as it was chosen, and none above what was paid", async () => {
