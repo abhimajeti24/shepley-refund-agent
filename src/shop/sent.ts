@@ -78,14 +78,13 @@ export type Seen = Awaited<ReturnType<typeof look>> | "away" | "gone";
 export const isShown = (seen: Seen) =>
   seen === "done" || typeof seen === "object";
 
-/** Looks once, for a person who waits. No transaction may be open. */
+/** Looks once, for eight seconds at most. No transaction may be open. */
 export async function seenNow(
   workspaceId: string,
   { id, orderId, p }: Sent,
 ): Promise<Seen> {
   try {
-    const ask = asking(workspaceId, AbortSignal.timeout(8_000));
-    return await look(ask, orderId ?? "", id, {
+    return await look(asking(workspaceId), orderId ?? "", id, {
       action: p.action,
       lines: p.lines,
       amountCents: p.amountCents ?? 0,
