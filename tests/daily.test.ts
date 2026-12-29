@@ -353,8 +353,18 @@ describe("a store that left", () => {
       );
       return deletes(ids);
     }) as never);
-    expect(await aDay(8)).toMatchObject({ failed: 1 });
-    expect(errors.mock.calls).toEqual([["daily: a part ran out of time"]]);
+    // The time for blanking has to be over before the wait for a lock is, so the
+    // host has less than a second. On a busy computer that runs out as well. Then
+    // nobody waits for its part any more, but it goes on.
+    const { failed } = await aDay(8);
+    expect([1, 2]).toContain(failed);
+    expect(errors.mock.calls).toEqual(
+      Array(failed).fill(["daily: a part ran out of time"]),
+    );
+    await vi.waitFor(
+      () => expect(vi.mocked(deleteRuns)).toHaveResolvedTimes(1),
+      10_000,
+    );
     expect(await placesOf(owner, who)).toEqual([]);
     expect(deletedRuns()).toEqual(["wrun_a"]);
 

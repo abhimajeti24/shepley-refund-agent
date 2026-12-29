@@ -268,8 +268,12 @@ async function pass(run: Run<unknown>, length: number) {
 }
 /** The ask the run now waits on, once stored: its wake is registered first. */
 async function asked(run: Run<unknown>, ws: string): Promise<string> {
-  const hook = await waitForHook(run);
-  expect(hook.token).toMatch(/^ask:/);
+  // One that was just approved can still be in the time for undoing it.
+  const hook = await vi.waitFor(async () => {
+    const hook = await waitForHook(run);
+    expect(hook.token).toMatch(/^ask:/);
+    return hook;
+  }, 10_000);
   const id = hook.token.slice("ask:".length);
   for (let tries = 0; tries < 300; tries++) {
     const [stored] = await withWorkspace(ws, (tx) =>
