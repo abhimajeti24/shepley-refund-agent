@@ -1796,6 +1796,11 @@ describe("what became of the money", () => {
     await counts(s, 1, 2333);
     const written = () => s.in((tx) => tx.select().from(shopActions));
     const before = await written();
+    // The day it counts for is Shopify's.
+    const [{ id: gid, processedAt }] = s.order.refunds;
+    expect(before).toMatchObject([
+      { id: gid.replace(/.*\//, ""), createdAt: new Date(processedAt) },
+    ]);
     await s.copy();
     expect(await s.look()).toEqual({ ...wentOut(id, s.caseId), asked: 1 });
     // As the copy would have written it, so it finds it there.
