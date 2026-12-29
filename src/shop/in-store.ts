@@ -8,7 +8,14 @@ import { type Tx, withWorkspace } from "@/db/client";
 import { cases, executions, shopActions, shopOrders } from "@/db/schema";
 import { logKind } from "@/lib/log";
 import { asking } from "@/shopify/access";
-import { cancel, look, notCancellable, paymentOf, refund } from "@/shopify/act";
+import {
+  cancel,
+  look,
+  notCancellable,
+  paymentOf,
+  type Refunded,
+  refund,
+} from "@/shopify/act";
 import { ShopifyDenied, ShopifyGone } from "@/shopify/calls";
 import { copyFor, tryCopy } from "@/shopify/copy";
 import { examine, type StoredProposal } from "./actions";
@@ -197,6 +204,8 @@ export async function executeInStore(
   // Nobody could have approved it.
   if (!order) throw new Error("executeInStore: no such order");
   const orderId = order.id;
+  /** What a look found that Shopify made of it, unless it is a cancellation. */
+  let refunded: Refunded | null = null;
 
   if (!row.sentAt) {
     /** Nothing was sent, so this is sure, unless another attempt has begun. */
@@ -207,6 +216,21 @@ export async function executeInStore(
         await end(tx, c, "refused");
         return { refused: why };
       });
+    /** Why it does not go out by what is stored here, or null. */
+    const whyNot = async (tx: Tx) => {
+      const now = await locked(tx, c);
+      if (now.state !== "pending" || now.sentAt) return "again";
+      const held = await heldBack(tx, c);
+      if (held) return held;
+      const fits = await asApproved(tx, c);
+      if (fits === "yes") return null;
+      await end(tx, c, fits);
+      return outcome(fits);
+    };
+    // What the last copy saw is told as what changed. Shopify would only say that
+    // it no longer fits.
+    const known = cancels && (await work(whyNot));
+    if (known) return known;
     // Read before `sent_at` is stored, so that whatever goes wrong here surely
     // sent nothing.
     let request: Request | string;
@@ -219,15 +243,8 @@ export async function executeInStore(
     }
     if (typeof request === "string") return refuse(request);
     const begun = await work(async (tx) => {
-      const now = await locked(tx, c);
-      if (now.state !== "pending" || now.sentAt) return "again";
-      const held = await heldBack(tx, c);
-      if (held) return held;
-      const fits = await asApproved(tx, c);
-      if (fits !== "yes") {
-        await end(tx, c, fits);
-        return outcome(fits);
-      }
+      const why = await whyNot(tx);
+      if (why) return why;
       const [{ sentAt }] = await tx
         .update(executions)
         .set({ sentAt: sql`clock_timestamp()`, updatedAt: sql`now()` })
@@ -307,6 +324,10 @@ export async function executeInStore(
         lines: p.lines,
         amountCents,
       });
+      if (typeof found === "object") {
+        refunded = found;
+        return "done";
+      }
       const waits = found === "under_way" || (sent && found === "nothing");
       if (!waits || looks === LOOKS) return found;
       await pause(2 ** (looks - 1) * 1_000, undefined, { signal: time });
@@ -354,24 +375,26 @@ export async function executeInStore(
       found = "in_doubt";
     if (found !== "done" && found !== "in_doubt") return found;
     const state = found;
-    // It writes a refund down with its case. The next copy does if this fails.
     if (state === "done") await tryCopy(workspaceId, p.caseId);
     return work(async (tx) => {
       if ((await locked(tx, c)).state !== "pending") return "again";
+      // The copy can fail, and nobody may copy again, so what was done is written
+      // down here too. A refund has Shopify's own id, so no copy adds it once more.
       // A copy finds no cancellation, only the refund that Shopify made with it.
       // A case has one action. Should it have one already, this is still done.
-      if (state === "done" && cancels)
+      if (state === "done")
         await tx
           .insert(shopActions)
           .values({
             workspaceId,
-            id: `act_${randomUUID()}`,
             caseId: p.caseId,
             orderId,
-            kind: "cancel_order",
             amountCents,
-            lines: [],
             executionId: id,
+            lines: p.lines,
+            ...(refunded
+              ? { kind: "refund", ...refunded }
+              : { kind: "cancel_order", id: `act_${randomUUID()}` }),
           })
           .onConflictDoNothing();
       await end(tx, c, state);

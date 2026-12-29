@@ -750,6 +750,28 @@ describe.concurrent("a ticket of a real store", () => {
     });
   });
 
+  test("staff refund a part after a yes to a cancellation that is held: it is asked again, with what changed", async () => {
+    const order = plain();
+    order.fulfillments = [];
+    const s = await store({ order, turns: crew(cancelIt) });
+    const { ask } = await held(s);
+    const changes = refundHat(order);
+    await stopAll(s.admin, false);
+    const again = await s.asked(ask.id);
+    // Not that it could not be carried out: Shopify was never asked for it.
+    expect(again).toMatchObject({
+      rule: "refused",
+      proposalId: ask.proposalId,
+      found: [
+        CHANGED,
+        ...changes,
+        "Amount must be between 1 and 12553 cents for cancel_order.",
+      ],
+    });
+    expect(s.it.calls).not.toContain("Cancellation");
+    expect(s.it.cancels).toEqual([]);
+  });
+
   test("nothing changed while a yes was held: it goes out after one more copy", async () => {
     const s = await store();
     const { runId } = await held(s);

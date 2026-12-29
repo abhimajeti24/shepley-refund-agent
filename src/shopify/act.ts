@@ -170,7 +170,8 @@ export async function notCancellable(
   const { paid, total } = moneyOf(order);
   return paid - total === amountCents
     ? null
-    : "Shopify showed another amount left to refund than the one approved.";
+    : // Also true with so many payments that nobody knows what is left.
+      "Shopify did not show that exactly the approved amount was left to refund.";
 }
 
 /**
@@ -224,12 +225,16 @@ function cancelledBy(
     : "under_way";
 }
 
+/** A refund that gave its money back, as a copy would write it down. */
+export type Refunded = { id: string; createdAt: Date };
+
 /**
- * What Shopify has of this execution on its order. "nothing" is no promise: a
- * request can still be on its way, and a cancellation can still begin. "other" is
- * what fits neither: another amount, other items, a payment that failed, an order
- * that is not shown in full, or one that another case cancelled. "not_ours" when
- * nobody here cancelled it.
+ * What Shopify has of this execution on its order: "done" for a cancellation, and
+ * the refund itself for one that is done. "nothing" is no promise: a request can
+ * still be on its way, and a cancellation can still begin. "other" is what fits
+ * neither: another amount, other items, a payment that failed, an order that is not
+ * shown in full, or one that another case cancelled. "not_ours" when nobody here
+ * cancelled it.
  */
 export async function look(
   ask: Ask,
@@ -240,7 +245,7 @@ export async function look(
     lines,
     amountCents,
   }: { action: Proposal["action"]; lines: Lines; amountCents: number },
-): Promise<"done" | "under_way" | "nothing" | "other" | "not_ours"> {
+): Promise<Refunded | "done" | "under_way" | "nothing" | "other" | "not_ours"> {
   if (action === "cancel_order") {
     const id = gid("Order", orderId);
     const { order } = await ask(CANCELLATION, { id }, Cancellation);
@@ -273,7 +278,7 @@ export async function look(
         return "other";
       if (payments.every((t) => t.status === "SUCCESS"))
         return centsOf(r.totalRefundedSet.shopMoney.amount) === amountCents
-          ? "done"
+          ? { id: idOf(r.id), createdAt: new Date(r.processedAt) }
           : "other";
       return payments.every((t) =>
         ["SUCCESS", ...ON_ITS_WAY].includes(t.status),
@@ -282,7 +287,11 @@ export async function look(
         : "other";
     });
   // Staff can copy a note, so there can be several. One that fits is enough.
-  for (const state of ["done", "under_way", "other"] as const)
+  const [done] = found
+    .filter((f) => typeof f === "object")
+    .sort((a, b) => +a.createdAt - +b.createdAt);
+  if (done) return done;
+  for (const state of ["under_way", "other"] as const)
     if (found.includes(state)) return state;
   // With as many as one answer holds, ours may be missing.
   return order.refunds.length < most.refunds ? "nothing" : "other";

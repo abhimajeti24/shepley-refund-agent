@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import type { Tx } from "@/db/client";
 import {
   cases,
-  executions,
   proposals,
   shopActions,
   shopOrderLines,
@@ -52,14 +52,21 @@ export type Proposal = z.infer<typeof Proposal>;
 export const canDo = (action: Proposal["action"]) =>
   action === "reply_only" || action === "refund" || action === "cancel_order";
 
+const refunds = alias(shopActions, "refunds");
 /**
- * Leaves out what another row counts too. The money of a cancellation that was
- * sent to Shopify also stands in the refund that Shopify made with it, and a copy
- * writes that down without a case, as it does what staff refund. So whoever adds
- * up the actions of an order or a shop counts the refund, and whoever asks what a
- * case did finds the cancellation. A sample shop sends nothing.
+ * Leaves out what other rows count too. The money of a cancellation in Shopify
+ * also stands in the refund that Shopify made with it, and a copy writes that down
+ * without a case, as it does what staff refund. So whoever adds up the actions of
+ * an order or a shop counts the refund, and whoever asks what a case did finds the
+ * cancellation.
+ * The copy can fail, and a refund of which one payment failed is never written
+ * down. So the cancellation is only left out once the refunds of its order come to
+ * all of the order, as they do when every one is there. Where one is missing it is
+ * counted, perhaps beside a part of itself: too much makes a person look, too
+ * little hides money. In a sample shop no refund comes with it, and what was
+ * refunded before is less than all of the order, so it counts.
  */
-export const countedOnce = sql`not (${shopActions.kind} = 'cancel_order' and exists (select from ${executions} where ${executions.id} = ${shopActions.executionId} and ${executions.sentAt} is not null))`;
+export const countedOnce = sql`(${shopActions.kind} <> 'cancel_order' or (select coalesce(sum(${refunds.amountCents}), 0) from ${shopActions} as ${refunds} where ${refunds.orderId} = ${shopActions.orderId} and ${refunds.kind} = 'refund') < (select ${shopOrders.totalCents} from ${shopOrders} where ${shopOrders.id} = ${shopActions.orderId}))`;
 
 type Result = { ok: true } | { ok: false; problem: string };
 const no = (problem: string) => ({ ok: false as const, problem });

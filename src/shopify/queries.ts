@@ -287,7 +287,7 @@ export const Cancellation = z.object({ order: Cancelled.nullable() });
 export const ACTED = `query Acted($id: ID!) {
   order(id: $id) {
     refunds(first: ${most.refunds}) {
-      note
+      id processedAt note
       totalRefundedSet { shopMoney { amount } }
       transactions(first: ${most.refundPayments}) {
         nodes { kind status amountSet { shopMoney { amount } } }
@@ -301,6 +301,8 @@ export const Acted = z.object({
     .object({
       refunds: z.array(
         z.object({
+          id: Id,
+          processedAt: z.string(),
           note: z.string().nullable(),
           totalRefundedSet: Money,
           transactions: nodes(

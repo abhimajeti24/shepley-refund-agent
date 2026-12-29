@@ -241,7 +241,7 @@ function refunded(it: Told, input: RefundInput) {
   return { refund: { id: made.id }, userErrors: [] };
 }
 /** Adds a refund to its order. Only money that arrived counts as refunded. */
-function giveBack(
+export function giveBack(
   order: ShopifyOrder,
   cents: number,
   payments: string[],

@@ -38,6 +38,7 @@ import { copyFor } from "@/shopify/copy";
 import { amountOf, centsOf } from "@/shopify/order";
 import {
   cancelAtShopify,
+  giveBack,
   refundAtShopify,
   WORDS,
 } from "../e2e/shopify-stand-in";
@@ -772,6 +773,27 @@ const pastVolume = (
     return atVolume(tx, { ...limits, volume }, c.customerId, now, "USD");
   });
 
+/** That what was done so far counts as so many actions with so much money. */
+async function counts(s: Store, actions: number, cents: number) {
+  const past = (money: string) => ({ why: expect.stringContaining(money) });
+  expect(await pastVolume(s, actions + 1, cents + 1)).toBeNull();
+  expect(await pastVolume(s, actions, cents + 1)).toMatchObject(
+    past(`already had ${actions} money action`),
+  );
+  expect(await pastVolume(s, actions + 1, cents)).toMatchObject(
+    past(`$${amountOf(cents)} has already gone out today`),
+  );
+}
+/** What the crew reads of what was done on the order, as the copy has it now. */
+async function readByCrew(s: Store) {
+  const read = await s.in((tx) =>
+    runTool(tx, s.caseId, "get_order", { orderNumber: 1007 }, new Date()),
+  );
+  return JSON.parse(read.content).earlierActions.map(
+    (a: { kind: string; amountCents: number }) => [a.kind, a.amountCents],
+  );
+}
+
 describe("a cancellation that a person approved", () => {
   /** Every cancellation that went through once looks like this. */
   async function wentThrough(s: Store, proposalId: string, cents = 14886) {
@@ -1311,16 +1333,41 @@ describe("a cancellation that a person approved", () => {
     });
     await nothingSent(s, asked.proposalId);
 
-    // Whether the copy right before the request has seen it or not.
-    for (const copied of [true, false]) {
-      const { s, asked } = await waiting();
-      sendParcel(s.order);
-      if (copied) await s.copy();
-      expect(await s.send(asked)).toEqual({
-        refused: "A parcel of this order had gone out before this did.",
-      });
-      await nothingSent(s, asked.proposalId);
-    }
+    // The copy right before the request has not seen it.
+    const t = await waiting();
+    sendParcel(t.s.order);
+    expect(await t.s.send(t.asked)).toEqual({
+      refused: "A parcel of this order had gone out before this did.",
+    });
+    await nothingSent(t.s, t.asked.proposalId);
+  });
+
+  test.each<[string, (order: Order) => void]>([
+    ["staff refund a part", (order) => byStaff(order, "23.33")],
+    ["the parcel goes out", sendParcel],
+    ["staff cancel it", (order) => cancelAtShopify(order, null)],
+  ])("%s, and the copy has it: changed, before Shopify is asked", async (_, change) => {
+    const { s, asked } = await waiting();
+    change(s.order);
+    await s.copy();
+    s.it.calls = [];
+    expect(await s.send(asked)).toBe("changed");
+    expect(s.it.calls).toEqual([]);
+    await nothingSent(s, asked.proposalId);
+    expect((await s.row(asked.proposalId)).state).toBe("undone");
+  });
+
+  test("the copy changes while Shopify is asked: changed, and nothing is sent", async () => {
+    const { s, asked } = await waiting();
+    s.it.held = ["Cancellation"];
+    const sending = s.send(asked);
+    await until(() => expect(s.it.calls).toEqual(["Cancellation"]));
+    // Which the look itself does not see.
+    s.order.returnStatus = "IN_PROGRESS";
+    await s.copy();
+    s.it.held = [];
+    expect(await sending).toBe("changed");
+    await nothingSent(s, asked.proposalId);
   });
 
   test("staff open a return for it, which only the copy sees: it is not sent, nor sent again", async () => {
@@ -1348,17 +1395,26 @@ describe("a cancellation that a person approved", () => {
   test.each<[string, string, (s: Store) => void]>([
     [
       "staff refunded a part",
-      "Shopify showed another amount left to refund than the one approved.",
+      "Shopify did not show that exactly the approved amount was left to refund.",
       (s) => byStaff(s.order, "23.33"),
     ],
     [
       "a second payment came",
-      "Shopify showed another amount left to refund than the one approved.",
+      "Shopify did not show that exactly the approved amount was left to refund.",
       (s) => s.order.transactions.push({ ...s.order.transactions[2] }),
     ],
     [
+      "more payments came than an answer holds",
+      "Shopify did not show that exactly the approved amount was left to refund.",
+      (s) => {
+        const failed = { ...s.order.transactions[2], status: "FAILURE" };
+        while (s.order.transactions.length < 20)
+          s.order.transactions.push(failed);
+      },
+    ],
+    [
       "the payment did not go through",
-      "Shopify showed another amount left to refund than the one approved.",
+      "Shopify did not show that exactly the approved amount was left to refund.",
       (s) => {
         s.order.transactions[2].status = "FAILURE";
       },
@@ -1413,9 +1469,86 @@ describe("a cancellation that a person approved", () => {
     s.it.on.Sender = [503];
     expect(await s.send(asked)).toBe("done");
     expect(await rowsOfActions(s)).toMatchObject([{ kind: "cancel_order" }]);
+    // Nobody may ever copy it again, so ours counts until the refund is there.
+    await counts(s, 1, 14886);
+    expect(await readByCrew(s)).toEqual([["cancel_order", 14886]]);
     await s.copy();
     await wentThrough(s, asked.proposalId);
     expect(await rowsOfActions(s)).toHaveLength(2);
+    await counts(s, 1, 14886);
+    expect(await readByCrew(s)).toEqual([["refund", 14886]]);
+  });
+
+  describe("counts, whatever the copy has of the refund that Shopify made", () => {
+    /** Ours is under way, and Shopify's job has not begun. */
+    async function begun(s: Store, p: Proposal = cancelIt) {
+      const asked = await s.approved(p);
+      s.it.held = ["Job"];
+      await s.later(asked);
+      const { id } = await s.row(asked.proposalId);
+      /** The job, with a payment that failed before one that went through. */
+      const twoTries = () => {
+        cancelAtShopify(s.order, noteOf(id), ["FAILURE", "SUCCESS"]);
+        s.it.held = [];
+      };
+      return { asked, twoTries };
+    }
+
+    test("a payment of it failed and another went through, so no copy ever has it: once", async () => {
+      const s = await store(packing());
+      const { asked, twoTries } = await begun(s);
+      twoTries();
+      expect(await s.send(asked)).toBe("done");
+      expect(await rowsOfActions(s)).toMatchObject([{ kind: "cancel_order" }]);
+      await counts(s, 1, 14886);
+    });
+
+    test("the same, and staff gave a part back in between: too much, and not too little", async () => {
+      const s = await store(packing());
+      const { asked, twoTries } = await begun(s);
+      giveBack(s.order, 2333, ["SUCCESS"], []);
+      twoTries();
+      expect(await s.send(asked)).toBe("done");
+      // How much of ours their part was, no row says.
+      await counts(s, 2, 14886 + 2333);
+    });
+
+    test("staff had given back more than what was left, a moment before: both count, before and after the copy", async () => {
+      const order = packing();
+      giveBack(order, 10000, ["SUCCESS"], []);
+      const s = await store(order);
+      const asked = await s.approved({ ...cancelIt, amountCents: 4886 });
+      s.it.on.Sender = [503];
+      expect(await s.send(asked)).toBe("done");
+      expect(await rowsOfActions(s)).toHaveLength(2);
+      await counts(s, 2, 14886);
+      await s.copy();
+      expect(await rowsOfActions(s)).toHaveLength(3);
+      await counts(s, 2, 14886);
+    });
+
+    test("another case had refunded a part of it: both count once", async () => {
+      const s = await store(packing());
+      expect(await s.send(await s.approved())).toBe("done");
+      const other = await s.ticket();
+      await copyFor(s.workspaceId, other);
+      const rest = { ...cancelIt, amountCents: 12553 };
+      expect(await s.send(await s.yes(await s.ask(rest, other)))).toBe("done");
+      expect(await rowsOfActions(s)).toHaveLength(3);
+      await counts(s, 2, 14886);
+    });
+
+    test("another order of theirs was refunded in full: it does not stand for this one", async () => {
+      const s = await store(packing());
+      const second = packing(1008);
+      giveBack(second, 14886, ["SUCCESS"], []);
+      s.it.orders.push(second);
+      await s.copy();
+      const asked = await s.approved(cancelIt);
+      s.it.on.Sender = [503];
+      expect(await s.send(asked)).toBe("done");
+      await counts(s, 2, 2 * 14886);
+    });
   });
 
   test("its case has an action already, which should never be: closed all the same", async () => {
@@ -1454,13 +1587,7 @@ describe("a cancellation that a person approved", () => {
   test("whoever counts what was done counts it once", async () => {
     const { s, asked } = await waiting();
     expect(await s.send(asked)).toBe("done");
-    expect(await pastVolume(s, 2, 14887)).toBeNull();
-    expect(await pastVolume(s, 1, 14887)).toMatchObject({
-      why: "This customer already had 1 money action in 90 days.",
-    });
-    expect(await pastVolume(s, 2, 14886)).toMatchObject({
-      why: expect.stringContaining("$148.86 has already gone out today"),
-    });
+    await counts(s, 1, 14886);
 
     // What the crew reads of the order on another ticket of this customer.
     const other = await s.ticket();
@@ -1655,19 +1782,25 @@ describe("what became of the money", () => {
     expect(await s.look()).toMatchObject({ state: "in_doubt", asked: 1 });
   });
 
-  test("it went through, and the copy after it fails: closed all the same, and the next copy writes it", async () => {
+  test("it went through, and the copy after it fails: closed and counted all the same, and once after the next copy", async () => {
     const s = await store();
     const asked = await s.approved();
     s.it.on.Sender = [503];
     expect(await s.send(asked)).toBe("done");
-    expect(await s.look()).toMatchObject({
-      state: "closed",
-      refundedInCopy: 0,
-      actions: [],
-    });
-    await s.copy();
     const { id } = await s.row(asked.proposalId);
+    expect(await s.look()).toEqual({
+      ...wentOut(id, s.caseId),
+      asked: 1,
+      refundedInCopy: 0,
+    });
+    await counts(s, 1, 2333);
+    const written = () => s.in((tx) => tx.select().from(shopActions));
+    const before = await written();
+    await s.copy();
     expect(await s.look()).toEqual({ ...wentOut(id, s.caseId), asked: 1 });
+    // As the copy would have written it, so it finds it there.
+    expect(await written()).toEqual(before);
+    await counts(s, 1, 2333);
   });
 });
 
@@ -2328,12 +2461,14 @@ describe("the pieces", () => {
     of = lines,
     note: string | null = noteOf(id),
   ) => refundAtShopify(900, text, payments, of, note);
-  const seen = (order: unknown) =>
-    look(asks(order), "100700", id, {
+  const seen = async (order: unknown) => {
+    const found = await look(asks(order), "100700", id, {
       action: "refund",
       lines,
       amountCents: 2333,
     });
+    return typeof found === "object" ? "done" : found;
+  };
 
   test.each<[string, string, unknown[]]>([
     ["none", "nothing", []],
