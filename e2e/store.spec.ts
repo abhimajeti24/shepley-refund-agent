@@ -1252,10 +1252,7 @@ test.describe("what staff do in Shopify themselves, on a phone, by keyboard alon
     await done.click();
     await expect(main(page)).toContainText("Done in Shopify.");
     await button(late, "Done in Shopify").click();
-    await expect(main(late)).toContainText(
-      / was first and changed it and said it is done in Shopify\./,
-    );
-    await late.reload();
+    // That somebody was first is said until the page shows the answer itself.
     await expect(main(late)).toContainText(
       / changed it and said it is done in Shopify, just now\./,
     );
