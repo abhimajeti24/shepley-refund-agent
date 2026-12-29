@@ -719,7 +719,10 @@ async function askAgainStep(
   const { proposalId } = question;
   if (!proposalId) return question;
   return withWorkspace(workspaceId, async (tx) => {
-    const [asked] = await tx.select().from(asks).where(eq(asks.id, askId));
+    const [asked] = await tx
+      .select({ facts: asks.facts, rule: asks.rule, open: asks.open })
+      .from(asks)
+      .where(eq(asks.id, askId));
     return changedQuestion(
       tx,
       caseId,
@@ -753,7 +756,7 @@ async function changedQuestion(
   facts: unknown,
   state: CaseState,
   /** The ask that this takes the place of. */
-  asked?: typeof asks.$inferSelect,
+  asked?: Pick<typeof asks.$inferSelect, "rule" | "open">,
 ): Promise<Question> {
   const [p] = await tx
     .select()
@@ -769,7 +772,7 @@ async function changedQuestion(
     asked &&
     store &&
     doneByHand(p.action) &&
-    (await notTaken(tx, asked, p, state)) === null
+    (await notTaken(tx, { caseId, rule: asked.rule }, p, state)) === null
   )
     return {
       ...questionFor(
