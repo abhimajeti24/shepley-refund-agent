@@ -36,25 +36,30 @@ export { shopify };
 // Without the workflow plugin a run and its steps are plain functions. Whoever
 // is asked answers with the next of these, and a held run is resumed at once.
 export const answers: ((askId: string) => Promise<unknown>)[] = [];
+/** What every run waited for, by the names of its hooks. */
+export const hooks: string[] = [];
 /** Which try every step is at. The fourth is the last one. */
 export const step = { attempt: 1 };
 vi.mock("workflow", async (real) => ({
   ...(await real<typeof import("workflow")>()),
   sleep: async () => {},
   getStepMetadata: () => step,
-  createHook: ({ token }: { token: string }) => ({
-    getConflict: async () => null,
-    dispose: () => {},
-    // biome-ignore lint/suspicious/noThenProperty: a hook is awaited
-    then: (done: (value: unknown) => void, failed: (e: unknown) => void) =>
-      (token.startsWith("ask:")
-        ? (answers.shift()?.(token.slice("ask:".length)) ??
-          new Promise(() => {}))
-        : token.startsWith("resume:")
-          ? Promise.resolve()
-          : new Promise(() => {})
-      ).then(done, failed),
-  }),
+  createHook: ({ token }: { token: string }) => {
+    hooks.push(token);
+    return {
+      getConflict: async () => null,
+      dispose: () => {},
+      // biome-ignore lint/suspicious/noThenProperty: a hook is awaited
+      then: (done: (value: unknown) => void, failed: (e: unknown) => void) =>
+        (token.startsWith("ask:")
+          ? (answers.shift()?.(token.slice("ask:".length)) ??
+            new Promise(() => {}))
+          : token.startsWith("resume:")
+            ? Promise.resolve()
+            : new Promise(() => {})
+        ).then(done, failed),
+    };
+  },
 }));
 // And a wake finds nobody.
 vi.mock("workflow/api", async (real) => ({
