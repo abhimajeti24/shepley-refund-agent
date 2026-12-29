@@ -199,7 +199,7 @@ async function mayBeDone(
     .where(
       and(
         eq(proposals.caseId, caseId),
-        sql`(exists (select 1 from ${asks} where ${asks.proposalId} = ${proposals.id} and ${asks.id} <> ${id} and ${asks.rule} <> 'refused') or exists (select 1 from ${decisions} where ${decisions.proposalId} = ${proposals.id} and ${decisions.askId} <> ${id}))`,
+        sql`(exists (select 1 from ${asks} where ${asks.proposalId} = ${proposals.id} and ${asks.id} <> ${id}) or exists (select 1 from ${decisions} where ${decisions.proposalId} = ${proposals.id} and ${decisions.askId} <> ${id}))`,
       ),
     );
   return kinds.map((k) => k.action).filter(doneByHand);

@@ -17,7 +17,6 @@ export const doneByHand = (action: Proposal["action"]): action is ByHand =>
   action === "replacement" ||
   action === "return_label";
 
-type Said = Pick<Proposal, "action" | "orderNumber" | "lines" | "amountCents">;
 type Bought = {
   number: number;
   totalCents: number;
@@ -29,7 +28,7 @@ type Bought = {
  * or null. It is all that their word is refused for, here and in the browser.
  */
 export function impossible(
-  p: Said,
+  p: Proposal,
   /** Null where the customer has no such order. */
   order: Bought | null,
   currency: Currency,
@@ -54,7 +53,7 @@ export function impossible(
 
 /** What speaks for it that this was done already, or that it is not due. */
 export function warnings(
-  p: Said,
+  p: Proposal,
   order: Bought & {
     facts: Facts;
     /** What keeps Shepley itself away from the order, in sentences. */

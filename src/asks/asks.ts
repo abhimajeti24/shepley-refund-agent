@@ -482,9 +482,8 @@ export async function decide(
 
   if (c.choice === "approve" || c.choice === "change") {
     const store = await storeOf(tx);
-    const action =
-      c.choice === "approve" ? original?.action : c.proposal.action;
-    const byStaff = await byStaffOf(tx, action);
+    const p = c.choice === "approve" ? original : c.proposal;
+    const byStaff = await byStaffOf(tx, p?.action);
     // Nothing leaves Shepley when staff did it, so the stop does not hold that.
     if (store && !byStaff && (await siteStopped(tx))) return refused(STOPPED);
     const seen = c.choice === "approve" ? c.proposalHash : c.seenHash;
@@ -499,22 +498,14 @@ export async function decide(
           original?.orderNumber ?? null,
         );
     if (changes.length) return { ok: false, why: "facts_changed", changes };
-    /** Why it cannot be said yes to, or null. */
-    const wrong = async (p: Proposal) => {
-      const { caseId } = ask;
-      const check = await checkProposal(tx, caseId, p, "waiting", true);
-      return check.ok ? null : (await forPeople(tx, [check.problem]))[0];
-    };
+    if (!p)
+      return refused("Nothing was proposed, so there is nothing to approve.");
+    const check = await checkProposal(tx, ask.caseId, p, "waiting", true);
+    if (!check.ok) return refused((await forPeople(tx, [check.problem]))[0]);
     if (c.choice === "approve") {
-      if (!original)
-        return refused("Nothing was proposed, so there is nothing to approve.");
-      const problem = await wrong(original);
-      if (problem) return refused(problem);
       chosen = original;
       orderWas = ask.facts;
     } else {
-      const problem = await wrong(c.proposal);
-      if (problem) return refused(problem);
       // The check looks no further at a reply. Where only people chose, the
       // order would be shown as this case's own, and it may be someone else's.
       const { action, orderNumber } = c.proposal;
