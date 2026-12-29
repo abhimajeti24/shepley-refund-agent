@@ -26,6 +26,10 @@ export const leftOfLine = (
     : // In a store staff can send the same item again twice, with their own hands.
       Math.max(0, line.quantity - (settled.get(line.id) ?? 0));
 
+/** What is said of an item of which so many cannot be settled. */
+export const notLeft = (left: number, wanted: number) =>
+  `has ${left} left to settle, not ${wanted}. The rest was refunded or replaced before.`;
+
 /** The most an action may move on an order, in cents. */
 export const mostCents = (
   order: Pick<Order, "totalCents" | "refundedCents">,

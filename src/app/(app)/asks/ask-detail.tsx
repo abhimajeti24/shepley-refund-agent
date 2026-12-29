@@ -12,7 +12,13 @@ import { actionNames, centsIn, didWhat, money, passesOn } from "@/lib/format";
 import type { After } from "@/memory/save";
 import type { Proposal } from "@/shop/actions";
 import { doneByHand, firstInShopify } from "@/shop/by-hand";
-import { mostCents, ruledOut, takesAmount, takesLines } from "@/shop/left";
+import {
+  mostCents,
+  notLeft,
+  ruledOut,
+  takesAmount,
+  takesLines,
+} from "@/shop/left";
 import type { Currency } from "@/shop/store";
 import { SavePanel } from "../answers/answer-form";
 import { ifLost, noReply } from "../answers/buttons";
@@ -65,15 +71,19 @@ function inWords(p: Proposal, cardLast4: string | null, currency: Currency) {
   }[p.action];
 }
 
+type DoneOrder = Pick<OwnOrder, "status" | "totalCents" | "refundedCents"> & {
+  lines: Pick<OwnOrder["lines"][number], "id" | "name" | "left">[];
+};
+
 /**
  * What a person reads above "Done in Shopify", before they go and do it. What
  * the server would refuse after that is said here instead.
  */
 function beforeDone(
   p: Proposal,
-  /** The order that it was changed for. What was asked fitted its own. */
-  order: Pick<OwnOrder, "status" | "totalCents" | "refundedCents"> | null,
-  { filled, again }: { filled: boolean; again: boolean },
+  /** The order that it is chosen anew for. What was asked is not held to its own. */
+  order: DoneOrder | null,
+  { filled, ...said }: { filled: boolean; again: boolean; beside: boolean },
   currency: Currency,
 ) {
   if (!doneByHand(p.action)) return null;
@@ -82,9 +92,19 @@ function beforeDone(
     return `At most ${money(most, currency)} can be given, which is what the order cost.`;
   if (!filled)
     return "Fill this in first. Then do it in Shopify and press this.";
-  return (
-    (order && ruledOut(order, p.action)) ??
-    firstInShopify(p.action, amountOf(p, currency), again)
+  const never = order && ruledOut(order, p.action);
+  if (never) return never;
+  for (const line of order?.lines ?? []) {
+    const wanted = p.lines
+      .filter((l) => l.lineId === line.id)
+      .reduce((sum, l) => sum + l.quantity, 0);
+    if (wanted > line.left) return `${line.name} ${notLeft(line.left, wanted)}`;
+  }
+  return firstInShopify(
+    p.action,
+    amountOf(p, currency),
+    said.again,
+    said.beside,
   );
 }
 
@@ -137,8 +157,9 @@ export function Decide({
   byHand,
   inStore,
   order,
-  again,
-  refused,
+  before,
+  beside,
+  notTaken,
   wouldDo,
   cited,
   cardLast4,
@@ -162,11 +183,13 @@ export function Decide({
   /** Of a connected store, where staff do some things in Shopify themselves. */
   inStore: boolean;
   /** The one it is about. */
-  order: Pick<OwnOrder, "status" | "totalCents" | "refundedCents"> | null;
-  /** The proposal was said yes to before, and did not close the case. */
-  again: boolean;
-  /** The shop would refuse the proposal as it is. */
-  refused: boolean;
+  order: DoneOrder | null;
+  /** What staff may have done in Shopify for this case before this was asked. */
+  before: Action[];
+  /** Something else of the case may be open, which would keep it open. */
+  beside: boolean;
+  /** Why it is not taken that staff did the proposal as it is, or null. */
+  notTaken: string | null;
   wouldDo: string;
   /** The clauses the proposal rests on, each with its words. */
   cited: string[];
@@ -248,22 +271,29 @@ export function Decide({
           reply !== proposal.reply));
 
   const byStaff = inStore && shown !== null && doneByHand(shown.action);
+  /** What was asked, but for its reply at most. It may be done by now. */
+  const asked =
+    proposal !== null &&
+    shown !== null &&
+    sameProposal({ ...shown, reply: proposal.reply }, proposal);
   const first =
     byStaff &&
-    beforeDone(
-      shown,
-      finishing ? finish.order : changed ? order : null,
-      {
-        filled: finishing
-          ? !Object.keys(finish.problems).length
-          : reply.trim() !== "" &&
-            (!takesAmount(shown.action) || shown.amountCents !== null),
-        again,
-      },
-      currency,
-    );
+    ((asked && notTaken) ||
+      beforeDone(
+        shown,
+        finishing ? finish.order : asked ? null : order,
+        {
+          filled: finishing
+            ? !Object.keys(finish.problems).length
+            : reply.trim() !== "" &&
+              (!takesAmount(shown.action) || shown.amountCents !== null),
+          again: before.includes(shown.action),
+          beside,
+        },
+        currency,
+      ));
   // Nobody is sent to Shopify for what would then be refused here.
-  const offered = shown !== null && !(byStaff && refused && !changed);
+  const offered = shown !== null && !(byStaff && notTaken && !changed);
 
   /** The decision when it was taken. Otherwise says why not. */
   function result(r: Awaited<ReturnType<typeof decideAction>>) {
@@ -272,7 +302,11 @@ export function Decide({
       return setProblem("This ask is gone. Someone may have answered it.");
     if (r.ok) return r;
     if (r.why === "answered")
-      setProblem(`${r.by} ${didWhat(r.choice, proposal !== null)} this first.`);
+      setProblem(
+        r.saidDone
+          ? `${r.by} was first and ${didWhat(r.choice, proposal !== null, true)}.`
+          : `${r.by} ${didWhat(r.choice, proposal !== null)} this first.`,
+      );
     if (r.why === "stale")
       setProblem("This changed since you opened it. Look again, then decide.");
     if (r.why === "facts_changed") {
@@ -527,7 +561,7 @@ export function Decide({
               </div>
             ) : (
               <>
-                {offered && first && (
+                {first && (
                   <p
                     id={`${ids}-first`}
                     className="mb-4 max-w-prose tabular-nums"

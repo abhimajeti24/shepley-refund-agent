@@ -20,6 +20,8 @@ export const firstInShopify = (
   amount: string,
   /** Somebody said so before, and then it did not close the case. */
   again: boolean,
+  /** Something else of the case may be open, and then it stays open too. */
+  beside = false,
 ) =>
   `${
     {
@@ -27,4 +29,4 @@ export const firstInShopify = (
       replacement: "Send it again",
       return_label: "Make the return label",
     }[action]
-  } in Shopify first${again ? ", if you haven't yet" : ""}. Then press this. It closes the case and releases the reply.`;
+  } in Shopify first${again ? ", if you haven't yet" : ""}. Then press this. ${beside ? "Once nothing else of the case is open, it" : "It"} closes the case and releases the reply.`;

@@ -303,6 +303,10 @@ export const refusedByShop = (caseId: string) =>
     [caseId],
   );
 
+/** Makes an ask one that was asked for this reason. */
+export const askedFor = (askId: string, rule: string) =>
+  changeOne("update asks set rule = $2 where id = $1", [askId, rule]);
+
 /** Makes the case of an ask one that was opened under this version of the policy. */
 export const askedUnder = (askId: string, version: number) =>
   changeOne(

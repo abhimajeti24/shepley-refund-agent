@@ -35,8 +35,10 @@ import {
   type Proposal,
 } from "@/shop/actions";
 import { bookOf } from "@/shop/book";
+import { doneByHand } from "@/shop/by-hand";
 import { type Book, builtIn, clauseText } from "@/shop/policy";
 import { type Currency, storeOf } from "@/shop/store";
+import { misfitWords, NOT_SHOWN } from "@/shopify/order";
 import {
   type Action,
   atLimit,
@@ -130,17 +132,44 @@ export async function gate(
   if (!p) throw new Error(`gate: no proposal ${proposalId} in ${caseId}`);
   const proposal: Proposal = p;
 
-  // 1. Impossible: nobody can approve it.
-  const checked = await checkProposal(tx, caseId, proposal, expected);
+  // 1. Impossible: nobody can approve it. What staff of a store do there with
+  // their own hands is not, for all that keeps Shepley away from the order.
+  const byStaff = doneByHand(p.action) && (await storeOf(tx)) !== null;
+  const checked = await checkProposal(
+    tx,
+    caseId,
+    proposal,
+    expected,
+    byStaff && "chosen",
+  );
   if (!checked.ok)
-    return { result: "refuse", rule: "refused", why: checked.problem };
+    return {
+      result: "refuse",
+      rule: "refused",
+      why: checked.said ?? checked.problem,
+    };
   const crew = await crewSignals(tx, caseId);
   const book = await bookOf(tx, caseId);
   const open = await openQuestions(tx, caseId, proposal, crew, book.days);
   const byRules = await rules(tx, caseId, proposal, crew, open, now, book);
   const verdict =
     byRules.result === "act" ? await inStore(tx, proposal, byRules) : byRules;
-  return verdict.result === "ask" ? { ...verdict, open } : verdict;
+  if (verdict.result !== "ask") return verdict;
+  if (!byStaff) return { ...verdict, open };
+  const found = [...(await inTheWay(tx, proposal)), ...(verdict.found ?? [])];
+  return { ...verdict, open, ...(found.length && { found }) };
+}
+
+/** What keeps Shepley from working on the order, as facts for who does it there. */
+async function inTheWay(tx: Tx, p: Proposal): Promise<string[]> {
+  const [order] = await tx
+    .select({ misfit: shopOrders.misfit, hidden: shopOrders.hidden })
+    .from(shopOrders)
+    .where(eq(shopOrders.number, p.orderNumber ?? 0));
+  return [
+    ...(order?.misfit ?? []).map((m) => misfitWords[m](p.orderNumber ?? 0)),
+    ...(order?.hidden ? [NOT_SHOWN] : []),
+  ];
 }
 
 /** What becomes of a draft that no rule stops: in a real shop a person has it. */

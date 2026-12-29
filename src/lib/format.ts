@@ -88,8 +88,17 @@ export const verbs = {
   take_over: "took over",
 };
 /** The same on an ask that may have had no draft: then there was none to change. */
-export const didWhat = (choice: keyof typeof verbs, drafted: boolean) =>
-  choice === "change" && !drafted ? "finished" : verbs[choice];
+export const didWhat = (
+  choice: keyof typeof verbs,
+  drafted: boolean,
+  /** It was their word for what staff do in Shopify, and no approval. */
+  saidDone = false,
+) =>
+  saidDone
+    ? `${choice === "change" && drafted ? "changed it and " : ""}said it is done in Shopify`
+    : choice === "change" && !drafted
+      ? "finished"
+      : verbs[choice];
 /** Shepley writes to no customer. Who passes a reply on, by how its ticket came. */
 export const passesOn = {
   api: "Your own system passes this on to the customer.",

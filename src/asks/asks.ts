@@ -25,6 +25,7 @@ import { moneyInText } from "@/lib/format";
 import type { OpenQuestion } from "@/memory/questions";
 import { stopAnswersFrom } from "@/memory/save";
 import {
+  type CaseState,
   checkProposal,
   hashProposal,
   Proposal,
@@ -34,7 +35,7 @@ import {
 import { doneByHand } from "@/shop/by-hand";
 import { siteStopped } from "@/shop/site-stop";
 import { currencyOf, storeOf } from "@/shop/store";
-import { type Misfit, misfitWords } from "@/shopify/order";
+import { type Misfit, misfitWords, NOT_SHOWN } from "@/shopify/order";
 import { byHand } from "./by-hand";
 import { typed } from "./limits";
 
@@ -232,6 +233,8 @@ export type DecideResult =
       choice: Choice["choice"];
       by: string;
       at: Date;
+      /** It was their word that something is done in Shopify. */
+      saidDone?: true;
     }
   | { ok: false; why: "stale"; proposalHash: string }
   | { ok: false; why: "facts_changed"; changes: string[] }
@@ -390,9 +393,48 @@ async function differences(
   // After that line, what still stands in the way has to be said again.
   for (const m of wentAway ? is : is.filter((m) => !was.includes(m)))
     changes.push(misfitWords[m as Misfit](orderNumber));
-  if (now.hidden && before.hidden === false)
-    changes.push("The order is no longer among those Shopify shows me.");
+  if (now.hidden && before.hidden === false) changes.push(NOT_SHOWN);
   return changes;
+}
+
+/** Whether staff of a connected store do this there with their own hands. */
+const byStaffOf = async (tx: Tx, action: Proposal["action"] | undefined) =>
+  action !== undefined && doneByHand(action) && (await storeOf(tx)) !== null;
+
+/** Whether a decision was a person's word that something is done in Shopify. */
+export async function saidDone(
+  tx: Tx,
+  d: { proposalId: string | null } | undefined,
+): Promise<boolean> {
+  if (!d?.proposalId) return false;
+  const [p] = await tx
+    .select({ action: proposals.action })
+    .from(proposals)
+    .where(eq(proposals.id, d.proposalId));
+  return byStaffOf(tx, p?.action);
+}
+
+/**
+ * Why a person's word that they did what this ask is about is not taken, or null.
+ * What fitted when it was asked is: they may have done it since, and that can be
+ * why it no longer fits. What the shop refused then never fitted, and nobody may
+ * have looked at what a broken run was at.
+ */
+export async function notTaken(
+  tx: Tx,
+  ask: { caseId: string; rule: string },
+  p: Proposal,
+  expected: CaseState = "waiting",
+): Promise<string | null> {
+  if (ask.rule !== "refused" && ask.rule !== "broken") return null;
+  const check = await checkProposal(
+    tx,
+    ask.caseId,
+    p,
+    expected,
+    ask.rule === "broken" ? "asked" : "chosen",
+  );
+  return check.ok ? null : (check.said ?? check.problem);
 }
 
 /** The latest question about a case. An older one was put again. */
@@ -439,6 +481,7 @@ export async function decide(
       choice: earlier.choice,
       by: earlier.userId,
       at: earlier.createdAt,
+      ...((await saidDone(tx, earlier)) && { saidDone: true as const }),
     };
   if (found.state !== "waiting")
     return refused(`This case is already ${found.state}.`);
@@ -458,8 +501,7 @@ export async function decide(
     const store = await storeOf(tx);
     const action =
       c.choice === "approve" ? original?.action : c.proposal.action;
-    const byStaff =
-      store !== null && action !== undefined && doneByHand(action);
+    const byStaff = await byStaffOf(tx, action);
     // Nothing leaves Shepley when staff did it, so the stop does not hold that.
     if (store && !byStaff && (await siteStopped(tx))) return refused(STOPPED);
     const seen = c.choice === "approve" ? c.proposalHash : c.seenHash;
@@ -474,25 +516,34 @@ export async function decide(
           original?.orderNumber ?? null,
         );
     if (changes.length) return { ok: false, why: "facts_changed", changes };
-    if (c.choice === "approve") {
-      if (!original)
-        return refused("Nothing was proposed, so there is nothing to approve.");
-      // What the shop refused when it was asked never fitted, whoever does it.
-      if (!byStaff || ask.rule === "refused") {
-        const check = await checkProposal(tx, ask.caseId, original, "waiting");
-        if (!check.ok) return refused(check.problem);
-      }
-      chosen = original;
-      orderWas = ask.facts;
-    } else {
+    /** Why it cannot be said yes to. `asked`: staff did what the ask is about. */
+    const wrong = async (p: Proposal, asked: boolean) => {
+      if (!p.reply.trim()) return "Missing reply.";
+      if (asked) return notTaken(tx, ask, p);
       const check = await checkProposal(
         tx,
         ask.caseId,
-        c.proposal,
+        p,
         "waiting",
-        byStaff,
+        byStaff && "chosen",
       );
-      if (!check.ok) return refused(check.problem);
+      return check.ok ? null : (check.said ?? check.problem);
+    };
+    if (c.choice === "approve") {
+      if (!original)
+        return refused("Nothing was proposed, so there is nothing to approve.");
+      const problem = await wrong(original, byStaff);
+      if (problem) return refused(problem);
+      chosen = original;
+      orderWas = ask.facts;
+    } else {
+      // With another reply alone it is what was asked, and may be done by now.
+      const same =
+        original !== undefined &&
+        hashProposal({ ...c.proposal, reply: original.reply }) ===
+          original.hash;
+      const problem = await wrong(c.proposal, byStaff && same);
+      if (problem) return refused(problem);
       // The check looks no further at a reply. Where only people chose, the
       // order would be shown as this case's own, and it may be someone else's.
       const { action, orderNumber } = c.proposal;

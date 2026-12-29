@@ -5,23 +5,31 @@ import { story } from "@/app/(app)/cases/[id]/story";
 import { factsOf } from "@/asks/asks";
 import { askDetail } from "@/asks/queries";
 import { askWords, headingOf } from "@/asks/words";
-import { asks, cases, decisions, executions, shopActions } from "@/db/schema";
+import {
+  asks,
+  caseEvents,
+  cases,
+  decisions,
+  executions,
+  shopActions,
+} from "@/db/schema";
 import { beforeSending } from "@/flows/before-crew";
 import { caseFlow } from "@/flows/case";
 import { answerAsk, undo } from "@/flows/start";
-import { type Proposal, saveProposal } from "@/shop/actions";
+import { gate } from "@/gate/gate";
+import { didWhat } from "@/lib/format";
+import { checkProposal, type Proposal, saveProposal } from "@/shop/actions";
 import { firstInShopify } from "@/shop/by-hand";
 import { storeCreditOf } from "@/shop/queries";
 import { crew } from "./helpers/crew";
 import { owner } from "./helpers/db";
 import type { Order, Store } from "./helpers/in-store";
-import { plain } from "./helpers/shopify";
+import { amount, plain } from "./helpers/shopify";
 
 // Store credit, a replacement and a return label: staff do them in Shopify and
 // then say so with one press.
-const { answers, counts, refundHat, shopify, stops, store } = await vi.hoisted(
-  () => import("./helpers/in-store"),
-);
+const { answers, byStaff, counts, refundHat, shopify, stops, store } =
+  await vi.hoisted(() => import("./helpers/in-store"));
 
 const credit: Proposal = {
   action: "store_credit",
@@ -462,6 +470,260 @@ describe("choosing it instead", () => {
   });
 });
 
+describe("once somebody may have done it", () => {
+  const plainReply: Proposal = {
+    ...again,
+    action: "reply_only",
+    orderNumber: null,
+    lines: [],
+    clauses: [],
+    reply: "We are on it.",
+  };
+  /** What takes the place of what was asked: it no longer fits at all. */
+  const both = [{ lineId: "100702", quantity: 2 }];
+  const never: typeof each = [
+    [
+      "a replacement whose items were refunded since",
+      { ...again, lines: both },
+      (order) => {
+        byStaff(order, "23.33");
+        byStaff(order, "46.66");
+      },
+    ],
+    [
+      "a label with another parcel on its way",
+      label,
+      (order) => {
+        Object.assign(order.fulfillments[0], {
+          displayStatus: "IN_TRANSIT",
+          deliveredAt: null,
+        });
+      },
+    ],
+    [
+      "store credit above what the order comes to now",
+      credit,
+      (order) => {
+        order.totalPriceSet = amount("3.00");
+      },
+    ],
+  ];
+
+  test.each([
+    ...each,
+    ...never,
+  ])("%s: put again after a change, it is no refusal and can be said to be done", async (_, p, doIt) => {
+    const s = await store(plain());
+    await s.in((tx) => tx.update(cases).set({ replay: { turns: crew(p) } }));
+    const detailOf = async (askId: string) => {
+      const found = await s.in((tx) => askDetail(tx, askId, true));
+      if (!found?.proposal) throw new Error("no such ask");
+      return { ...found, hash: found.proposal.hash };
+    };
+    let facts: string[] = [];
+    const failed: unknown[] = [];
+    /** The run waits for an answer whatever fails here. */
+    const person = (work: (askId: string) => Promise<void>) =>
+      answers.push((askId) =>
+        work(askId).catch(async (e) => {
+          failed.push(e);
+          await s.answer(askId, { choice: "take_over" });
+        }),
+      );
+    person(async (askId) => {
+      const { hash, before } = await detailOf(askId);
+      expect(before).toEqual([]);
+      doIt(s.order);
+      await s.copy();
+      facts = (await detailOf(askId)).changes ?? [];
+      expect(facts).not.toEqual([]);
+      // A colleague would rather only write.
+      expect(
+        await s.answer(askId, {
+          choice: "change",
+          proposal: plainReply,
+          seenHash: hash,
+        }),
+      ).toMatchObject({ why: "facts_changed", changes: facts });
+    });
+    person(async (askId) => {
+      const { ask, notTaken, before, hash } = await detailOf(askId);
+      expect(ask.rule).not.toBe("refused");
+      expect(ask.question).toMatch(/ in Shopify\?$/);
+      expect(ask.found).toEqual(
+        expect.arrayContaining(["The order changed while this waited:"]),
+      );
+      expect(ask.found).toEqual(expect.arrayContaining(facts));
+      expect(new Set(ask.found).size).toBe(ask.found.length);
+      expect(notTaken).toBeNull();
+      expect(before).toEqual([p.action]);
+      expect(
+        await s.answer(askId, { choice: "approve", proposalHash: hash }),
+      ).toEqual({ ok: true });
+    });
+    const end = await caseFlow(s.workspaceId, s.caseId);
+    if (failed.length) throw failed[0];
+    expect(end).toBe("closed");
+    expect(await s.look()).toMatchObject({ state: "closed", reply: p.reply });
+    expect((await rows(s)).filter((row) => row.caseId === s.caseId)).toEqual([
+      expect.objectContaining({ kind: p.action }),
+    ]);
+  });
+
+  test("what is in the way on the order is told with the first question already", async () => {
+    const order = plain();
+    order.edited = true;
+    const s = await store(order);
+    const { id } = await s.in((tx) =>
+      saveProposal(tx, s.caseId, label, "crew"),
+    );
+    const verdict = await s.in((tx) => gate(tx, s.caseId, id, new Date()));
+    expect(verdict).toMatchObject({
+      result: "ask",
+      found: ["Order 1007 was edited after it was placed."],
+    });
+    // Shepley itself still keeps away from it.
+    const refund = await s.in((tx) =>
+      saveProposal(tx, s.caseId, refundHat, "crew"),
+    );
+    expect(
+      await s.in((tx) => gate(tx, s.caseId, refund.id, new Date())),
+    ).toMatchObject({ result: "refuse" });
+  });
+
+  test("another reply to what was done passes as a yes does, and anything else must still fit", async () => {
+    const s = await store(plain());
+    const asked = await s.ask({ ...again, lines: both });
+    byStaff(s.order, "23.33");
+    byStaff(s.order, "46.66");
+    await s.copy();
+    const change = (proposal: Proposal) =>
+      s.answer(asked.id, {
+        choice: "change",
+        proposal,
+        seenHash: asked.hash,
+      });
+    const other = { ...again, lines: both, reply: "Two new hats." };
+    // The name, where the crew reads the number of the line.
+    expect(await change({ ...other, lines: hat })).toMatchObject({
+      why: "refused",
+      problem:
+        "Wool hat has 0 left to settle, not 1. The rest was refunded or replaced before.",
+    });
+    expect(
+      await s.in((tx) => checkProposal(tx, s.caseId, again, "waiting")),
+    ).toMatchObject({
+      problem:
+        "Line 100702 has 0 left to settle, not 1. The rest was refunded or replaced before.",
+    });
+    expect(await change({ ...other, reply: " " })).toMatchObject({
+      why: "refused",
+      problem: "Missing reply.",
+    });
+    expect(await change(other)).toEqual({ ok: true });
+  });
+
+  test.each([
+    ["an order that is not there", { ...credit, orderNumber: 4040 }],
+    ["more than was paid", { ...credit, amountCents: 20000 }],
+    [
+      "more than was bought",
+      { ...again, lines: [{ lineId: "100702", quantity: 3 }] },
+    ],
+  ])("after a run that broke off, a yes to %s is not taken", async (_, p) => {
+    const s = await store();
+    const asked = await s.ask(p);
+    const rule = (name: string) =>
+      owner.query("update asks set rule = $2 where id = $1", [asked.id, name]);
+    await rule("broken");
+    const detail = await s.in((tx) => askDetail(tx, asked.id));
+    expect(detail?.notTaken).toEqual(expect.any(String));
+    expect(
+      await s.answer(asked.id, { choice: "approve", proposalHash: asked.hash }),
+    ).toMatchObject({ why: "refused", problem: detail?.notTaken });
+    expect((await s.look()).state).toBe("waiting");
+  });
+
+  test("after a run that broke off, what they did to the order is no reason against it", async () => {
+    const s = await store();
+    const asked = await s.ask({ ...again, lines: both });
+    await owner.query("update asks set rule = 'broken' where id = $1", [
+      asked.id,
+    ]);
+    byStaff(s.order, "23.33");
+    byStaff(s.order, "46.66");
+    s.order.returnStatus = "IN_PROGRESS";
+    await s.copy();
+    expect((await s.in((tx) => askDetail(tx, asked.id)))?.notTaken).toBeNull();
+    await s.yes(asked);
+    expect(await s.send(asked)).toBe("done");
+  });
+
+  test("where the crew was told of a line, a person reads the item's name", async () => {
+    const s = await store();
+    const turns = crew({
+      ...again,
+      lines: [{ lineId: "100702", quantity: 3 }],
+    });
+    await s.in((tx) => tx.update(cases).set({ replay: { turns } }));
+    answers.push((askId) => s.answer(askId, { choice: "take_over" }));
+    await caseFlow(s.workspaceId, s.caseId);
+    const told = await s.in((tx) => story(tx, s.caseId, s.admin));
+    expect(told?.entries.map((e) => e.text)).toContain(
+      "The shop's system refused the draft: Wool hat has 2 left to settle, not 3. The rest was refunded or replaced before.",
+    );
+    const heard = await s.in((tx) => tx.select().from(caseEvents));
+    expect(JSON.stringify(heard)).toContain("Line 100702 has 2 left to settle");
+  });
+
+  test("a claim without its row never closes the case", async () => {
+    const s = await store();
+    const asked = await s.approved(credit);
+    await s.in((tx) =>
+      tx.insert(executions).values({
+        workspaceId: s.workspaceId,
+        id: "exe_odd",
+        proposalId: asked.proposalId,
+        state: "pending",
+      }),
+    );
+    await expect(s.send(asked)).rejects.toThrow("only closes with its row");
+    await nothingWritten(s);
+    expect((await s.look()).state).toBe("working");
+  });
+
+  test("a colleague reads that it was said to be done", async () => {
+    const s = await store();
+    const asked = await s.ask(refundHat);
+    expect(
+      await s.answer(asked.id, {
+        choice: "change",
+        proposal: credit,
+        seenHash: asked.hash,
+      }),
+    ).toEqual({ ok: true });
+    const yes = { choice: "approve", proposalHash: asked.hash } as const;
+    expect(await s.answer(asked.id, yes)).toMatchObject({
+      why: "answered",
+      choice: "change",
+      saidDone: true,
+    });
+    const detail = await s.in((tx) => askDetail(tx, asked.id));
+    expect(detail?.saidDone).toBe(true);
+    // A refund that was approved is told as before.
+    const other = await s.approved(refundHat);
+    expect((await s.in((tx) => askDetail(tx, other.id)))?.saidDone).toBe(false);
+    expect(await s.answer(other.id, yes)).not.toHaveProperty("saidDone");
+    expect([
+      didWhat("change", true, true),
+      didWhat("approve", true, true),
+    ]).toEqual([
+      "changed it and said it is done in Shopify",
+      "said it is done in Shopify",
+    ]);
+  });
+});
+
 describe("what the shop knows of it afterwards", () => {
   /** Done on another ticket of the same customer. */
   async function doneBefore(p: Proposal) {
@@ -495,7 +757,7 @@ describe("what the shop knows of it afterwards", () => {
         proposalHash: refund.hash,
       }),
     ).toEqual({ ok: false, why: "facts_changed", changes: [gone] });
-    const left = "Line 100702 has 0 left to settle, not 1.";
+    const left = "Wool hat has 0 left to settle, not 1.";
     for (const p of [again, refundHat])
       expect(
         await s.answer(waits.id, {
@@ -558,6 +820,7 @@ describe("what the shop knows of it afterwards", () => {
     );
     const left = await s.in((tx) => whatIsLeft(tx, s.caseId, s.admin));
     expect(left?.done).toBe(words);
+    expect(left).toMatchObject({ saidDone: true });
   });
 
   test("what Shepley did itself is told as before", async () => {
@@ -583,6 +846,11 @@ describe("the words above the button", () => {
     ["return_label", "", `Make the return label in Shopify first. ${after}`],
   ] as const)("%s", (action, given, words) => {
     expect(firstInShopify(action, given, false)).toBe(words);
+  });
+  test("beside something that may be open, they promise no end of the case", () => {
+    expect(firstInShopify("replacement", "", true, true)).toBe(
+      "Send it again in Shopify first, if you haven't yet. Then press this. Once nothing else of the case is open, it closes the case and releases the reply.",
+    );
   });
   test("asked again, they do not send anyone to do it twice", () => {
     expect(firstInShopify("replacement", "", true)).toBe(

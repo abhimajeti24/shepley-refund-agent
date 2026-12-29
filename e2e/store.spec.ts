@@ -8,6 +8,7 @@ import type { Proposal } from "../src/shop/actions";
 import { amount, inRupees, lately } from "../tests/helpers/shopify";
 import {
   answers,
+  askedFor,
   blankedCase,
   copiedEarlier,
   expect,
@@ -1168,6 +1169,103 @@ test.describe("what staff do in Shopify themselves, on a phone, by keyboard alon
     );
   });
 
+  test("what they did changes the order, and can still be said to be done", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(150_000);
+    const store = await storeWithApp();
+    const order = lately();
+    await shopify(`told/${store}`, { orders: [order] });
+    await atOrders(page, "admin", store);
+    await button(page, "Connect Shopify").click();
+    await approve(page);
+    await expect(main(page)).toContainText(`Connected to ${store}.`);
+    await confirmPolicy(page);
+    const lines = [{ lineId: "100702", quantity: 2 }];
+    const caseId = await drafted(page, request, store, {
+      message: "Both hats of order 1007 came torn.",
+      action: "replacement",
+      orderNumber: 1007,
+      lines,
+      amountCents: null,
+      clauses: ["4.1"],
+      reply: "Two new hats are on their way.",
+    });
+    await page.goto("/asks");
+    await expect(main(page)).toContainText("1 waiting", { timeout: 30_000 });
+    // Staff took both hats off the bill and sent new ones.
+    order.displayFinancialStatus = "PARTIALLY_REFUNDED";
+    order.totalRefundedSet = amount("46.66");
+    order.returnStatus = "IN_PROGRESS";
+    const refunds = [refundAtShopify(900, "46.66", ["SUCCESS"], lines)];
+    await shopify(`told/${store}`, {
+      orders: [{ ...order, refunds } as object] as Told["orders"],
+    });
+    await copiedEarlier(caseId);
+    await openAsk(page);
+    const RETURNING = "A return is under way for order 1007.";
+    await expect(main(page)).toContainText(RETURNING, { timeout: 30_000 });
+
+    // Another reply passes as a yes does. Another action has nothing left.
+    const done = button(page, "Done in Shopify");
+    const GONE =
+      "Wool hat has 0 left to settle, not 2. The rest was refunded or replaced before.";
+    await button(page, "Change").click();
+    await field(page, "Reply").fill("Two hats are in the mail.");
+    await expect(done).toHaveAccessibleDescription(
+      `Send it again in Shopify first. ${THEN}`,
+    );
+    await main(page).getByLabel("Action").selectOption("return_label");
+    await expect(done).toHaveAccessibleDescription(GONE);
+    await inspect(page, "a label for what is settled already");
+
+    // A colleague would rather only write, and the question is put again.
+    await main(page).getByLabel("Action").selectOption("reply_only");
+    const old = page.url();
+    await button(page, "Approve reply").click();
+    await expect(async () => {
+      await page.goto("/asks");
+      await openAsk(page);
+      expect(page.url()).not.toBe(old);
+    }).toPass({ timeout: 30_000 });
+    await expect(main(page)).toContainText(
+      "Send a replacement for order 1007 in Shopify?",
+    );
+    await expect(main(page)).toContainText(RETURNING);
+    await expect(main(page)).not.toContainText("The shop would refuse this");
+    await expect(done).toHaveAccessibleDescription(
+      `Send it again in Shopify first, if you haven't yet. ${THEN}`,
+    );
+    await inspect(page, "a replacement that was put again");
+    // Beside something that may be open, the press may not close the case.
+    await askedFor(page.url().split("/").at(-1) ?? "", "not_closed");
+    await page.reload();
+    await expect(done).toHaveAccessibleDescription(
+      "Send it again in Shopify first, if you haven't yet. Then press this. Once nothing else of the case is open, it closes the case and releases the reply.",
+    );
+    const late = await page.context().newPage();
+    await late.goto(page.url());
+    await expect(button(late, "Done in Shopify")).toBeVisible();
+    await button(page, "Change").click();
+    await field(page, "Reply").fill("Two hats are in the mail.");
+    await done.click();
+    await expect(main(page)).toContainText("Done in Shopify.");
+    await button(late, "Done in Shopify").click();
+    await expect(main(late)).toContainText(
+      / was first and changed it and said it is done in Shopify\./,
+    );
+    await late.reload();
+    await expect(main(late)).toContainText(
+      / changed it and said it is done in Shopify, just now\./,
+    );
+    await page.goto(`/cases/${caseId}`);
+    await expect(main(page)).toContainText(
+      "Staff sent a replacement for order 1007 in Shopify",
+      { timeout: 30_000 },
+    );
+  });
+
   test("nobody is sent there for what would then be refused", async ({
     page,
     request,
@@ -1209,6 +1307,9 @@ test.describe("what staff do in Shopify themselves, on a phone, by keyboard alon
     await expect(button(page, "Take over")).toBeVisible();
     await expect(done).toHaveCount(0);
     await expect(main(page).getByText(THEN)).toHaveCount(0);
+    await expect(
+      main(page).getByText("Not delivered, so there is nothing to send back."),
+    ).toBeVisible();
     await inspect(page, "a label that the shop refuses");
 
     // Another reply does not make the order arrive. Another action can be done.

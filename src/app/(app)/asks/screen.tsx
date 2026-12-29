@@ -16,9 +16,6 @@ export const sheet =
   "-mx-4 border-y border-line bg-paper sm:mx-0 sm:rounded-sm sm:border-x";
 const link = "text-carbon underline underline-offset-4 hover:no-underline";
 
-/** What is asked about a proposal that a person may have said yes to before. */
-const saidBefore = ["taken_back", "not_closed", "broken"];
-
 /** How long something has waited, short enough for a list row. */
 export function waited(from: Date, now = Date.now()) {
   const min = Math.floor((now - from.getTime()) / 60_000);
@@ -113,7 +110,7 @@ export async function AskView({
   const { why, found, cited } = askWords(detail);
   const H = level === 1 ? "h2" : "h3";
   const closed = decision
-    ? `${await nameOf(decision.userId, member)} ${didWhat(decision.choice, proposal !== null)} this ${ago(decision.createdAt)}.`
+    ? `${await nameOf(decision.userId, member)} ${didWhat(decision.choice, proposal !== null, detail.saidDone)}${detail.saidDone ? "," : " this"} ${ago(decision.createdAt)}.`
     : detail.newer
       ? "This question was put again, with newer facts."
       : detail.state !== "waiting"
@@ -237,8 +234,9 @@ export async function AskView({
         byHand={detail.byHand}
         inStore={detail.inStore}
         order={order}
-        again={saidBefore.includes(ask.rule)}
-        refused={ask.rule === "refused"}
+        before={detail.before}
+        beside={ask.rule === "not_closed"}
+        notTaken={detail.notTaken}
         wouldDo={ask.wouldDo}
         cited={cited}
         cardLast4={order ? order.cardLast4 : "on file"}

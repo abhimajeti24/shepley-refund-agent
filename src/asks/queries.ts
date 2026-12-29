@@ -13,6 +13,7 @@ import {
 } from "@/db/schema";
 import { DELETED } from "@/lib/format";
 import { bookOf } from "@/shop/book";
+import { doneByHand } from "@/shop/by-hand";
 import { leftOfLine } from "@/shop/left";
 import { getOrder } from "@/shop/queries";
 import { currencyIn, storeOf } from "@/shop/store";
@@ -21,8 +22,11 @@ import {
   changedSince,
   type Facts,
   factsByOrder,
+  factsOf,
   neverCopied,
+  notTaken,
   onlyAPerson,
+  saidDone,
 } from "./asks";
 import { byHand } from "./by-hand";
 import { citedWords } from "./words";
@@ -181,6 +185,23 @@ async function whyNoOrder(
     : "This address belongs to no customer, so there is no order to change.";
 }
 
+/** What staff could already say on this case that they did in Shopify. */
+async function mayBeDone(
+  tx: Tx,
+  { id, caseId }: { id: string; caseId: string },
+) {
+  const kinds = await tx
+    .selectDistinct({ action: proposals.action })
+    .from(proposals)
+    .where(
+      and(
+        eq(proposals.caseId, caseId),
+        sql`(exists (select 1 from ${asks} where ${asks.proposalId} = ${proposals.id} and ${asks.id} <> ${id} and ${asks.rule} <> 'refused') or exists (select 1 from ${decisions} where ${decisions.proposalId} = ${proposals.id} and ${decisions.askId} <> ${id}))`,
+      ),
+    );
+  return kinds.map((k) => k.action).filter(doneByHand);
+}
+
 /**
  * One ask with what a person needs to answer it. For an `approver` it holds the
  * sender's orders too, where no draft was the crew's and it still waits.
@@ -232,7 +253,20 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
   // A reply can rest on an order that it does not name. Then the facts do.
   const about =
     proposal?.orderNumber ?? (ask.facts as Facts | null)?.orderNumber ?? null;
-  const order = about === null ? null : await getOrder(tx, about);
+  const found = about === null ? null : await getOrder(tx, about);
+  const settled = found
+    ? new Map(
+        Object.entries((await factsOf(tx, ask.caseId, found.number)).settled),
+      )
+    : null;
+  const order = found && {
+    ...found,
+    /** With how many of each earlier refunds and replacements left. */
+    lines: found.lines.map((l) => ({
+      ...l,
+      left: leftOfLine(found, l, settled ?? new Map()),
+    })),
+  };
   const cited = proposal
     ? citedWords(proposal.clauses, await bookOf(tx, ask.caseId))
     : [];
@@ -262,6 +296,8 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
     /** Whether a person chose the proposal on a ticket nobody had drafted. */
     byHand: own,
     decision: decision ?? null,
+    /** Whether that decision was their word that it is done in Shopify. */
+    saidDone: await saidDone(tx, decision),
     newer: newer?.id ?? null,
     /** Whether it still waits for its answer. */
     open,
@@ -276,6 +312,13 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
     currency: currencyIn(store),
     /** Whether it is about a connected store, where staff do some things themselves. */
     inStore: store !== null,
+    /** Why staff's word that they did this there is not taken, while it waits. */
+    notTaken:
+      open && store && proposal && doneByHand(proposal.action)
+        ? await notTaken(tx, ask, proposal)
+        : null,
+    /** What staff may have done there for this case before this was asked. */
+    before: store ? await mayBeDone(tx, ask) : [],
     /**
      * What is not as it was when this was asked, while it waits. Null in a sample
      * shop, where only Shepley changes an order.

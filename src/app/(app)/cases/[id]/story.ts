@@ -15,6 +15,7 @@ import {
 } from "@/db/schema";
 import { day, leftAsIs, money, underReply } from "@/lib/format";
 import { latestVersion, usedOn } from "@/memory/queries";
+import { withItems } from "@/shop/actions";
 import { bookOf } from "@/shop/book";
 import { doneByHand } from "@/shop/by-hand";
 import { type Currency, storeOf } from "@/shop/store";
@@ -335,6 +336,12 @@ export async function story(tx: Tx, caseId: string, member: Member) {
       },
     });
   }
+  // The crew's steps repeat what it was told, and a person reads them here.
+  const texts = await withItems(
+    tx,
+    entries.map((e) => e.text),
+  );
+  for (const [i, e] of entries.entries()) e.text = texts[i];
   entries.sort((a, b) => a.at.getTime() - b.at.getTime());
 
   // One that was put again never gets an answer, so only the newest can be open.

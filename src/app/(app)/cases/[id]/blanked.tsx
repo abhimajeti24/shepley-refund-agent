@@ -13,6 +13,7 @@ import {
   shopOrders,
 } from "@/db/schema";
 import { actionNouns, longDay } from "@/lib/format";
+import { doneByHand } from "@/shop/by-hand";
 import { currencyIn, storeOf } from "@/shop/store";
 import { done } from "./story";
 
@@ -79,6 +80,8 @@ export async function whatIsLeft(tx: Tx, caseId: string, member: Member) {
         }
       : null,
     approvedBy: await said(decided.find((d) => d.proposalId === did?.p.id)),
+    /** Whether that was their word that it is done in Shopify. */
+    saidDone: store !== null && did !== undefined && doneByHand(did.p.action),
     takenOverBy: await said(takenOver),
   };
 }
@@ -91,7 +94,7 @@ const Fact = ({ name, children }: { name: string; children: ReactNode }) => (
 );
 
 export function Blanked({
-  left: { title, blankedOn, done, order, approvedBy, takenOverBy },
+  left: { title, blankedOn, done, order, approvedBy, saidDone, takenOverBy },
 }: {
   left: NonNullable<Awaited<ReturnType<typeof whatIsLeft>>>;
 }) {
@@ -119,7 +122,11 @@ export function Blanked({
             )}
           </Fact>
         )}
-        {approvedBy && <Fact name="Approved by">{approvedBy}</Fact>}
+        {approvedBy && (
+          <Fact name={saidDone ? "Said to be done by" : "Approved by"}>
+            {approvedBy}
+          </Fact>
+        )}
         {takenOverBy && <Fact name="Taken over by">{takenOverBy}</Fact>}
       </dl>
     </>

@@ -141,6 +141,8 @@ export const replyInStore = (
   c: Claimed,
 ): Promise<Outcome> =>
   withWorkspace(workspaceId, async (tx) => {
+    if (doneByHand(c.p.action))
+      throw new Error(`execute: ${c.p.action} only closes with its row`);
     const row = await locked(tx, c);
     if (row.state !== "pending") return outcome(row.state);
     const held = await heldBack(tx, c);

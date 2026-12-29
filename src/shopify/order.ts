@@ -47,6 +47,8 @@ export const misfitWords: Record<Misfit, (order: number) => string> = {
     `Order ${n} was cancelled, and not all of the money went back.`,
 };
 
+export const NOT_SHOWN = "The order is no longer among those Shopify shows me.";
+
 /** NaN for what is no whole number of cents. Never by way of a fraction. */
 export function centsOf(amount: string): number {
   const [, whole, part = ""] = amount.match(/^(\d+)(?:\.(\d{0,2})0*)?$/) ?? [];

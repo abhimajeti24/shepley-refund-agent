@@ -9,11 +9,13 @@ import {
   shopActions,
   shopOrderLines,
   shopOrders,
+  shopProducts,
 } from "@/db/schema";
 import { misfitWords } from "@/shopify/order";
 import {
   leftOfLine,
   mostCents,
+  notLeft,
   ruledOut,
   takesAmount,
   takesLines,
@@ -60,8 +62,29 @@ const refunds = alias(shopActions, "refunds");
  */
 export const countedOnce = sql`(${shopActions.kind} <> 'cancel_order' or (select coalesce(sum(${refunds.amountCents}), 0) from ${shopActions} as ${refunds} where ${refunds.orderId} = ${shopActions.orderId} and ${refunds.kind} = 'refund') < (select ${shopOrders.totalCents} from ${shopOrders} where ${shopOrders.id} = ${shopActions.orderId}))`;
 
-type Result = { ok: true } | { ok: false; problem: string };
-const no = (problem: string) => ({ ok: false as const, problem });
+/**
+ * `problem` is what the crew reads. Where that names a line by its number,
+ * `said` is the same for a person.
+ */
+type No = { ok: false; problem: string; said?: string };
+type Result = { ok: true } | No;
+const no = (problem: string, said?: string): No => ({
+  ok: false,
+  problem,
+  ...(said && { said }),
+});
+/**
+ * What staff say that they do in Shopify themselves. `chosen`: it is no matter
+ * what keeps Shepley from working on the order, which can be their own doing by
+ * now. `asked`: nor whether it still fits, as they may have done it since it was
+ * asked. Only what never fitted is refused then.
+ */
+export type ByHand = false | "chosen" | "asked";
+
+const productOfLine = and(
+  eq(shopProducts.workspaceId, shopOrderLines.workspaceId),
+  eq(shopProducts.id, shopOrderLines.productId),
+);
 
 /** How many of each line earlier refunds and replacements have settled, by order. */
 export async function settledByOrder(tx: Tx, orderIds: string[]) {
@@ -96,7 +119,7 @@ export type CaseState = (typeof cases.$inferSelect)["state"];
 /** What carrying it out needs, once it is known to be possible. */
 export type Checked =
   | { ok: true; order: Order | null; lines: Map<string, number> }
-  | { ok: false; problem: string };
+  | No;
 
 /**
  * Refuses what any shop's own system would refuse, and does not judge the
@@ -108,7 +131,7 @@ export async function checkProposal(
   proposal: Proposal,
   /** The state the case must be in: waiting while a person decides. */
   expected: CaseState = "working",
-  byHand = false,
+  byHand: ByHand = false,
 ): Promise<Result> {
   const checked = await examine(tx, caseId, proposal, expected, byHand);
   return checked.ok ? { ok: true } : checked;
@@ -123,11 +146,7 @@ export async function examine(
   caseId: string,
   proposal: Proposal,
   expected: CaseState = "working",
-  /**
-   * Staff do it in Shopify themselves. Then it is no matter what keeps Shepley
-   * from working on the order, which can be their own doing by now.
-   */
-  byHand = false,
+  byHand: ByHand = false,
 ): Promise<Checked> {
   const [found] = await tx
     .select({ state: cases.state, customerId: cases.customerId })
@@ -176,25 +195,30 @@ export async function examine(
   if (order.misfit && !byHand)
     return no(misfitWords[order.misfit[0]](order.number));
 
-  const never = ruledOut(order, action);
+  const never = byHand !== "asked" && ruledOut(order, action);
   if (never) return no(never);
 
   if (takesLines(action)) {
     const bought = await tx
-      .select({ id: shopOrderLines.id, quantity: shopOrderLines.quantity })
+      .select({
+        id: shopOrderLines.id,
+        quantity: shopOrderLines.quantity,
+        name: shopProducts.name,
+      })
       .from(shopOrderLines)
+      .innerJoin(shopProducts, productOfLine)
       .where(eq(shopOrderLines.orderId, order.id));
     const settled = await settledLines(tx, order.id);
     for (const { lineId, quantity } of proposal.lines) {
       const line = bought.find((l) => l.id === lineId);
-      if (!line) return no(`Line ${lineId} is not in order ${orderNumber}.`);
-      if (quantity < 1) return no(`Line ${lineId} needs a quantity above 0.`);
+      const about = (words: string) =>
+        no(`Line ${lineId} ${words}`, `${line?.name ?? "An item"} ${words}`);
+      if (!line) return about(`is not in order ${orderNumber}.`);
+      if (quantity < 1) return about("needs a quantity above 0.");
       const wanted = (lines.get(lineId) ?? 0) + quantity;
-      const left = leftOfLine(order, line, settled);
-      if (wanted > left)
-        return no(
-          `Line ${lineId} has ${left} left to settle, not ${wanted}. The rest was refunded or replaced before.`,
-        );
+      const left =
+        byHand === "asked" ? line.quantity : leftOfLine(order, line, settled);
+      if (wanted > left) return about(notLeft(left, wanted));
       lines.set(lineId, wanted);
     }
   }
@@ -207,6 +231,25 @@ export async function examine(
       return no(`Amount must be ${most} cents: cancelling refunds all of it.`);
   }
   return { ok: true, order, lines };
+}
+
+/** Texts that repeat what the crew was told of a line, with the item's name. */
+export async function withItems(tx: Tx, texts: string[]): Promise<string[]> {
+  const line =
+    /\bLine (\S+)(?= (?:has \d+ left to settle|is not in order|needs a quantity))/g;
+  const ids = texts.flatMap((t) => [...t.matchAll(line)].map((m) => m[1]));
+  if (!ids.length) return texts;
+  const named = await tx
+    .select({ id: shopOrderLines.id, name: shopProducts.name })
+    .from(shopOrderLines)
+    .innerJoin(shopProducts, productOfLine)
+    .where(inArray(shopOrderLines.id, ids));
+  return texts.map((t) =>
+    t.replace(
+      line,
+      (_, id) => named.find((n) => n.id === id)?.name ?? "An item",
+    ),
+  );
 }
 
 /** SHA-256 of the proposal with its keys sorted, so an approval binds to exactly it. */

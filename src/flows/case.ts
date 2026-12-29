@@ -22,6 +22,7 @@ import {
   type Facts,
   factsAllowed,
   factsOf,
+  notTaken,
   openAsk,
   ordersUnknown,
 } from "@/asks/asks";
@@ -50,7 +51,7 @@ import { gate, UNREAD, warning } from "@/gate/gate";
 import { env } from "@/lib/env";
 import { logError } from "@/lib/log";
 import { recordUses } from "@/memory/answers";
-import type { CaseState } from "@/shop/actions";
+import { type CaseState, withItems } from "@/shop/actions";
 import { doneByHand } from "@/shop/by-hand";
 import { execute } from "@/shop/executor";
 import { siteStopped } from "@/shop/site-stop";
@@ -407,10 +408,10 @@ async function brokenStep(
       proposalId,
       rule: "broken",
       question: "I couldn't finish this one. What should happen?",
-      found: [
+      found: await withItems(tx, [
         ...(changes.length ? [orderChanged, ...changes] : []),
         ...notes.flatMap(({ data }) => noted(data as Note)),
-      ],
+      ]),
       wouldDo: p ? inWords(p, await storeOf(tx)) : "",
     };
   });
@@ -718,11 +719,15 @@ async function askAgainStep(
   const { proposalId } = question;
   if (!proposalId) return question;
   return withWorkspace(workspaceId, async (tx) => {
-    const [{ facts }] = await tx
-      .select({ facts: asks.facts })
-      .from(asks)
-      .where(eq(asks.id, askId));
-    return changedQuestion(tx, caseId, proposalId, facts, "waiting");
+    const [asked] = await tx.select().from(asks).where(eq(asks.id, askId));
+    return changedQuestion(
+      tx,
+      caseId,
+      proposalId,
+      asked.facts,
+      "waiting",
+      asked,
+    );
   });
 }
 
@@ -747,6 +752,8 @@ async function changedQuestion(
   proposalId: string,
   facts: unknown,
   state: CaseState,
+  /** The ask that this takes the place of. */
+  asked?: typeof asks.$inferSelect,
 ): Promise<Question> {
   const [p] = await tx
     .select()
@@ -754,6 +761,28 @@ async function changedQuestion(
     .where(eq(proposals.id, proposalId));
   const changes = await changedSince(tx, caseId, facts, p.orderNumber);
   const verdict = await gate(tx, caseId, proposalId, new Date(), state);
+  const store = await storeOf(tx);
+  // Staff could say that they did it, and may have. Then it is no refusal that
+  // it no longer fits, but one more thing that is so now.
+  if (
+    verdict.result === "refuse" &&
+    asked &&
+    store &&
+    doneByHand(p.action) &&
+    (await notTaken(tx, asked, p, state)) === null
+  )
+    return {
+      ...questionFor(
+        p,
+        { result: "act" },
+        [orderChanged, ...changes, verdict.why],
+        store,
+      ),
+      open: asked.open ?? undefined,
+    };
+  // What is in the way there is said once.
+  if (verdict.result === "ask" && store)
+    verdict.found = verdict.found?.filter((f) => !changes.includes(f));
   // What a person chose alone cites no clause, so the gate always asks about it.
   // Its reasons are meant for a draft. Here the change is the reason.
   const own = verdict.result === "ask" && (await byHand(tx, p));
@@ -761,7 +790,7 @@ async function changedQuestion(
     p,
     own ? { result: "act" } : verdict,
     [orderChanged, ...changes],
-    await storeOf(tx),
+    store,
   );
   // What the policy leaves open is kept all the same: a no here must hold for it.
   return own ? { ...question, open: verdict.open } : question;
