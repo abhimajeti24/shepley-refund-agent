@@ -68,7 +68,8 @@ export default function Plans() {
                 <li>sample cases</li>
                 <li>cases that a person took over</li>
                 <li>
-                  cases in which the action may or may not have gone through
+                  cases that ended in doubt, so the action may or may not have
+                  gone through
                 </li>
               </ul>
               <p>
