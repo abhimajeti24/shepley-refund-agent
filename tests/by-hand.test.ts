@@ -268,12 +268,12 @@ describe("what staff do in Shopify themselves", () => {
         proposal: credit,
         seenHash: next.hash,
       }),
-    ).toEqual({ ok: true });
-    const [mine] = await s.in((tx) =>
-      tx.select().from(decisions).where(eq(decisions.askId, next.id)),
-    );
-    const chosen = { id: next.id, proposalId: mine.proposalId ?? "" };
-    expect(await s.send(chosen)).toBe("refused");
+    ).toMatchObject({
+      why: "refused",
+      problem: expect.stringMatching(/^Something may have gone out/),
+    });
+    // Nor where such a word got past that.
+    expect(await s.send(await s.slipped(credit))).toBe("refused");
     await nothingWritten(s);
   });
 });
@@ -326,6 +326,8 @@ describe("taking it back", () => {
     const texts = told?.entries.map((e) => e.text) ?? [];
     expect(texts).toContain("Asked: it was stopped before the case closed");
     expect(texts.join("\n")).not.toMatch(/went out|carry|sent/i);
+    // It is taken back in Shopify too, so nobody hears that it is done.
+    expect(told?.left).toEqual([]);
   });
 
   test("beside something that may have gone out, it is asked again without saying that it was not done", async () => {
@@ -1228,6 +1230,17 @@ describe("what speaks against doing it", () => {
     return_label: words,
   });
   const none = all([]);
+
+  test("each sentence once, where two lines of the order are of one item", () => {
+    const two = {
+      ...order,
+      lines: order.lines.map((l) => ({ ...l, name: "Wool hat" })),
+      facts: { ...order.facts, settled: { "100701": 1, "100702": 1 } },
+    };
+    expect(warnings(credit, two, "USD")).toEqual([
+      "Refunded or sent again before: 1 of Wool hat.",
+    ]);
+  });
 
   test("nothing is said where nothing speaks for it", () => {
     expect(told({})).toEqual(none);

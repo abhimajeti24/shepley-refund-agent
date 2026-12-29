@@ -11,7 +11,7 @@ import {
 } from "@/db/schema";
 import { moneyInText, plural } from "@/lib/format";
 import { daysBetween, type OpenQuestion } from "@/memory/questions";
-import type { Proposal } from "@/shop/actions";
+import { countedOnce, type Proposal } from "@/shop/actions";
 import type { Book } from "@/shop/policy";
 import { priceToday } from "@/shop/queries";
 
@@ -67,7 +67,7 @@ async function recordOf(tx: Tx, caseId: string, orderNumber: number) {
       lines: shopActions.lines,
     })
     .from(shopActions)
-    .where(eq(shopActions.orderId, order.id));
+    .where(and(eq(shopActions.orderId, order.id), countedOnce));
   const units = (lineId: string, ...kinds: (typeof before)[number]["kind"][]) =>
     before
       .filter((a) => kinds.includes(a.kind))

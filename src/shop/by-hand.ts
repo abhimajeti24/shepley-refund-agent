@@ -85,7 +85,8 @@ export function warnings(
     );
   if (returnLabels)
     found.push("A return label was made for this order before.");
-  return found;
+  // Two lines of an order can be of one item.
+  return [...new Set(found)];
 }
 
 /** What stands above the button that says it is done. */

@@ -1,0 +1,1324 @@
+import { randomUUID } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { apiCase } from "@/api/cases";
+import { whatIsLeft } from "@/app/(app)/cases/[id]/blanked";
+import { story } from "@/app/(app)/cases/[id]/story";
+import { type Choice, openAsk } from "@/asks/asks";
+import { askMail } from "@/asks/mail";
+import { askDetail } from "@/asks/queries";
+import { headingOf } from "@/asks/words";
+import { isDue } from "@/daily/due";
+import {
+  asks,
+  cases,
+  decisions,
+  executions,
+  shopActions,
+  shopOrders,
+} from "@/db/schema";
+import { caseFlow, handOverStep } from "@/flows/case";
+import { answerAsk, undo } from "@/flows/start";
+import { moment } from "@/lib/format";
+import { type Proposal, settledByOrder } from "@/shop/actions";
+import { execute } from "@/shop/executor";
+import { noteOf } from "@/shopify/act";
+import { copyFor } from "@/shopify/copy";
+import { cancelAtShopify, giveBack } from "../e2e/shopify-stand-in";
+import { crew } from "./helpers/crew";
+import { owner } from "./helpers/db";
+import type { Store } from "./helpers/in-store";
+import { inRupees, plain } from "./helpers/shopify";
+
+// A refund or a cancellation was sent, and nobody can say what became of it. A
+// person is asked, and neither of their answers may pay twice or say too much.
+
+const {
+  answers,
+  cancelIt,
+  counts,
+  packing,
+  pastVolume,
+  refundHat,
+  reply,
+  shopify,
+  step,
+  stops,
+  store,
+  until,
+} = await vi.hoisted(() => import("./helpers/in-store"));
+
+const hat = [{ lineId: "100702", quantity: 1 }];
+const credit: Proposal = {
+  action: "store_credit",
+  orderNumber: 1007,
+  lines: [],
+  amountCents: 500,
+  clauses: ["7.1"],
+  reply: "Your credit is there.",
+};
+const lastTry = () => {
+  step.attempt = 4;
+};
+const always = (what: number) => Array<number>(60).fill(what);
+
+type Ending = {
+  /** The question whether it went out, or null when nobody was asked that. */
+  askId: string;
+  proposalId: string;
+  /** Answers it, and gives how the case then ended. */
+  say: (choice: "went_out" | "take_over") => Promise<string>;
+  /** The same for an answer that was given some other way. */
+  answered: () => Promise<string>;
+};
+/**
+ * Runs a case whose draft a person approves, up to the question whether that went
+ * out. `then` comes right after their yes.
+ */
+async function run(
+  s: Store,
+  p: Proposal = refundHat,
+  then: (proposalId: string) => unknown = () => {},
+): Promise<Ending | string> {
+  await s.in((tx) =>
+    tx
+      .update(cases)
+      .set({ replay: { turns: crew(p) } })
+      .where(eq(cases.id, s.caseId)),
+  );
+  const asked = Promise.withResolvers<Ending>();
+  const over = Promise.withResolvers<void>();
+  let proposalId = "";
+  answers.push(
+    async (askId) => {
+      const detail = await s.in((tx) => askDetail(tx, askId));
+      proposalId = detail?.ask.proposalId ?? "";
+      const proposalHash = detail?.proposal?.hash ?? "";
+      const said = await s.answer(askId, { choice: "approve", proposalHash });
+      // Thrown in here, it would only break the run, which has a way for that.
+      if (typeof said === "string" || !said.ok)
+        return asked.reject(new Error(`No yes: ${JSON.stringify(said)}`));
+      s.it.calls = [];
+      await then(proposalId);
+    },
+    async (askId) => {
+      asked.resolve({
+        askId,
+        proposalId,
+        say: async (choice) => {
+          expect(await s.answer(askId, { choice })).toEqual({ ok: true });
+          over.resolve();
+          return ended;
+        },
+        answered: () => {
+          over.resolve();
+          return ended;
+        },
+      });
+      await over.promise;
+    },
+  );
+  const ended = caseFlow(s.workspaceId, s.caseId);
+  return Promise.race([asked.promise, ended]);
+}
+// What was not asked must not wait for the next test.
+afterEach(() => {
+  answers.length = 0;
+});
+/** The same where it is sure to be asked. */
+async function doubted(...given: Parameters<typeof run>) {
+  const found = await run(...given);
+  if (typeof found === "string") throw new Error(`Not asked, but ${found}`);
+  return found;
+}
+/** Its row, as if this had been sent so many seconds ago and nobody heard of it. */
+const sent =
+  (s: Store, seconds: number, state: "pending" | "in_doubt" = "pending") =>
+  (proposalId: string) =>
+    s.in((tx) =>
+      tx.insert(executions).values({
+        workspaceId: s.workspaceId,
+        id: `exe_${randomUUID()}`,
+        proposalId,
+        state,
+        sentAt: sql`clock_timestamp() - make_interval(secs => ${seconds})`,
+      }),
+    );
+const detailOf = async (s: Store, askId: string) => {
+  const detail = await s.in((tx) => askDetail(tx, askId));
+  if (!detail) throw new Error("no such ask");
+  return detail;
+};
+const asksOf = (s: Store) =>
+  s.in((tx) => tx.select().from(asks).orderBy(asks.createdAt));
+const told = async (s: Store, caseId = s.caseId) => {
+  const found = await s.in((tx) => story(tx, caseId, s.admin));
+  if (!found) throw new Error("no such case");
+  return { ...found, texts: found.entries.map((e) => e.text) };
+};
+const rows = (s: Store) =>
+  s.in((tx) =>
+    tx
+      .select({
+        id: shopActions.id,
+        kind: shopActions.kind,
+        cents: shopActions.amountCents,
+        caseId: shopActions.caseId,
+        createdAt: shopActions.createdAt,
+      })
+      .from(shopActions)
+      .orderBy(shopActions.createdAt),
+  );
+const countsNothing = async (s: Store) =>
+  expect(await pastVolume(s, 1, 1)).toBeNull();
+/** How often Shopify was asked to act. */
+const acted = (s: Store) => s.it.refunds.length + s.it.cancels.length;
+
+const REFUND =
+  "I can't tell whether this refund went out. Please look in Shopify.";
+const CANCELLATION =
+  "I can't tell whether this cancellation went out. Please look in Shopify.";
+
+describe("every way that ends with something sent and not settled asks a person", () => {
+  type Way = [string, (s: Store) => (proposalId: string) => unknown];
+  const ways: Way[] = [
+    [
+      "the last try, and Shopify never says",
+      (s) => () => {
+        s.it.on = { Refund: ["unheard"], Cancel: ["unheard"] };
+        lastTry();
+      },
+    ],
+    [
+      "a run that breaks off after it was sent",
+      (s) => () => {
+        s.it.on = { Refund: ["unheard"], Cancel: ["unheard"] };
+      },
+    ],
+    [
+      "the shop's own pause, on the last try",
+      (s) => async (id) => {
+        await sent(s, 31)(id);
+        await stops[1][2](s, true);
+        lastTry();
+      },
+    ],
+    [
+      "the shop's own pause, in a run that breaks off",
+      (s) => async (id) => {
+        await sent(s, 31)(id);
+        await stops[1][2](s, true);
+      },
+    ],
+    [
+      "the stop for all shops, which would say that nothing went out",
+      (s) => async (id) => {
+        await sent(s, 31)(id);
+        await stops[0][2](s, true);
+      },
+    ],
+    [
+      "access lost with the answer",
+      (s) => () => {
+        s.it.denied = ["refundCreate", "orderCancel"];
+      },
+    ],
+    ["sent longer ago than Shopify remembers", (s) => sent(s, 24 * 3_600)],
+    ["in doubt from an earlier step", (s) => sent(s, 60, "in_doubt")],
+  ];
+  test.each(
+    ways.flatMap(([name, way]) => [
+      [name, "refund", refundHat, REFUND, way] as const,
+      [name, "cancellation", cancelIt, CANCELLATION, way] as const,
+    ]),
+  )("%s: a %s", async (_, __, p, question, way) => {
+    const s = await store(p === cancelIt ? packing() : plain());
+    const { askId, proposalId, say } = await doubted(s, p, way(s));
+    const { ask, proposal } = await detailOf(s, askId);
+    expect(ask).toMatchObject({ rule: "in_doubt", question, proposalId });
+    expect(proposal?.id).toBe(proposalId);
+    // Whatever stopped them says that nothing went out, or nothing at all.
+    expect(ask.found.join("\n")).not.toMatch(
+      /nothing went out|did not go out/i,
+    );
+    expect(await s.look()).toMatchObject({
+      state: "waiting",
+      reply: null,
+      actions: [],
+      executions: ["in_doubt"],
+    });
+    const { length } = s.it.calls;
+    const before = acted(s);
+    // Neither stop holds the answer, as it sends nothing.
+    expect(await say("take_over")).toBe("taken_over");
+    expect(acted(s)).toBe(before);
+    expect(s.it.calls.slice(length).join()).not.toMatch(/Refund|Cancel\b/);
+    expect(await asksOf(s)).toHaveLength(2);
+  });
+
+  test("a hand-over after too many pauses asks too", async () => {
+    const s = await store();
+    const asked = await s.approved();
+    const over = () => handOverStep(s.workspaceId, s.caseId, asked.proposalId);
+    await sent(s, 1)(asked.proposalId);
+    expect(await over()).toMatchObject({
+      ask: { rule: "in_doubt", proposalId: asked.proposalId },
+    });
+    // The step that asks looks first, so this has settled nothing yet.
+    expect(await s.look()).toMatchObject({
+      state: "working",
+      executions: ["pending"],
+    });
+  });
+
+  test("staff cancelled the order meanwhile: the question says so once", async () => {
+    const s = await store(packing());
+    const { askId } = await doubted(s, cancelIt, async (id) => {
+      await sent(s, 31)(id);
+      cancelAtShopify(s.order, "They called");
+    });
+    const { ask } = await detailOf(s, askId);
+    expect(ask).toMatchObject({ rule: "in_doubt", question: CANCELLATION });
+    const said = "Order 1007 was cancelled, but not by me.";
+    expect(ask.found.filter((line) => line === said)).toHaveLength(1);
+  });
+
+  test("a payment that failed", async () => {
+    const s = await store(plain());
+    s.it.payments = "FAILURE";
+    const { askId, say } = await doubted(s);
+    const { ask } = await detailOf(s, askId);
+    expect(ask).toMatchObject({ rule: "in_doubt", question: REFUND });
+    expect(ask.found.join("\n")).toContain(
+      "Shopify showed something that doesn't fit: a refund that failed or isn't as it was approved, or an order I can't read in full.",
+    );
+    expect(await say("take_over")).toBe("taken_over");
+  });
+});
+
+describe("the question", () => {
+  /** Of something that was sent a minute ago, with what Shopify shows by then. */
+  async function found(
+    p: Proposal,
+    shows: (s: Store, note: string) => void,
+    s?: Store,
+  ) {
+    const shop = s ?? (await store(p === cancelIt ? packing() : plain()));
+    const { askId, proposalId } = await doubted(shop, p, async (id) => {
+      await sent(shop, 60, "in_doubt")(id);
+      shows(shop, noteOf((await shop.row(id)).id));
+    });
+    const { ask } = await detailOf(shop, askId);
+    const row = await shop.row(proposalId);
+    // The clock of the look is ours, and it can be the next minute.
+    const looked = [ask.createdAt, new Date(+ask.createdAt - 60_000)]
+      .map(moment)
+      .find((at) => ask.found.join().includes(at));
+    return {
+      s: shop,
+      row,
+      found: ask.found.map((line) => line.replace(looked ?? "?", "NOW")),
+    };
+  }
+  const again = "I looked again on NOW. Shopify showed";
+  type Case = [string, Proposal, (s: Store, note: string) => void, string[]];
+  const all = "$0.00 of this order was refunded in all.";
+  const cases_: Case[] = [
+    [
+      "a refund that is not there",
+      refundHat,
+      () => {},
+      [`${again} no refund of mine on this order. It can still turn up.`, all],
+    ],
+    [
+      "one with its money on the way",
+      refundHat,
+      (s, note) => void giveBack(s.order, 2333, ["PENDING"], hat, note),
+      [`${again} the refund, with its money still on the way.`, all],
+    ],
+    [
+      "one without a payment",
+      refundHat,
+      (s, note) => void giveBack(s.order, 2333, [], hat, note),
+      [`${again} the refund, but no payment with it.`, all],
+    ],
+    [
+      "one that staff gave of the same amount",
+      refundHat,
+      (s) => void giveBack(s.order, 2333, ["SUCCESS"], hat),
+      [
+        `${again} no refund of mine on this order. It can still turn up.`,
+        "$23.33 of this order was refunded in all.",
+      ],
+    ],
+    [
+      "an order that is not cancelled",
+      cancelIt,
+      () => {},
+      [`${again} the order as not cancelled. That can still change.`, all],
+    ],
+    [
+      "one cancelled with its money on the way",
+      cancelIt,
+      (s, note) => cancelAtShopify(s.order, note, ["PENDING"]),
+      [
+        `${again} the order as cancelled, with money still on its way back.`,
+        all,
+      ],
+    ],
+    [
+      "one cancelled without its money",
+      cancelIt,
+      (s, note) => cancelAtShopify(s.order, note, []),
+      [
+        `${again} the order as cancelled, but not by whom, or not with all of its money back.`,
+        all,
+      ],
+    ],
+    [
+      "one cancelled for another case",
+      cancelIt,
+      (s) => cancelAtShopify(s.order, noteOf(`exe_${randomUUID()}`)),
+      [
+        `${again} the order as cancelled for another case, or no longer showed it.`,
+        "$148.86 of this order was refunded in all.",
+      ],
+    ],
+    [
+      "Shopify that does not answer",
+      refundHat,
+      (s) => {
+        s.it.on.Acted = always(503);
+      },
+      [
+        "I tried to look again on NOW, but Shopify didn't answer. So I don't know what it shows now.",
+      ],
+    ],
+  ];
+  test.each(cases_)("%s", async (_, p, shows, lines) => {
+    const { row, found: said } = await found(p, shows);
+    const what =
+      p === cancelIt
+        ? "cancelling order 1007 and refunding $148.86"
+        : "a refund of $23.33 on order 1007";
+    expect(said).toEqual([
+      `I started this on ${moment(row.sentAt as Date)}: ${what}.`,
+      ...lines,
+      `What I do in Shopify has this note: ${noteOf(row.id)}`,
+    ]);
+  });
+
+  test("Shopify that lets Shepley in no more", async () => {
+    const other = await store(plain());
+    const { askId } = await doubted(other, refundHat, async (id) => {
+      await sent(other, 60, "in_doubt")(id);
+      await shopify.remove(other.address);
+    });
+    const { ask } = await detailOf(other, askId);
+    expect(ask).toMatchObject({ rule: "in_doubt", question: REFUND });
+    expect(ask.found.join("\n")).toMatch(
+      /I tried to look again on .*, but Shopify no longer lets me in\. So I don't know what it shows now\./,
+    );
+    expect(ask.found.join("\n")).not.toContain("refunded in all");
+  });
+
+  test("a store that sells in rupees", async () => {
+    const s = await store(inRupees(plain()), "INR");
+    const { found: said } = await found(refundHat, () => {}, s);
+    expect(said[0]).toContain("a refund of ₹23.33 on order 1007");
+    expect(said).toContain("₹0.00 of this order was refunded in all.");
+  });
+
+  test("the mail names no customer, and says that this may have gone out", async () => {
+    const s = await store(plain());
+    const { askId } = await doubted(s, refundHat, (id) =>
+      sent(s, 60, "in_doubt")(id),
+    );
+    const { ask, proposal } = await detailOf(s, askId);
+    const about = proposal && {
+      action: proposal.action,
+      amountCents: proposal.amountCents,
+      currency: "USD" as const,
+      inStore: true,
+    };
+    const { subject, text } = askMail(ask, about, "first");
+    expect(subject).toBe("A case is waiting for you: refund of $23.33");
+    expect(text).toContain("It is about: a refund of $23.33.");
+    expect(text).toContain("Why: Shepley cannot tell whether this went out.");
+    expect(text).not.toMatch(/It would do|mara|1007|exe_|\bhat\b/i);
+  });
+
+  test("the API says that the case waits, and with which question", async () => {
+    const s = await store(plain());
+    const { say } = await doubted(s, refundHat, (id) =>
+      sent(s, 60, "in_doubt")(id),
+    );
+    const asked = () => s.in((tx) => apiCase(tx, s.caseId));
+    await owner.query(
+      "update cases set idempotency_key = 'one' where workspace_id = $1",
+      [s.workspaceId],
+    );
+    expect(await asked()).toMatchObject({
+      state: "waiting",
+      question: { text: REFUND },
+      reply: null,
+    });
+    await say("take_over");
+    expect(await asked()).toMatchObject({ state: "taken_over", reply: null });
+  });
+});
+
+describe("what Shopify shows by the time it would be asked", () => {
+  test("a refund that went out: the case is closed, and nobody is asked", async () => {
+    const s = await store(plain());
+    // The answer is lost, and so are the looks of the step that sent it.
+    s.it.on = { Refund: ["lost"], Acted: [503] };
+    expect(await run(s)).toBe("closed");
+    expect(await asksOf(s)).toHaveLength(1);
+    expect(await s.look()).toMatchObject({
+      state: "closed",
+      reply: refundHat.reply,
+      executions: ["done"],
+      asked: 1,
+      refunds: 1,
+    });
+    await counts(s, 1, 2333);
+  });
+
+  test("a cancellation that went through: the same", async () => {
+    const s = await store(packing());
+    s.it.on.Cancel = ["lost"];
+    s.it.on.Cancellation = ["yes", 503];
+    expect(await run(s, cancelIt)).toBe("closed");
+    expect(await asksOf(s)).toHaveLength(1);
+    expect(await s.look()).toMatchObject({
+      state: "closed",
+      executions: ["done"],
+    });
+    expect(s.it.cancels).toHaveLength(1);
+  });
+
+  test("a copy found the refund, and now Shopify is away: closed too", async () => {
+    const s = await store(plain());
+    expect(
+      await run(s, refundHat, async (id) => {
+        await sent(s, 60, "in_doubt")(id);
+        const { id: exe } = await s.row(id);
+        giveBack(s.order, 2333, ["SUCCESS"], hat, noteOf(exe));
+        await s.copy();
+        s.it.on.Acted = always(503);
+      }),
+    ).toBe("closed");
+    await counts(s, 1, 2333);
+  });
+
+  test("one that another step finished meanwhile is closed", async () => {
+    const s = await store(plain());
+    expect(
+      await run(s, refundHat, async (id) => {
+        await sent(s, 60)(id);
+        await owner.query(
+          "update executions set state = 'done' where workspace_id = $1",
+          [s.workspaceId],
+        );
+        s.it.on.Sender = always(503);
+      }),
+    ).toBe("closed");
+    expect(await asksOf(s)).toHaveLength(1);
+  });
+});
+
+describe("the answers", () => {
+  /** A question whether something went out that was sent a minute ago, and no run. */
+  async function asking(
+    s: Store,
+    p: Proposal = refundHat,
+    { about = s.caseId, seconds = 60 } = {},
+  ) {
+    const { id: first, proposalId } = await s.yes(await s.ask(p, about));
+    await sent(s, seconds, "in_doubt")(proposalId);
+    const row = await s.row(proposalId);
+    const { id } = await s.in((tx) =>
+      openAsk(tx, {
+        caseId: about,
+        proposalId,
+        rule: "in_doubt",
+        question: p.action === "refund" ? REFUND : CANCELLATION,
+        found: [],
+        wouldDo: "",
+      }),
+    );
+    return { id, first, proposalId, row, note: noteOf(row.id) };
+  }
+  const refundShown = (s: Store, note: string | null, payments = ["SUCCESS"]) =>
+    giveBack(s.order, 2333, payments, hat, note);
+  const decisionOf = async (s: Store, askId: string) => {
+    const [found] = await s.in((tx) =>
+      tx.select().from(decisions).where(eq(decisions.askId, askId)),
+    );
+    return found;
+  };
+  const NOT_YET = {
+    ok: false,
+    why: "refused",
+    problem:
+      "Something may have gone out for this case. Say first whether it did.",
+  };
+  const no = (problem: string) => ({ ok: false, why: "refused", problem });
+
+  test("no other answer is taken, and nothing is stored of it", async () => {
+    const s = await store();
+    const { id, first, proposalId } = await asking(s);
+    const detail = await detailOf(s, id);
+    const proposalHash = detail.proposal?.hash ?? "";
+    const change = (proposal: Proposal): Choice => ({
+      choice: "change",
+      proposal,
+      seenHash: proposalHash,
+    });
+    for (const c of [
+      { choice: "approve", proposalHash },
+      change({ ...refundHat, amountCents: 2000 }),
+      change(credit),
+      change(reply),
+      { choice: "decline", reason: "Look again." },
+    ] satisfies Choice[])
+      expect(await s.answer(id, c), c.choice).toEqual(NOT_YET);
+    expect(await decisionOf(s, id)).toBeUndefined();
+    expect(await s.look()).toMatchObject({
+      state: "waiting",
+      executions: ["in_doubt"],
+      asked: 0,
+    });
+    // Nor can the yes before be taken back any more.
+    expect(await undo(s.admin, first)).toBe("too_late");
+    expect((await s.row(proposalId)).state).toBe("in_doubt");
+  });
+
+  test("whatever the question is, while something is not settled", async () => {
+    const s = await store();
+    const asked = await s.approved();
+    s.it.on.Refund = ["unheard"];
+    await s.later(asked);
+    const { id, hash } = await s.askAgain(asked);
+    for (const action of [
+      "store_credit",
+      "replacement",
+      "return_label",
+    ] as const)
+      expect(
+        await s.answer(id, {
+          choice: "change",
+          proposal: {
+            ...credit,
+            action,
+            lines: action === "store_credit" ? [] : hat,
+            amountCents: action === "store_credit" ? 500 : null,
+          },
+          seenHash: hash,
+        }),
+        action,
+      ).toEqual(NOT_YET);
+    expect(await rows(s)).toEqual([]);
+  });
+
+  test("only approvers answer, and Shopify is not asked for anybody else", async () => {
+    const s = await store();
+    const { id } = await asking(s);
+    const viewer = await shopify.member(s.workspaceId, "viewer");
+    s.it.calls = [];
+    for (const choice of ["went_out", "take_over"] as const)
+      expect(await answerAsk(viewer, id, { choice })).toBe("forbidden");
+    expect(s.it.calls).toEqual([]);
+    expect(await decisionOf(s, id)).toBeUndefined();
+    const approver = await shopify.member(s.workspaceId, "approver");
+    expect(await answerAsk(approver, id, { choice: "went_out" })).toEqual({
+      ok: true,
+    });
+  });
+
+  test("where nobody asks it, nothing can be said to have gone out", async () => {
+    const s = await store();
+    const { id } = await s.ask(refundHat);
+    expect(await s.answer(id, { choice: "went_out" })).toEqual(
+      no("Nobody asks whether something went out here."),
+    );
+    expect((await s.look()).state).toBe("waiting");
+  });
+
+  test.each([
+    "went_out",
+    "take_over",
+  ] as const)("%s names no proposal, or it would be a yes to one", async (choice) => {
+    const s = await store();
+    const { id } = await asking(s);
+    expect(await s.answer(id, { choice })).toEqual({ ok: true });
+    expect(await decisionOf(s, id)).toMatchObject({
+      choice,
+      proposalId: null,
+      proposalHash: null,
+      reason: null,
+      userId: s.admin.userId,
+    });
+  });
+
+  test.each(
+    stops.flatMap(([name, , stop]) =>
+      (["went_out", "take_over"] as const).map(
+        (choice) => [name, choice, stop] as const,
+      ),
+    ),
+  )("stopped %s, %s is taken all the same", async (_, choice, stop) => {
+    const s = await store();
+    const { id } = await asking(s);
+    await stop(s, true);
+    expect(await s.answer(id, { choice })).toEqual({ ok: true });
+    expect((await s.look()).state).toBe(
+      choice === "went_out" ? "closed" : "taken_over",
+    );
+    expect(acted(s)).toBe(0);
+  });
+
+  describe("it went out", () => {
+    test("Shopify shows the refund by then: settled with that, and told as seen", async () => {
+      const s = await store();
+      const { id, note } = await asking(s);
+      const made = refundShown(s, note);
+      expect(await s.answer(id, { choice: "went_out" })).toEqual({ ok: true });
+      expect(await s.look()).toMatchObject({
+        state: "closed",
+        reply: refundHat.reply,
+        refundedInCopy: 2333,
+        executions: ["done"],
+      });
+      expect(await rows(s)).toMatchObject([
+        { id: made.id.replace(/.*\//, ""), caseId: s.caseId, cents: 2333 },
+      ]);
+      await counts(s, 1, 2333);
+      const { texts } = await told(s);
+      expect(texts).toContain("Refunded $23.33");
+      expect(texts.join()).not.toContain("A person said");
+    });
+
+    test("Shopify does not show it: their word closes the case, and is told as that", async () => {
+      const s = await store();
+      const { id, row } = await asking(s);
+      expect(await s.answer(id, { choice: "went_out" })).toEqual({ ok: true });
+      expect(await s.look()).toMatchObject({
+        state: "closed",
+        reply: refundHat.reply,
+        executions: ["done"],
+        asked: 0,
+      });
+      expect(await rows(s)).toEqual([
+        {
+          id: expect.stringMatching(/^act_/),
+          kind: "refund",
+          cents: 2333,
+          caseId: s.caseId,
+          createdAt: row.sentAt,
+        },
+      ]);
+      await counts(s, 1, 2333);
+      const { texts } = await told(s);
+      expect(texts.at(-2)).toMatch(/ said that it went out$/);
+      expect(texts.at(-1)).toBe(
+        "A person said that the refund went out. Shepley did not see it in Shopify.",
+      );
+      expect(texts.join()).not.toContain("Refunded");
+    });
+
+    test.each([
+      ["with our note", true],
+      ["without it", false],
+    ])("a copy finds the refund later, %s: its money counts once", async (_, ours) => {
+      const s = await store();
+      const { id, note } = await asking(s);
+      await s.answer(id, { choice: "went_out" });
+      refundShown(s, ours ? note : null);
+      await s.copy();
+      expect(await rows(s)).toHaveLength(2);
+      await counts(s, 1, 2333);
+      const [{ id: order }] = await s.in((tx) => tx.select().from(shopOrders));
+      const settled = await s.in((tx) => settledByOrder(tx, [order]));
+      expect(settled.get(order)?.get("100702")).toBe(1);
+      expect((await s.look()).refundedInCopy).toBe(2333);
+    });
+
+    test("a refund of another amount is not taken for it", async () => {
+      const s = await store();
+      const { id } = await asking(s);
+      await s.answer(id, { choice: "went_out" });
+      giveBack(s.order, 1000, ["SUCCESS"], []);
+      await s.copy();
+      await counts(s, 2, 3333);
+    });
+
+    test("one that staff gave long before it is not taken for it", async () => {
+      const s = await store();
+      const { id } = await asking(s);
+      await s.answer(id, { choice: "went_out" });
+      refundShown(s, null).processedAt = new Date(
+        Date.now() - 600_000,
+      ).toISOString();
+      await s.copy();
+      await counts(s, 2, 4666);
+    });
+
+    test("two cases of one order: as many are left out as Shopify shows", async () => {
+      const s = await store();
+      const other = await s.ticket();
+      await copyFor(s.workspaceId, other);
+      const one = await asking(s);
+      const two = await asking(s, refundHat, { about: other });
+      for (const { id } of [one, two])
+        expect(await s.answer(id, { choice: "went_out" })).toEqual({
+          ok: true,
+        });
+      await counts(s, 2, 4666);
+      refundShown(s, one.note);
+      await s.copy();
+      await counts(s, 2, 4666);
+      refundShown(s, two.note);
+      await s.copy();
+      await counts(s, 2, 4666);
+      const [{ id: order }] = await s.in((tx) => tx.select().from(shopOrders));
+      const settled = await s.in((tx) => settledByOrder(tx, [order]));
+      expect(settled.get(order)?.get("100702")).toBe(2);
+    });
+
+    test("a cancellation on their word, and Shopify shows it later: once too", async () => {
+      const s = await store(packing());
+      const { id, note } = await asking(s, cancelIt);
+      expect(await s.answer(id, { choice: "went_out" })).toEqual({ ok: true });
+      expect(await rows(s)).toMatchObject([
+        { kind: "cancel_order", cents: 14886, caseId: s.caseId },
+      ]);
+      await counts(s, 1, 14886);
+      expect((await told(s)).texts.at(-1)).toBe(
+        "A person said that the cancellation went out. Shepley did not see it in Shopify.",
+      );
+      cancelAtShopify(s.order, note);
+      await s.copy();
+      expect(await rows(s)).toHaveLength(2);
+      await counts(s, 1, 14886);
+    });
+
+    test("its money is still on the way: closed, and told as that", async () => {
+      const s = await store();
+      const { id, note } = await asking(s);
+      refundShown(s, note, ["PENDING"]);
+      expect(await s.answer(id, { choice: "went_out" })).toEqual({ ok: true });
+      expect((await told(s)).texts.at(-1)).toBe(
+        "A person said that the refund went out. Shopify showed its money still on the way.",
+      );
+      await counts(s, 1, 2333);
+      // It arrives.
+      s.order.refunds = [];
+      refundShown(s, note);
+      await s.copy();
+      await counts(s, 1, 2333);
+    });
+
+    test.each<[string, (s: Store) => unknown]>([
+      [
+        "does not answer",
+        (s) => {
+          s.it.on.Acted = always(503);
+        },
+      ],
+      [
+        "lets nobody in any more",
+        async (s) => {
+          s.it.follower = null;
+          await shopify.remove(s.address);
+        },
+      ],
+    ])("Shopify %s: their word is enough", async (_, away) => {
+      const s = await store();
+      const { id } = await asking(s);
+      await away(s);
+      expect(await s.answer(id, { choice: "went_out" })).toEqual({ ok: true });
+      expect((await s.look()).state).toBe("closed");
+      expect((await told(s)).texts.at(-1)).toMatch(/did not see it in Shopify/);
+    });
+  });
+
+  describe("it didn't", () => {
+    test.each([
+      ["refund", refundHat],
+      ["cancellation", cancelIt],
+    ])("Shopify shows this %s at that moment: it is said, and only the other answer is left", async (noun, p) => {
+      const s = await store(p === cancelIt ? packing() : undefined);
+      const { id, note } = await asking(s, p);
+      if (p === cancelIt) cancelAtShopify(s.order, note);
+      else refundShown(s, note);
+      const shown = {
+        ok: false,
+        why: "shown",
+        problem: `Shopify shows this ${noun} now.`,
+      };
+      expect(await s.answer(id, { choice: "take_over" })).toEqual(shown);
+      // Asked as often as they like.
+      expect(await s.answer(id, { choice: "take_over" })).toEqual(shown);
+      expect(await decisionOf(s, id)).toBeUndefined();
+      expect((await s.look()).state).toBe("waiting");
+      // The order beside the question shows it too.
+      expect((await s.look()).refundedInCopy).toBe(p.amountCents);
+      if (p === refundHat) expect((await detailOf(s, id)).shown).toBe(true);
+      expect(await s.answer(id, { choice: "went_out" })).toEqual({ ok: true });
+      expect(await s.look()).toMatchObject({
+        state: "closed",
+        executions: ["done"],
+      });
+    });
+
+    test.each([
+      60,
+      24 * 3_600,
+    ])("its money is on the way, %i seconds after: not taken, as it would become untrue", async (seconds) => {
+      const s = await store();
+      const { id, note } = await asking(s, refundHat, { seconds });
+      refundShown(s, note, ["PENDING"]);
+      expect(await s.answer(id, { choice: "take_over" })).toEqual(
+        no("Shopify shows this refund now, with its money still on the way."),
+      );
+      expect((await s.look()).state).toBe("waiting");
+    });
+
+    test("it is there without a payment: not taken on the first day, and after that it is up to them", async () => {
+      const s = await store();
+      const { id, note, proposalId } = await asking(s);
+      refundShown(s, note, []);
+      expect(await s.answer(id, { choice: "take_over" })).toEqual(
+        no(
+          "Shopify shows something of this refund now, and may still be at it. Look there again later.",
+        ),
+      );
+      await owner.query(
+        "update executions set sent_at = sent_at - interval '24 hours' where workspace_id = $1",
+        [s.workspaceId],
+      );
+      expect(await s.answer(id, { choice: "take_over" })).toEqual({ ok: true });
+      expect((await s.row(proposalId)).state).toBe("refused");
+    });
+
+    test("the case is theirs, and says what is left to do", async () => {
+      const s = await store();
+      const { id, row, proposalId } = await asking(s);
+      expect(await s.answer(id, { choice: "take_over" })).toEqual({ ok: true });
+      expect(await s.look()).toMatchObject({
+        state: "taken_over",
+        reply: null,
+        actions: [],
+        executions: ["refused"],
+      });
+      // It keeps when it was sent, which is what holds everything back.
+      expect((await s.row(proposalId)).sentAt).toEqual(row.sentAt);
+      await countsNothing(s);
+      const { texts, left } = await told(s);
+      expect(texts.at(-2)).toMatch(/ said that it didn't go out$/);
+      expect(texts.at(-1)).toBe("Shepley sends nothing more for this case");
+      expect(texts.join()).not.toMatch(/couldn't carry it out|took over/);
+      expect(left).toEqual([
+        "Shepley sends nothing more for this case, and released no reply. Do what is still to do in Shopify.",
+      ]);
+    });
+
+    test("nothing goes out for this case ever again, whichever way it comes", async () => {
+      const s = await store();
+      const { id, first, proposalId } = await asking(s);
+      expect(await s.answer(id, { choice: "take_over" })).toEqual({ ok: true });
+      s.it.calls = [];
+      const still = async (how: string) => {
+        expect(acted(s), how).toBe(0);
+        expect(await rows(s), how).toEqual([]);
+        expect(await s.look(), how).toMatchObject({
+          state: "taken_over",
+          reply: null,
+        });
+      };
+      const back = () =>
+        s.in((tx) =>
+          tx
+            .update(cases)
+            .set({ state: "taken_over" })
+            .where(eq(cases.id, s.caseId)),
+        );
+      // The step that sends runs once more, on its last try too.
+      for (const last of [false, true])
+        expect(await s.send({ id: first, proposalId }, last)).toBe("refused");
+      expect(await execute(s.workspaceId, proposalId)).toBe("refused");
+      await still("the step again");
+      // Finishing it oneself, a change, a no with a reason.
+      for (const c of [
+        { choice: "went_out" },
+        { choice: "change", proposal: reply, seenHash: "" },
+        { choice: "change", proposal: credit, seenHash: "" },
+        { choice: "decline", reason: "Try again." },
+      ] satisfies Choice[])
+        expect(await s.answer(id, c)).toMatchObject({ why: "answered" });
+      expect(await undo(s.admin, first)).toBe("too_late");
+      expect(await undo(s.admin, id)).not.toBe("undone");
+      await still("another answer");
+      // A new draft with a yes, for everything that a case can end with.
+      for (const p of [
+        { ...refundHat, amountCents: 2000 },
+        credit,
+        reply,
+        refundHat,
+      ]) {
+        const asked = await s.ask(p);
+        await s.answer(asked.id, {
+          choice: "approve",
+          proposalHash: asked.hash,
+        });
+        expect(await s.send(asked), p.action).toBe("refused");
+        await back();
+      }
+      await still("a new draft");
+      // The crew starts again, and has another draft.
+      const before = (await asksOf(s)).length;
+      await s.in((tx) =>
+        tx
+          .update(cases)
+          .set({
+            replay: { turns: crew({ ...refundHat, amountCents: 1000 }) },
+          })
+          .where(eq(cases.id, s.caseId)),
+      );
+      expect(await caseFlow(s.workspaceId, s.caseId)).toBe("taken_over");
+      expect(await asksOf(s)).toHaveLength(before);
+      await still("the crew again");
+      // And nothing is handed over to be asked about once more.
+      expect(await handOverStep(s.workspaceId, s.caseId, proposalId)).toEqual({
+        ask: expect.objectContaining({ rule: "in_doubt" }),
+      });
+      await still("a hand-over");
+    });
+  });
+
+  describe("at the same time", () => {
+    test.each([
+      ["went_out", "take_over"],
+      ["take_over", "went_out"],
+      ["went_out", "went_out"],
+      ["take_over", "take_over"],
+    ] as const)("%s and %s: one holds, and the other hears which", async (a, b) => {
+      const s = await store();
+      const { id } = await asking(s);
+      const results = await Promise.all([
+        s.answer(id, { choice: a }),
+        s.answer(id, { choice: b }),
+      ]);
+      const ok = results.findIndex(
+        (r) => typeof r === "object" && r.ok === true,
+      );
+      expect(results[1 - ok]).toMatchObject({ ok: false, why: "answered" });
+      const won = [a, b][ok];
+      expect(results[1 - ok]).toMatchObject({ choice: won });
+      expect(await s.look()).toMatchObject({
+        state: won === "went_out" ? "closed" : "taken_over",
+        executions: [won === "went_out" ? "done" : "refused"],
+      });
+      expect(await rows(s)).toHaveLength(won === "went_out" ? 1 : 0);
+      if (won === "went_out") await counts(s, 1, 2333);
+      else await countsNothing(s);
+    });
+
+    test.each([
+      "went_out",
+      "take_over",
+    ] as const)("a copy finds the refund after the look, before %s is stored", async (choice) => {
+      const s = await store();
+      const { id, note } = await asking(s);
+      // This look finds nothing, and it takes until the copy is stored.
+      s.it.held = ["Acted"];
+      s.it.late = 1;
+      s.it.before = structuredClone(s.order);
+      const answering = s.answer(id, { choice });
+      await until(() => expect(s.it.calls).toContain("Acted"));
+      refundShown(s, note);
+      s.it.late = 0;
+      await s.copy();
+      s.it.late = 1;
+      s.it.held = [];
+      const result = await answering;
+      const row = [{ caseId: s.caseId, cents: 2333 }];
+      expect(await rows(s)).toMatchObject(row);
+      await counts(s, 1, 2333);
+      if (choice === "take_over") {
+        expect(result).toMatchObject({
+          why: "shown",
+          problem: "Shopify shows this refund now.",
+        });
+        expect((await s.look()).state).toBe("waiting");
+        return;
+      }
+      expect(result).toEqual({ ok: true });
+      expect(await s.look()).toMatchObject({
+        state: "closed",
+        executions: ["done"],
+      });
+      expect((await told(s)).texts.at(-1)).toBe("Refunded $23.33");
+    });
+  });
+
+  describe("and what turns up after it didn't", () => {
+    test("a refund: the order shows it, tied to its case, which stays with the person", async () => {
+      const s = await store();
+      const { id, note, row } = await asking(s);
+      await s.answer(id, { choice: "take_over" });
+      refundShown(s, note);
+      await s.copy();
+      expect(await s.look()).toMatchObject({
+        state: "taken_over",
+        reply: null,
+        refundedInCopy: 2333,
+        actions: [{ cents: 2333, caseId: s.caseId, executionId: row.id }],
+        executions: ["refused"],
+      });
+      await counts(s, 1, 2333);
+      expect((await told(s)).left).toEqual([
+        "Shopify shows the refund of $23.33 on order 1007 after all. Look there before you refund anything.",
+        "Shepley sends nothing more for this case, and released no reply.",
+      ]);
+    });
+
+    test("a cancellation: the case shows that the order is cancelled", async () => {
+      const s = await store(packing());
+      const { id, note } = await asking(s, cancelIt);
+      await s.answer(id, { choice: "take_over" });
+      cancelAtShopify(s.order, note);
+      await s.copy();
+      expect((await s.look()).state).toBe("taken_over");
+      expect(await rows(s)).toMatchObject([{ kind: "refund", caseId: null }]);
+      await counts(s, 1, 14886);
+      expect((await told(s)).left[0]).toBe(
+        "Shopify shows order 1007 as cancelled now. Look there before you refund anything.",
+      );
+    });
+
+    /** As if all of the case had happened so many days earlier. */
+    const older = async (s: Store, days: number, but: string | null = null) => {
+      for (const [table, columns] of [
+        ["cases", ["created_at"]],
+        ["case_events", ["created_at"]],
+        ["asks", ["created_at"]],
+        ["decisions", ["created_at"]],
+        ["executions", ["created_at", "updated_at", "sent_at"]],
+      ] as const)
+        if (table !== but)
+          await owner.query(
+            `update ${table} set ${columns.map((c) => `${c} = ${c} - make_interval(days => $2)`)} where workspace_id = $1`,
+            [s.workspaceId, days],
+          );
+    };
+    const due = async (s: Store) => {
+      const found = await s.in((tx) =>
+        tx.select({ id: cases.id }).from(cases).where(isDue(tx)),
+      );
+      return found.length > 0;
+    };
+
+    test.each([
+      "went_out",
+      "take_over",
+    ] as const)("%s: its words are due 90 days after the answer, however long it was open", async (choice) => {
+      const s = await store();
+      const { id } = await asking(s);
+      await older(s, 200);
+      expect(await due(s)).toBe(false);
+      expect(await s.answer(id, { choice })).toEqual({ ok: true });
+      expect(await due(s)).toBe(false);
+      await older(s, 89);
+      expect(await due(s)).toBe(false);
+      await older(s, 2);
+      expect(await due(s)).toBe(true);
+    });
+
+    test.each([
+      ["refund", refundHat, "the refund of $23.33 on order 1007 after all"],
+      ["cancellation", cancelIt, "order 1007 as cancelled now"],
+    ])("a %s after the case's words were deleted: no copy fails, and the case tells it", async (noun, p, what) => {
+      const s = await store(p === cancelIt ? packing() : undefined);
+      const { id, note } = await asking(s, p);
+      await s.answer(id, { choice: "take_over" });
+      const later = await s.ticket();
+      await older(s, 91);
+      const blanked = await s.in((tx) =>
+        tx.execute(sql`select blank_case(${s.caseId}) as done`),
+      );
+      expect(blanked.rows).toEqual([{ done: true }]);
+      const left = () => s.in((tx) => whatIsLeft(tx, s.caseId, s.admin));
+      expect((await left())?.done).toBe(
+        `A person said that the ${noun} didn't go out.`,
+      );
+      if (p === cancelIt) cancelAtShopify(s.order, note);
+      else refundShown(s, note);
+      expect(await copyFor(s.workspaceId, later)).toBe("copied");
+      expect(await rows(s)).toMatchObject([
+        { kind: "refund", caseId: p === cancelIt ? null : s.caseId },
+      ]);
+      expect((await left())?.done).toBe(
+        `A person said that the ${noun} didn't go out. Shopify shows ${what}.`,
+      );
+    });
+  });
+});
+
+describe("once a case's words are deleted", () => {
+  const blankedNow = async (s: Store) => {
+    await owner.query(
+      "update cases set blanked_at = now() where workspace_id = $1",
+      [s.workspaceId],
+    );
+    return (await s.in((tx) => whatIsLeft(tx, s.caseId, s.admin)))?.done;
+  };
+
+  test("a claim that sent nothing is told as nothing", async () => {
+    const s = await store();
+    const asked = await s.approved();
+    s.it.on.Payment = [503];
+    await s.later(asked);
+    expect(await blankedNow(s)).toBe("Shepley changed nothing on an order.");
+  });
+
+  test("something that was sent, and nobody answered, stays unknown", async () => {
+    const s = await store();
+    const asked = await s.approved();
+    s.it.on.Refund = ["unheard"];
+    await s.later(asked);
+    expect(await blankedNow(s)).toBe(
+      "The refund may or may not have gone through. Shepley does not know.",
+    );
+  });
+
+  test("their word stays theirs", async () => {
+    const s = await store(plain());
+    const { say } = await doubted(s, refundHat, (id) =>
+      sent(s, 60, "in_doubt")(id),
+    );
+    expect(await say("went_out")).toBe("closed");
+    expect(await blankedNow(s)).toBe(
+      "A person said that the refund went out. Shepley did not see it in Shopify.",
+    );
+  });
+});
+
+describe("what the history says", () => {
+  test("of a claim that was held back before it was sent: that nothing has gone out", async () => {
+    const s = await store();
+    const asked = await s.approved();
+    s.it.on.Payment = [503];
+    await s.later(asked);
+    expect((await told(s)).texts.at(-1)).toBe("Nothing has gone out yet");
+    await s.in((tx) =>
+      tx
+        .update(executions)
+        .set({ sentAt: new Date() })
+        .where(eq(executions.proposalId, asked.proposalId)),
+    );
+    expect((await told(s)).texts.at(-1)).toBe("Carrying it out");
+  });
+
+  test("of one that was replaced, or handed over: that it didn't go out", async () => {
+    const s = await store();
+    const asked = await s.approved();
+    s.it.on.Payment = [503];
+    await s.later(asked);
+    expect(await handOverStep(s.workspaceId, s.caseId, asked.proposalId)).toBe(
+      "taken_over",
+    );
+    const { texts, left } = await told(s);
+    expect(texts.at(-1)).toBe("It didn't go out");
+    expect(texts.join()).not.toMatch(/couldn't carry it out/);
+    expect(left).toEqual([]);
+  });
+
+  test("of a cancellation beside a part that staff refunded: not that it gave back all of it", async () => {
+    const s = await store(packing());
+    const asked = await s.approved(cancelIt);
+    s.it.held = ["Job"];
+    await s.later(asked);
+    giveBack(s.order, 2333, ["SUCCESS"], hat);
+    s.it.held = [];
+    await until(() => expect(s.order.cancelledAt).not.toBeNull());
+    expect(await s.send(asked)).toBe("done");
+    const { texts } = await told(s);
+    expect(texts.at(-1)).toBe(
+      "Cancelled order 1007 and refunded all that was left of it",
+    );
+    expect(texts.join()).not.toMatch(/refunded \$148\.86/);
+  });
+
+  test("Shopify never said which payment, up to the last try: surely nothing was sent", async () => {
+    const s = await store(plain());
+    s.it.on.Payment = always(503);
+    lastTry();
+    const found = await doubted(s);
+    const { ask } = await detailOf(s, found.askId);
+    expect(ask).toMatchObject({
+      rule: "unable",
+      question: "This could not be carried out. What should happen?",
+      found: ["Shopify did not answer, so nothing was sent."],
+    });
+    const row = await s.row(found.proposalId);
+    expect(row).toMatchObject({ state: "refused", sentAt: null });
+    // So it can be approved again, and then it goes out.
+    s.it.on = {};
+    const again = await detailOf(s, found.askId);
+    expect(
+      await s.answer(found.askId, {
+        choice: "approve",
+        proposalHash: again.proposal?.hash ?? "",
+      }),
+    ).toEqual({ ok: true });
+    expect(await found.answered()).toBe("closed");
+    expect(s.it.refunds).toHaveLength(1);
+  });
+
+  const SAID = "Staff said that this is done in Shopify.";
+  test("of what staff did, in a run that broke: that they said so", async () => {
+    const s = await store(plain());
+    // Its case has a row already, so the one of this word cannot be written.
+    const found = await doubted(s, credit, () =>
+      s.in((tx) =>
+        tx.insert(shopActions).values({
+          workspaceId: s.workspaceId,
+          id: "in the way",
+          caseId: s.caseId,
+          orderId: "100700",
+          kind: "return_label",
+          lines: [],
+        }),
+      ),
+    );
+    const { ask } = await detailOf(s, found.askId);
+    expect(ask.rule).toBe("broken");
+    expect(ask.found).toContain(`${SAID} The case was not closed with it.`);
+    expect(await found.say("take_over")).toBe("taken_over");
+    expect((await told(s)).left).toEqual([
+      `${SAID} Shepley did not close the case with it, so no reply was released.`,
+    ]);
+  });
+
+  test("of what staff did, after ten waits for the pause: the same", async () => {
+    const s = await store(plain());
+    expect(await run(s, credit, () => stops[1][2](s, true))).toBe("taken_over");
+    expect((await told(s)).left).toEqual([
+      `${SAID} Shepley did not close the case with it, so no reply was released.`,
+    ]);
+    expect(await rows(s)).toEqual([]);
+  });
+
+  test("the question is told as one that nobody can answer but them", async () => {
+    const s = await store(plain());
+    const { askId } = await doubted(s, refundHat, (id) =>
+      sent(s, 60, "in_doubt")(id),
+    );
+    expect(headingOf(await detailOf(s, askId))).toBe("What may have gone out");
+    const { texts } = await told(s);
+    expect(texts).toContain("Asked: nobody can tell whether it went out");
+  });
+});

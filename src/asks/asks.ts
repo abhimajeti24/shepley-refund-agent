@@ -21,7 +21,7 @@ import {
   stores,
 } from "@/db/schema";
 import { guestLimits } from "@/guest/limits";
-import { moneyInText } from "@/lib/format";
+import { actionNouns, moneyInText } from "@/lib/format";
 import type { OpenQuestion } from "@/memory/questions";
 import { stopAnswersFrom } from "@/memory/save";
 import {
@@ -33,6 +33,15 @@ import {
   settledByOrder,
 } from "@/shop/actions";
 import { doneByHand } from "@/shop/by-hand";
+import {
+  isShown,
+  KEY_LASTS,
+  type Seen,
+  type Sent,
+  sentOf,
+  settleOn,
+  unsettled,
+} from "@/shop/sent";
 import { siteStopped } from "@/shop/site-stop";
 import { currencyOf, storeOf } from "@/shop/store";
 import { type Misfit, misfitWords, NOT_SHOWN } from "@/shopify/order";
@@ -221,7 +230,9 @@ export const Choice = z.discriminatedUnion("choice", [
     choice: z.literal("decline"),
     reason: z.string().max(typed.reason),
   }),
+  /** Where it is asked whether something went out: it didn't. */
   z.object({ choice: z.literal("take_over") }),
+  z.object({ choice: z.literal("went_out") }),
 ]);
 export type Choice = z.infer<typeof Choice>;
 
@@ -243,6 +254,8 @@ export type DecideResult =
    * itself stands, so unlike `facts_changed` nothing asks it again.
    */
   | { ok: false; why: "order_changed"; changes: string[]; facts: Facts }
+  /** It is said that it didn't go out, and Shopify shows it. */
+  | { ok: false; why: "shown"; problem: string }
   | { ok: false; why: "refused"; problem: string };
 
 /** The rules of the questions that are asked because Shopify could not be. */
@@ -420,6 +433,31 @@ export async function saidDone(
   return byStaffOf(tx, p?.action);
 }
 
+/**
+ * Why "It didn't" cannot be true, or not yet. Money that is on its way arrives
+ * later, so that is refused for as long as Shopify shows it. What is there without
+ * its money can be a moment from getting it, or never get it: after a day it is up
+ * to the person.
+ */
+function itDid({ p, age }: Sent, seen: Seen, shown: boolean) {
+  const noun = actionNouns[p.action];
+  if (shown)
+    return {
+      ok: false as const,
+      why: "shown" as const,
+      problem: `Shopify shows this ${noun} now.`,
+    };
+  if (seen === "under_way")
+    return refused(
+      `Shopify shows this ${noun} now, with its money still on the way.`,
+    );
+  if (seen === "unfinished" && age < KEY_LASTS)
+    return refused(
+      `Shopify shows something of this ${noun} now, and may still be at it. Look there again later.`,
+    );
+  return null;
+}
+
 /** The latest question about a case. An older one was put again. */
 async function newestAsk(tx: Tx, caseId: string): Promise<string | undefined> {
   const [newest] = await tx
@@ -437,12 +475,17 @@ async function newestAsk(tx: Tx, caseId: string): Promise<string | undefined> {
  * approval passes over the gate's rules but never over checkProposal. Where
  * staff of a store say that they did it in Shopify themselves, that has changed
  * the order, so it is not compared, and only the impossible is refused.
+ * Once something was sent and nobody knows what became of it, the one answer is
+ * whether it went out. It sends nothing, so no stop holds it, and it names no
+ * proposal, or it would count as an approval of one.
  */
 export async function decide(
   tx: Tx,
   member: Member,
   askId: string,
   c: Choice,
+  /** What Shopify showed right before this, where something was sent. */
+  seen?: Seen,
 ): Promise<DecideResult | "not_found" | "forbidden"> {
   if (!hasRole(member.role, "approver")) return "forbidden";
   const [ask] = await tx.select().from(asks).where(eq(asks.id, askId));
@@ -472,6 +515,24 @@ export async function decide(
     return refused(
       "This question was put again, with newer facts. Answer that one.",
     );
+
+  const sent = await sentOf(tx, ask.caseId);
+  const open = unsettled(sent) ? sent : null;
+  const inDoubt = ask.rule === "in_doubt";
+  if (c.choice === "went_out" && !(inDoubt && open))
+    return refused("Nobody asks whether something went out here.");
+  if (c.choice !== "went_out" && c.choice !== "take_over" && (inDoubt || open))
+    return refused(
+      "Something may have gone out for this case. Say first whether it did.",
+    );
+  let shown: Seen | null = null;
+  if (inDoubt && open) {
+    if (!seen) throw new Error("decide: look in Shopify first");
+    // A copy can have found it since that look.
+    shown = open.written && !isShown(seen) ? "done" : seen;
+    const no = c.choice === "take_over" && itDid(open, shown, isShown(shown));
+    if (no) return no;
+  }
 
   const [original] = ask.proposalId
     ? await tx.select().from(proposals).where(eq(proposals.id, ask.proposalId))
@@ -558,11 +619,16 @@ export async function decide(
     reason,
     // Never sent to a model: it hears the choice and the reason alone.
     ...(chosen && { facts: orderWas }),
+    // Whose word it rests on is told later, also once the reason is deleted.
+    ...(shown && { shown: isShown(shown) ? "done" : shown }),
   });
-  await tx
-    .update(cases)
-    .set({ state: c.choice === "take_over" ? "taken_over" : "working" })
-    .where(eq(cases.id, ask.caseId));
+  // Said to have gone out, that closes the case as well.
+  if (shown && open) await settleOn(tx, open, c.choice === "went_out", shown);
+  if (c.choice !== "went_out")
+    await tx
+      .update(cases)
+      .set({ state: c.choice === "take_over" ? "taken_over" : "working" })
+      .where(eq(cases.id, ask.caseId));
   return { ok: true };
 }
 

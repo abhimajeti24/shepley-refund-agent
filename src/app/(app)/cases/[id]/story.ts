@@ -1,4 +1,5 @@
 import { asc, eq } from "drizzle-orm";
+import { wasUndone } from "@/agent/cases";
 import { arrival } from "@/api/arrival";
 import { orderChanged } from "@/asks/question";
 import type { Member } from "@/auth/guard";
@@ -13,11 +14,20 @@ import {
   proposals,
   shopCustomers,
 } from "@/db/schema";
-import { day, leftAsIs, money, underReply } from "@/lib/format";
+import {
+  actionNouns,
+  day,
+  didWhat,
+  leftAsIs,
+  money,
+  underReply,
+  verbs,
+} from "@/lib/format";
 import { latestVersion, usedOn } from "@/memory/queries";
 import { forPeople } from "@/shop/actions";
 import { bookOf } from "@/shop/book";
 import { doneByHand } from "@/shop/by-hand";
+import { type Sent, sentOf } from "@/shop/sent";
 import { type Currency, storeOf } from "@/shop/store";
 import { cost } from "../state";
 import { crewRows, proposed, type Row } from "./crew";
@@ -55,6 +65,7 @@ export const askedAbout: Record<string, string> = {
   taken_back: "it was stopped before the case closed",
   not_closed: "something else on the case may have gone out",
   broken: "it couldn't finish",
+  in_doubt: "nobody can tell whether it went out",
   model_unavailable: "no model is connected",
   policy_silent: "the policy doesn't cover this",
   policy_conflict: "the policy says two different things",
@@ -87,6 +98,7 @@ const ownReason = [
   "unable",
   "taken_back",
   "not_closed",
+  "in_doubt",
   "shopify_down",
   "store_gone",
   "site_stopped",
@@ -107,6 +119,10 @@ export function done(
       replacement: `Staff sent a replacement for order ${p.orderNumber} in Shopify`,
       return_label: `Staff sent a return label for order ${p.orderNumber} in Shopify`,
     }[p.action];
+  // Shopify gives back what is left when its turn comes. Staff may have given a
+  // part back themselves a moment before.
+  if (inStore && p.action === "cancel_order")
+    return `Cancelled order ${p.orderNumber} and refunded all that was left of it`;
   return {
     refund: `Refunded ${amount}`,
     store_credit: `Gave ${amount} in store credit`,
@@ -123,6 +139,70 @@ const outcomes = {
   refused: "The shop couldn't carry it out",
   undone: "The order had changed, so it didn't go out",
 };
+
+/**
+ * What became of it in a store, where what was only claimed has sent nothing. The
+ * shop is not said to have refused what was replaced or handed over.
+ */
+const inStore = (
+  state: Exclude<Sent["state"], "done">,
+  sentAt: Date | null,
+): string => {
+  if (state === "refused")
+    return sentAt
+      ? "Shepley sends nothing more for this case"
+      : "It didn't go out";
+  if (state === "pending" && !sentAt) return "Nothing has gone out yet";
+  return outcomes[state];
+};
+
+/** What Shopify showed when a person said that it went out, if anybody did. */
+export const wordOf = (
+  decided: { askId: string; choice: string }[],
+  events: { kind: string; data: unknown }[],
+): string | null => {
+  const word = decided.find((d) => d.choice === "went_out");
+  if (!word) return null;
+  type Said = { askId?: string; shown?: string };
+  const said = events
+    .filter((e) => e.kind === "decision")
+    .map((e) => e.data as Said)
+    .find((d) => d.askId === word.askId);
+  return said?.shown ?? "nothing";
+};
+/** That it rests on their word, or null where Shopify showed it too. */
+export const onTheirWord = (
+  shown: string | null,
+  action: Proposal["action"],
+) =>
+  shown === null || shown === "done"
+    ? null
+    : `A person said that the ${actionNouns[action]} went out. ${
+        shown === "under_way"
+          ? "Shopify showed its money still on the way."
+          : "Shepley did not see it in Shopify."
+      }`;
+
+/** What the last copy shows of something that a person said didn't go out. */
+export function turnedUp(sent: Sent | null, currency: Currency): string | null {
+  if (sent?.state !== "refused") return null;
+  const { p, written, orderStatus } = sent;
+  if (written)
+    return `Shopify shows the refund of ${money(p.amountCents ?? 0, currency)} on order ${p.orderNumber} after all.`;
+  // By whom is not in a copy.
+  return p.action === "cancel_order" && orderStatus === "cancelled"
+    ? `Shopify shows order ${p.orderNumber} as cancelled now.`
+    : null;
+}
+
+/** What whoever has it then needs to know first. */
+export function leftToDo(sent: Sent, currency: Currency): string[] {
+  const shows = turnedUp(sent, currency);
+  return [
+    ...(shows ? [`${shows} Look there before you refund anything.`] : []),
+    `Shepley sends nothing more for this case, and released no reply.${shows ? "" : " Do what is still to do in Shopify."}`,
+  ];
+}
 
 type Turn = {
   content: { type: string; id?: string; name?: string; input?: unknown }[];
@@ -178,7 +258,7 @@ export async function story(tx: Tx, caseId: string, member: Member) {
     .where(eq(asks.caseId, caseId))
     .orderBy(asc(asks.createdAt));
   const decided = await tx
-    .select({ decision: decisions, about: asks.proposalId })
+    .select({ decision: decisions, about: asks.proposalId, rule: asks.rule })
     .from(decisions)
     .innerJoin(asks, eq(asks.id, decisions.askId))
     .where(eq(asks.caseId, caseId))
@@ -186,6 +266,7 @@ export async function story(tx: Tx, caseId: string, member: Member) {
   const carried = await tx
     .select({
       state: executions.state,
+      sentAt: executions.sentAt,
       at: executions.updatedAt,
       p: proposals,
     })
@@ -272,7 +353,7 @@ export async function story(tx: Tx, caseId: string, member: Member) {
       text: `${why}: ${askedAbout[a.rule] ?? a.question}`,
     });
   }
-  for (const { decision: d } of decided) {
+  for (const { decision: d, rule } of decided) {
     const who = await nameOf(d.userId, member);
     const p = chosen.get(d.askId);
     if (p) {
@@ -283,6 +364,11 @@ export async function story(tx: Tx, caseId: string, member: Member) {
       continue;
     }
     const agreed = made.find((p) => p.id === d.proposalId);
+    if (rule === "in_doubt") {
+      const word = didWhat(d.choice, true, false, true);
+      entries.push({ at: d.createdAt, text: `${who} ${word}` });
+      continue;
+    }
     const yes =
       store && agreed && doneByHand(agreed.action)
         ? "said it is done in Shopify"
@@ -294,6 +380,7 @@ export async function story(tx: Tx, caseId: string, member: Member) {
         ? `declined: "${d.reason}"`
         : `answered: "${d.reason}"`,
       take_over: "took over",
+      went_out: verbs.went_out,
     }[d.choice];
     entries.push({ at: d.createdAt, text: `${who} ${what}` });
   }
@@ -301,16 +388,21 @@ export async function story(tx: Tx, caseId: string, member: Member) {
   const alone = new Set(own.map((p) => p.id));
   for (const { decision: d, about } of decided)
     if (about && alone.has(about) && d.proposalId) alone.add(d.proposalId);
+  const word = wordOf(
+    decided.map((d) => d.decision),
+    events,
+  );
   for (const x of carried) {
     if (x.state !== "done") {
-      entries.push({ at: x.at, text: outcomes[x.state] });
+      const text = store ? inStore(x.state, x.sentAt) : outcomes[x.state];
+      entries.push({ at: x.at, text });
       continue;
     }
     // A reply that a person wrote alone, or that somebody has to pass on.
     const tells = arrived !== null || alone.has(x.p.id);
     entries.push({
       at: x.at,
-      text: done(x.p, currency, store),
+      text: onTheirWord(word, x.p.action) ?? done(x.p, currency, store),
       quote: tells ? x.p.reply : undefined,
       reply: tells,
       details: arrived ? [underReply[arrived]] : undefined,
@@ -349,6 +441,18 @@ export async function story(tx: Tx, caseId: string, member: Member) {
   const answered = decided.some(
     ({ decision }) => decision.askId === newest?.id,
   );
+  /** Staff said so, and the case went to a person without closing on it. */
+  const unclosed = async () => {
+    if (!store || found.state !== "taken_over") return false;
+    for (const { decision: d } of decided) {
+      const p = made.find((p) => p.id === d.proposalId);
+      if (p && doneByHand(p.action) && !(await wasUndone(tx, caseId, d.askId)))
+        return true;
+    }
+    return false;
+  };
+  const sent = await sentOf(tx, caseId);
+  const left = sent?.state === "refused" ? leftToDo(sent, currency) : null;
   // A case carries out one action at most.
   const stays = carried.flatMap(({ p, state }) =>
     state === "done" || state === "in_doubt" ? [leftAsIs(p.action, state)] : [],
@@ -362,5 +466,15 @@ export async function story(tx: Tx, caseId: string, member: Member) {
     openAskId: (!answered && newest?.id) || null,
     declined: decided.some(({ decision }) => decision.choice === "decline"),
     stays: stays.join(" "),
+    /** Whether nothing of it goes out any more, as a person said that it didn't. */
+    over: left !== null,
+    /** What whoever has it now needs to know first. */
+    left:
+      left ??
+      ((await unclosed())
+        ? [
+            "Staff said that this is done in Shopify. Shepley did not close the case with it, so no reply was released.",
+          ]
+        : []),
   };
 }

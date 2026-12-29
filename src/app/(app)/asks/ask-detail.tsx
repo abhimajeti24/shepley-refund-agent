@@ -57,7 +57,11 @@ function approveLabel(p: Proposal, named: boolean, currency: Currency) {
   }[p.action];
 }
 
-function inWords(p: Proposal, cardLast4: string | null, currency: Currency) {
+export function inWords(
+  p: Proposal,
+  cardLast4: string | null,
+  currency: Currency,
+) {
   const amount = amountOf(p, currency);
   const order = `order ${p.orderNumber}`;
   return {
@@ -438,20 +442,7 @@ export function Decide({
                     {inWords(shown, cardLast4, currency)}
                     {byStaff && " in Shopify"}
                   </p>
-                  {shown.reply.length > 140 ? (
-                    <details className="group mt-2">
-                      <summary className="flex min-h-11 cursor-pointer items-start gap-x-2">
-                        <span className="line-clamp-2 group-open:line-clamp-none">
-                          Reply: &ldquo;{shown.reply}&rdquo;
-                        </span>
-                        <span className="ml-auto shrink-0 text-carbon underline underline-offset-4 group-open:hidden">
-                          Read all
-                        </span>
-                      </summary>
-                    </details>
-                  ) : (
-                    <p className="mt-2">Reply: &ldquo;{shown.reply}&rdquo;</p>
-                  )}
+                  <DraftReply text={shown.reply} />
                 </>
               ) : (
                 <p>{wouldDo}</p>
@@ -641,6 +632,22 @@ export function Decide({
     </>
   );
 }
+
+export const DraftReply = ({ text }: { text: string }) =>
+  text.length > 140 ? (
+    <details className="group mt-2">
+      <summary className="flex min-h-11 cursor-pointer items-start gap-x-2">
+        <span className="line-clamp-2 group-open:line-clamp-none">
+          Reply: &ldquo;{text}&rdquo;
+        </span>
+        <span className="ml-auto shrink-0 text-carbon underline underline-offset-4 group-open:hidden">
+          Read all
+        </span>
+      </summary>
+    </details>
+  ) : (
+    <p className="mt-2">Reply: &ldquo;{text}&rdquo;</p>
+  );
 
 /** Where the answer to save would be, on an ask that a limit stopped first. */
 function NothingToSave({

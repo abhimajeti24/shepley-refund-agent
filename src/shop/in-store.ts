@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { RetryableError } from "workflow";
 import { wasUndone } from "@/agent/cases";
 import { changedSince, factsAllowed } from "@/asks/asks";
@@ -16,10 +16,10 @@ import {
   type Refunded,
   refund,
 } from "@/shopify/act";
-import { ShopifyDenied, ShopifyGone } from "@/shopify/calls";
 import { copyFor, tryCopy } from "@/shopify/copy";
 import { examine, type StoredProposal } from "./actions";
 import { doneByHand } from "./by-hand";
+import { close, end, KEY_LASTS, noAccess, type State } from "./sent";
 import { siteStopped } from "./site-stop";
 import { stopped } from "./stop";
 
@@ -37,7 +37,6 @@ type Word =
   | "undone";
 /** In a store it can come with why, in a sentence for a person. */
 export type Outcome = Word | { refused: string } | { in_doubt: string };
-export type State = (typeof executions.$inferSelect)["state"];
 /** A row is "undone" only where the order had changed: a person's undo leaves none. */
 export const outcome = (state: State): Word => {
   if (state === "undone") return "changed";
@@ -83,6 +82,9 @@ async function locked(tx: Tx, { p, id }: Claimed) {
   return row;
 }
 
+const anyStop = async (tx: Tx) =>
+  (await siteStopped(tx)) || (await stopped(tx));
+
 /** Why nothing may go out on this right now, or null. */
 async function heldBack(tx: Tx, { p, askId }: Claimed) {
   if (askId && (await wasUndone(tx, p.caseId, askId))) return "undone";
@@ -104,35 +106,6 @@ async function asApproved(tx: Tx, { p, askId }: Claimed) {
     (await changedSince(tx, p.caseId, seen, p.orderNumber)).length > 0;
   if (changed) return "undone";
   return checked.ok ? "yes" : "refused";
-}
-
-/** Stores how an execution of a store ended, and with it its case. Both are locked. */
-async function end(
-  tx: Tx,
-  { p, id }: Claimed,
-  state: Exclude<State, "pending">,
-) {
-  const held = state === "refused" || state === "undone";
-  await tx
-    .update(executions)
-    .set({ state, updatedAt: sql`now()`, ...(held && { sentAt: null }) })
-    .where(eq(executions.id, id));
-  if (held) return;
-  // Someone can have taken it over since, or its words can be gone.
-  await tx
-    .update(cases)
-    .set(
-      state === "done"
-        ? { state: "closed", reply: p.reply }
-        : { state: "in_doubt" },
-    )
-    .where(
-      and(
-        eq(cases.id, p.caseId),
-        inArray(cases.state, ["working", "waiting"]),
-        isNull(cases.blankedAt),
-      ),
-    );
 }
 
 /** A reply leaves nothing in Shopify, so it goes out as it is written down. */
@@ -185,17 +158,10 @@ export async function writeDown(tx: Tx, c: Claimed): Promise<"done"> {
 
 /** Another attempt may be at a request that is younger than this. */
 const YOUNG = 30_000;
-/**
- * Shopify knows a key for 24 hours. After that the same request acts again. A
- * cancellation has none, and is not sent again after so long either.
- */
-const KEY_LASTS = 23 * 3_600_000;
 /** How often Shopify is asked in a row what became of a request, and how long. */
 const LOOKS = 4;
 const LOOKING = 10_000;
 
-const noAccess = (e: unknown) =>
-  e instanceof ShopifyGone || e instanceof ShopifyDenied;
 /** For the step to be run again. The run stores this one, so it holds nothing. */
 const later = () =>
   new RetryableError("Shopify has yet to say what became of it", {
@@ -272,6 +238,8 @@ export async function executeInStore(
     } catch (e) {
       logKind(`before a ${what}`, e);
       if (noAccess(e)) return refuse("Shopify no longer lets Shepley in.");
+      if (lastTry)
+        return refuse("Shopify did not answer, so nothing was sent.");
       throw later();
     }
     if (typeof request === "string") return refuse(request);
@@ -293,11 +261,10 @@ export async function executeInStore(
     const found = await lookUp();
     if (found !== "nothing") return found;
     if (row.age > KEY_LASTS) return "in_doubt";
-    if (await work(stopped)) return "paused";
-    // The site's stop never says "stopped" here: that tells a person that nothing
-    // went out, and nobody knows.
-    if (row.age < YOUNG || !approved || (await work(siteStopped)))
-      return "later";
+    // Neither stop is told as one here: the site's says that nothing went out,
+    // which nobody knows, and the shop's own would keep it from a person until
+    // somebody ends it.
+    if (row.age < YOUNG || !approved || (await work(anyStop))) return "later";
     await copyFor(workspaceId, p.caseId);
     const request = await prepared();
     if (typeof request === "string") {
@@ -311,7 +278,7 @@ export async function executeInStore(
         return "again";
       if (now.age > KEY_LASTS) return "in_doubt";
       const held = await heldBack(tx, c);
-      if (held) return held === "paused" ? held : "later";
+      if (held) return "later";
       return (await asApproved(tx, c)) === "yes" ? "yes" : "changed";
     });
     if (go === "yes") return send(sentAt, request, false);
@@ -321,7 +288,14 @@ export async function executeInStore(
     return now === "nothing" ? "in_doubt" : now;
   });
 
-  type Found = Outcome | "again" | "later" | "under_way" | "other" | "not_ours";
+  type Found =
+    | Outcome
+    | "again"
+    | "later"
+    | "under_way"
+    | "unfinished"
+    | "other"
+    | "not_ours";
   /** Sends it, first at this time. */
   type Request = (at: Date) => ReturnType<typeof refund>;
 
@@ -361,7 +335,10 @@ export async function executeInStore(
         refunded = found;
         return "done";
       }
-      const waits = found === "under_way" || (sent && found === "nothing");
+      const waits =
+        found === "under_way" ||
+        found === "unfinished" ||
+        (sent && found === "nothing");
       if (!waits || looks === LOOKS) return found;
       await pause(2 ** (looks - 1) * 1_000, undefined, { signal: time });
     }
@@ -401,7 +378,7 @@ export async function executeInStore(
       logKind(what, e);
       return noAccess(e) ? "in_doubt" : "later";
     });
-    if (found === "under_way") found = "later";
+    if (found === "under_way" || found === "unfinished") found = "later";
     if (found === "later" && !lastTry) throw later();
     const others = found === "not_ours";
     if (found === "later" || found === "other" || found === "not_ours")
@@ -411,26 +388,9 @@ export async function executeInStore(
     if (state === "done") await tryCopy(workspaceId, p.caseId);
     return work(async (tx) => {
       if ((await locked(tx, c)).state !== "pending") return "again";
-      // The copy can fail, and nobody may copy again, so what was done is written
-      // down here too. A refund has Shopify's own id, so no copy adds it once more.
-      // A copy finds no cancellation, only the refund that Shopify made with it.
-      // A case has one action. Should it have one already, this is still done.
-      if (state === "done")
-        await tx
-          .insert(shopActions)
-          .values({
-            workspaceId,
-            caseId: p.caseId,
-            orderId,
-            amountCents,
-            executionId: id,
-            lines: p.lines,
-            ...(refunded
-              ? { kind: "refund", ...refunded }
-              : { kind: "cancel_order", id: `act_${randomUUID()}` }),
-          })
-          .onConflictDoNothing();
-      await end(tx, c, state);
+      if (state === "done") await close(tx, { p, id, orderId }, refunded);
+      // Its case goes on until a person has been asked about it.
+      else await end(tx, c, state);
       return others
         ? { in_doubt: `Order ${p.orderNumber} was cancelled, but not by me.` }
         : state;

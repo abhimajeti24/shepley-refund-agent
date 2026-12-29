@@ -16,6 +16,7 @@ import { bookOf } from "@/shop/book";
 import { doneByHand } from "@/shop/by-hand";
 import { leftOfLine } from "@/shop/left";
 import { getOrder } from "@/shop/queries";
+import { sentOf } from "@/shop/sent";
 import { currencyIn, storeOf } from "@/shop/store";
 import { SHOWN_DAYS } from "@/shopify/queries";
 import {
@@ -311,6 +312,11 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
     inStore: store !== null,
     /** What staff may have done there for this case before this was asked. */
     before: store ? await mayBeDone(tx, ask) : [],
+    /** Whether a copy found what is asked about, so that it surely went out. */
+    shown:
+      open &&
+      ask.rule === "in_doubt" &&
+      (await sentOf(tx, ask.caseId))?.written === true,
     /** Whether something else of the case may be open, which keeps it open too. */
     beside:
       (await tx.$count(

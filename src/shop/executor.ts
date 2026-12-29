@@ -19,10 +19,10 @@ import {
   type Outcome,
   outcome,
   replyInStore,
-  type State,
   writeDown,
 } from "./in-store";
 import { type Provider, sampleShopProvider } from "./provider";
+import { type State, sentOf } from "./sent";
 import { siteStopped } from "./site-stop";
 import { storeOf } from "./store";
 
@@ -107,7 +107,9 @@ async function pastVolume(tx: Tx, caseId: string): Promise<boolean> {
  * Nor does anything whose order is not as it was when the action was allowed:
  * as the person saw it, or as in `facts` where the gate let it through alone.
  * What the gate let through alone is also refused past the shop's volume.
- * What did not go out stays so until a person approves it again.
+ * What did not go out stays so until a person approves it again. What was sent in
+ * a store is the one chance of its case: beside it, and once a person said that it
+ * did not go out, nothing of the case goes out any more.
  * In a real shop nothing goes out without a person's approval of this very one:
  * whoever calls this, the rest is refused.
  * There a reply is held against its order too, as the shop's staff can change it.
@@ -155,6 +157,9 @@ export async function execute(
     if (store && mine?.state === "pending" && mine.sentAt)
       return { p, id: mine.id, fresh: false, store, approved };
     if (store && !siteStop && !approved) return "refused";
+    // Its one chance is taken, whoever approves this or anything else again.
+    const sent = await sentOf(tx, p.caseId);
+    if (sent) return sent.id === mine?.id ? outcome(sent.state) : "refused";
     const again =
       mine && askId ? await approvedSince(tx, mine.id, askId) : false;
     if (mine && mine.state !== "pending" && !again) return outcome(mine.state);

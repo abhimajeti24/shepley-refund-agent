@@ -6,6 +6,7 @@ import { nameOf } from "@/auth/names";
 import type { Tx } from "@/db/client";
 import {
   asks,
+  caseEvents,
   cases,
   decisions,
   executions,
@@ -14,8 +15,9 @@ import {
 } from "@/db/schema";
 import { actionNouns, longDay } from "@/lib/format";
 import { doneByHand } from "@/shop/by-hand";
+import { sentOf } from "@/shop/sent";
 import { currencyIn, storeOf } from "@/shop/store";
-import { done } from "./story";
+import { done, onTheirWord, turnedUp, wordOf } from "./story";
 
 /**
  * What a case still tells once its customer's words were deleted. Null while
@@ -28,14 +30,29 @@ export async function whatIsLeft(tx: Tx, caseId: string, member: Member) {
     .where(and(eq(cases.id, caseId), isNotNull(cases.blankedAt)));
   if (!found?.blankedAt) return null;
   const carried = await tx
-    .select({ state: executions.state, at: executions.updatedAt, p: proposals })
+    .select({
+      state: executions.state,
+      sentAt: executions.sentAt,
+      at: executions.updatedAt,
+      p: proposals,
+    })
     .from(executions)
     .innerJoin(proposals, eq(proposals.id, executions.proposalId))
     .where(eq(proposals.caseId, caseId));
-  // A case carries out one action at most. What was held back did nothing.
-  const did = carried.find((x) => !["refused", "undone"].includes(x.state));
+  const store = await storeOf(tx);
+  // A case carries out one action at most. What was held back did nothing, nor did
+  // what a store had only claimed.
+  const did = carried.find(
+    (x) =>
+      !["refused", "undone"].includes(x.state) &&
+      !(store && x.state === "pending" && !x.sentAt),
+  );
+  const sent = await sentOf(tx, caseId);
+  /** A person said that it didn't go out. */
+  const not = sent?.state === "refused" ? sent.p : null;
   const decided = await tx
     .select({
+      askId: decisions.askId,
       choice: decisions.choice,
       proposalId: decisions.proposalId,
       userId: decisions.userId,
@@ -57,20 +74,32 @@ export async function whatIsLeft(tx: Tx, caseId: string, member: Member) {
       : takenOver
         ? "Case taken over"
         : "Case not finished by Shepley";
-  const store = await storeOf(tx);
-  const number = did && did.p.action !== "reply_only" && did.p.orderNumber;
+  const events = await tx
+    .select({ kind: caseEvents.kind, data: caseEvents.data })
+    .from(caseEvents)
+    .where(eq(caseEvents.caseId, caseId));
+  const word = did && onTheirWord(wordOf(decided, events), did.p.action);
+  const about = did?.p ?? not;
+  const number = about && about.action !== "reply_only" && about.orderNumber;
   return {
     title: ended ? `${title} on ${longDay(ended)}` : title,
     blankedOn: longDay(found.blankedAt),
     // No more than Shepley knows. What a person did in the shop is not in here,
     // nor whether staff passed the reply on.
-    done: !did
-      ? `Shepley changed nothing on an order.${takenOver ? " A person took the case over to finish it." : ""}`
-      : did.state !== "done"
-        ? `The ${actionNouns[did.p.action]} may or may not have gone through. Shepley does not know.`
-        : did.p.action === "reply_only"
-          ? "A reply was written. Shepley changed nothing on an order."
-          : done(did.p, currencyIn(store), store !== null),
+    done: not
+      ? [
+          `A person said that the ${actionNouns[not.action]} didn't go out.`,
+          turnedUp(sent, currencyIn(store)),
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : !did
+        ? `Shepley changed nothing on an order.${takenOver ? " A person took the case over to finish it." : ""}`
+        : did.state !== "done"
+          ? `The ${actionNouns[did.p.action]} may or may not have gone through. Shepley does not know.`
+          : did.p.action === "reply_only"
+            ? "A reply was written. Shepley changed nothing on an order."
+            : (word ?? done(did.p, currencyIn(store), store !== null)),
     order: number
       ? {
           number,

@@ -20,7 +20,12 @@ import {
   threeOf,
 } from "./fixtures";
 import { inspect } from "./inspect";
-import { refundAtShopify, type Told } from "./shopify-stand-in";
+import {
+  cancelAtShopify,
+  giveBack,
+  refundAtShopify,
+  type Told,
+} from "./shopify-stand-in";
 
 /** Runs `pnpm invite` with these words, without pnpm. */
 async function invite(...words: string[]) {
@@ -971,7 +976,7 @@ test("approve a cancellation, and see the order cancelled with its money back", 
   });
   await page.goto(`/cases/${caseId}`);
   await expect(main(page)).toContainText(
-    "Cancelled order 1007 and refunded $148.86",
+    "Cancelled order 1007 and refunded all that was left of it",
   );
   await expect(main(page)).toContainText("Your order is cancelled.");
   await page.goto("/shop/1007");
@@ -979,6 +984,175 @@ test("approve a cancellation, and see the order cancelled with its money back", 
   await expect(main(page)).toContainText(/Refunded\s*\$148\.86/);
   const { cancels } = await shopify(`told/${store}`);
   expect(cancels).toHaveLength(1);
+});
+
+test.describe("whether something went out, on a phone, by keyboard alone", () => {
+  test.use({ viewport: { width: 375, height: 700 } });
+
+  test("Shopify shows the refund right when they say that it didn't", async ({
+    page,
+    request,
+    browser,
+  }) => {
+    test.setTimeout(150_000);
+    const store = await storeWithApp();
+    const order = lately();
+    await shopify(`told/${store}`, { orders: [order] });
+    await atOrders(page, "admin", store);
+    await button(page, "Connect Shopify").click();
+    await approve(page);
+    await expect(main(page)).toContainText(`Connected to ${store}.`);
+    await confirmPolicy(page);
+    const caseId = await drafted(page, request, store, {
+      message: "One of the hats of order 1007 came torn.",
+      action: "refund",
+      orderNumber: 1007,
+      lines: [{ lineId: "100702", quantity: 1 }],
+      amountCents: 2333,
+      clauses: ["4.1"],
+      reply: "Your refund is on its way.",
+    });
+    const press = async (target: Locator) => {
+      await tabTo(page, target);
+      await page.keyboard.press("Enter");
+    };
+    await page.goto("/asks");
+    const list = page.getByRole("navigation", { name: "Asks" });
+    await expect(list).toContainText("Refund $23.33", { timeout: 30_000 });
+    await shopify(`told/${store}`, { denied: ["refundCreate"] });
+    await press(list.getByRole("link"));
+    await expect(page).toHaveURL(/\/asks\/ask_/);
+    await expect(button(page, "Approve refund of $23.33")).toBeEnabled();
+    await page.keyboard.press("Control+Enter");
+    const said = main(page).getByRole("status").first();
+    await expect(said).toContainText("Approved");
+
+    const QUESTION =
+      "I can't tell whether this refund went out. Please look in Shopify.";
+    await page.goto("/asks");
+    await expect(list).toContainText(QUESTION, { timeout: 30_000 });
+    await press(list.getByRole("link"));
+    await expect(page).toHaveURL(/\/asks\/ask_/);
+    const [yes, no] = [
+      button(page, "It went out"),
+      button(page, "It didn\u2019t"),
+    ];
+    await expect(yes).toHaveAccessibleDescription(
+      "\u201cIt went out\u201d closes the case and releases the reply.",
+    );
+    await expect(no).toHaveAccessibleDescription(
+      "\u201cIt didn\u2019t\u201d makes the case yours. Shepley sends nothing more for it, so do what is still to do in Shopify.",
+    );
+    await expect(main(page)).toContainText(
+      /I started this on .*: a refund of \$23\.33 on order 1007\./,
+    );
+    await expect(main(page)).toContainText(
+      "Shopify showed no refund of mine on this order. It can still turn up.",
+    );
+    // Nothing else can be said here, by button or by key.
+    await expect(
+      main(page).getByRole("button", { name: /Approve|Change|Decline|Take/ }),
+    ).toHaveCount(0);
+    for (const key of ["Control+Enter", "c", "d"])
+      await page.keyboard.press(key);
+    await expect(yes).toBeEnabled();
+    await expect(main(page).getByRole("textbox")).toHaveCount(0);
+    await inspect(page, "a refund that nobody can tell of");
+
+    // A viewer reads all of it and presses nothing.
+    const context = await browser.newContext({
+      extraHTTPHeaders: { "x-forwarded-for": `10.8.${randomInt(256)}.9` },
+    });
+    const viewer = await context.newPage();
+    await atOrders(viewer, "viewer", store);
+    await viewer.goto(page.url());
+    await expect(main(viewer)).toContainText("Only approvers can answer.");
+    await expect(main(viewer)).toContainText(QUESTION);
+    await expect(button(viewer, "It went out")).toHaveCount(0);
+    await context.close();
+
+    // It turns up while they look.
+    const note = (await main(page).innerText()).match(/Shepley exe_\S+/)?.[0];
+    giveBack(
+      order,
+      2333,
+      ["SUCCESS"],
+      [{ lineId: "100702", quantity: 1 }],
+      note,
+    );
+    await shopify(`told/${store}`, { orders: [order] });
+    await press(no);
+    const shown = main(page).getByText("Shopify shows this refund now.");
+    await expect(shown).toBeFocused();
+    await expect(no).toHaveCount(0);
+    await inspect(page, "a refund that Shopify shows after all");
+    await press(yes);
+    await expect(said).toContainText("Closed.");
+    await page.goto(`/cases/${caseId}`);
+    await expect(main(page)).toContainText("Refunded $23.33");
+    await expect(main(page)).toContainText("Your refund is on its way.");
+    await page.goto("/shop/1007");
+    await expect(main(page)).toContainText(/Refunded\s*\$23\.33/);
+  });
+});
+
+test("say that a cancellation didn't go out, and read on its case that it did later", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(150_000);
+  const store = await storeWithApp();
+  const order = lately();
+  order.fulfillments = [];
+  await shopify(`told/${store}`, { orders: [order] });
+  await atOrders(page, "admin", store);
+  await button(page, "Connect Shopify").click();
+  await approve(page);
+  await expect(main(page)).toContainText(`Connected to ${store}.`);
+  await confirmPolicy(page);
+  const caseId = await drafted(page, request, store, {
+    message: "Please cancel order 1007.",
+    action: "cancel_order",
+    orderNumber: 1007,
+    lines: [],
+    amountCents: 14886,
+    clauses: ["6.1"],
+    reply: "Your order is cancelled.",
+  });
+  await page.goto("/asks");
+  const yes = button(page, "Approve cancelling and refunding $148.86");
+  await expect(yes).toBeVisible({ timeout: 30_000 });
+  await shopify(`told/${store}`, { denied: ["orderCancel"] });
+  await yes.click();
+  await expect(main(page)).toContainText(
+    "I can't tell whether this cancellation went out. Please look in Shopify.",
+    { timeout: 30_000 },
+  );
+  await inspect(page, "a cancellation that nobody can tell of");
+  const note = (await main(page).innerText()).match(/Shepley exe_\S+/)?.[0];
+  const no = button(page, "It didn\u2019t");
+  // Pressed twice, it is still one answer.
+  await no.dblclick();
+  const said = main(page).getByRole("status").first();
+  await expect(said).toContainText(
+    "It's yours now. Do what is still to do in Shopify.",
+  );
+  // It arrives before they do anything there, and the case says so first.
+  cancelAtShopify(order, note ?? null);
+  await shopify(`told/${store}`, { orders: [order] });
+  await copiedEarlier(caseId);
+  await said.getByRole("link", { name: "Open the case" }).click();
+  await expect(page).toHaveURL(new RegExp(`/cases/${caseId}$`));
+  await expect(main(page)).toContainText(
+    "Shopify shows order 1007 as cancelled now. Look there before you refund anything.",
+  );
+  await expect(main(page)).toContainText(
+    "Shepley sends nothing more for this case, and released no reply.",
+  );
+  await expect(main(page)).toContainText("said that it didn't go out");
+  await inspect(page, "a case whose cancellation turned up");
+  await page.goto("/shop/1007");
+  await expect(main(page)).toContainText(/Refunded\s*\$148\.86/);
 });
 
 test.describe("what staff do in Shopify themselves, on a phone, by keyboard alone", () => {

@@ -156,7 +156,8 @@ export const states: Record<
   },
   waiting: {
     final: false,
-    means: "A person has to decide. `question` says what is asked.",
+    means:
+      "A person has to decide. `question` says what is asked. In a connected store that can also be whether a refund or a cancellation went out, when Shepley cannot tell. Then an answer leads to `closed` or to `taken_over`.",
   },
   executing: {
     final: false,
@@ -165,7 +166,7 @@ export const states: Record<
   in_doubt: {
     final: true,
     means:
-      "The action may or may not have gone through. A person has to look at the order. No reply will come. Somebody has to write to your customer.",
+      "Only in the sample shop: a case of a connected store is `waiting` instead. The action may or may not have gone through. A person has to look at the order. No reply will come. Somebody has to write to your customer.",
   },
   closed: {
     final: true,

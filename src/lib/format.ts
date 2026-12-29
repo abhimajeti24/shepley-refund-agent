@@ -86,6 +86,7 @@ export const verbs = {
   change: "changed and approved",
   decline: "declined",
   take_over: "took over",
+  went_out: "said that it went out",
 };
 /** The same on an ask that may have had no draft: then there was none to change. */
 export const didWhat = (
@@ -93,12 +94,16 @@ export const didWhat = (
   drafted: boolean,
   /** It was their word for what staff do in Shopify, and no approval. */
   saidDone = false,
+  /** It was asked whether something went out. */
+  inDoubt = false,
 ) =>
-  saidDone
-    ? `${choice === "change" && drafted ? "changed it and " : ""}said it is done in Shopify`
-    : choice === "change" && !drafted
-      ? "finished"
-      : verbs[choice];
+  inDoubt && choice === "take_over"
+    ? "said that it didn't go out"
+    : saidDone
+      ? `${choice === "change" && drafted ? "changed it and " : ""}said it is done in Shopify`
+      : choice === "change" && !drafted
+        ? "finished"
+        : verbs[choice];
 /** Shepley writes to no customer. Who passes a reply on, by how its ticket came. */
 export const passesOn = {
   api: "Your own system passes this on to the customer.",

@@ -397,7 +397,7 @@ export const decisions = pgTable(
     workspaceId: workspaceId(),
     askId: text("ask_id").notNull(),
     choice: text("choice", {
-      enum: ["approve", "change", "decline", "take_over"],
+      enum: ["approve", "change", "decline", "take_over", "went_out"],
     }).notNull(),
     proposalId: text("proposal_id"),
     proposalHash: text("proposal_hash"),
@@ -420,7 +420,7 @@ export const decisions = pgTable(
     check("decisions_workspace", sql`${t.workspaceId} <> ''`),
     check(
       "decisions_choice",
-      sql`${t.choice} in ('approve', 'change', 'decline', 'take_over')`,
+      sql`${t.choice} in ('approve', 'change', 'decline', 'take_over', 'went_out')`,
     ),
   ],
 );

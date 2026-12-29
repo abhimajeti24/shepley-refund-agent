@@ -10,6 +10,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { createHook, getStepMetadata, sleep } from "workflow";
+import { wasUndone } from "@/agent/cases";
 import {
   type ModelClient,
   RecordingOver,
@@ -28,6 +29,8 @@ import {
 import { byHand } from "@/asks/by-hand";
 import { type MailKind, mailAsk, wanting } from "@/asks/mail";
 import {
+  doubt,
+  inDoubt,
   inWords,
   orderChanged,
   type Question,
@@ -45,6 +48,7 @@ import {
   decisions,
   executions,
   proposals,
+  shopOrders,
 } from "@/db/schema";
 import { gate, UNREAD, warning } from "@/gate/gate";
 import { env } from "@/lib/env";
@@ -53,9 +57,19 @@ import { recordUses } from "@/memory/answers";
 import type { CaseState } from "@/shop/actions";
 import { doneByHand } from "@/shop/by-hand";
 import { execute } from "@/shop/executor";
+import {
+  close,
+  isShown,
+  type Seen,
+  type Sent,
+  seenNow,
+  sentOf,
+  unsettled,
+} from "@/shop/sent";
 import { siteStopped } from "@/shop/site-stop";
 import { stopped } from "@/shop/stop";
 import { storeOf } from "@/shop/store";
+import { tryCopy } from "@/shopify/copy";
 import { cannotSee, orderBehind, unseen } from "@/shopify/seen";
 import { beforeCrew, beforeSending } from "./before-crew";
 
@@ -168,7 +182,12 @@ async function putToPerson(
     token: `ask:${askId}`,
   });
   await answered.getConflict();
-  const { mail } = await openAskStep(workspaceId, caseId, askId, question);
+  const put = await openAskStep(workspaceId, caseId, askId, question);
+  if (typeof put === "string") {
+    answered.dispose();
+    return put;
+  }
+  const { mail } = put;
   // Made once and raced each time: an answer that comes while a mail is being
   // sent would go to the wait of the race before, and be lost.
   const answer = answered.then(() => true as const);
@@ -187,6 +206,7 @@ async function putToPerson(
   if (!decided)
     return { ask: await askAgainStep(workspaceId, caseId, askId, question) };
   if (decided.choice === "take_over") return "taken_over";
+  if (decided.choice === "went_out") return "closed";
   if (decided.choice === "decline") return { work: true };
   // Approved or changed: a person's word passes over the gate's rules.
   // The executor still refuses what cannot be done.
@@ -367,7 +387,8 @@ agentStep.maxRetries = TRIES_AGAIN;
  * last asked about this proposal is said here or never. Where nobody was, it
  * counts from when the proposal was allowed. If the shop had already acted, the
  * change is this very action, and a person must see it before they approve it
- * again.
+ * again. What was sent in a store is not asked about here: `openAskStep` puts that
+ * first. What staff did there is told as their word.
  */
 async function brokenStep(
   workspaceId: string,
@@ -388,6 +409,14 @@ async function brokenStep(
       ? await tx.select().from(proposals).where(eq(proposals.id, proposalId))
       : [];
     let changes: string[] = [];
+    const store = await storeOf(tx);
+    const askId = allowed?.execute === p?.id ? allowed?.askId : null;
+    const byStaff =
+      store &&
+      p &&
+      doneByHand(p.action) &&
+      askId &&
+      !(await wasUndone(tx, caseId, askId));
     if (p) {
       const [asked] = await tx
         .select({ facts: asks.facts })
@@ -408,10 +437,11 @@ async function brokenStep(
       rule: "broken",
       question: "I couldn't finish this one. What should happen?",
       found: [
+        ...(byStaff ? [SAID_DONE] : []),
         ...(changes.length ? [orderChanged, ...changes] : []),
         ...notes.flatMap(({ data }) => noted(data as Note)),
       ],
-      wouldDo: p ? inWords(p, await storeOf(tx)) : "",
+      wouldDo: p ? inWords(p, store) : "",
     };
   });
 }
@@ -493,6 +523,8 @@ async function aboutStep(
   return about(workspaceId, proposalId, rule, askId, facts);
 }
 
+const SAID_DONE =
+  "Staff said that this is done in Shopify. The case was not closed with it.";
 /** What is asked instead about something that staff did in Shopify themselves. */
 const TAKEN_BACK = {
   rule: "taken_back",
@@ -596,37 +628,105 @@ async function sinceLastAsk(
   };
 }
 
-/** Puts the ask, and says whether anyone wants a mail about it. */
+type Look = { seen: Seen; at: Date; copied: boolean };
+/** What Shopify shows of something that was sent, and of its order. */
+async function lookAgain(workspaceId: string, sent: Sent): Promise<Look> {
+  const seen = await seenNow(workspaceId, sent);
+  const at = new Date();
+  const copied =
+    seen !== "away" &&
+    seen !== "gone" &&
+    (await tryCopy(workspaceId, sent.p.caseId)) === "copied";
+  return { seen, at, copied };
+}
+
+/**
+ * Whatever is to be asked about a case of a store: what was sent for it comes
+ * first. "closed" when that went out, and nobody is asked, "taken_over" when a
+ * person said that it did not. While nobody knows, only that is asked. What was
+ * sent, when Shopify has to be looked at before.
+ */
+async function sentFirst(
+  tx: Tx,
+  caseId: string,
+  question: Question,
+  look: Look | null,
+): Promise<Question | Sent | "closed" | "taken_over"> {
+  // The case first, as everywhere, so that nothing is sent meanwhile.
+  await tx
+    .select({ id: cases.id })
+    .from(cases)
+    .where(eq(cases.id, caseId))
+    .for("update");
+  const sent = await sentOf(tx, caseId);
+  if (!sent) return question;
+  if (!unsettled(sent)) return sent.state === "done" ? "closed" : "taken_over";
+  if (!look) return sent;
+  const { id, orderId } = sent;
+  if (orderId && (sent.written || isShown(look.seen))) {
+    const refunded = typeof look.seen === "object" ? look.seen : null;
+    await close(tx, { ...sent, orderId }, refunded);
+    return "closed";
+  }
+  await tx
+    .update(executions)
+    .set({ state: "in_doubt", updatedAt: sql`now()` })
+    .where(eq(executions.id, id));
+  const [order] = look.copied
+    ? await tx
+        .select({ refundedCents: shopOrders.refundedCents })
+        .from(shopOrders)
+        .where(eq(shopOrders.id, orderId ?? ""))
+    : [];
+  const why = question.rule === "in_doubt" ? question.found : [];
+  const refundedCents = order?.refundedCents ?? null;
+  return inDoubt(sent, why, { ...look, refundedCents }, await storeOf(tx));
+}
+
+/**
+ * Puts the ask, and says whether anyone wants a mail about it. In a store it can
+ * find that nothing is left to ask: then it says how the case ended.
+ */
 async function openAskStep(
   workspaceId: string,
   caseId: string,
   askId: string,
-  question: Question,
-): Promise<{ mail: boolean }> {
+  given: Question,
+): Promise<{ mail: boolean } | "closed" | "taken_over"> {
   "use step";
-  await withWorkspace(workspaceId, async (tx) => {
-    let said = await warningOf(tx, caseId);
-    // The ask that says it could not read the message needs no second word of it.
-    if (said[0] === UNREAD && question.question === CANNOT_READ) said = [];
-    let restsOn: number | null = null;
-    if (await storeOf(tx)) {
-      // What Shopify shows is not known while it cannot be asked.
-      const missing = (await ordersUnknown(tx, caseId, question.rule))
-        ? []
-        : await unseen(tx, caseId);
-      if (missing.length && question.question !== cannotSee(missing))
-        said.push(cannotSee(missing));
-      if (question.proposalId) {
-        const since = await sinceLastAsk(tx, caseId, question.proposalId);
-        if (since.changes.length) said.push(orderChanged, ...since.changes);
-        restsOn = since.restsOn;
+  const put = (look: Look | null) =>
+    withWorkspace(workspaceId, async (tx) => {
+      const question = await sentFirst(tx, caseId, given, look);
+      if (typeof question === "string" || "sentAt" in question) return question;
+      let said = await warningOf(tx, caseId);
+      // The ask that says it could not read the message needs no second word of it.
+      if (said[0] === UNREAD && question.question === CANNOT_READ) said = [];
+      let restsOn: number | null = null;
+      if (await storeOf(tx)) {
+        // What Shopify shows is not known while it cannot be asked.
+        const missing = (await ordersUnknown(tx, caseId, question.rule))
+          ? []
+          : await unseen(tx, caseId);
+        if (missing.length && question.question !== cannotSee(missing))
+          said.push(cannotSee(missing));
+        // What was sent did not wait, and the change can be this very action. That
+        // question says itself what Shopify shows.
+        if (question.proposalId && question.rule !== "in_doubt") {
+          const since = await sinceLastAsk(tx, caseId, question.proposalId);
+          if (since.changes.length) said.push(orderChanged, ...since.changes);
+          restsOn = since.restsOn;
+        }
       }
-    }
-    // Every question about a flagged message says so first, whatever it asks.
-    // No line is said twice.
-    const found = [...new Set([...said, ...question.found])];
-    await openAsk(tx, { id: askId, caseId, ...question, found, restsOn });
-  });
+      // Every question about a flagged message says so first, whatever it asks.
+      // No line is said twice.
+      const found = [...new Set([...said, ...question.found])];
+      await openAsk(tx, { id: askId, caseId, ...question, found, restsOn });
+      return null;
+    });
+  let ended = await put(null);
+  if (ended && typeof ended === "object")
+    ended = await put(await lookAgain(workspaceId, ended));
+  if (typeof ended === "string") return ended;
   // The ask is there, so not knowing this must not break the case. The step
   // that mails looks for itself. Asked once: whoever turns the mails on later is
   // mailed about the next question, not about this one.
@@ -794,18 +894,20 @@ async function executeStep(
   );
   const [c] = await withWorkspace(workspaceId, (tx) =>
     tx
-      .select({ replay: cases.replay })
+      .select({ replay: cases.replay, sentAt: executions.sentAt })
       .from(proposals)
       .innerJoin(cases, eq(cases.id, proposals.caseId))
+      .leftJoin(executions, eq(executions.proposalId, proposals.id))
       .where(eq(proposals.id, proposalId)),
   );
   // A recording can ask for the worst moment to lose the connection: after
   // the shop acted, before anyone heard. The retry must not act again.
   if (c.replay?.flaky && getStepMetadata().attempt === 1)
     throw new Error("The connection dropped after the shop acted.");
+  if (outcome === "in_doubt" && c.sentAt) return { ask: doubt(proposalId) };
   if (typeof outcome === "string") return outcome;
-  // ponytail: why it is in doubt is dropped, as nobody is asked about it yet.
-  if ("in_doubt" in outcome) return "in_doubt";
+  if ("in_doubt" in outcome)
+    return { ask: doubt(proposalId, outcome.in_doubt) };
   const { refused } = outcome;
   return {
     ask: await about(workspaceId, proposalId, "unable", askId, facts, refused),
@@ -814,11 +916,11 @@ async function executeStep(
 executeStep.maxRetries = TRIES_AGAIN;
 
 /** A person has the case from here, as when they take it over themselves. */
-async function handOverStep(
+export async function handOverStep(
   workspaceId: string,
   caseId: string,
   proposalId: string,
-): Promise<End> {
+): Promise<Next | End> {
   "use step";
   return withWorkspace(workspaceId, async (tx) => {
     // The case first, as everywhere.
@@ -827,14 +929,12 @@ async function handOverStep(
       .from(cases)
       .where(eq(cases.id, caseId))
       .for("update");
+    // The step that asks says what became of it, or asks a person.
+    if (await sentOf(tx, caseId)) return { ask: doubt(proposalId) };
     // Begun before it was held: the shop may have acted, so they must look.
     // One that did not go out, and was approved again, has not begun.
     const [begun] = await tx
-      .select({
-        id: executions.id,
-        state: executions.state,
-        sentAt: executions.sentAt,
-      })
+      .select({ id: executions.id, state: executions.state })
       .from(executions)
       .where(
         and(
@@ -843,10 +943,7 @@ async function handOverStep(
         ),
       );
     // In a store, one that is only claimed sent nothing.
-    const unsent =
-      begun?.state === "pending" &&
-      !begun.sentAt &&
-      (await storeOf(tx)) !== null;
+    const unsent = begun?.state === "pending" && (await storeOf(tx)) !== null;
     const state = begun && !unsent ? "in_doubt" : "taken_over";
     if (begun)
       await tx

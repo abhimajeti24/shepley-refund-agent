@@ -250,7 +250,7 @@ describe("a refund that a person approved", () => {
     expect((await s.row(asked.proposalId)).state).toBe("pending");
     expect(await s.send(asked, true)).toBe("in_doubt");
     expect(await s.look()).toMatchObject({
-      state: "in_doubt",
+      state: "working",
       executions: ["in_doubt"],
       refunds: 0,
     });
@@ -327,7 +327,7 @@ describe("a refund that a person approved", () => {
     await s.later(asked);
     expect(await s.send(asked, true)).toBe("in_doubt");
     expect(await s.look()).toMatchObject({
-      state: "in_doubt",
+      state: "working",
       executions: ["in_doubt"],
       refunds: 1,
     });
@@ -459,7 +459,7 @@ describe("what became of the money", () => {
     await s.later(asked);
     expect(await s.send(asked, true)).toBe("in_doubt");
     expect(await s.look()).toMatchObject({
-      state: "in_doubt",
+      state: "working",
       reply: null,
       asked: 1,
       refunds: 1,
@@ -489,7 +489,7 @@ describe("what became of the money", () => {
     s.it.payments = status;
     expect(await s.send(asked)).toBe("in_doubt");
     expect(await s.send(asked)).toBe("in_doubt");
-    expect(await s.look()).toMatchObject({ state: "in_doubt", asked: 1 });
+    expect(await s.look()).toMatchObject({ state: "working", asked: 1 });
   });
 
   test("nothing is found, and the first request was more than 23 hours ago: in doubt, nothing sent", async () => {
@@ -539,7 +539,7 @@ describe("what became of the money", () => {
     expect(await s.send(asked)).toBe("in_doubt");
     expect(s.order.refunds).toHaveLength(1);
     // The stand-in counts none, as the first one never got there.
-    expect(await s.look()).toMatchObject({ state: "in_doubt", asked: 0 });
+    expect(await s.look()).toMatchObject({ state: "working", asked: 0 });
     await s.copy();
     expect((await s.look()).actions).toEqual([
       { cents: expect.any(Number), caseId: null, executionId: null },
@@ -591,7 +591,7 @@ describe("what became of the money", () => {
     await s.later(asked);
     await s.later(asked);
     expect(await s.send(asked, true)).toBe("in_doubt");
-    expect(await s.look()).toMatchObject({ state: "in_doubt", asked: 1 });
+    expect(await s.look()).toMatchObject({ state: "working", asked: 1 });
   });
 
   test("it went through, and the copy after it fails: closed and counted all the same, and once after the next copy", async () => {
@@ -811,15 +811,16 @@ describe("before anything is sent", () => {
     const first = await s.approved();
     s.it.on.Refund = ["unheard"];
     await s.later(first);
-    await s.in((tx) => tx.update(cases).set({ state: "waiting" }));
-    const second = await s.approved({ ...refundHat, amountCents: 2000 });
-    expect(await s.send(second)).toBe("refused");
-    const words = await s.in((tx) => {
-      return tx.update(cases).set({ state: "waiting" });
-    });
-    expect(words.rowCount).toBe(1);
-    const third = await s.approved(reply);
-    expect(await s.send(third)).toBe("refused");
+    for (const p of [{ ...refundHat, amountCents: 2000 }, reply]) {
+      const { id, hash } = await s.ask(p);
+      expect(
+        await s.answer(id, { choice: "approve", proposalHash: hash }),
+      ).toMatchObject({
+        why: "refused",
+        problem: expect.stringMatching(/^Something may have gone out/),
+      });
+      expect(await s.send(await s.slipped(p))).toBe("refused");
+    }
     expect(await s.look()).toMatchObject({ executions: ["pending"], asked: 0 });
   });
 
@@ -889,12 +890,9 @@ describe("while Shepley is stopped", () => {
     await s.later(asked);
     await s.age(asked, 31);
     await stop(s, true);
-    // The run waits for the shop's own pause to end. The site's stop would say
-    // that nothing went out, which nobody knows.
-    if (word === "paused") {
-      expect(await s.send(asked)).toBe("paused");
-      expect(await s.send(asked, true)).toBe("paused");
-    } else await s.later(asked);
+    // Neither is told as a stop: that would say that nothing went out, which nobody
+    // knows, or keep it from a person until somebody ends the pause.
+    await s.later(asked);
     expect(s.it.refunds).toEqual([]);
     // It comes while the order is copied for the second request.
     await stop(s, false);
@@ -904,8 +902,9 @@ describe("while Shepley is stopped", () => {
     await until(() => expect(s.it.calls).toContain("Sender"));
     await stop(s, true);
     s.it.held = [];
-    expect(await sending).toBe(word === "paused" ? "paused" : "later");
+    expect(await sending).toBe("later");
     expect(s.it.refunds).toEqual([]);
+    // It goes on once the stop ends, and is a person's after the last try.
     if (word === "stopped") {
       expect(await s.send(asked, true)).toBe("in_doubt");
       return;
@@ -943,6 +942,9 @@ describe("held at every resume, until a person has it", () => {
         await setStopped(tx, s.admin, true);
       });
     });
+    // Where it was sent, they are asked whether it went out.
+    if (sentAt)
+      answers.push((askId) => s.answer(askId, { choice: "take_over" }));
     return { s, end: await caseFlow(s.workspaceId, s.caseId) };
   }
 
@@ -956,12 +958,16 @@ describe("held at every resume, until a person has it", () => {
     });
   });
 
-  test("what was sent is in doubt", async () => {
+  test("what was sent is asked about", async () => {
     const { s, end } = await heldRun(new Date());
-    expect(end).toBe("in_doubt");
+    expect(end).toBe("taken_over");
+    const [, asked] = await s.in((tx) =>
+      tx.select().from(asks).orderBy(asks.createdAt),
+    );
+    expect(asked.rule).toBe("in_doubt");
     expect(await s.look()).toMatchObject({
-      state: "in_doubt",
-      executions: ["in_doubt"],
+      state: "taken_over",
+      executions: ["refused"],
       asked: 0,
     });
   });
@@ -1201,7 +1207,7 @@ describe("the pieces", () => {
       [mine("23.33", ["AWAITING_RESPONSE"])],
     ],
     ["one whose payment is unknown", "under_way", [mine("23.33", ["UNKNOWN"])]],
-    ["one without any payment", "under_way", [mine("0.0", [])]],
+    ["one without any payment", "unfinished", [mine("0.0", [])]],
     ["one that failed", "other", [mine("23.33", ["FAILURE"])]],
     ["one cent more", "other", [mine("23.34")]],
     [

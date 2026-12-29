@@ -42,7 +42,7 @@ type Desk = {
    * on. With `stay` it moves to the same ask, whose panel opens.
    */
   decided: (
-    said: string,
+    said: ReactNode,
     next: string | null,
     going?: Going,
     stay?: boolean,
@@ -180,7 +180,7 @@ export function Desk({ children }: { children: ReactNode }) {
   }, []);
 
   const decided = useCallback(
-    (text: string, next: string | null, g?: Going, stay = false) => {
+    (text: ReactNode, next: string | null, g?: Going, stay = false) => {
       setSaid({
         text,
         approved: g,

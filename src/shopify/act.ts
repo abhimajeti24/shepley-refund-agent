@@ -206,23 +206,34 @@ export async function cancel(
 /** What became of the money of a payment that is on its way. */
 const ON_ITS_WAY = ["PENDING", "AWAITING_RESPONSE", "UNKNOWN"];
 
+type Look =
+  | "done"
+  | "under_way"
+  | "unfinished"
+  | "nothing"
+  | "other"
+  | "not_ours";
+
 /** Whether an order was cancelled by this execution, and all of its money is back. */
 function cancelledBy(
   order: Cancelled,
   executionId: string,
   amountCents: number,
-): "done" | "under_way" | "nothing" | "other" | "not_ours" {
+): Look {
   if (!order.cancelledAt) return "nothing";
   // By whom is not shown yet, so nobody can say that it was not us.
-  if (!order.cancellation) return "under_way";
+  if (!order.cancellation) return "unfinished";
   const by = executionIn(order.cancellation.staffNote);
   // Two cases can be about one order, and the other one was ours too.
   if (by !== executionId) return by ? "other" : "not_ours";
   const { paid, back, total } = moneyOf(order);
   // Where less was paid than a person approved, that much cannot have gone back.
-  return paid >= amountCents && back === paid && total === paid
-    ? "done"
-    : "under_way";
+  if (paid >= amountCents && back === paid && total === paid) return "done";
+  return order.refunds.some((r) =>
+    r.transactions.nodes.some((t) => ON_ITS_WAY.includes(t.status)),
+  )
+    ? "under_way"
+    : "unfinished";
 }
 
 /** A refund that gave its money back, as a copy would write it down. */
@@ -230,8 +241,10 @@ export type Refunded = { id: string; createdAt: Date };
 
 /**
  * What Shopify has of this execution on its order: "done" for a cancellation, and
- * the refund itself for one that is done. "nothing" is no promise: a request can
- * still be on its way, and a cancellation can still begin. "other" is what fits
+ * the refund itself for one that is done. "under_way" is with money that is on its
+ * way back, and "unfinished" where none is shown that is: Shopify may have yet to
+ * add it, or it never comes. "nothing" is no promise: a request can still be on its
+ * way, and a cancellation can still begin. "other" is what fits
  * neither: another amount, other items, a payment that failed, an order that is not
  * shown in full, or one that another case cancelled. "not_ours" when nobody here
  * cancelled it.
@@ -245,7 +258,7 @@ export async function look(
     lines,
     amountCents,
   }: { action: Proposal["action"]; lines: Lines; amountCents: number },
-): Promise<Refunded | "done" | "under_way" | "nothing" | "other" | "not_ours"> {
+): Promise<Refunded | Look> {
   if (action === "cancel_order") {
     const id = gid("Order", orderId);
     const { order } = await ask(CANCELLATION, { id }, Cancellation);
@@ -269,7 +282,7 @@ export async function look(
         [...wanted].every(([id, n]) => given.get(id) === n);
       if (!sameItems) return "other";
       // Without a payment no money went back, or Shopify has yet to add it.
-      if (!payments.length) return "under_way";
+      if (!payments.length) return "unfinished";
       const cents = payments.reduce(
         (sum, t) => sum + centsOf(t.amountSet.shopMoney.amount),
         0,
@@ -291,7 +304,7 @@ export async function look(
     .filter((f) => typeof f === "object")
     .sort((a, b) => +a.createdAt - +b.createdAt);
   if (done) return done;
-  for (const state of ["under_way", "other"] as const)
+  for (const state of ["under_way", "unfinished", "other"] as const)
     if (found.includes(state)) return state;
   // With as many as one answer holds, ours may be missing.
   return order.refunds.length < most.refunds ? "nothing" : "other";

@@ -18,7 +18,10 @@ const sentences = {
  */
 const tries = new Map<string, { at: number; ended: Promise<string> }>();
 
-function copyToShow(workspaceId: string, caseId: string): Promise<string> {
+export function copyToShow(
+  workspaceId: string,
+  caseId: string,
+): Promise<string> {
   const now = Date.now();
   for (const [key, { at }] of tries) if (now - at >= RECENT) tries.delete(key);
   const key = `${workspaceId} ${caseId}`;

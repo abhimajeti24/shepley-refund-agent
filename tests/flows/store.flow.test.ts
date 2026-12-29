@@ -22,10 +22,12 @@ import {
 import { answerAsk, startCase, stopAll, undo } from "@/flows/start";
 import type { Proposal } from "@/shop/actions";
 import type { Currency } from "@/shop/store";
+import { noteOf } from "@/shopify/act";
 import { copyFor } from "@/shopify/copy";
 import { type Misfit, misfits, misfitWords } from "@/shopify/order";
 import {
   cancelAtShopify,
+  giveBack,
   refundAtShopify,
   WORDS,
 } from "../../e2e/shopify-stand-in";
@@ -298,7 +300,8 @@ describe.concurrent("a ticket of a real store", () => {
     expect(order.totalRefundedSet).toEqual(amount("23.33"));
   });
 
-  test(
+  // These wait for real, so they wait side by side.
+  test.concurrent(
     "the answer to a refund is lost: the run looks again, and refunds once",
     {
       timeout: 110_000,
@@ -322,6 +325,50 @@ describe.concurrent("a ticket of a real store", () => {
     },
   );
 
+  test.concurrent(
+    "nobody can say what became of a refund after every try: a person is asked, and what turns up later is on the order and pays nobody twice",
+    { timeout: 200_000 },
+    async () => {
+      const order = plain();
+      const s = await store({ order, turns: crew(refund) });
+      const runId = await s.start();
+      const first = await s.asked();
+      s.it.on.Refund = ["unheard"];
+      s.it.calls = [];
+      expect(await s.approve(first.id)).toEqual({ ok: true });
+      await vi.waitFor(() => expect(s.it.calls).toContain("Refund"), {
+        timeout: 40_000,
+        interval: 50,
+      });
+      // So it is not sent once more, and the run comes to its last try.
+      await stopAll(s.admin, true);
+      const ask = await s.asked(first.id, 150_000);
+      expect(ask).toMatchObject({
+        rule: "in_doubt",
+        question:
+          "I can't tell whether this refund went out. Please look in Shopify.",
+        proposalId: first.proposalId,
+      });
+      expect(ask.found[0]).toMatch(
+        /^I started this on .*: a refund of \$23\.33 on order 1007\.$/,
+      );
+      const no = await s.answer(ask.id, { choice: "take_over" });
+      expect(no).toEqual({ ok: true });
+      await ended(runId);
+      await stopAll(s.admin, false);
+      const [{ id }] = await s.in((tx) => tx.select().from(executions));
+      giveBack(order, 2333, ["SUCCESS"], refund.lines, noteOf(id));
+      await copyFor(s.workspaceId, s.caseId);
+      expect(await s.look()).toMatchObject({
+        state: "taken_over",
+        reply: null,
+        sent: 1,
+        actions: 1,
+      });
+      expect(s.it.refunds).toEqual([]);
+    },
+  );
+
   const cancelIt: Proposal = {
     action: "cancel_order",
     orderNumber: 1007,
@@ -340,7 +387,7 @@ describe.concurrent("a ticket of a real store", () => {
     return { s, order, runId, ask: await s.asked() };
   }
 
-  test(
+  test.concurrent(
     "a cancellation that a person approves is asked for once, and closes the case when its job is done",
     { timeout: 110_000 },
     async () => {
@@ -376,7 +423,7 @@ describe.concurrent("a ticket of a real store", () => {
     },
   );
 
-  test("staff cancel the order while ours is on its way: in doubt, and no reply is released", async () => {
+  test("staff cancel the order while ours is on its way: a person is asked, and their word closes the case", async () => {
     const { s, order, runId, ask } = await toCancel();
     s.it.held = ["Cancel"];
     s.it.calls = [];
@@ -387,12 +434,49 @@ describe.concurrent("a ticket of a real store", () => {
     });
     cancelAtShopify(order, null);
     s.it.held = [];
+    const doubt = await s.asked(ask.id);
+    expect(doubt).toMatchObject({
+      rule: "in_doubt",
+      question:
+        "I can't tell whether this cancellation went out. Please look in Shopify.",
+    });
+    expect(doubt.found).toContain("Order 1007 was cancelled, but not by me.");
+    expect(await s.look()).toMatchObject({ state: "waiting", reply: null });
+    expect(await s.answer(doubt.id, { choice: "went_out" })).toEqual({
+      ok: true,
+    });
+    await ended(runId);
+    // Theirs, and the refund that Shopify made with the cancellation.
+    expect(await s.look()).toMatchObject({
+      state: "closed",
+      reply: cancelIt.reply,
+      actions: 2,
+    });
+    expect(s.it.cancels).toHaveLength(1);
+  });
+
+  test("the app may refund no more: a person is asked at once, and nothing goes out after they say that it didn't", async () => {
+    const order = plain();
+    const s = await store({ order, turns: crew(refund) });
+    const runId = await s.start();
+    const first = await s.asked();
+    s.it.denied = ["refundCreate"];
+    expect(await s.approve(first.id)).toEqual({ ok: true });
+    const ask = await s.asked(first.id);
+    expect(ask).toMatchObject({ rule: "in_doubt" });
+    s.it.denied = [];
+    expect(await s.approve(ask.id)).toMatchObject({ why: "refused" });
+    expect(await s.answer(ask.id, { choice: "take_over" })).toEqual({
+      ok: true,
+    });
     await ended(runId);
     expect(await s.look()).toMatchObject({
-      state: "in_doubt",
+      state: "taken_over",
       reply: null,
       actions: 0,
     });
+    expect(s.it.refunds).toEqual([]);
+    expect(order.refunds).toEqual([]);
   });
 
   test("Shopify refuses a cancellation: a person reads its words, and can approve it again", async () => {

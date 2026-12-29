@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { getRun, start } from "workflow/api";
 import {
   HookConflictError,
@@ -22,6 +22,7 @@ import { type QuestionFacts, raises } from "@/memory/questions";
 import { doneByHand } from "@/shop/by-hand";
 import { builtIn } from "@/shop/policy";
 import { placeOrder } from "@/shop/scenario";
+import { isShown, type Seen, seenNow, sentOf, unsettled } from "@/shop/sent";
 import { siteStopped } from "@/shop/site-stop";
 import { setStopped, stopped } from "@/shop/stop";
 import { sampleShopOnly, storeOf } from "@/shop/store";
@@ -324,7 +325,8 @@ async function recheck(
       .innerJoin(cases, eq(cases.id, asks.caseId))
       .leftJoin(decisions, eq(decisions.askId, asks.id))
       .leftJoin(proposals, eq(proposals.id, asks.proposalId))
-      .where(and(eq(asks.id, askId), stillWaits));
+      // Of one that asks what became of something, `decide` takes no yes.
+      .where(and(eq(asks.id, askId), stillWaits, ne(asks.rule, "in_doubt")));
     return found && { ...found, stopped: await siteStopped(tx) };
   });
   if (!waiting) return null;
@@ -342,6 +344,35 @@ async function recheck(
   return null;
 }
 
+/** How long a person's answer waits for a copy that it does not need. */
+const PATIENCE = 8_000;
+/**
+ * What Shopify shows of something that was sent, right before a person says
+ * whether it went out. If it shows it, the order is copied too.
+ */
+async function lookFirst(
+  { workspaceId, role }: Member,
+  askId: string,
+  { choice }: Choice,
+): Promise<Seen | undefined> {
+  const says = choice === "went_out" || choice === "take_over";
+  if (!says || !hasRole(role, "approver")) return;
+  const sent = await withWorkspace(workspaceId, async (tx) => {
+    const [found] = await tx
+      .select({ caseId: asks.caseId })
+      .from(asks)
+      .innerJoin(cases, eq(cases.id, asks.caseId))
+      .leftJoin(decisions, eq(decisions.askId, asks.id))
+      .where(and(eq(asks.id, askId), stillWaits, eq(asks.rule, "in_doubt")));
+    return found ? sentOf(tx, found.caseId) : null;
+  });
+  if (!unsettled(sent)) return;
+  const seen = await seenNow(workspaceId, sent);
+  if (isShown(seen))
+    await tryCopy(workspaceId, sent.p.caseId, undefined, PATIENCE);
+  return seen;
+}
+
 /**
  * Stores a person's answer, then wakes the run waiting on it. The run reads
  * the answer from the database, so the wake carries nothing. Answering again
@@ -351,8 +382,9 @@ async function recheck(
 export async function answerAsk(member: Member, askId: string, c: Choice) {
   const problem = await recheck(member, askId, c);
   if (problem) return { ok: false as const, why: "refused" as const, problem };
+  const seen = await lookFirst(member, askId, c);
   const result = await withWorkspace(member.workspaceId, (tx) =>
-    decide(tx, member, askId, c),
+    decide(tx, member, askId, c, seen),
   );
   if (
     typeof result === "object" &&

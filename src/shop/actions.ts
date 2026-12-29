@@ -50,6 +50,15 @@ export type Proposal = z.infer<typeof Proposal>;
 
 const refunds = alias(shopActions, "refunds");
 /**
+ * A refund that only a person saw in Shopify is written down under an id of ours,
+ * on its case. Once a copy has Shopify's own, without a case as this one has the
+ * place, both stand for the same money. So as many of ours are left out as there
+ * are refunds of the same order and amount since: at least once each is counted,
+ * and never twice where Shopify shows it. The five minutes are for two clocks. In
+ * a sample shop no refund is without its case, so all of them count.
+ */
+const seenByAPerson = sql`(${shopActions.kind} = 'refund' and ${shopActions.caseId} is not null and starts_with(${shopActions.id}, 'act_') and (select count(*) from ${shopActions} as ${refunds} where ${refunds.orderId} = ${shopActions.orderId} and ${refunds.kind} = 'refund' and ${refunds.amountCents} = ${shopActions.amountCents} and ${refunds.caseId} is null and ${refunds.createdAt} >= ${shopActions.createdAt} - interval '5 minutes') >= (select count(*) from ${shopActions} as ${refunds} where ${refunds.orderId} = ${shopActions.orderId} and ${refunds.kind} = 'refund' and ${refunds.amountCents} = ${shopActions.amountCents} and ${refunds.caseId} is not null and starts_with(${refunds.id}, 'act_') and (${refunds.createdAt}, ${refunds.id}) <= (${shopActions.createdAt}, ${shopActions.id})))`;
+/**
  * Leaves out what other rows count too. The money of a cancellation in Shopify
  * also stands in the refund that Shopify made with it, and a copy writes that down
  * without a case, as it does what staff refund. So whoever adds up the actions of
@@ -59,10 +68,10 @@ const refunds = alias(shopActions, "refunds");
  * down. So the cancellation is only left out once the refunds of its order come to
  * all of the order, as they do when every one is there. Where one is missing it is
  * counted, perhaps beside a part of itself: too much makes a person look, too
- * little hides money. In a sample shop no refund comes with it, and what was
- * refunded before is less than all of the order, so it counts.
+ * little hides money. So does what stands under an id of ours, which can be there
+ * twice. In a sample shop every id is ours, so there it always counts.
  */
-export const countedOnce = sql`(${shopActions.kind} <> 'cancel_order' or (select coalesce(sum(${refunds.amountCents}), 0) from ${shopActions} as ${refunds} where ${refunds.orderId} = ${shopActions.orderId} and ${refunds.kind} = 'refund') < (select ${shopOrders.totalCents} from ${shopOrders} where ${shopOrders.id} = ${shopActions.orderId}))`;
+export const countedOnce = sql`(${shopActions.kind} <> 'cancel_order' or (select coalesce(sum(${refunds.amountCents}), 0) from ${shopActions} as ${refunds} where ${refunds.orderId} = ${shopActions.orderId} and ${refunds.kind} = 'refund' and not starts_with(${refunds.id}, 'act_')) < (select ${shopOrders.totalCents} from ${shopOrders} where ${shopOrders.id} = ${shopActions.orderId})) and not ${seenByAPerson}`;
 
 type Result = { ok: true } | { ok: false; problem: string };
 const no = (problem: string) => ({ ok: false as const, problem });
@@ -81,6 +90,7 @@ export async function settledByOrder(tx: Tx, orderIds: string[]) {
       and(
         inArray(shopActions.orderId, orderIds),
         inArray(shopActions.kind, ["refund", "replacement"]),
+        countedOnce,
       ),
     );
   const all = new Map(orderIds.map((id) => [id, new Map<string, number>()]));

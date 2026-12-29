@@ -31,6 +31,7 @@ export const reasonWords: Record<string, string> = {
   taken_back: "You stopped this before the case closed.",
   not_closed: "Something else on this case may have gone out.",
   broken: "I couldn't finish this one.",
+  in_doubt: "I don't know what became of it, and I won't send it again.",
   model_unavailable: "I can't go on without one.",
   over_limit: "It's above what I may do alone.",
   policy_silent: "The policy doesn't cover this.",
@@ -62,6 +63,7 @@ export function headingOf({
     return "What was stopped";
   if (ask.rule === "not_closed") return "What was done in Shopify";
   if (ask.rule === "unable") return "What was tried";
+  if (ask.rule === "in_doubt") return "What may have gone out";
   return proposal && byPerson(proposal)
     ? "What was chosen"
     : "What I\u2019d do";

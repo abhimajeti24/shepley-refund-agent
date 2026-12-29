@@ -1,9 +1,11 @@
 import type { GateResult } from "@/gate/gate";
-import { moneyInText } from "@/lib/format";
+import { actionNouns, moment, moneyInText } from "@/lib/format";
 import { kinds, type OpenQuestion } from "@/memory/questions";
 import type { Proposal } from "@/shop/actions";
 import { doneByHand } from "@/shop/by-hand";
+import type { Seen, Sent } from "@/shop/sent";
 import { currencyIn, type Store } from "@/shop/store";
+import { noteOf } from "@/shopify/act";
 
 /** Stands before what changed on the order, in what an ask found. */
 export const orderChanged = "The order changed while this waited:";
@@ -40,6 +42,71 @@ function act(p: Proposal, shop: Shop): string {
 /** What a proposal would do, for the person deciding. */
 export const inWords = (p: Proposal, shop: Shop) =>
   `${act(p, shop)}, and reply: "${p.reply}"`;
+
+/**
+ * For something that was sent, and nobody knows what became of it. The step that
+ * asks looks in Shopify first and fills this in, with `why` as the first line.
+ */
+export const doubt = (proposalId: string, why?: string): Question => ({
+  proposalId,
+  rule: "in_doubt",
+  question: "",
+  found: why ? [why] : [],
+  wouldDo: "",
+});
+
+/** That question once Shopify was looked at. It says no more than is known. */
+export function inDoubt(
+  { id, p, sentAt }: Sent,
+  why: string[],
+  /** What Shopify showed, when, and the order's refunds if they were copied. */
+  look: { seen: Seen; at: Date; refundedCents: number | null },
+  shop: Shop,
+): Question {
+  const { seen, at, refundedCents } = look;
+  const amount = (cents: number) => moneyInText(cents, currencyIn(shop));
+  const cancels = p.action === "cancel_order";
+  const order = `order ${p.orderNumber}`;
+  const what = cancels
+    ? `cancelling ${order} and refunding ${amount(p.amountCents ?? 0)}`
+    : `a refund of ${amount(p.amountCents ?? 0)} on ${order}`;
+  const looked = `I looked again on ${moment(at)}. Shopify showed`;
+  const blind = `I tried to look again on ${moment(at)}, but Shopify`;
+  const found = {
+    nothing: cancels
+      ? `${looked} the order as not cancelled. That can still change.`
+      : `${looked} no refund of mine on this order. It can still turn up.`,
+    under_way: cancels
+      ? `${looked} the order as cancelled, with money still on its way back.`
+      : `${looked} the refund, with its money still on the way.`,
+    unfinished: cancels
+      ? `${looked} the order as cancelled, but not by whom, or not with all of its money back.`
+      : `${looked} the refund, but no payment with it.`,
+    other: cancels
+      ? `${looked} the order as cancelled for another case, or no longer showed it.`
+      : `${looked} something that doesn't fit: a refund that failed or isn't as it was approved, or an order I can't read in full.`,
+    not_ours: `Order ${p.orderNumber} was cancelled, but not by me.`,
+    away: `${blind} didn't answer. So I don't know what it shows now.`,
+    gone: `${blind} no longer lets me in. So I don't know what it shows now.`,
+    // Then nobody is asked.
+    done: "",
+  }[typeof seen === "object" ? "done" : seen];
+  return {
+    proposalId: p.id,
+    rule: "in_doubt",
+    question: `I can't tell whether this ${actionNouns[p.action]} went out. Please look in Shopify.`,
+    found: [
+      ...(sentAt ? [`I started this on ${moment(sentAt)}: ${what}.`] : []),
+      ...why,
+      found,
+      ...(refundedCents === null
+        ? []
+        : [`${amount(refundedCents)} of this order was refunded in all.`]),
+      `What I do in Shopify has this note: ${noteOf(id)}`,
+    ],
+    wouldDo: inWords(p, shop),
+  };
+}
 
 /** Rule 9 says itself what is open, and after it nothing is. */
 const fromRule9 = new Set<string>([

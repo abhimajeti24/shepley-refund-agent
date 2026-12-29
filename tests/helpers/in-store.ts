@@ -5,13 +5,20 @@ import { RetryableError } from "workflow";
 import { openCase } from "@/agent/cases";
 import { type Choice, openAsk } from "@/asks/asks";
 import { withWorkspace } from "@/db/client";
-import { cases, executions, shopActions, shopOrders } from "@/db/schema";
+import {
+  cases,
+  decisions,
+  executions,
+  shopActions,
+  shopOrders,
+} from "@/db/schema";
 import { answerAsk } from "@/flows/start";
 import { atVolume } from "@/gate/gate";
 import { currentLimits } from "@/gate/limits";
 import { type Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { setStopped } from "@/shop/stop";
+import type { Currency } from "@/shop/store";
 import type { Ask } from "@/shopify/calls";
 import { copyFor } from "@/shopify/copy";
 import { amountOf } from "@/shopify/order";
@@ -29,10 +36,12 @@ export { shopify };
 // Without the workflow plugin a run and its steps are plain functions. Whoever
 // is asked answers with the next of these, and a held run is resumed at once.
 export const answers: ((askId: string) => Promise<unknown>)[] = [];
+/** Which try every step is at. The fourth is the last one. */
+export const step = { attempt: 1 };
 vi.mock("workflow", async (real) => ({
   ...(await real<typeof import("workflow")>()),
   sleep: async () => {},
-  getStepMetadata: () => ({ attempt: 1 }),
+  getStepMetadata: () => step,
   createHook: ({ token }: { token: string }) => ({
     getConflict: async () => null,
     dispose: () => {},
@@ -79,6 +88,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   site.stopped = false;
+  step.attempt = 1;
   vi.restoreAllMocks();
   const text = inspect(printed, { depth: 9 });
   for (const secret of [WORDS, "mara", "Mara", "shpat_", "tent", "4242"])
@@ -122,8 +132,11 @@ export const reply: Proposal = {
 };
 
 /** A connected store with this order, and a ticket of who placed it. */
-export async function store(order: Order = orderAtShopify()) {
-  const shop = await shopify.ready();
+export async function store(
+  order: Order = orderAtShopify(),
+  currency?: Currency,
+) {
+  const shop = await shopify.ready(currency);
   const { workspaceId, admin, it } = shop;
   it.orders = [order];
   const within = <T>(work: Parameters<typeof withWorkspace<T>>[1]) =>
@@ -210,6 +223,21 @@ export async function store(order: Order = orderAtShopify()) {
     later,
     row,
     approved: async (p: Proposal = refundHat) => yes(await ask(p)),
+    /** A yes that `decide` would not take, as if it had got past it. */
+    slipped: async (p: Proposal) => {
+      const asked = await ask(p);
+      await within((tx) =>
+        tx.insert(decisions).values({
+          workspaceId,
+          askId: asked.id,
+          choice: "approve",
+          proposalId: asked.proposalId,
+          proposalHash: asked.hash,
+          userId: admin.userId,
+        }),
+      );
+      return asked;
+    },
     copy: () => copyFor(workspaceId, caseId),
     /**
      * As if the first request had gone out so long before. The key holds that

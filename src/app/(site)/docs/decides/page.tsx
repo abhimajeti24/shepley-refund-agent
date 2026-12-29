@@ -310,8 +310,15 @@ export default function Decides() {
                 A case carries out one action at most. The executor writes down
                 that it starts, acts, and writes down that it is done. If it is
                 cut off in between, it asks the shop whether the action went
-                through before it tries again. If the shop cannot say, the case
-                is marked <strong>In doubt</strong> and a person has to look.
+                through before it tries again. If the sample shop cannot say,
+                the case is marked <strong>In doubt</strong> and a person has to
+                look.
+              </p>
+              <p>
+                In a connected store a person is asked whether it went out, with
+                what Shopify shows. Neither answer sends anything. After
+                &ldquo;It didn&rsquo;t&rdquo; Shepley sends nothing more for the
+                case, and the person does in Shopify what is still to do.
               </p>
               <p>
                 Two cases about one order cannot refund the same item twice

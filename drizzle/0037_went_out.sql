@@ -1,0 +1,2 @@
+ALTER TABLE "decisions" DROP CONSTRAINT "decisions_choice";--> statement-breakpoint
+ALTER TABLE "decisions" ADD CONSTRAINT "decisions_choice" CHECK ("decisions"."choice" in ('approve', 'change', 'decline', 'take_over', 'went_out'));

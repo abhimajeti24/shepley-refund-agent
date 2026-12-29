@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { copyToShow } from "@/asks/fresh";
 import { pageMember } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { CopyText } from "@/components/copy-text";
@@ -36,10 +37,18 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
       All cases
     </Link>
   );
-  const { left, c } = await withWorkspace(member.workspaceId, async (tx) => {
-    const left = await whatIsLeft(tx, id, member);
-    return { left, c: left ? null : await story(tx, id, member) };
-  });
+  const read = () =>
+    withWorkspace(member.workspaceId, async (tx) => {
+      const left = await whatIsLeft(tx, id, member);
+      return { left, c: left ? null : await story(tx, id, member) };
+    });
+  let { left, c } = await read();
+  // Somebody is about to do it by hand. What they said didn't go out can have
+  // gone out since.
+  if (c?.over) {
+    await copyToShow(member.workspaceId, id);
+    ({ left, c } = await read());
+  }
   if (left)
     return (
       <>
@@ -106,6 +115,13 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
             Open the question
           </Link>
         </p>
+      )}
+      {c.left.length > 0 && (
+        <div className="mt-4 grid max-w-prose gap-2">
+          {c.left.map((text) => (
+            <p key={text}>{text}</p>
+          ))}
+        </div>
       )}
       <h2 className="mt-8 text-lg font-semibold">What happened</h2>
       <ol

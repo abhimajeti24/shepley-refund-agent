@@ -10,6 +10,7 @@ import { didWhat } from "@/lib/format";
 import type { After } from "@/memory/save";
 import { NewTicketLink } from "../cases/new/new-ticket";
 import { Decide, RunSample, type Shown } from "./ask-detail";
+import { WentOut } from "./in-doubt";
 import { Heading, LastChecked } from "./keys";
 
 export const sheet =
@@ -109,8 +110,10 @@ export async function AskView({
   const { ask, proposal, decision, order, open, changes } = detail;
   const { why, found, cited } = askWords(detail);
   const H = level === 1 ? "h2" : "h3";
+  const inDoubt = ask.rule === "in_doubt";
+  const said = detail.saidDone || inDoubt;
   const closed = decision
-    ? `${await nameOf(decision.userId, member)} ${didWhat(decision.choice, proposal !== null, detail.saidDone)}${detail.saidDone ? "," : " this"} ${ago(decision.createdAt)}.`
+    ? `${await nameOf(decision.userId, member)} ${didWhat(decision.choice, proposal !== null, detail.saidDone, inDoubt)}${said ? "," : " this"} ${ago(decision.createdAt)}.`
     : detail.newer
       ? "This question was put again, with newer facts."
       : detail.state !== "waiting"
@@ -224,30 +227,47 @@ export async function AskView({
         )}
       </section>
 
-      <Decide
-        key={ask.id}
-        askId={ask.id}
-        caseId={ask.caseId}
-        next={next}
-        proposal={shown}
-        heading={headingOf(detail)}
-        byHand={detail.byHand}
-        inStore={detail.inStore}
-        order={order?.customer.id === detail.customerId ? order : null}
-        before={detail.before}
-        beside={detail.beside}
-        wouldDo={ask.wouldDo}
-        cited={cited}
-        cardLast4={order ? order.cardLast4 : "on file"}
-        level={level === 1 ? 2 : 3}
-        closed={closed}
-        onlyAPerson={detail.onlyAPerson}
-        orders={detail.orders}
-        noOrder={detail.noOrder}
-        currency={detail.currency}
-        arrived={detail.arrived}
-        after={after}
-      />
+      {inDoubt && shown ? (
+        <WentOut
+          key={ask.id}
+          askId={ask.id}
+          caseId={ask.caseId}
+          next={next}
+          proposal={shown}
+          heading={headingOf(detail)}
+          cardLast4={order ? order.cardLast4 : null}
+          currency={detail.currency}
+          arrived={detail.arrived}
+          level={level === 1 ? 2 : 3}
+          closed={closed}
+          inShopify={detail.shown}
+        />
+      ) : (
+        <Decide
+          key={ask.id}
+          askId={ask.id}
+          caseId={ask.caseId}
+          next={next}
+          proposal={shown}
+          heading={headingOf(detail)}
+          byHand={detail.byHand}
+          inStore={detail.inStore}
+          order={order?.customer.id === detail.customerId ? order : null}
+          before={detail.before}
+          beside={detail.beside}
+          wouldDo={ask.wouldDo}
+          cited={cited}
+          cardLast4={order ? order.cardLast4 : "on file"}
+          level={level === 1 ? 2 : 3}
+          closed={closed}
+          onlyAPerson={detail.onlyAPerson}
+          orders={detail.orders}
+          noOrder={detail.noOrder}
+          currency={detail.currency}
+          arrived={detail.arrived}
+          after={after}
+        />
+      )}
     </article>
   );
 }

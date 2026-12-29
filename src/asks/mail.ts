@@ -84,6 +84,7 @@ const reasons: Record<
   | "unable"
   | "taken_back"
   | "not_closed"
+  | "in_doubt"
   | "broken"
   | "stuck"
   | "model_unavailable"
@@ -119,6 +120,7 @@ const reasons: Record<
   unable: "the shop could not carry this out.",
   taken_back: "a person stopped this before the case closed.",
   not_closed: "the case may have had another action already.",
+  in_doubt: `${product.name} cannot tell whether this went out.`,
   broken: `${product.name} could not finish this one.`,
   model_unavailable: "no model is connected here.",
   more_than_one_action: "it needs more than one action.",
@@ -171,9 +173,11 @@ export function askMail(
   const would = p && inWords(p);
   const short = would?.replace(/^a /, "");
   const does =
-    p?.inStore && doneByHand(p.action)
-      ? "Your staff would do this in Shopify"
-      : "It would do";
+    ask.rule === "in_doubt"
+      ? "It is about"
+      : p?.inStore && doneByHand(p.action)
+        ? "Your staff would do this in Shopify"
+        : "It would do";
   const why = reasonOf.get(ask.rule) ?? "It needs a person's answer.";
   const first = kind === "first";
   return {

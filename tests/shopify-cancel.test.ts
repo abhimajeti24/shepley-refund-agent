@@ -274,7 +274,7 @@ describe("a cancellation that a person approved", () => {
     await s.later(asked);
     expect(await s.send(asked, true)).toBe("in_doubt");
     expect(await s.look()).toMatchObject({
-      state: "in_doubt",
+      state: "working",
       reply: null,
       executions: ["in_doubt"],
       actions: [],
@@ -483,7 +483,7 @@ describe("a cancellation that a person approved", () => {
       await s.later(asked);
       expect(await s.send(asked, true)).toBe("in_doubt");
       expect(await s.look()).toMatchObject({
-        state: "in_doubt",
+        state: "working",
         reply: null,
         actions: [],
       });
@@ -550,7 +550,7 @@ describe("a cancellation that a person approved", () => {
       expect(await s.send(asked)).toEqual({ in_doubt: NOT_MINE });
       expect(await s.send(asked)).toBe("in_doubt");
       expect(await s.look()).toMatchObject({
-        state: "in_doubt",
+        state: "working",
         reply: null,
         executions: ["in_doubt"],
       });
@@ -932,7 +932,7 @@ describe("while Shepley is stopped", () => {
 
   test.each(
     stops,
-  )("%s, a cancellation that was sent is looked up all the same, and never sent again", async (_, word, stop) => {
+  )("%s, a cancellation that was sent is looked up all the same, and never sent again", async (_, __, stop) => {
     const s = await store(packing());
     const asked = await s.approved(cancelIt);
     s.it.held = ["Job"];
@@ -942,8 +942,7 @@ describe("while Shepley is stopped", () => {
     // Its job has not begun, so a look finds nothing. That is no "stopped",
     // which tells a person that nothing went out.
     s.it.calls = [];
-    if (word === "paused") expect(await s.send(asked)).toBe("paused");
-    else await s.later(asked);
+    await s.later(asked);
     expect(s.it.calls).toEqual(["Cancellation"]);
     expect(s.it.cancels).toHaveLength(1);
     s.it.held = [];
@@ -958,7 +957,7 @@ describe("while Shepley is stopped", () => {
 
   test.each(
     stops,
-  )("%s, a cancellation that nobody heard of is not sent again", async (_, word, stop) => {
+  )("%s, a cancellation that nobody heard of is not sent again", async (_, __, stop) => {
     const s = await store(packing());
     const asked = await s.approved(cancelIt);
     s.it.on.Cancel = ["unheard"];
@@ -971,10 +970,8 @@ describe("while Shepley is stopped", () => {
     await until(() => expect(s.it.calls).toContain("Sender"));
     await stop(s, true);
     s.it.held = [];
-    expect(await sending).toBe(word === "paused" ? "paused" : "later");
-    expect(await s.send(asked, true)).toBe(
-      word === "paused" ? "paused" : "in_doubt",
-    );
+    expect(await sending).toBe("later");
+    expect(await s.send(asked, true)).toBe("in_doubt");
     expect(s.it.cancels).toEqual([]);
     expect(s.order.cancelledAt).toBeNull();
   });
@@ -1035,7 +1032,7 @@ describe("the pieces", () => {
     ],
     [
       "had a part refunded before, and not the rest",
-      "under_way",
+      "unfinished",
       over(["148.86"], [["23.33", "SUCCESS"]]),
       12553,
     ],
@@ -1052,7 +1049,7 @@ describe("the pieces", () => {
     ],
     [
       "had two payments, and one went back",
-      "under_way",
+      "unfinished",
       over(["100.10", "48.76"], [["100.10", "SUCCESS"]]),
     ],
     [
@@ -1067,10 +1064,10 @@ describe("the pieces", () => {
       ),
       100,
     ],
-    ["was never paid, though money was to go back", "under_way", over([], [])],
+    ["was never paid, though money was to go back", "unfinished", over([], [])],
     [
       "had only a payment that failed",
-      "under_way",
+      "unfinished",
       over([], [], {
         transactions: [
           { kind: "SALE", status: "FAILURE", amountSet: amount("148.86") },
@@ -1079,7 +1076,7 @@ describe("the pieces", () => {
     ],
     [
       "gave back a cent less",
-      "under_way",
+      "unfinished",
       over(["148.86"], [["148.85", "SUCCESS"]]),
     ],
     [
@@ -1096,12 +1093,12 @@ describe("the pieces", () => {
     ],
     [
       "has a total that says less than its refunds",
-      "under_way",
+      "unfinished",
       over(["148.86"], all, { totalRefundedSet: amount("23.33") }),
     ],
     [
       "has more payments than an answer holds",
-      "under_way",
+      "unfinished",
       over(Array(20).fill("1.0"), [["20.0", "SUCCESS"]]),
       2000,
     ],
@@ -1119,7 +1116,7 @@ describe("the pieces", () => {
     ],
     [
       "does not say yet who cancelled it",
-      "under_way",
+      "unfinished",
       over(["148.86"], all, { cancellation: null }),
     ],
     ["is shown no more", "other", null],
