@@ -14,6 +14,8 @@ import {
   shopOrders,
   workspaceSettings,
 } from "@/db/schema";
+import { atVolume } from "@/gate/gate";
+import { currentLimits } from "@/gate/limits";
 import { hashProposal, type Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { type Provider, sampleShopProvider } from "@/shop/provider";
@@ -98,6 +100,31 @@ describe.concurrent("carrying out a proposal", () => {
     expect(after.refunded).toBe(2400);
     expect(after.actions).toHaveLength(1);
     expect(after.executions).toHaveLength(1);
+  });
+
+  test("a cancellation counts as one money action, with all of its money", async () => {
+    const ws = await shop({ status: "processing" });
+    const cancelIt: Proposal = {
+      ...refundHat,
+      action: "cancel_order",
+      lines: [],
+      amountCents: 10200,
+    };
+    const { id } = await withWorkspace(ws, (tx) =>
+      saveProposal(tx, "case1", cancelIt, "agent"),
+    );
+    expect(await execute(ws, id)).toBe("done");
+    const past = (customerActions90d: number, workspaceDailyCents: number) =>
+      withWorkspace(ws, async (tx) => {
+        const limits = await currentLimits(tx);
+        const [c] = await tx.select().from(cases).where(eq(cases.id, "case1"));
+        const volume = { customerActions90d, workspaceDailyCents };
+        const now = new Date();
+        return atVolume(tx, { ...limits, volume }, c.customerId, now, "USD");
+      });
+    expect(await past(2, 10201)).toBeNull();
+    expect(await past(1, 10201)).toMatchObject({ rule: "volume" });
+    expect(await past(2, 10200)).toMatchObject({ rule: "volume" });
   });
 
   test("another attempt acted first: it is done, not refused", async () => {

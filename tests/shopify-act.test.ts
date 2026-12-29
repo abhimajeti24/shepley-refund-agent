@@ -1265,7 +1265,7 @@ describe("a cancellation that a person approved", () => {
     });
   });
 
-  test("two cases cancel one order: the second is in doubt, and does not say that it was not Shepley", async () => {
+  test("two cases cancel one order: one is done, and the other in doubt without saying that it was not Shepley", async () => {
     const { s, asked } = await waiting();
     const other = await s.ticket();
     await copyFor(s.workspaceId, other);
@@ -1275,8 +1275,9 @@ describe("a cancellation that a person approved", () => {
     await s.later(second);
     s.it.held = [];
     await until(() => expect(s.order.cancelledAt).not.toBeNull());
-    expect(await s.send(asked)).toBe("done");
-    expect(await s.send(second)).toBe("in_doubt");
+    // Whichever job Shopify began first.
+    const ends = [await s.send(asked), await s.send(second)];
+    expect(ends.toSorted()).toEqual(["done", "in_doubt"]);
     expect(s.order.refunds).toHaveLength(1);
     expect(await rowsOfActions(s)).toHaveLength(2);
   });
