@@ -481,7 +481,7 @@ describe("once somebody may have done it", () => {
   };
   /** What takes the place of what was asked: it no longer fits at all. */
   const both = [{ lineId: "100702", quantity: 2 }];
-  const never: typeof each = [
+  const never: [...(typeof each)[number], string][] = [
     [
       "a replacement whose items were refunded since",
       { ...again, lines: both },
@@ -489,6 +489,7 @@ describe("once somebody may have done it", () => {
         byStaff(order, "23.33");
         byStaff(order, "46.66");
       },
+      "Wool hat has 0 left to settle, not 2. The rest was refunded or replaced before.",
     ],
     [
       "a label with another parcel on its way",
@@ -499,6 +500,7 @@ describe("once somebody may have done it", () => {
           deliveredAt: null,
         });
       },
+      "Not delivered, so there is nothing to send back.",
     ],
     [
       "store credit above what the order comes to now",
@@ -506,13 +508,14 @@ describe("once somebody may have done it", () => {
       (order) => {
         order.totalPriceSet = amount("3.00");
       },
+      "Amount must be between 1 and 300 cents for store_credit.",
     ],
   ];
 
   test.each([
     ...each,
     ...never,
-  ])("%s: put again after a change, it is no refusal and can be said to be done", async (_, p, doIt) => {
+  ])("%s: put again after a change, it is no refusal and can be said to be done", async (_, p, doIt, why = "") => {
     const s = await store(plain());
     await s.in((tx) => tx.update(cases).set({ replay: { turns: crew(p) } }));
     const detailOf = async (askId: string) => {
@@ -521,6 +524,7 @@ describe("once somebody may have done it", () => {
       return { ...found, hash: found.proposal.hash };
     };
     let facts: string[] = [];
+    const open = [{ kind: "damage", what: "Is it damaged?" }];
     const failed: unknown[] = [];
     /** The run waits for an answer whatever fails here. */
     const person = (work: (askId: string) => Promise<void>) =>
@@ -531,6 +535,11 @@ describe("once somebody may have done it", () => {
         }),
       );
     person(async (askId) => {
+      // A no to the next question must hold for what this one leaves open.
+      await owner.query("update asks set open = $2 where id = $1", [
+        askId,
+        JSON.stringify(open),
+      ]);
       const { hash, before } = await detailOf(askId);
       expect(before).toEqual([]);
       doIt(s.order);
@@ -555,6 +564,8 @@ describe("once somebody may have done it", () => {
       );
       expect(ask.found).toEqual(expect.arrayContaining(facts));
       expect(new Set(ask.found).size).toBe(ask.found.length);
+      if (why) expect(ask).toMatchObject({ open });
+      if (why) expect(ask.found.at(-1)).toBe(why);
       expect(notTaken).toBeNull();
       expect(before).toEqual([p.action]);
       expect(
@@ -581,6 +592,19 @@ describe("once somebody may have done it", () => {
     expect(verdict).toMatchObject({
       result: "ask",
       found: ["Order 1007 was edited after it was placed."],
+    });
+    await owner.query(
+      "update shop_orders set hidden = true where workspace_id = $1",
+      [s.workspaceId],
+    );
+    expect(
+      await s.in((tx) => gate(tx, s.caseId, id, new Date())),
+    ).toMatchObject({
+      result: "ask",
+      found: [
+        "Order 1007 was edited after it was placed.",
+        "The order is no longer among those Shopify shows me.",
+      ],
     });
     // Shepley itself still keeps away from it.
     const refund = await s.in((tx) =>
@@ -642,6 +666,80 @@ describe("once somebody may have done it", () => {
       await s.answer(asked.id, { choice: "approve", proposalHash: asked.hash }),
     ).toMatchObject({ why: "refused", problem: detail?.notTaken });
     expect((await s.look()).state).toBe("waiting");
+  });
+
+  test("what never fitted stays refused, also when it is put again", async () => {
+    const s = await store(plain());
+    const turns = crew({ ...again, lines: both });
+    await s.in((tx) => tx.update(cases).set({ replay: { turns } }));
+    const seen: string[] = [];
+    answers.push(
+      async (askId) => {
+        // The hats were settled right before the gate looked.
+        await owner.query("update asks set rule = 'refused' where id = $1", [
+          askId,
+        ]);
+        byStaff(s.order, "23.33");
+        byStaff(s.order, "46.66");
+        await s.copy();
+        const ask = await s.in((tx) => askDetail(tx, askId));
+        const hash = ask?.proposal?.hash ?? "";
+        seen.push(ask?.notTaken ?? "");
+        seen.push(
+          JSON.stringify(
+            await s.answer(askId, { choice: "approve", proposalHash: hash }),
+          ),
+        );
+      },
+      async (askId) => {
+        const ask = await s.in((tx) => askDetail(tx, askId));
+        // Nobody could say that it was done, so nobody is asked if they have.
+        seen.push(ask?.ask.rule ?? "", ...(ask?.before ?? []));
+        seen.push(ask?.ask.found.at(-1) ?? "");
+        await s.answer(askId, { choice: "take_over" });
+      },
+    );
+    expect(await caseFlow(s.workspaceId, s.caseId)).toBe("taken_over");
+    const why =
+      "Wool hat has 0 left to settle, not 2. The rest was refunded or replaced before.";
+    expect(seen).toEqual([
+      why,
+      JSON.stringify({ ok: false, why: "refused", problem: why }),
+      "refused",
+      why,
+    ]);
+  });
+
+  test("what somebody chose instead may be done, though no other question is about it", async () => {
+    const s = await store();
+    const first = await s.ask(refundHat);
+    await s.answer(first.id, {
+      choice: "change",
+      proposal: credit,
+      seenHash: first.hash,
+    });
+    const [chosen] = await s.in((tx) =>
+      tx.select().from(decisions).where(eq(decisions.askId, first.id)),
+    );
+    const next = await s.askAgain({
+      ...first,
+      proposalId: chosen.proposalId ?? "",
+    });
+    expect((await s.in((tx) => askDetail(tx, next.id)))?.before).toEqual([
+      "store_credit",
+    ]);
+  });
+
+  test("after a run that broke off, a label whose order went back on its way is taken", async () => {
+    const s = await store(plain());
+    const asked = await s.ask(label);
+    await owner.query("update asks set rule = 'broken' where id = $1", [
+      asked.id,
+    ]);
+    never[1][2](s.order);
+    await s.copy();
+    expect((await s.in((tx) => askDetail(tx, asked.id)))?.notTaken).toBeNull();
+    await s.yes(asked);
   });
 
   test("after a run that broke off, what they did to the order is no reason against it", async () => {

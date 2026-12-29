@@ -51,7 +51,7 @@ import { gate, UNREAD, warning } from "@/gate/gate";
 import { env } from "@/lib/env";
 import { logError } from "@/lib/log";
 import { recordUses } from "@/memory/answers";
-import { type CaseState, withItems } from "@/shop/actions";
+import type { CaseState } from "@/shop/actions";
 import { doneByHand } from "@/shop/by-hand";
 import { execute } from "@/shop/executor";
 import { siteStopped } from "@/shop/site-stop";
@@ -408,10 +408,10 @@ async function brokenStep(
       proposalId,
       rule: "broken",
       question: "I couldn't finish this one. What should happen?",
-      found: await withItems(tx, [
+      found: [
         ...(changes.length ? [orderChanged, ...changes] : []),
         ...notes.flatMap(({ data }) => noted(data as Note)),
-      ]),
+      ],
       wouldDo: p ? inWords(p, await storeOf(tx)) : "",
     };
   });
@@ -780,9 +780,6 @@ async function changedQuestion(
       ),
       open: asked.open ?? undefined,
     };
-  // What is in the way there is said once.
-  if (verdict.result === "ask" && store)
-    verdict.found = verdict.found?.filter((f) => !changes.includes(f));
   // What a person chose alone cites no clause, so the gate always asks about it.
   // Its reasons are meant for a draft. Here the change is the reason.
   const own = verdict.result === "ask" && (await byHand(tx, p));

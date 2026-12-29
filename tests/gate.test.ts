@@ -202,6 +202,14 @@ const rows: Row[] = [
     { result: "refuse", rule: "refused" },
   ],
   [
+    "in a sample shop, what is in the way refuses a return label too",
+    { action: "return_label", amountCents: null },
+    async (tx) => {
+      await tx.update(shopOrders).set({ misfit: ["edited"] });
+    },
+    { result: "refuse", rule: "refused" },
+  ],
+  [
     "a clause the policy does not have asks",
     { clauses: ["4.1", "9.9"] },
     null,
