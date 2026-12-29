@@ -1306,6 +1306,19 @@ describe("a cancellation that a person approved", () => {
     }
   });
 
+  test("staff open a return for it, which only the copy sees: it is not sent, nor sent again", async () => {
+    const { s, asked } = await waiting();
+    s.order.returnStatus = "IN_PROGRESS";
+    await s.copy();
+    expect(await s.send(asked)).toBe("changed");
+    await nothingSent(s, asked.proposalId);
+
+    const t = await unheard();
+    t.s.order.returnStatus = "IN_PROGRESS";
+    expect(await t.s.send(t.asked)).toBe("in_doubt");
+    expect(t.s.it.calls).not.toContain("Cancel");
+  });
+
   test("the parcel went out after a request that nobody heard of: not sent again, and in doubt", async () => {
     const { s, asked } = await unheard();
     sendParcel(s.order);
@@ -1996,8 +2009,10 @@ describe("while Shepley is stopped", () => {
     await stop(s, true);
     // Its job has not begun, so a look finds nothing. That is no "stopped",
     // which tells a person that nothing went out.
+    s.it.calls = [];
     if (word === "paused") expect(await s.send(asked)).toBe("paused");
     else await s.later(asked);
+    expect(s.it.calls).toEqual(["Cancellation"]);
     expect(s.it.cancels).toHaveLength(1);
     s.it.held = [];
     await until(() => expect(s.order.cancelledAt).not.toBeNull());
