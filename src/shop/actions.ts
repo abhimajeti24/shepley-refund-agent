@@ -11,16 +11,18 @@ import {
   shopOrders,
   shopProducts,
 } from "@/db/schema";
+import { actionNames, moneyInText } from "@/lib/format";
 import { misfitWords } from "@/shopify/order";
+import { doneByHand, impossible } from "./by-hand";
 import {
   leftOfLine,
   mostCents,
-  notLeft,
   ruledOut,
   takesAmount,
   takesLines,
 } from "./left";
 import { parseOrderNumber } from "./queries";
+import { currencyIn, currencyOf, storeOf } from "./store";
 
 export const Proposal = z.object({
   action: z.enum([
@@ -62,24 +64,8 @@ const refunds = alias(shopActions, "refunds");
  */
 export const countedOnce = sql`(${shopActions.kind} <> 'cancel_order' or (select coalesce(sum(${refunds.amountCents}), 0) from ${shopActions} as ${refunds} where ${refunds.orderId} = ${shopActions.orderId} and ${refunds.kind} = 'refund') < (select ${shopOrders.totalCents} from ${shopOrders} where ${shopOrders.id} = ${shopActions.orderId}))`;
 
-/**
- * `problem` is what the crew reads. Where that names a line by its number,
- * `said` is the same for a person.
- */
-type No = { ok: false; problem: string; said?: string };
-type Result = { ok: true } | No;
-const no = (problem: string, said?: string): No => ({
-  ok: false,
-  problem,
-  ...(said && { said }),
-});
-/**
- * What staff say that they do in Shopify themselves. `chosen`: it is no matter
- * what keeps Shepley from working on the order, which can be their own doing by
- * now. `asked`: nor whether it still fits, as they may have done it since it was
- * asked. Only what never fitted is refused then.
- */
-export type ByHand = false | "chosen" | "asked";
+type Result = { ok: true } | { ok: false; problem: string };
+const no = (problem: string) => ({ ok: false as const, problem });
 
 const productOfLine = and(
   eq(shopProducts.workspaceId, shopOrderLines.workspaceId),
@@ -119,7 +105,7 @@ export type CaseState = (typeof cases.$inferSelect)["state"];
 /** What carrying it out needs, once it is known to be possible. */
 export type Checked =
   | { ok: true; order: Order | null; lines: Map<string, number> }
-  | No;
+  | { ok: false; problem: string };
 
 /**
  * Refuses what any shop's own system would refuse, and does not judge the
@@ -131,9 +117,9 @@ export async function checkProposal(
   proposal: Proposal,
   /** The state the case must be in: waiting while a person decides. */
   expected: CaseState = "working",
-  byHand: ByHand = false,
+  aPersonsWord = false,
 ): Promise<Result> {
-  const checked = await examine(tx, caseId, proposal, expected, byHand);
+  const checked = await examine(tx, caseId, proposal, expected, aPersonsWord);
   return checked.ok ? { ok: true } : checked;
 }
 
@@ -146,7 +132,12 @@ export async function examine(
   caseId: string,
   proposal: Proposal,
   expected: CaseState = "working",
-  byHand: ByHand = false,
+  /**
+   * Whether it is a person who says it, or is about to be asked to. Of what the
+   * staff of a store do there themselves only the impossible is refused then:
+   * the rest can be their own doing by now.
+   */
+  aPersonsWord = false,
 ): Promise<Checked> {
   const [found] = await tx
     .select({ state: cases.state, customerId: cases.customerId })
@@ -189,36 +180,43 @@ export async function examine(
           )
           .for("update")
       : [];
+  const bought =
+    order && takesLines(action)
+      ? await tx
+          .select({
+            id: shopOrderLines.id,
+            quantity: shopOrderLines.quantity,
+            name: shopProducts.name,
+          })
+          .from(shopOrderLines)
+          .innerJoin(shopProducts, productOfLine)
+          .where(eq(shopOrderLines.orderId, order.id))
+      : [];
+  const store = aPersonsWord && doneByHand(action) && (await storeOf(tx));
+  if (store) {
+    const about = order ? { ...order, lines: bought } : null;
+    const never = impossible(proposal, about, currencyIn(store));
+    return never ? no(never) : { ok: true, order, lines };
+  }
   // A hidden one is gone from the store, or too old to be copied again.
-  if (!order || (order.hidden && !byHand))
-    return no(`No such order: ${orderNumber}.`);
-  if (order.misfit && !byHand)
-    return no(misfitWords[order.misfit[0]](order.number));
+  if (!order || order.hidden) return no(`No such order: ${orderNumber}.`);
+  if (order.misfit) return no(misfitWords[order.misfit[0]](order.number));
 
-  const never = byHand !== "asked" && ruledOut(order, action);
+  const never = ruledOut(order, action);
   if (never) return no(never);
 
   if (takesLines(action)) {
-    const bought = await tx
-      .select({
-        id: shopOrderLines.id,
-        quantity: shopOrderLines.quantity,
-        name: shopProducts.name,
-      })
-      .from(shopOrderLines)
-      .innerJoin(shopProducts, productOfLine)
-      .where(eq(shopOrderLines.orderId, order.id));
     const settled = await settledLines(tx, order.id);
     for (const { lineId, quantity } of proposal.lines) {
       const line = bought.find((l) => l.id === lineId);
-      const about = (words: string) =>
-        no(`Line ${lineId} ${words}`, `${line?.name ?? "An item"} ${words}`);
-      if (!line) return about(`is not in order ${orderNumber}.`);
-      if (quantity < 1) return about("needs a quantity above 0.");
+      if (!line) return no(`Line ${lineId} is not in order ${orderNumber}.`);
+      if (quantity < 1) return no(`Line ${lineId} needs a quantity above 0.`);
       const wanted = (lines.get(lineId) ?? 0) + quantity;
-      const left =
-        byHand === "asked" ? line.quantity : leftOfLine(order, line, settled);
-      if (wanted > left) return about(notLeft(left, wanted));
+      const left = leftOfLine(order, line, settled);
+      if (wanted > left)
+        return no(
+          `Line ${lineId} has ${left} left to settle, not ${wanted}. The rest was refunded or replaced before.`,
+        );
       lines.set(lineId, wanted);
     }
   }
@@ -233,22 +231,44 @@ export async function examine(
   return { ok: true, order, lines };
 }
 
-/** Texts that repeat what the crew was told of a line, with the item's name. */
-export async function withItems(tx: Tx, texts: string[]): Promise<string[]> {
+/**
+ * Texts for a person that repeat what the crew was told: with an item's name for
+ * the number of its line, money as money, and no name of ours for an action.
+ */
+export async function forPeople(tx: Tx, texts: string[]): Promise<string[]> {
   const line =
     /\bLine (\S+)(?= (?:has \d+ left to settle|is not in order|needs a quantity))/g;
+  const amount =
+    /\bAmount must be (between 1 and )?(\d+) cents(?: for \w+\.|(?=: cancelling))/g;
+  const part =
+    /\b(Extra|Missing) (amountCents|lines|orderNumber)(:| for) (\w+)/g;
   const ids = texts.flatMap((t) => [...t.matchAll(line)].map((m) => m[1]));
-  if (!ids.length) return texts;
-  const named = await tx
-    .select({ id: shopOrderLines.id, name: shopProducts.name })
-    .from(shopOrderLines)
-    .innerJoin(shopProducts, productOfLine)
-    .where(inArray(shopOrderLines.id, ids));
+  const named = ids.length
+    ? await tx
+        .select({ id: shopOrderLines.id, name: shopProducts.name })
+        .from(shopOrderLines)
+        .innerJoin(shopProducts, productOfLine)
+        .where(inArray(shopOrderLines.id, ids))
+    : [];
+  const currency = await currencyOf(tx);
+  const parts = { amountCents: "amount", lines: "items", orderNumber: "order" };
   return texts.map((t) =>
-    t.replace(
-      line,
-      (_, id) => named.find((n) => n.id === id)?.name ?? "An item",
-    ),
+    t
+      .replace(
+        line,
+        (_, id) => named.find((n) => n.id === id)?.name ?? "An item",
+      )
+      .replace(amount, (_, upTo, cents) => {
+        const money = moneyInText(Number(cents), currency);
+        return upTo
+          ? `The amount must be above zero and at most ${money}.`
+          : `The amount must be ${money}`;
+      })
+      .replace(
+        part,
+        (_, how, what: keyof typeof parts, then, action: Proposal["action"]) =>
+          `${how} ${parts[what]}${then} ${(actionNames[action] ?? action).toLowerCase()}`,
+      ),
   );
 }
 

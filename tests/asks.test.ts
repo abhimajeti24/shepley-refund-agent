@@ -799,7 +799,10 @@ describe.concurrent("answering an ask", () => {
   test("a change that is impossible, or no change at all, is refused", async () => {
     const { ws, p, ask } = await waiting();
     for (const [proposal, problem] of [
-      [{ ...refundHat, amountCents: 99_999 }, /^Amount/],
+      [
+        { ...refundHat, amountCents: 99_999 },
+        /^The amount must be above zero and at most \$102\.00\.$/,
+      ],
       [refundHat, /same/],
     ] as const)
       expect(
@@ -956,8 +959,16 @@ describe.concurrent("answering an ask", () => {
   });
 
   test.each<[string, Partial<Proposal>, RegExp]>([
-    ["more than is left", { amountCents: 10_201 }, /^Amount/],
-    ["nothing", { amountCents: 0 }, /^Amount/],
+    [
+      "more than is left",
+      { amountCents: 10_201 },
+      /^The amount must be above zero and at most \$102\.00\.$/,
+    ],
+    [
+      "nothing",
+      { amountCents: 0 },
+      /^The amount must be above zero and at most \$102\.00\.$/,
+    ],
     [
       "an item of another order",
       { lines: [{ lineId: "o2-hat", quantity: 1 }] },
@@ -973,7 +984,7 @@ describe.concurrent("answering an ask", () => {
       },
       /1 left to settle, not 2/,
     ],
-    ["no item", { lines: [] }, /^Missing lines/],
+    ["no item", { lines: [] }, /^Missing items/],
     [
       "another customer's order",
       { orderNumber: 10002, lines: [{ lineId: "o2-hat", quantity: 1 }] },
@@ -1474,6 +1485,7 @@ describe.concurrent("the asks screen", () => {
             misfit: [],
             hidden: false,
           },
+          inTheWay: [],
           lines: [
             {
               id: "o1-hat",

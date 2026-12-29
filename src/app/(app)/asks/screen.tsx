@@ -233,10 +233,9 @@ export async function AskView({
         heading={headingOf(detail)}
         byHand={detail.byHand}
         inStore={detail.inStore}
-        order={order}
+        order={order?.customer.id === detail.customerId ? order : null}
         before={detail.before}
-        beside={ask.rule === "not_closed"}
-        notTaken={detail.notTaken}
+        beside={detail.beside}
         wouldDo={ask.wouldDo}
         cited={cited}
         cardLast4={order ? order.cardLast4 : "on file"}

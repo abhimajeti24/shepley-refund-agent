@@ -13,11 +13,11 @@ import {
   copiedEarlier,
   expect,
   newEmail,
-  refusedByShop,
   signedInADayAgo,
   signInAsNewPerson,
   tabTo,
   test,
+  threeOf,
 } from "./fixtures";
 import { inspect } from "./inspect";
 import { refundAtShopify, type Told } from "./shopify-stand-in";
@@ -1129,9 +1129,11 @@ test.describe("what staff do in Shopify themselves, on a phone, by keyboard alon
   }) => {
     test.setTimeout(120_000);
     const store = await storeWithApp();
-    await shopify(`told/${store}`, { orders: [lately()] });
+    const order = lately();
+    await shopify(`told/${store}`, { orders: [order] });
     await atForm(page, store);
     await openCase(page);
+    const caseId = page.url().split("/").at(-1) ?? "";
     await page.goto("/asks");
     await expect(main(page)).toContainText("1 waiting", { timeout: 30_000 });
     await openAsk(page);
@@ -1158,6 +1160,30 @@ test.describe("what staff do in Shopify themselves, on a phone, by keyboard alon
       `Make the return label in Shopify first. ${THEN}`,
     );
     await inspect(page, "finishing with a return label");
+
+    // While they are at it, both hats are refunded and the parcel moves again.
+    const lines = [{ lineId: "100702", quantity: 2 }];
+    order.displayFinancialStatus = "PARTIALLY_REFUNDED";
+    order.totalRefundedSet = amount("46.66");
+    Object.assign(order.fulfillments[0], {
+      displayStatus: "IN_TRANSIT",
+      deliveredAt: null,
+    });
+    const refunds = [refundAtShopify(900, "46.66", ["SUCCESS"], lines)];
+    await shopify(`told/${store}`, {
+      orders: [{ ...order, refunds } as object] as Told["orders"],
+    });
+    await copiedEarlier(caseId);
+    await expect(done).toHaveAccessibleDescription(
+      `Look at this first: The order does not show as delivered. Refunded or sent again before: 2 of Wool hat. Make the return label in Shopify first, if you haven't yet. ${THEN}`,
+      { timeout: 30_000 },
+    );
+    const hats = main(page).getByLabel("Wool hat", { exact: true });
+    await expect(hats).toHaveValue("1");
+    await expect(hats).toHaveAccessibleDescription(
+      "$23.33 each, 2 bought, 2 refunded or sent again before",
+    );
+    await inspect(page, "finishing what the order shows already");
     await page.keyboard.press("Control+Enter");
     await expect(done).toBeFocused();
     await page.keyboard.press("Space");
@@ -1207,18 +1233,25 @@ test.describe("what staff do in Shopify themselves, on a phone, by keyboard alon
     const RETURNING = "A return is under way for order 1007.";
     await expect(main(page)).toContainText(RETURNING, { timeout: 30_000 });
 
-    // Another reply passes as a yes does. Another action has nothing left.
+    // It is told before the button that this may be done, and by whom it can be.
     const done = button(page, "Done in Shopify");
-    const GONE =
-      "Wool hat has 0 left to settle, not 2. The rest was refunded or replaced before.";
-    await button(page, "Change").click();
-    await field(page, "Reply").fill("Two hats are in the mail.");
+    const SETTLED = "Refunded or sent again before: 2 of Wool hat.";
+    const MAYBE = `in Shopify first, if you haven't yet. ${THEN}`;
+    const looked = `Look at this first: ${RETURNING} ${SETTLED}`;
     await expect(done).toHaveAccessibleDescription(
-      `Send it again in Shopify first. ${THEN}`,
+      `${looked} Send it again ${MAYBE}`,
     );
+    await inspect(page, "a replacement that may have been sent");
+    await button(page, "Change").click();
     await main(page).getByLabel("Action").selectOption("return_label");
-    await expect(done).toHaveAccessibleDescription(GONE);
-    await inspect(page, "a label for what is settled already");
+    await expect(done).toHaveAccessibleDescription(
+      `${looked} Make the return label ${MAYBE}`,
+    );
+    await main(page).getByLabel("Action").selectOption("store_credit");
+    await field(page, "Amount").fill("5");
+    await expect(done).toHaveAccessibleDescription(
+      `Look at this first: ${RETURNING} $46.66 was refunded before. Give $5.00 in store credit ${MAYBE}`,
+    );
 
     // A colleague would rather only write, and the question is put again.
     await main(page).getByLabel("Action").selectOption("reply_only");
@@ -1235,14 +1268,13 @@ test.describe("what staff do in Shopify themselves, on a phone, by keyboard alon
     await expect(main(page)).toContainText(RETURNING);
     await expect(main(page)).not.toContainText("The shop would refuse this");
     await expect(done).toHaveAccessibleDescription(
-      `Send it again in Shopify first, if you haven't yet. ${THEN}`,
+      `${looked} Send it again ${MAYBE}`,
     );
-    await inspect(page, "a replacement that was put again");
     // Beside something that may be open, the press may not close the case.
     await askedFor(page.url().split("/").at(-1) ?? "", "not_closed");
     await page.reload();
     await expect(done).toHaveAccessibleDescription(
-      "Send it again in Shopify first, if you haven't yet. Then press this. Once nothing else of the case is open, it closes the case and releases the reply.",
+      `${looked} Send it again in Shopify first, if you haven't yet. Then press this. Once nothing else of the case is open, it closes the case and releases the reply.`,
     );
     const late = await page.context().newPage();
     await late.goto(page.url());
@@ -1263,7 +1295,7 @@ test.describe("what staff do in Shopify themselves, on a phone, by keyboard alon
     );
   });
 
-  test("nobody is sent there for what would then be refused", async ({
+  test("nobody is sent there for what cannot be, and a parcel on its way is only told", async ({
     page,
     request,
   }) => {
@@ -1287,34 +1319,32 @@ test.describe("what staff do in Shopify themselves, on a phone, by keyboard alon
     });
     await page.goto("/asks");
     await expect(main(page)).toContainText("1 waiting", { timeout: 30_000 });
-    // The parcel turns out to be on its way still, before the gate looks.
+    // The parcel turns out to be on its way still.
     Object.assign(order.fulfillments[0], {
       displayStatus: "IN_TRANSIT",
       deliveredAt: null,
     });
     await shopify(`told/${store}`, { orders: [order] });
-    await refusedByShop(caseId);
     await copiedEarlier(caseId);
-    await page.reload();
     await openAsk(page);
-    await expect(main(page)).toContainText(
-      "The shop would refuse this. What should happen?",
-    );
     const done = button(page, "Done in Shopify");
+    await expect(done).toHaveAccessibleDescription(
+      `Look at this first: The order does not show as delivered. Make the return label in Shopify first, if you haven't yet. ${THEN}`,
+      { timeout: 30_000 },
+    );
+
+    // More hats than were bought: there is nothing to press.
+    await threeOf(caseId);
+    await page.reload();
+    const THREE = "Order 1007 has 2 of Wool hat, not 3.";
+    await expect(main(page).getByText(THREE)).toBeVisible();
     await expect(button(page, "Take over")).toBeVisible();
     await expect(done).toHaveCount(0);
     await expect(main(page).getByText(THEN)).toHaveCount(0);
-    await expect(
-      main(page).getByText("Not delivered, so there is nothing to send back."),
-    ).toBeVisible();
-    await inspect(page, "a label that the shop refuses");
+    await inspect(page, "a label that cannot have been made");
 
-    // Another reply does not make the order arrive. Another action can be done.
+    // Another action can be done.
     await button(page, "Change").click();
-    await field(page, "Reply").fill("Your label is on its way.");
-    await expect(done).toHaveAccessibleDescription(
-      "Not delivered, so there is nothing to send back.",
-    );
     await main(page).getByLabel("Action").selectOption("store_credit");
     await field(page, "Amount").fill("5");
     await expect(done).toHaveAccessibleDescription(

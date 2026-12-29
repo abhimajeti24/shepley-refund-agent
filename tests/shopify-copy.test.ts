@@ -28,6 +28,7 @@ import {
   saveProposal,
   settledLines,
 } from "@/shop/actions";
+import { possible } from "@/shop/left";
 import { removed } from "@/shopify/access";
 import { ShopifyDenied, ShopifyDown, ShopifyGone } from "@/shopify/calls";
 import { copyFor } from "@/shopify/copy";
@@ -940,7 +941,7 @@ describe("what reads the copied orders", () => {
   const check = (s: { workspaceId: string; caseId: string }, p: Proposal) =>
     withWorkspace(s.workspaceId, (tx) => checkProposal(tx, s.caseId, p));
 
-  test("a hidden order is none to the crew, to the shop's rules and to who chooses one", async () => {
+  test("a hidden order is none to the crew and to the shop's rules, and stands last for who chooses one", async () => {
     const [one, two] = [orderAtShopify(1007), orderAtShopify(1008)];
     const s = await store(one, two);
     await s.copy();
@@ -959,10 +960,22 @@ describe("what reads the copied orders", () => {
           .update(cases)
           .set({ state: "working" })
           .where(eq(cases.id, s.caseId));
-        return detail?.noOrder ?? detail?.orders.map((o) => o.number);
+        return {
+          noOrder: detail?.noOrder,
+          orders: detail?.orders.map((o) => [o.number, o.facts.hidden]),
+          // Of all that Shepley does itself, nothing can be about it.
+          refund: detail?.orders.filter((o) => possible(o, "refund")).length,
+        };
       });
     expect(await check(s, refundHat)).toEqual({ ok: true });
-    expect(await chosen()).toEqual([1008, 1007]);
+    expect(await chosen()).toEqual({
+      noOrder: null,
+      orders: [
+        [1008, false],
+        [1007, false],
+      ],
+      refund: 2,
+    });
     s.it.orders = [two];
     await s.copy();
     const { orders } = await tool(s.workspaceId, s.caseId, "list_orders");
@@ -975,12 +988,24 @@ describe("what reads the copied orders", () => {
       problem: "No such order: 1007.",
     });
     expect(await check(s, reply)).toEqual({ ok: true });
-    expect(await chosen()).toEqual([1008]);
+    expect(await chosen()).toEqual({
+      noOrder: null,
+      orders: [
+        [1008, false],
+        [1007, true],
+      ],
+      refund: 1,
+    });
     s.it.orders = [];
     await s.copy();
-    expect(await chosen()).toBe(
-      "Shopify shows no order of this customer from the last 60 days.",
-    );
+    expect(await chosen()).toEqual({
+      noOrder: "Shopify shows no order of this customer from the last 60 days.",
+      orders: [
+        [1008, true],
+        [1007, true],
+      ],
+      refund: 0,
+    });
   });
 
   test("on an order that does not fit only a reply is possible, and the first reason is told", async () => {

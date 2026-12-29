@@ -26,9 +26,9 @@ const actions = [
 
 /** The sample shop sells in dollars. */
 const read = (filled: Filled, orders: OwnOrder[]) =>
-  readIn(filled, orders, "USD");
+  readIn(filled, orders, "USD", false);
 const filledFrom = (p: Proposal, orders: OwnOrder[]) =>
-  filledFromIn(p, orders, "USD");
+  filledFromIn(p, orders, "USD", false);
 
 /** A shop with an ask nobody drafted anything for, and what the form is given. */
 async function asked(setup: Setup, before?: (tx: Tx, ws: string) => unknown) {
@@ -146,6 +146,7 @@ describe("what the form makes of what is typed", () => {
       storeCreditCents: 0,
       returnLabels: 0,
     },
+    inTheWay: [],
     lines: [
       { id: "stove", name: "Stove", quantity: 2, left: 2, paidCents: 3900 },
       { id: "hat", name: "Hat", quantity: 1, left: 1, paidCents: 2400 },

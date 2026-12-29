@@ -22,7 +22,6 @@ import {
   type Facts,
   factsAllowed,
   factsOf,
-  notTaken,
   openAsk,
   ordersUnknown,
 } from "@/asks/asks";
@@ -719,18 +718,11 @@ async function askAgainStep(
   const { proposalId } = question;
   if (!proposalId) return question;
   return withWorkspace(workspaceId, async (tx) => {
-    const [asked] = await tx
-      .select({ facts: asks.facts, rule: asks.rule, open: asks.open })
+    const [{ facts }] = await tx
+      .select({ facts: asks.facts })
       .from(asks)
       .where(eq(asks.id, askId));
-    return changedQuestion(
-      tx,
-      caseId,
-      proposalId,
-      asked.facts,
-      "waiting",
-      asked,
-    );
+    return changedQuestion(tx, caseId, proposalId, facts, "waiting");
   });
 }
 
@@ -755,8 +747,6 @@ async function changedQuestion(
   proposalId: string,
   facts: unknown,
   state: CaseState,
-  /** The ask that this takes the place of. */
-  asked?: Pick<typeof asks.$inferSelect, "rule" | "open">,
 ): Promise<Question> {
   const [p] = await tx
     .select()
@@ -764,25 +754,6 @@ async function changedQuestion(
     .where(eq(proposals.id, proposalId));
   const changes = await changedSince(tx, caseId, facts, p.orderNumber);
   const verdict = await gate(tx, caseId, proposalId, new Date(), state);
-  const store = await storeOf(tx);
-  // Staff could say that they did it, and may have. Then it is no refusal that
-  // it no longer fits, but one more thing that is so now.
-  if (
-    verdict.result === "refuse" &&
-    asked &&
-    store &&
-    doneByHand(p.action) &&
-    (await notTaken(tx, { caseId, rule: asked.rule }, p, state)) === null
-  )
-    return {
-      ...questionFor(
-        p,
-        { result: "act" },
-        [orderChanged, ...changes, verdict.why],
-        store,
-      ),
-      open: asked.open ?? undefined,
-    };
   // What a person chose alone cites no clause, so the gate always asks about it.
   // Its reasons are meant for a draft. Here the change is the reason.
   const own = verdict.result === "ask" && (await byHand(tx, p));
@@ -790,7 +761,7 @@ async function changedQuestion(
     p,
     own ? { result: "act" } : verdict,
     [orderChanged, ...changes],
-    store,
+    await storeOf(tx),
   );
   // What the policy leaves open is kept all the same: a no here must hold for it.
   return own ? { ...question, open: verdict.open } : question;

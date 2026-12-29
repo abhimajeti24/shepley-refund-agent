@@ -23,8 +23,8 @@ import {
   type Facts,
   factsByOrder,
   factsOf,
+  inTheWay,
   neverCopied,
-  notTaken,
   onlyAPerson,
   saidDone,
 } from "./asks";
@@ -84,6 +84,8 @@ export type OwnOrder = {
   refundedCents: number;
   /** Sent back with the choice, so the server sees whether they still hold. */
   facts: Facts;
+  /** What keeps Shepley itself from working on it, in sentences. */
+  inTheWay: string[];
   lines: {
     id: string;
     name: string;
@@ -97,7 +99,8 @@ export type OwnOrder = {
 
 /**
  * At most 20 orders of one customer: the one `chosen` before, those `text`
- * names, then the newest.
+ * names, then the newest. Those that Shopify shows no more come last: only what
+ * staff do there themselves can be about one.
  */
 async function ownOrders(
   tx: Tx,
@@ -109,11 +112,10 @@ async function ownOrders(
   const orders = await tx
     .select()
     .from(shopOrders)
-    .where(
-      and(eq(shopOrders.customerId, customerId), eq(shopOrders.hidden, false)),
-    )
+    .where(eq(shopOrders.customerId, customerId))
     .orderBy(
       ...(chosen === null ? [] : [desc(eq(shopOrders.number, chosen))]),
+      asc(shopOrders.hidden),
       // Without a number this is the constant false, which Postgres cannot sort by.
       ...(named.length ? [desc(inArray(shopOrders.number, named))] : []),
       desc(shopOrders.number),
@@ -150,6 +152,7 @@ async function ownOrders(
       totalCents: order.totalCents,
       refundedCents: order.refundedCents,
       facts,
+      inTheWay: inTheWay(order.number, facts),
       lines: lines
         .filter((l) => l.orderId === order.id)
         .map(({ orderId: _, ...l }) => ({
@@ -254,18 +257,11 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
   const about =
     proposal?.orderNumber ?? (ask.facts as Facts | null)?.orderNumber ?? null;
   const found = about === null ? null : await getOrder(tx, about);
-  const settled = found
-    ? new Map(
-        Object.entries((await factsOf(tx, ask.caseId, found.number)).settled),
-      )
-    : null;
-  const order = found && {
+  const facts = found && (await factsOf(tx, ask.caseId, found.number));
+  const order = facts && {
     ...found,
-    /** With how many of each earlier refunds and replacements left. */
-    lines: found.lines.map((l) => ({
-      ...l,
-      left: leftOfLine(found, l, settled ?? new Map()),
-    })),
+    facts,
+    inTheWay: inTheWay(found.number, facts),
   };
   const cited = proposal
     ? citedWords(proposal.clauses, await bookOf(tx, ask.caseId))
@@ -304,7 +300,8 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
     /** Whether an answer or a no would be read by nobody. */
     onlyAPerson: await onlyAPerson(tx, ask.caseId),
     orders,
-    noOrder: canFinish && !orders.length ? await none() : null,
+    noOrder:
+      canFinish && orders.every((o) => o.facts.hidden) ? await none() : null,
     /** Whether Shopify may not have been asked about who wrote. */
     unasked,
     order,
@@ -312,13 +309,14 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
     currency: currencyIn(store),
     /** Whether it is about a connected store, where staff do some things themselves. */
     inStore: store !== null,
-    /** Why staff's word that they did this there is not taken, while it waits. */
-    notTaken:
-      open && store && proposal && doneByHand(proposal.action)
-        ? await notTaken(tx, ask, proposal)
-        : null,
     /** What staff may have done there for this case before this was asked. */
     before: store ? await mayBeDone(tx, ask) : [],
+    /** Whether something else of the case may be open, which keeps it open too. */
+    beside:
+      (await tx.$count(
+        asks,
+        and(eq(asks.caseId, ask.caseId), eq(asks.rule, "not_closed")),
+      )) > 0,
     /**
      * What is not as it was when this was asked, while it waits. Null in a sample
      * shop, where only Shepley changes an order.

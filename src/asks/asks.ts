@@ -25,8 +25,8 @@ import { moneyInText } from "@/lib/format";
 import type { OpenQuestion } from "@/memory/questions";
 import { stopAnswersFrom } from "@/memory/save";
 import {
-  type CaseState,
   checkProposal,
+  forPeople,
   hashProposal,
   Proposal,
   saveProposal,
@@ -397,6 +397,12 @@ async function differences(
   return changes;
 }
 
+/** What keeps Shepley itself from working on an order, in sentences. */
+export const inTheWay = (order: number, { misfit, hidden }: Facts) => [
+  ...(misfit ?? []).map((m) => misfitWords[m as Misfit](order)),
+  ...(hidden ? [NOT_SHOWN] : []),
+];
+
 /** Whether staff of a connected store do this there with their own hands. */
 const byStaffOf = async (tx: Tx, action: Proposal["action"] | undefined) =>
   action !== undefined && doneByHand(action) && (await storeOf(tx)) !== null;
@@ -414,29 +420,6 @@ export async function saidDone(
   return byStaffOf(tx, p?.action);
 }
 
-/**
- * Why a person's word that they did what this ask is about is not taken, or null.
- * What fitted when it was asked is: they may have done it since, and that can be
- * why it no longer fits. What the shop refused then never fitted, and nobody may
- * have looked at what a broken run was at.
- */
-export async function notTaken(
-  tx: Tx,
-  ask: { caseId: string; rule: string },
-  p: Proposal,
-  expected: CaseState = "waiting",
-): Promise<string | null> {
-  if (ask.rule !== "refused" && ask.rule !== "broken") return null;
-  const check = await checkProposal(
-    tx,
-    ask.caseId,
-    p,
-    expected,
-    ask.rule === "broken" ? "asked" : "chosen",
-  );
-  return check.ok ? null : (check.said ?? check.problem);
-}
-
 /** The latest question about a case. An older one was put again. */
 async function newestAsk(tx: Tx, caseId: string): Promise<string | undefined> {
   const [newest] = await tx
@@ -451,9 +434,9 @@ async function newestAsk(tx: Tx, caseId: string): Promise<string | undefined> {
 /**
  * Stores a person's answer to an ask. The first answer wins: the case row is
  * the lock, so a second answer waits, then learns who answered first. An
- * approval passes over the gate's rules but never over checkProposal, unless
- * staff of a store say that they did it in Shopify themselves. That has changed
- * the order, so it is not compared, and it cannot be undone by a refusal here.
+ * approval passes over the gate's rules but never over checkProposal. Where
+ * staff of a store say that they did it in Shopify themselves, that has changed
+ * the order, so it is not compared, and only the impossible is refused.
  */
 export async function decide(
   tx: Tx,
@@ -516,33 +499,21 @@ export async function decide(
           original?.orderNumber ?? null,
         );
     if (changes.length) return { ok: false, why: "facts_changed", changes };
-    /** Why it cannot be said yes to. `asked`: staff did what the ask is about. */
-    const wrong = async (p: Proposal, asked: boolean) => {
-      if (!p.reply.trim()) return "Missing reply.";
-      if (asked) return notTaken(tx, ask, p);
-      const check = await checkProposal(
-        tx,
-        ask.caseId,
-        p,
-        "waiting",
-        byStaff && "chosen",
-      );
-      return check.ok ? null : (check.said ?? check.problem);
+    /** Why it cannot be said yes to, or null. */
+    const wrong = async (p: Proposal) => {
+      const { caseId } = ask;
+      const check = await checkProposal(tx, caseId, p, "waiting", true);
+      return check.ok ? null : (await forPeople(tx, [check.problem]))[0];
     };
     if (c.choice === "approve") {
       if (!original)
         return refused("Nothing was proposed, so there is nothing to approve.");
-      const problem = await wrong(original, byStaff);
+      const problem = await wrong(original);
       if (problem) return refused(problem);
       chosen = original;
       orderWas = ask.facts;
     } else {
-      // With another reply alone it is what was asked, and may be done by now.
-      const same =
-        original !== undefined &&
-        hashProposal({ ...c.proposal, reply: original.reply }) ===
-          original.hash;
-      const problem = await wrong(c.proposal, byStaff && same);
+      const problem = await wrong(c.proposal);
       if (problem) return refused(problem);
       // The check looks no further at a reply. Where only people chose, the
       // order would be shown as this case's own, and it may be someone else's.

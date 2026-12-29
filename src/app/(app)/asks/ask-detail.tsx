@@ -11,14 +11,13 @@ import { Button } from "@/components/button";
 import { actionNames, centsIn, didWhat, money, passesOn } from "@/lib/format";
 import type { After } from "@/memory/save";
 import type { Proposal } from "@/shop/actions";
-import { doneByHand, firstInShopify } from "@/shop/by-hand";
 import {
-  mostCents,
-  notLeft,
-  ruledOut,
-  takesAmount,
-  takesLines,
-} from "@/shop/left";
+  doneByHand,
+  firstInShopify,
+  impossible,
+  warnings,
+} from "@/shop/by-hand";
+import { takesAmount, takesLines } from "@/shop/left";
 import type { Currency } from "@/shop/store";
 import { SavePanel } from "../answers/answer-form";
 import { ifLost, noReply } from "../answers/buttons";
@@ -69,43 +68,6 @@ function inWords(p: Proposal, cardLast4: string | null, currency: Currency) {
     cancel_order: `Cancel ${order} and refund ${amount}`,
     reply_only: "Reply without changing anything",
   }[p.action];
-}
-
-type DoneOrder = Pick<OwnOrder, "status" | "totalCents" | "refundedCents"> & {
-  lines: Pick<OwnOrder["lines"][number], "id" | "name" | "left">[];
-};
-
-/**
- * What a person reads above "Done in Shopify", before they go and do it. What
- * the server would refuse after that is said here instead.
- */
-function beforeDone(
-  p: Proposal,
-  /** The order that it is chosen anew for. What was asked is not held to its own. */
-  order: DoneOrder | null,
-  { filled, ...said }: { filled: boolean; again: boolean; beside: boolean },
-  currency: Currency,
-) {
-  if (!doneByHand(p.action)) return null;
-  const most = order && mostCents(order, p.action);
-  if (most !== null && (p.amountCents ?? 0) > most)
-    return `At most ${money(most, currency)} can be given, which is what the order cost.`;
-  if (!filled)
-    return "Fill this in first. Then do it in Shopify and press this.";
-  const never = order && ruledOut(order, p.action);
-  if (never) return never;
-  for (const line of order?.lines ?? []) {
-    const wanted = p.lines
-      .filter((l) => l.lineId === line.id)
-      .reduce((sum, l) => sum + l.quantity, 0);
-    if (wanted > line.left) return `${line.name} ${notLeft(line.left, wanted)}`;
-  }
-  return firstInShopify(
-    p.action,
-    amountOf(p, currency),
-    said.again,
-    said.beside,
-  );
 }
 
 function going(
@@ -159,7 +121,6 @@ export function Decide({
   order,
   before,
   beside,
-  notTaken,
   wouldDo,
   cited,
   cardLast4,
@@ -182,14 +143,12 @@ export function Decide({
   byHand: boolean;
   /** Of a connected store, where staff do some things in Shopify themselves. */
   inStore: boolean;
-  /** The one it is about. */
-  order: DoneOrder | null;
+  /** The one it is about, if it is the customer's. */
+  order: Parameters<typeof warnings>[1] | null;
   /** What staff may have done in Shopify for this case before this was asked. */
   before: Action[];
   /** Something else of the case may be open, which would keep it open. */
   beside: boolean;
-  /** Why it is not taken that staff did the proposal as it is, or null. */
-  notTaken: string | null;
   wouldDo: string;
   /** The clauses the proposal rests on, each with its words. */
   cited: string[];
@@ -233,7 +192,9 @@ export function Decide({
   const [filled, setFilled] = useState(
     () =>
       kept ??
-      (byHand && proposal ? filledFrom(proposal, orders, currency) : notFilled),
+      (byHand && proposal
+        ? filledFrom(proposal, orders, currency, inStore)
+        : notFilled),
   );
   const [tried, setTried] = useState(false);
   const why = useRef<HTMLTextAreaElement>(null);
@@ -255,7 +216,7 @@ export function Decide({
   };
   /** Nobody drafted anything, and a person fills it in, or does so again. */
   const finishing = mode === "change" && (!proposal || byHand) && !closed;
-  const finish = read(filled, orders, currency);
+  const finish = read(filled, orders, currency, inStore);
   const shown: Proposal | null = finishing
     ? finish.proposal
     : mode === "change" && edited
@@ -271,29 +232,35 @@ export function Decide({
           reply !== proposal.reply));
 
   const byStaff = inStore && shown !== null && doneByHand(shown.action);
-  /** What was asked, but for its reply at most. It may be done by now. */
-  const asked =
-    proposal !== null &&
-    shown !== null &&
-    sameProposal({ ...shown, reply: proposal.reply }, proposal);
+  const about = finishing ? finish.order : order;
+  const incomplete = finishing
+    ? Object.keys(finish.problems).length > 0
+    : !shown?.reply.trim() ||
+      (takesAmount(shown.action) && shown.amountCents === null);
+  // In the form an order that is still to be chosen is only not filled in.
+  const never =
+    byStaff && (about || !finishing)
+      ? impossible(shown, about, currency)
+      : null;
+  const warned =
+    byStaff && about && !never && !incomplete
+      ? warnings(shown, about, currency)
+      : [];
+  /** What is read above "Done in Shopify", before anyone goes and does it. */
   const first =
     byStaff &&
-    ((asked && notTaken) ||
-      beforeDone(
-        shown,
-        finishing ? finish.order : asked ? null : order,
-        {
-          filled: finishing
-            ? !Object.keys(finish.problems).length
-            : reply.trim() !== "" &&
-              (!takesAmount(shown.action) || shown.amountCents !== null),
-          again: before.includes(shown.action),
-          beside,
-        },
-        currency,
-      ));
+    doneByHand(shown.action) &&
+    (never ??
+      (incomplete
+        ? "Fill this in first. Then do it in Shopify and press this."
+        : firstInShopify(
+            shown.action,
+            amountOf(shown, currency),
+            warned.length > 0 || before.includes(shown.action),
+            beside,
+          )));
   // Nobody is sent to Shopify for what would then be refused here.
-  const offered = shown !== null && !(byStaff && notTaken && !changed);
+  const offered = shown !== null && !(never && !changed);
 
   /** The decision when it was taken. Otherwise says why not. */
   function result(r: Awaited<ReturnType<typeof decideAction>>) {
@@ -425,6 +392,7 @@ export function Decide({
               orders={orders}
               noOrder={noOrder}
               currency={currency}
+              inStore={inStore}
               arrived={arrived}
               tried={tried}
             />
@@ -562,12 +530,22 @@ export function Decide({
             ) : (
               <>
                 {first && (
-                  <p
+                  <div
                     id={`${ids}-first`}
                     className="mb-4 max-w-prose tabular-nums"
                   >
-                    {first}
-                  </p>
+                    {warned.length > 0 && (
+                      <>
+                        <p className="font-semibold">Look at this first:</p>
+                        <ul className="mt-1 mb-3 list-disc pl-5">
+                          {warned.map((w) => (
+                            <li key={w}>{w}</li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
+                    <p>{first}</p>
+                  </div>
                 )}
                 <div className="flex flex-wrap items-center gap-3">
                   {offered && (

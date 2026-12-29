@@ -294,11 +294,10 @@ export const askedAgain = (caseId: string) =>
     [caseId],
   );
 
-/** Makes a case's one ask what the gate asks when the shop refuses the draft. */
-export const refusedByShop = (caseId: string) =>
+/** Makes a case's one draft one about three of its item. */
+export const threeOf = (caseId: string) =>
   changeOne(
-    `update asks set rule = 'refused',
-       question = 'The shop would refuse this. What should happen?'
+    `update proposals set lines = jsonb_set(lines, '{0,quantity}', '3')
      where case_id = $1`,
     [caseId],
   );

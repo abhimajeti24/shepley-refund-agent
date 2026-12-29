@@ -296,6 +296,7 @@ async function screens(currency: Currency) {
       arrived: null,
       tried: true,
       currency,
+      inStore: true,
     });
   const tooMuch = { quantities: { "o1-stove": 1 }, amount: "99999999.99" };
   const draft = await inShop((tx) =>
@@ -330,6 +331,7 @@ async function screens(currency: Currency) {
         { ...filled, amount: "2000000" },
         orders,
         currency,
+        true,
       );
       return amountsIn(problems.amount);
     }),

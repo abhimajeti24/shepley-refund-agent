@@ -13,6 +13,7 @@ import {
   statusWords,
 } from "@/lib/format";
 import type { Proposal } from "@/shop/actions";
+import { doneByHand } from "@/shop/by-hand";
 import {
   mostCents,
   possible,
@@ -67,14 +68,20 @@ const chosenOf = (filled: Filled, orders: OwnOrder[]) =>
  * was chosen: the server compares them, so an item that is gone here since does
  * not leave the amount and the reply behind. `changed` when there are none.
  */
-export function read(filled: Filled, orders: OwnOrder[], currency: Currency) {
+export function read(
+  filled: Filled,
+  orders: OwnOrder[],
+  currency: Currency,
+  inStore: boolean,
+) {
   const { action, reply } = filled;
+  const byStaff = inStore && doneByHand(action);
   // A reply names no order, whatever was chosen before.
   const chosen = action !== "reply_only" && chosenOf(filled, orders);
-  const order = chosen && possible(chosen, action) ? chosen : null;
+  const order = chosen && possible(chosen, action, byStaff) ? chosen : null;
   const changed = order !== null && !filled.facts;
   const items = (order && takesLines(action) ? order.lines : [])
-    .map((l) => ({ ...l, many: manyOf(filled, l) }))
+    .map((l) => ({ ...l, many: manyOf(filled, l, byStaff) }))
     .filter((l) => l.many > 0);
   const paid = items.reduce((sum, l) => sum + l.many * l.paidCents, 0);
   const most = order ? mostCents(order, action) : 0;
@@ -143,7 +150,9 @@ export function filledFrom(
   p: Proposal,
   orders: OwnOrder[],
   currency: Currency,
+  inStore: boolean,
 ): Filled {
+  const readIt = (f: Filled) => read(f, orders, currency, inStore).proposal;
   const follows: Filled = {
     action: p.action,
     order: p.orderNumber,
@@ -154,17 +163,23 @@ export function filledFrom(
     reply: p.reply,
   };
   const filled =
-    p.amountCents === read(follows, orders, currency).proposal.amountCents
+    p.amountCents === readIt(follows).amountCents
       ? follows
       : { ...follows, amount: ((p.amountCents ?? 0) / 100).toFixed(2) };
   const now = chosenOf(filled, orders);
   // What no longer fits its order is not dropped without a word.
-  return now && sameProposal(read(filled, orders, currency).proposal, p)
+  return now && sameProposal(readIt(filled), p)
     ? { ...filled, facts: now.facts }
     : filled;
 }
-const manyOf = ({ quantities }: Filled, l: OwnOrder["lines"][number]) =>
-  Math.min(quantities[l.id] ?? 0, l.left);
+/** How many can be chosen: of what staff do themselves, all that were bought. */
+const mostOf = (l: OwnOrder["lines"][number], byStaff: boolean) =>
+  byStaff ? l.quantity : l.left;
+const manyOf = (
+  { quantities }: Filled,
+  l: OwnOrder["lines"][number],
+  byStaff: boolean,
+) => Math.min(quantities[l.id] ?? 0, mostOf(l, byStaff));
 
 const list = new Intl.ListFormat("en-GB");
 /** Said once, beside an order that is not as it was when it was chosen. */
@@ -202,6 +217,7 @@ export function FinishForm({
   orders,
   noOrder,
   currency,
+  inStore,
   arrived,
   tried,
 }: {
@@ -213,12 +229,14 @@ export function FinishForm({
   /** Why there is no order to choose, if there is none. */
   noOrder: string | null;
   currency: Currency;
+  inStore: boolean;
   arrived: Arrival;
   /** Whether it was sent once, so that what is wrong is said. */
   tried: boolean;
 }) {
   const { action } = filled;
-  const now = read(filled, orders, currency);
+  const byStaff = inStore && doneByHand(action);
+  const now = read(filled, orders, currency, inStore);
   const { order, amount } = now;
   const problems = tried ? now.problems : {};
   const said =
@@ -244,9 +262,11 @@ export function FinishForm({
         >
           {(Object.keys(actionNames) as Action[]).map((a) => {
             if (a === "reply_only") return option(a, actionNames[a]);
-            if (!orders.length) return null;
-            return orders.some((o) => possible(o, a))
-              ? option(a, actionNames[a])
+            if (orders.some((o) => possible(o, a, inStore && doneByHand(a))))
+              return option(a, actionNames[a]);
+            // Without an order that Shopify shows, what is said below is why.
+            return noOrder
+              ? null
               : option(a, `${actionNames[a]} (${none[a]})`, true);
           })}
         </select>
@@ -287,7 +307,11 @@ export function FinishForm({
           >
             {option("", "Choose an order")}
             {orders.map((o) =>
-              option(o.number, orderInWords(o, action), !possible(o, action)),
+              option(
+                o.number,
+                orderInWords(o, action, byStaff),
+                !possible(o, action, byStaff),
+              ),
             )}
           </select>
           {order && (
@@ -312,6 +336,7 @@ export function FinishForm({
           order={order}
           currency={currency}
           filled={filled}
+          byStaff={byStaff}
           problem={problems.items}
           onChoose={(line, many) =>
             fill({ quantities: { ...filled.quantities, [line]: many } })
@@ -357,22 +382,27 @@ const option = (value: string | number, text: string, disabled = false) => (
 );
 
 /** Its state says why it cannot be chosen, unless all of it was settled before. */
-const orderInWords = (o: OwnOrder, action: Action) =>
+const orderInWords = (o: OwnOrder, action: Action, byStaff: boolean) =>
   [
     o.number,
     day(o.orderedOn),
     statusWords[o.status],
-    ...(possible(o, action) || ruledOut(o, action) || o.status === "cancelled"
-      ? []
-      : [none[action]]),
+    ...(o.facts.hidden
+      ? ["not shown by Shopify any more"]
+      : possible(o, action, byStaff) ||
+          ruledOut(o, action) ||
+          o.status === "cancelled"
+        ? []
+        : [none[action]]),
   ].join(" · ");
 
-/** How many of each item, up to what is left of it. */
+/** How many of each item, up to what is left of it or what was bought. */
 function Items({
   id,
   order,
   currency,
   filled,
+  byStaff,
   problem,
   onChoose,
 }: {
@@ -380,47 +410,52 @@ function Items({
   order: OwnOrder;
   currency: Currency;
   filled: Filled;
+  byStaff: boolean;
   problem?: string;
   onChoose: (line: string, many: number) => void;
 }) {
   // The one that takes the focus when none was chosen.
-  const first = order.lines.find((l) => l.left > 0);
+  const first = order.lines.find((l) => mostOf(l, byStaff) > 0);
   return (
     <fieldset>
       <legend>Items</legend>
       <ul className="mt-1 divide-y divide-line border-y border-line">
         {order.lines.map((l) => {
           const own = l === first ? id : `${id}-${l.id}`;
+          const most = mostOf(l, byStaff);
+          const settled = order.facts.settled[l.id] ?? 0;
           return (
             <li
               key={l.id}
               className="flex items-center justify-between gap-x-4 py-2"
             >
               <div className="min-w-0">
-                <label htmlFor={l.left ? own : undefined} className="block">
+                <label htmlFor={most ? own : undefined} className="block">
                   {l.name}
                 </label>
                 <p
                   id={`${own}-note`}
                   className="text-sm text-slate tabular-nums"
                 >
-                  {money(l.paidCents, currency)} each, {l.left} of {l.quantity}{" "}
-                  left
+                  {money(l.paidCents, currency)} each,{" "}
+                  {byStaff
+                    ? `${l.quantity} bought${settled ? `, ${settled} refunded or sent again before` : ""}`
+                    : `${l.left} of ${l.quantity} left`}
                 </p>
               </div>
-              {l.left > 0 && (
+              {most > 0 && (
                 <div className="w-20 shrink-0">
                   <select
                     id={own}
                     className={`${field} tabular-nums`}
-                    value={manyOf(filled, l)}
+                    value={manyOf(filled, l, byStaff)}
                     onChange={(e) => onChoose(l.id, Number(e.target.value))}
                     aria-invalid={problem ? true : undefined}
                     aria-describedby={
                       problem ? `${id}-problem ${own}-note` : `${own}-note`
                     }
                   >
-                    {Array.from({ length: l.left + 1 }, (_, n) =>
+                    {Array.from({ length: most + 1 }, (_, n) =>
                       option(n, String(n)),
                     )}
                   </select>

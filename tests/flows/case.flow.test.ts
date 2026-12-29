@@ -1815,10 +1815,7 @@ describe.concurrent("a case as a durable run", () => {
             .where(eq(shopOrders.id, "o1")),
         );
       }
-      const again = lose({
-        text: `select "facts", "rule", "open" from "asks"`,
-        value: askId,
-      });
+      const again = lose({ text: `select "facts" from "asks"`, value: askId });
       expect(await approve(ws, askId)).toMatchObject(changed);
       const ask = await askedAbout(ws, mine);
       again();

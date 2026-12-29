@@ -9,6 +9,8 @@ type Order = {
   totalCents: number;
   refundedCents: number;
 };
+/** One that Shopify may not show any more. */
+type Shown = Order & { facts: { hidden?: boolean }; lines: { left: number }[] };
 
 export const takesLines = (a: Action) =>
   a === "refund" || a === "replacement" || a === "return_label";
@@ -25,10 +27,6 @@ export const leftOfLine = (
     ? 0
     : // In a store staff can send the same item again twice, with their own hands.
       Math.max(0, line.quantity - (settled.get(line.id) ?? 0));
-
-/** What is said of an item of which so many cannot be settled. */
-export const notLeft = (left: number, wanted: number) =>
-  `has ${left} left to settle, not ${wanted}. The rest was refunded or replaced before.`;
 
 /** The most an action may move on an order, in cents. */
 export const mostCents = (
@@ -50,9 +48,13 @@ export function ruledOut(order: Pick<Order, "status">, action: Action) {
 
 /** Whether an action can be done on an order at all, with some item or amount. */
 export const possible = (
-  order: Order & { lines: { left: number }[] },
+  order: Shown,
   action: Action,
+  /** What staff do in Shopify themselves, whatever became of the order since. */
+  byStaff = false,
 ) =>
-  !ruledOut(order, action) &&
-  (!takesLines(action) || order.lines.some((l) => l.left > 0)) &&
+  (byStaff ||
+    (!order.facts.hidden &&
+      !ruledOut(order, action) &&
+      (!takesLines(action) || order.lines.some((l) => l.left > 0)))) &&
   (!takesAmount(action) || mostCents(order, action) > 0);

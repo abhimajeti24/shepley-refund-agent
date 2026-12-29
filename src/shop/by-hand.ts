@@ -1,6 +1,9 @@
 // What the staff of a connected store do in Shopify themselves, and then say so.
 // A browser asks this too, so nothing here may reach the database.
+import type { Facts } from "@/asks/asks";
+import { money } from "@/lib/format";
 import type { Proposal } from "./actions";
+import type { Currency } from "./store";
 
 type ByHand = "store_credit" | "replacement" | "return_label";
 
@@ -14,11 +17,78 @@ export const doneByHand = (action: Proposal["action"]): action is ByHand =>
   action === "replacement" ||
   action === "return_label";
 
+type Said = Pick<Proposal, "action" | "orderNumber" | "lines" | "amountCents">;
+type Bought = {
+  number: number;
+  totalCents: number;
+  lines: { id: string; name: string; quantity: number }[];
+};
+
+/**
+ * Why it cannot be true that staff did this, whatever became of the order since,
+ * or null. It is all that their word is refused for, here and in the browser.
+ */
+export function impossible(
+  p: Said,
+  /** Null where the customer has no such order. */
+  order: Bought | null,
+  currency: Currency,
+): string | null {
+  if (!order) return `No such order: ${p.orderNumber}.`;
+  for (const { lineId, quantity } of p.lines) {
+    const line = order.lines.find((l) => l.id === lineId);
+    if (!line) return `An item is not in order ${order.number}.`;
+    if (quantity < 1) return `Choose at least one of ${line.name}.`;
+    const wanted = p.lines
+      .filter((l) => l.lineId === lineId)
+      .reduce((sum, l) => sum + l.quantity, 0);
+    if (wanted > line.quantity)
+      return `Order ${order.number} has ${line.quantity} of ${line.name}, not ${wanted}.`;
+  }
+  if (p.amountCents === null) return null;
+  if (p.amountCents < 1) return "The amount must be above zero.";
+  return p.amountCents > order.totalCents
+    ? `At most ${money(order.totalCents, currency)} can be given, which is what the order cost.`
+    : null;
+}
+
+/** What speaks for it that this was done already, or that it is not due. */
+export function warnings(
+  p: Said,
+  order: Bought & {
+    facts: Facts;
+    /** What keeps Shepley itself away from the order, in sentences. */
+    inTheWay: string[];
+  },
+  currency: Currency,
+): string[] {
+  const { status, settled, refundedCents, storeCreditCents, returnLabels } =
+    order.facts;
+  const found = [...order.inTheWay];
+  if (status === "cancelled") found.push("The order was cancelled.");
+  else if (p.action === "return_label" && status !== "delivered")
+    found.push("The order does not show as delivered.");
+  for (const { id, name } of order.lines)
+    if (settled[id] && p.lines.some((l) => l.lineId === id))
+      found.push(`Refunded or sent again before: ${settled[id]} of ${name}.`);
+  if (p.action === "store_credit") {
+    if (refundedCents)
+      found.push(`${money(refundedCents, currency)} was refunded before.`);
+    if (storeCreditCents)
+      found.push(
+        `${money(storeCreditCents, currency)} in store credit was given before.`,
+      );
+  }
+  if (p.action === "return_label" && returnLabels)
+    found.push("A return label was made for this order before.");
+  return found;
+}
+
 /** What stands above the button that says it is done. */
 export const firstInShopify = (
   action: ByHand,
   amount: string,
-  /** Somebody said so before, and then it did not close the case. */
+  /** It may be done already. */
   again: boolean,
   /** Something else of the case may be open, and then it stays open too. */
   beside = false,

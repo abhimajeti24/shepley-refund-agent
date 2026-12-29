@@ -15,7 +15,7 @@ import {
 } from "@/db/schema";
 import { day, leftAsIs, money, underReply } from "@/lib/format";
 import { latestVersion, usedOn } from "@/memory/queries";
-import { withItems } from "@/shop/actions";
+import { forPeople } from "@/shop/actions";
 import { bookOf } from "@/shop/book";
 import { doneByHand } from "@/shop/by-hand";
 import { type Currency, storeOf } from "@/shop/store";
@@ -337,7 +337,7 @@ export async function story(tx: Tx, caseId: string, member: Member) {
     });
   }
   // The crew's steps repeat what it was told, and a person reads them here.
-  const texts = await withItems(
+  const texts = await forPeople(
     tx,
     entries.map((e) => e.text),
   );

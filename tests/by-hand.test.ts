@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, test, vi } from "vitest";
+import { notFilled, read } from "@/app/(app)/asks/finish";
 import { whatIsLeft } from "@/app/(app)/cases/[id]/blanked";
 import { story } from "@/app/(app)/cases/[id]/story";
 import { factsOf } from "@/asks/asks";
@@ -18,8 +19,14 @@ import { caseFlow } from "@/flows/case";
 import { answerAsk, undo } from "@/flows/start";
 import { gate } from "@/gate/gate";
 import { didWhat } from "@/lib/format";
-import { checkProposal, type Proposal, saveProposal } from "@/shop/actions";
-import { firstInShopify } from "@/shop/by-hand";
+import {
+  checkProposal,
+  forPeople,
+  type Proposal,
+  saveProposal,
+} from "@/shop/actions";
+import { firstInShopify, warnings } from "@/shop/by-hand";
+import { possible } from "@/shop/left";
 import { storeCreditOf } from "@/shop/queries";
 import { crew } from "./helpers/crew";
 import { owner } from "./helpers/db";
@@ -428,7 +435,7 @@ describe("choosing it instead", () => {
       await change(s, asked, { ...credit, amountCents: 14887 }),
     ).toMatchObject({
       why: "refused",
-      problem: "Amount must be between 1 and 14886 cents for store_credit.",
+      problem: "At most $148.86 can be given, which is what the order cost.",
     });
     const more = { ...credit, amountCents: 900 };
     expect(await change(s, asked, more)).toEqual({ ok: true });
@@ -464,9 +471,255 @@ describe("choosing it instead", () => {
       await s.answer(asked.id, { choice: "approve", proposalHash: asked.hash }),
     ).toMatchObject({
       why: "refused",
-      problem: "Amount must be between 1 and 14886 cents for store_credit.",
+      problem: "At most $148.86 can be given, which is what the order cost.",
     });
     expect((await s.look()).state).toBe("waiting");
+  });
+});
+
+describe("a person's word is refused only for what is impossible whatever happened since", () => {
+  const RULES = [
+    "real_shop",
+    "facts_changed",
+    "refused",
+    "broken",
+    "not_closed",
+  ];
+  const ruled = (askId: string, rule: string) =>
+    owner.query("update asks set rule = $2 where id = $1", [askId, rule]);
+  const hats = (quantity: number) => [{ lineId: "100702", quantity }];
+  /** Every way to say it: a yes, a change of a refund, and finishing a ticket. */
+  async function everyWay(
+    s: Store,
+    p: Proposal,
+    is: (said: unknown, way: string) => void,
+    meanwhile: () => Promise<unknown> = async () => {},
+  ) {
+    const yes = await Promise.all(
+      RULES.map(async (rule) => {
+        const ask = await s.ask(p, await s.ticket());
+        await ruled(ask.id, rule);
+        return { ask, rule };
+      }),
+    );
+    const change = await Promise.all(
+      RULES.map(async (rule) => {
+        const ask = await s.ask(refundHat, await s.ticket());
+        await ruled(ask.id, rule);
+        return { ask, rule };
+      }),
+    );
+    const finish = await s.ask(refundHat, await s.ticket());
+    await undrafted(finish.id);
+    const facts = await s.in((tx) => factsOf(tx, s.caseId, 1007));
+    await meanwhile();
+    for (const { ask, rule } of yes)
+      is(
+        await s.answer(ask.id, { choice: "approve", proposalHash: ask.hash }),
+        `yes, ${rule}`,
+      );
+    for (const { ask, rule } of change)
+      is(
+        await s.answer(ask.id, {
+          choice: "change",
+          proposal: p,
+          seenHash: ask.hash,
+        }),
+        `change, ${rule}`,
+      );
+    is(
+      await s.answer(finish.id, {
+        choice: "change",
+        proposal: p,
+        seenHash: "",
+        facts,
+      }),
+      "finish",
+    );
+  }
+
+  const NOT_THERE = "No such order: 4040.";
+  const HAS_TWO = "Order 1007 has 2 of Wool hat, not 3.";
+  test.each<[string, Proposal, string]>([
+    ...[credit, again, label].map((p): [string, Proposal, string] => [
+      `${p.action}: an order that is not there`,
+      { ...p, orderNumber: 4040 },
+      NOT_THERE,
+    ]),
+    ...[again, label].flatMap((p): [string, Proposal, string][] => [
+      [
+        `${p.action}: an item that is not on it`,
+        { ...p, lines: [{ lineId: "999", quantity: 1 }] },
+        "An item is not in order 1007.",
+      ],
+      [`${p.action}: more than was bought`, { ...p, lines: hats(3) }, HAS_TWO],
+      [
+        `${p.action}: more than was bought, in two parts`,
+        { ...p, lines: [...hats(2), ...hats(1)] },
+        HAS_TWO,
+      ],
+      [
+        `${p.action}: none of an item`,
+        { ...p, lines: hats(0) },
+        "Choose at least one of Wool hat.",
+      ],
+    ]),
+    [
+      "store_credit: above what was paid",
+      { ...credit, amountCents: 14887 },
+      "At most $148.86 can be given, which is what the order cost.",
+    ],
+  ])("%s", async (_, p, problem) => {
+    const s = await store();
+    await everyWay(s, p, (said, way) =>
+      expect(said, way).toEqual({ ok: false, why: "refused", problem }),
+    );
+    expect(await rows(s)).toEqual([]);
+  });
+
+  test("store_credit: nothing", async () => {
+    const s = await store();
+    const none = { ...credit, amountCents: 0 };
+    for (const drafted of [true, false]) {
+      const ask = await s.ask(refundHat, await s.ticket());
+      if (!drafted) await undrafted(ask.id);
+      expect(
+        await s.answer(ask.id, {
+          choice: "change",
+          proposal: none,
+          seenHash: ask.hash,
+          facts: await s.in((tx) => factsOf(tx, s.caseId, 1007)),
+        }),
+      ).toEqual({
+        ok: false,
+        why: "refused",
+        problem: "The amount must be above zero.",
+      });
+    }
+  });
+
+  test("an order of somebody else", async () => {
+    const s = await store();
+    await everyWay(
+      s,
+      credit,
+      (said, way) =>
+        expect(said, way).toMatchObject({ problem: "No such order: 1007." }),
+      () =>
+        owner.query(
+          `with other as (
+             insert into shop_customers (workspace_id, id, name, email, created_at)
+             values ($1, 'other', 'Sam', 'sam@example.com', now()) returning id)
+           update shop_orders set customer_id = other.id from other
+           where workspace_id = $1`,
+          [s.workspaceId],
+        ),
+    );
+  });
+
+  /** Staff took both hats off the bill and sent new ones. */
+  const sentAgain = (order: Order) => {
+    byStaff(order, "23.33");
+    byStaff(order, "46.66");
+    order.returnStatus = "IN_PROGRESS";
+  };
+  const onItsWay = (order: Order) => {
+    Object.assign(order.fulfillments[0], {
+      displayStatus: "IN_TRANSIT",
+      deliveredAt: null,
+    });
+  };
+  const edited = (order: Order) => {
+    order.edited = true;
+  };
+  const cancelled = (order: Order) => {
+    order.cancelledAt = "2026-12-20T10:00:00Z";
+  };
+  test.each<[string, Proposal, (order: Order) => void]>([
+    [
+      "hats taken off the bill and sent again",
+      { ...again, lines: hats(2) },
+      sentAgain,
+    ],
+    ["a label for them after that", { ...label, lines: hats(2) }, sentAgain],
+    ["a label after the order is on its way again", label, onItsWay],
+    ["a label for an order that was edited", label, edited],
+    ["another hat for a cancelled order", again, cancelled],
+    ["store credit after a refund", credit, sentAgain],
+  ])("%s is taken, though the order shows it by now", async (_, p, doIt) => {
+    const s = await store();
+    await everyWay(
+      s,
+      p,
+      (said, way) => expect(said, way).toEqual({ ok: true }),
+      async () => {
+        doIt(s.order);
+        await s.copy();
+      },
+    );
+  });
+
+  test.each([
+    credit,
+    again,
+    label,
+  ])("$action on an order that Shopify shows no more is taken", async (p) => {
+    const s = await store();
+    await everyWay(
+      s,
+      p,
+      (said, way) => expect(said, way).toEqual({ ok: true }),
+      () =>
+        owner.query(
+          "update shop_orders set hidden = true where workspace_id = $1",
+          [s.workspaceId],
+        ),
+    );
+  });
+
+  test("none of it reaches a refund, a cancellation or what the crew drafts", async () => {
+    const s = await store();
+    // Before the parcel arrived, so that a cancellation could be asked about.
+    const asked = await s.ask(credit);
+    sentAgain(s.order);
+    onItsWay(s.order);
+    await s.copy();
+    const cancel: Proposal = {
+      ...credit,
+      action: "cancel_order",
+      amountCents: 14886 - 4666,
+    };
+    for (const p of [refundHat, cancel]) {
+      expect(
+        await s.in((tx) => checkProposal(tx, s.caseId, p, "waiting", true)),
+        p.action,
+      ).toEqual(await s.in((tx) => checkProposal(tx, s.caseId, p, "waiting")));
+      expect(
+        await s.answer(asked.id, {
+          choice: "change",
+          proposal: p,
+          seenHash: asked.hash,
+        }),
+        p.action,
+      ).toMatchObject({ ok: false });
+    }
+    s.order.returnStatus = "NO_RETURN";
+    await s.copy();
+    const drafted = (p: Proposal) =>
+      s.in((tx) => checkProposal(tx, s.caseId, p, "waiting"));
+    expect(await drafted(again)).toEqual({
+      ok: false,
+      problem:
+        "Line 100702 has 0 left to settle, not 1. The rest was refunded or replaced before.",
+    });
+    expect(await drafted(label)).toEqual({
+      ok: false,
+      problem: "Not delivered, so there is nothing to send back.",
+    });
+    expect(await drafted({ ...credit, amountCents: 14887 })).toEqual({
+      ok: false,
+      problem: "Amount must be between 1 and 14886 cents for store_credit.",
+    });
   });
 });
 
@@ -479,9 +732,8 @@ describe("once somebody may have done it", () => {
     clauses: [],
     reply: "We are on it.",
   };
-  /** What takes the place of what was asked: it no longer fits at all. */
   const both = [{ lineId: "100702", quantity: 2 }];
-  const never: [...(typeof each)[number], string][] = [
+  const gone: typeof each = [
     [
       "a replacement whose items were refunded since",
       { ...again, lines: both },
@@ -489,7 +741,6 @@ describe("once somebody may have done it", () => {
         byStaff(order, "23.33");
         byStaff(order, "46.66");
       },
-      "Wool hat has 0 left to settle, not 2. The rest was refunded or replaced before.",
     ],
     [
       "a label with another parcel on its way",
@@ -500,22 +751,13 @@ describe("once somebody may have done it", () => {
           deliveredAt: null,
         });
       },
-      "Not delivered, so there is nothing to send back.",
-    ],
-    [
-      "store credit above what the order comes to now",
-      credit,
-      (order) => {
-        order.totalPriceSet = amount("3.00");
-      },
-      "Amount must be between 1 and 300 cents for store_credit.",
     ],
   ];
 
   test.each([
     ...each,
-    ...never,
-  ])("%s: put again after a change, it is no refusal and can be said to be done", async (_, p, doIt, why = "") => {
+    ...gone,
+  ])("%s: put again after a change, it is no refusal and can be said to be done", async (_, p, doIt) => {
     const s = await store(plain());
     await s.in((tx) => tx.update(cases).set({ replay: { turns: crew(p) } }));
     const detailOf = async (askId: string) => {
@@ -524,7 +766,6 @@ describe("once somebody may have done it", () => {
       return { ...found, hash: found.proposal.hash };
     };
     let facts: string[] = [];
-    const open = [{ kind: "damage", what: "Is it damaged?" }];
     const failed: unknown[] = [];
     /** The run waits for an answer whatever fails here. */
     const person = (work: (askId: string) => Promise<void>) =>
@@ -535,11 +776,6 @@ describe("once somebody may have done it", () => {
         }),
       );
     person(async (askId) => {
-      // A no to the next question must hold for what this one leaves open.
-      await owner.query("update asks set open = $2 where id = $1", [
-        askId,
-        JSON.stringify(open),
-      ]);
       const { hash, before } = await detailOf(askId);
       expect(before).toEqual([]);
       doIt(s.order);
@@ -556,7 +792,7 @@ describe("once somebody may have done it", () => {
       ).toMatchObject({ why: "facts_changed", changes: facts });
     });
     person(async (askId) => {
-      const { ask, notTaken, before, hash } = await detailOf(askId);
+      const { ask, before, beside, hash } = await detailOf(askId);
       expect(ask.rule).not.toBe("refused");
       expect(ask.question).toMatch(/ in Shopify\?$/);
       expect(ask.found).toEqual(
@@ -564,9 +800,7 @@ describe("once somebody may have done it", () => {
       );
       expect(ask.found).toEqual(expect.arrayContaining(facts));
       expect(new Set(ask.found).size).toBe(ask.found.length);
-      if (why) expect(ask).toMatchObject({ open });
-      if (why) expect(ask.found.at(-1)).toBe(why);
-      expect(notTaken).toBeNull();
+      expect(beside).toBe(false);
       expect(before).toEqual([p.action]);
       expect(
         await s.answer(askId, { choice: "approve", proposalHash: hash }),
@@ -581,7 +815,7 @@ describe("once somebody may have done it", () => {
     ]);
   });
 
-  test("what is in the way on the order is told with the first question already", async () => {
+  test("what is in the way on the order is no refusal, and stands beside the order", async () => {
     const order = plain();
     order.edited = true;
     const s = await store(order);
@@ -589,23 +823,20 @@ describe("once somebody may have done it", () => {
       saveProposal(tx, s.caseId, label, "crew"),
     );
     const verdict = await s.in((tx) => gate(tx, s.caseId, id, new Date()));
-    expect(verdict).toMatchObject({
-      result: "ask",
-      found: ["Order 1007 was edited after it was placed."],
-    });
+    expect(verdict).toMatchObject({ result: "ask", rule: "real_shop" });
     await owner.query(
       "update shop_orders set hidden = true where workspace_id = $1",
       [s.workspaceId],
     );
     expect(
       await s.in((tx) => gate(tx, s.caseId, id, new Date())),
-    ).toMatchObject({
-      result: "ask",
-      found: [
-        "Order 1007 was edited after it was placed.",
-        "The order is no longer among those Shopify shows me.",
-      ],
-    });
+    ).toMatchObject({ result: "ask", rule: "real_shop" });
+    const asked = await s.ask(label);
+    const detail = await s.in((tx) => askDetail(tx, asked.id));
+    expect(detail?.order?.inTheWay).toEqual([
+      "Order 1007 was edited after it was placed.",
+      "The order is no longer among those Shopify shows me.",
+    ]);
     // Shepley itself still keeps away from it.
     const refund = await s.in((tx) =>
       saveProposal(tx, s.caseId, refundHat, "crew"),
@@ -615,99 +846,58 @@ describe("once somebody may have done it", () => {
     ).toMatchObject({ result: "refuse" });
   });
 
-  test("another reply to what was done passes as a yes does, and anything else must still fit", async () => {
+  test("more store credit than the order comes to now is put again as a refusal, with money as money", async () => {
     const s = await store(plain());
-    const asked = await s.ask({ ...again, lines: both });
-    byStaff(s.order, "23.33");
-    byStaff(s.order, "46.66");
-    await s.copy();
-    const change = (proposal: Proposal) =>
-      s.answer(asked.id, {
-        choice: "change",
-        proposal,
-        seenHash: asked.hash,
-      });
-    const other = { ...again, lines: both, reply: "Two new hats." };
-    // The name, where the crew reads the number of the line.
-    expect(await change({ ...other, lines: hat })).toMatchObject({
-      why: "refused",
-      problem:
-        "Wool hat has 0 left to settle, not 1. The rest was refunded or replaced before.",
-    });
-    expect(
-      await s.in((tx) => checkProposal(tx, s.caseId, again, "waiting")),
-    ).toMatchObject({
-      problem:
-        "Line 100702 has 0 left to settle, not 1. The rest was refunded or replaced before.",
-    });
-    expect(await change({ ...other, reply: " " })).toMatchObject({
-      why: "refused",
-      problem: "Missing reply.",
-    });
-    expect(await change(other)).toEqual({ ok: true });
-  });
-
-  test.each([
-    ["an order that is not there", { ...credit, orderNumber: 4040 }],
-    ["more than was paid", { ...credit, amountCents: 20000 }],
-    [
-      "more than was bought",
-      { ...again, lines: [{ lineId: "100702", quantity: 3 }] },
-    ],
-  ])("after a run that broke off, a yes to %s is not taken", async (_, p) => {
-    const s = await store();
-    const asked = await s.ask(p);
-    const rule = (name: string) =>
-      owner.query("update asks set rule = $2 where id = $1", [asked.id, name]);
-    await rule("broken");
-    const detail = await s.in((tx) => askDetail(tx, asked.id));
-    expect(detail?.notTaken).toEqual(expect.any(String));
-    expect(
-      await s.answer(asked.id, { choice: "approve", proposalHash: asked.hash }),
-    ).toMatchObject({ why: "refused", problem: detail?.notTaken });
-    expect((await s.look()).state).toBe("waiting");
-  });
-
-  test("what never fitted stays refused, also when it is put again", async () => {
-    const s = await store(plain());
-    const turns = crew({ ...again, lines: both });
-    await s.in((tx) => tx.update(cases).set({ replay: { turns } }));
-    const seen: string[] = [];
+    await s.in((tx) =>
+      tx.update(cases).set({ replay: { turns: crew(credit) } }),
+    );
     answers.push(
       async (askId) => {
-        // The hats were settled right before the gate looked.
-        await owner.query("update asks set rule = 'refused' where id = $1", [
-          askId,
-        ]);
-        byStaff(s.order, "23.33");
-        byStaff(s.order, "46.66");
+        s.order.totalPriceSet = amount("3.00");
         await s.copy();
-        const ask = await s.in((tx) => askDetail(tx, askId));
-        const hash = ask?.proposal?.hash ?? "";
-        seen.push(ask?.notTaken ?? "");
-        seen.push(
-          JSON.stringify(
-            await s.answer(askId, { choice: "approve", proposalHash: hash }),
-          ),
-        );
+        await s.answer(askId, {
+          choice: "change",
+          proposal: plainReply,
+          seenHash:
+            (await s.in((tx) => askDetail(tx, askId)))?.proposal?.hash ?? "",
+        });
       },
-      async (askId) => {
-        const ask = await s.in((tx) => askDetail(tx, askId));
-        // Nobody could say that it was done, so nobody is asked if they have.
-        seen.push(ask?.ask.rule ?? "", ...(ask?.before ?? []));
-        seen.push(ask?.ask.found.at(-1) ?? "");
-        await s.answer(askId, { choice: "take_over" });
-      },
+      async (askId) => s.answer(askId, { choice: "take_over" }),
     );
     expect(await caseFlow(s.workspaceId, s.caseId)).toBe("taken_over");
-    const why =
-      "Wool hat has 0 left to settle, not 2. The rest was refunded or replaced before.";
-    expect(seen).toEqual([
-      why,
-      JSON.stringify({ ok: false, why: "refused", problem: why }),
-      "refused",
-      why,
+    const [, asked] = await s.in((tx) =>
+      tx.select().from(asks).orderBy(asks.createdAt),
+    );
+    expect(asked).toMatchObject({ rule: "refused" });
+    expect(asked.found.at(-1)).toBe(
+      "At most $3.00 can be given, which is what the order cost.",
+    );
+  });
+
+  test("a word without a reply is not taken", async () => {
+    const s = await store();
+    const asked = await s.ask(again);
+    expect(
+      await s.answer(asked.id, {
+        choice: "change",
+        proposal: { ...again, reply: " " },
+        seenHash: asked.hash,
+      }),
+    ).toMatchObject({ why: "refused", problem: "Missing reply." });
+  });
+
+  test("once something else may be open, every later question of the case knows it", async () => {
+    const s = await store();
+    const first = await s.ask(again);
+    const besideOf = async (id: string) =>
+      (await s.in((tx) => askDetail(tx, id)))?.beside;
+    expect(await besideOf(first.id)).toBe(false);
+    await owner.query("update asks set rule = 'not_closed' where id = $1", [
+      first.id,
     ]);
+    expect(await besideOf((await s.askAgain(first)).id)).toBe(true);
+    const other = await s.ask(again, await s.ticket());
+    expect(await besideOf(other.id)).toBe(false);
   });
 
   test("what somebody chose instead may be done, though no other question is about it", async () => {
@@ -730,33 +920,6 @@ describe("once somebody may have done it", () => {
     ]);
   });
 
-  test("after a run that broke off, a label whose order went back on its way is taken", async () => {
-    const s = await store(plain());
-    const asked = await s.ask(label);
-    await owner.query("update asks set rule = 'broken' where id = $1", [
-      asked.id,
-    ]);
-    never[1][2](s.order);
-    await s.copy();
-    expect((await s.in((tx) => askDetail(tx, asked.id)))?.notTaken).toBeNull();
-    await s.yes(asked);
-  });
-
-  test("after a run that broke off, what they did to the order is no reason against it", async () => {
-    const s = await store();
-    const asked = await s.ask({ ...again, lines: both });
-    await owner.query("update asks set rule = 'broken' where id = $1", [
-      asked.id,
-    ]);
-    byStaff(s.order, "23.33");
-    byStaff(s.order, "46.66");
-    s.order.returnStatus = "IN_PROGRESS";
-    await s.copy();
-    expect((await s.in((tx) => askDetail(tx, asked.id)))?.notTaken).toBeNull();
-    await s.yes(asked);
-    expect(await s.send(asked)).toBe("done");
-  });
-
   test("where the crew was told of a line, a person reads the item's name", async () => {
     const s = await store();
     const turns = crew({
@@ -772,6 +935,29 @@ describe("once somebody may have done it", () => {
     );
     const heard = await s.in((tx) => tx.select().from(caseEvents));
     expect(JSON.stringify(heard)).toContain("Line 100702 has 2 left to settle");
+  });
+
+  test("nor does a person read a name of ours for an action, or cents", async () => {
+    const s = await store();
+    expect(
+      await s.in((tx) =>
+        forPeople(tx, [
+          "Amount must be between 1 and 300 cents for store_credit.",
+          "Amount must be 12553 cents: cancelling refunds all of it.",
+          "Extra amountCents: return_label moves no money.",
+          "Extra lines: store_credit takes no items.",
+          "Missing orderNumber for return_label.",
+          "The customer wrote: Amount must be 5 cents for store_credit",
+        ]),
+      ),
+    ).toEqual([
+      "The amount must be above zero and at most $3.00.",
+      "The amount must be $125.53: cancelling refunds all of it.",
+      "Extra amount: return label moves no money.",
+      "Extra items: store credit takes no items.",
+      "Missing order for return label.",
+      "The customer wrote: Amount must be 5 cents for store_credit",
+    ]);
   });
 
   test("a claim without its row never closes the case", async () => {
@@ -855,20 +1041,13 @@ describe("what the shop knows of it afterwards", () => {
         proposalHash: refund.hash,
       }),
     ).toEqual({ ok: false, why: "facts_changed", changes: [gone] });
-    const left = "Wool hat has 0 left to settle, not 1.";
-    for (const p of [again, refundHat])
-      expect(
-        await s.answer(waits.id, {
-          choice: "change",
-          proposal: { ...p, reply: "Once more." },
-          seenHash: waits.hash,
-        }),
-        p.action,
-      ).toMatchObject(
-        p === again
-          ? { why: "refused", problem: expect.stringContaining(left) }
-          : { why: "facts_changed" },
-      );
+    expect(
+      await s.answer(waits.id, {
+        choice: "change",
+        proposal: { ...refundHat, reply: "Once more." },
+        seenHash: waits.hash,
+      }),
+    ).toMatchObject({ why: "facts_changed" });
     // Both hats were sent again twice: no less than none is left.
     await s.yes(waits);
     expect(await s.send(waits)).toBe("done");
@@ -929,6 +1108,160 @@ describe("what the shop knows of it afterwards", () => {
     const texts = told?.entries.map((e) => e.text) ?? [];
     expect(texts.at(-1)).toBe("Refunded $23.33");
     expect(texts.at(-2)).toMatch(/ approved$/);
+  });
+});
+
+describe("finishing a ticket oneself", () => {
+  test("the form offers what the server takes, all that was bought, whatever became of the order", async () => {
+    const s = await store();
+    const asked = await s.ask(refundHat);
+    await undrafted(asked.id);
+    const form = async () => {
+      const detail = await s.in((tx) => askDetail(tx, asked.id, true));
+      if (!detail) throw new Error("no such ask");
+      return detail;
+    };
+    const both = { "100702": 2 };
+    /** What the form would send, and whether form and server agree on it. */
+    const agree = async (
+      action: Proposal["action"],
+      typed: string | null,
+      quantities: Record<string, number> = both,
+    ) => {
+      const { orders } = await form();
+      const [{ facts }] = orders;
+      const filled = {
+        ...notFilled,
+        ...{ action, order: 1007, facts, quantities, amount: typed },
+        reply: "Here you are.",
+      };
+      const { proposal, problems } = read(filled, orders, "USD", true);
+      const { ok } = await s.in((tx) =>
+        checkProposal(tx, s.caseId, proposal, "waiting", true),
+      );
+      expect([action, typed, ok]).toEqual([
+        action,
+        typed,
+        Object.keys(problems).length === 0,
+      ]);
+      return ok && proposal;
+    };
+    const all = async () => {
+      expect(await agree("replacement", null)).toMatchObject({
+        orderNumber: 1007,
+        lines: [{ lineId: "100702", quantity: 2 }],
+      });
+      expect(await agree("return_label", null)).toBeTruthy();
+      expect(await agree("replacement", null, {})).toBe(false);
+      expect(await agree("store_credit", "148.86")).toBeTruthy();
+      expect(await agree("store_credit", "148.87")).toBe(false);
+      expect(await agree("store_credit", "0")).toBe(false);
+    };
+    await all();
+    expect(await agree("refund", null)).toBeTruthy();
+    // Both hats off the bill and sent again, with a parcel on its way.
+    byStaff(s.order, "23.33");
+    byStaff(s.order, "46.66");
+    s.order.returnStatus = "IN_PROGRESS";
+    Object.assign(s.order.fulfillments[0], {
+      displayStatus: "IN_TRANSIT",
+      deliveredAt: null,
+    });
+    await s.copy();
+    await all();
+    expect(await agree("refund", null)).toBe(false);
+    await owner.query(
+      "update shop_orders set hidden = true where workspace_id = $1",
+      [s.workspaceId],
+    );
+    await all();
+    const { orders, noOrder } = await form();
+    // It is still said that Shopify shows none, for all that Shepley does.
+    expect(noOrder).toMatch(/^Shopify shows no order of this customer/);
+    for (const action of ["refund", "cancel_order"] as const)
+      expect(possible(orders[0], action)).toBe(false);
+  });
+});
+
+describe("what speaks against doing it", () => {
+  const order = {
+    number: 1007,
+    totalCents: 14886,
+    lines: [
+      { id: "100701", name: "Tent", quantity: 1 },
+      { id: "100702", name: "Wool hat", quantity: 2 },
+    ],
+    inTheWay: [] as string[],
+    facts: {
+      status: "delivered",
+      refundedCents: 0,
+      settled: {} as Record<string, number>,
+      deliveredOn: null,
+      storeCreditCents: 0,
+      returnLabels: 0,
+    },
+  };
+  const kinds = {
+    store_credit: credit,
+    replacement: again,
+    return_label: label,
+  };
+  const told = (facts: Partial<typeof order.facts>, inTheWay: string[] = []) =>
+    Object.fromEntries(
+      Object.entries(kinds).map(([kind, p]) => [
+        kind,
+        warnings(
+          p,
+          { ...order, inTheWay, facts: { ...order.facts, ...facts } },
+          "USD",
+        ),
+      ]),
+    );
+  const all = (words: string[]) => ({
+    store_credit: words,
+    replacement: words,
+    return_label: words,
+  });
+  const none = all([]);
+
+  test("nothing is said where nothing speaks for it", () => {
+    expect(told({})).toEqual(none);
+    // Another item of the order is no reason.
+    expect(told({ settled: { "100701": 1 } })).toEqual(none);
+  });
+  test("items that were settled, for what is about items", () => {
+    const words = ["Refunded or sent again before: 1 of Wool hat."];
+    expect(told({ settled: { "100702": 1 } })).toEqual({
+      ...all(words),
+      store_credit: [],
+    });
+  });
+  test("money that was given, for store credit", () => {
+    expect(told({ refundedCents: 2333, storeCreditCents: 500 })).toEqual({
+      ...none,
+      store_credit: [
+        "$23.33 was refunded before.",
+        "$5.00 in store credit was given before.",
+      ],
+    });
+  });
+  test("a label that was made, or a parcel that has not arrived, for a label", () => {
+    expect(told({ returnLabels: 1 })).toEqual({
+      ...none,
+      return_label: ["A return label was made for this order before."],
+    });
+    for (const status of ["in_transit", "processing"])
+      expect(told({ status })).toEqual({
+        ...none,
+        return_label: ["The order does not show as delivered."],
+      });
+  });
+  test("a cancelled order, and what is in the way on it, for each", () => {
+    expect(told({ status: "cancelled" })).toEqual(
+      all(["The order was cancelled."]),
+    );
+    const words = ["A return is under way for order 1007."];
+    expect(told({}, words)).toEqual(all(words));
   });
 });
 
