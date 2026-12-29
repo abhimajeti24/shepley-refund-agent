@@ -32,7 +32,9 @@ const given = ({ name }: { name: string }) =>
 
 /**
  * Whose of these refunds are ours, by the id of the refund. The note names the
- * execution, and staff can write one too, so what it did has to fit as well.
+ * execution, and staff can write one too, so what it did has to fit as well. The
+ * refund that Shopify makes with a cancellation is none of these, whatever its
+ * note says: that execution has its own row, and this one stands beside it.
  * This holds on to the cases, which the rows then name. It comes before any other
  * lock on a customer or an order, as whoever carries a proposal out, or deletes a
  * case's words, has the case first.

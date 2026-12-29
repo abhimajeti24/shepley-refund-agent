@@ -604,7 +604,7 @@ describe("the Privacy page", () => {
         `up to ${copiedOrders} of their orders from the last ${shownDays} days`,
         "the last four digits of the card",
         "It does not ask for a street address, a phone number or the notes on an order or a customer.",
-        "It reads the note on a refund, to find the refunds it made itself, and does not keep it.",
+        "It reads the note on a refund and on a cancellation, to find those it made itself, and keeps neither.",
         "Shepley no longer works on an order that Shopify shows no more, but its copy stays until the deletion below.",
         "the email addresses of up to ten customers",
       ]);

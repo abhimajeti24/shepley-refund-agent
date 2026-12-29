@@ -231,6 +231,58 @@ export const Refund = z.object({
   }),
 });
 
+/**
+ * Cancels an order and gives back all that is left of what was paid for it. It
+ * only starts that: an order that is cancelled is the one proof that it happened.
+ */
+export const CANCEL = `mutation Cancel($id: ID!, $note: String!) {
+  orderCancel(orderId: $id, reason: CUSTOMER, restock: true, notifyCustomer: false, staffNote: $note, refundMethod: { originalPaymentMethodsRefund: true }) {
+    job { id }
+    orderCancelUserErrors { code message }
+  }
+}`;
+export const Cancel = z.object({
+  orderCancel: z.object({
+    job: z.object({ id: z.string().min(1) }).nullable(),
+    orderCancelUserErrors: z.array(
+      z.object({ code: z.string().nullable(), message: z.string() }),
+    ),
+  }),
+});
+
+/** Whether an order is cancelled and by whom, and whether its money is back. */
+export const CANCELLATION = `query Cancellation($id: ID!) {
+  order(id: $id) {
+    cancelledAt
+    cancellation { staffNote }
+    totalRefundedSet { shopMoney { amount } }
+    transactions(first: ${most.payments}) {
+      kind status amountSet { shopMoney { amount } }
+    }
+    fulfillments(first: ${most.parcels}) { status }
+    refunds(first: ${most.refunds}) {
+      transactions(first: ${most.refundPayments}) {
+        nodes { kind status amountSet { shopMoney { amount } } }
+      }
+    }
+  }
+}`;
+const Moved = z.object({
+  kind: z.string(),
+  status: z.string(),
+  amountSet: Money,
+});
+const Cancelled = z.object({
+  cancelledAt: z.string().nullable(),
+  cancellation: z.object({ staffNote: z.string().nullable() }).nullable(),
+  totalRefundedSet: Money,
+  transactions: z.array(Moved),
+  fulfillments: z.array(z.object({ status: z.string() })),
+  refunds: z.array(z.object({ transactions: nodes(Moved) })),
+});
+export type Cancelled = z.infer<typeof Cancelled>;
+export const Cancellation = z.object({ order: Cancelled.nullable() });
+
 /** What was done to an order, to find in it what we did. */
 export const ACTED = `query Acted($id: ID!) {
   order(id: $id) {

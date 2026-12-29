@@ -24,7 +24,11 @@ import type { Proposal } from "@/shop/actions";
 import type { Currency } from "@/shop/store";
 import { copyFor } from "@/shopify/copy";
 import { type Misfit, misfits, misfitWords } from "@/shopify/order";
-import { refundAtShopify, WORDS } from "../../e2e/shopify-stand-in";
+import {
+  cancelAtShopify,
+  refundAtShopify,
+  WORDS,
+} from "../../e2e/shopify-stand-in";
 import { crew, drafts, reply } from "../helpers/crew";
 import { owner } from "../helpers/db";
 import {
@@ -317,6 +321,94 @@ describe.concurrent("a ticket of a real store", () => {
       expect(await s.in((tx) => tx.$count(asks))).toBe(1);
     },
   );
+
+  const cancelIt: Proposal = {
+    action: "cancel_order",
+    orderNumber: 1007,
+    lines: [],
+    amountCents: 14886,
+    clauses: ["6.1"],
+    reply: "Your order is cancelled.",
+  };
+  /** A question about cancelling an order that is still being packed. */
+  async function toCancel() {
+    const order = plain();
+    order.fulfillments = [];
+    const message = "Please cancel my order.";
+    const s = await store({ order, message, turns: crew(cancelIt) });
+    const runId = await s.start();
+    return { s, order, runId, ask: await s.asked() };
+  }
+
+  test(
+    "a cancellation that a person approves is asked for once, and closes the case when its job is done",
+    { timeout: 110_000 },
+    async () => {
+      const { s, order, runId, ask } = await toCancel();
+      expect(s.it.cancels).toEqual([]);
+      // Shopify begins only after the first looks for it.
+      s.it.held = ["Job"];
+      s.it.calls = [];
+      expect(await s.approve(ask.id)).toEqual({ ok: true });
+      await vi.waitFor(
+        () =>
+          expect(
+            s.it.calls.filter((c) => c === "Cancellation").length,
+          ).toBeGreaterThanOrEqual(5),
+        { timeout: 40_000, interval: 100 },
+      );
+      expect(await s.look()).toMatchObject({ state: "working", actions: 0 });
+      s.it.held = [];
+      await vi.waitFor(
+        async () => expect(await getRun(runId).status).toBe("completed"),
+        { timeout: 60_000, interval: 200 },
+      );
+      // The cancellation, and the refund that Shopify made with it.
+      expect(await s.look()).toMatchObject({
+        state: "closed",
+        reply: cancelIt.reply,
+        sent: 1,
+        actions: 2,
+      });
+      expect(s.it.cancels).toHaveLength(1);
+      expect(order.refunds).toHaveLength(1);
+      expect(await s.in((tx) => tx.$count(asks))).toBe(1);
+    },
+  );
+
+  test("staff cancel the order while ours is on its way: in doubt, and no reply is released", async () => {
+    const { s, order, runId, ask } = await toCancel();
+    s.it.held = ["Cancel"];
+    s.it.calls = [];
+    expect(await s.approve(ask.id)).toEqual({ ok: true });
+    await vi.waitFor(() => expect(s.it.calls).toContain("Cancel"), {
+      timeout: 40_000,
+      interval: 50,
+    });
+    cancelAtShopify(order, null);
+    s.it.held = [];
+    await ended(runId);
+    expect(await s.look()).toMatchObject({
+      state: "in_doubt",
+      reply: null,
+      actions: 0,
+    });
+  });
+
+  test("Shopify refuses a cancellation: a person reads its words, and can approve it again", async () => {
+    const { s, runId, ask } = await toCancel();
+    s.it.on.Cancel = ["refused"];
+    expect(await s.approve(ask.id)).toEqual({ ok: true });
+    const again = await s.asked(ask.id);
+    expect(again).toMatchObject({
+      rule: "unable",
+      proposalId: ask.proposalId,
+      found: [`Shopify said: ${WORDS}`],
+    });
+    expect(await s.approve(again.id)).toEqual({ ok: true });
+    await ended(runId);
+    expect(await s.look()).toMatchObject({ state: "closed", actions: 2 });
+  });
 
   test("Shopify refuses a refund: a person reads its words, and can approve it again", async () => {
     const s = await store({ turns: crew(refund) });

@@ -786,6 +786,8 @@ async function executeStep(
   if (c.replay?.flaky && getStepMetadata().attempt === 1)
     throw new Error("The connection dropped after the shop acted.");
   if (typeof outcome === "string") return outcome;
+  // ponytail: why it is in doubt is dropped, as nobody is asked about it yet.
+  if ("in_doubt" in outcome) return "in_doubt";
   const { refused } = outcome;
   return {
     ask: await about(workspaceId, proposalId, "unable", askId, facts, refused),

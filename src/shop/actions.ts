@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Tx } from "@/db/client";
 import {
   cases,
+  executions,
   proposals,
   shopActions,
   shopOrderLines,
@@ -49,7 +50,16 @@ export type Proposal = z.infer<typeof Proposal>;
  */
 // ponytail: the others are refused there until each has its own way.
 export const canDo = (action: Proposal["action"]) =>
-  action === "reply_only" || action === "refund";
+  action === "reply_only" || action === "refund" || action === "cancel_order";
+
+/**
+ * Leaves out what another row counts too. The money of a cancellation that was
+ * sent to Shopify also stands in the refund that Shopify made with it, and a copy
+ * writes that down without a case, as it does what staff refund. So whoever adds
+ * up the actions of an order or a shop counts the refund, and whoever asks what a
+ * case did finds the cancellation. A sample shop sends nothing.
+ */
+export const countedOnce = sql`not (${shopActions.kind} = 'cancel_order' and exists (select from ${executions} where ${executions.id} = ${shopActions.executionId} and ${executions.sentAt} is not null))`;
 
 type Result = { ok: true } | { ok: false; problem: string };
 const no = (problem: string) => ({ ok: false as const, problem });

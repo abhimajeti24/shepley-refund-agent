@@ -937,6 +937,48 @@ test("approve a refund, see it on the order, also where Shopify says no at first
   expect(refunds).toHaveLength(2);
 });
 
+test("approve a cancellation, and see the order cancelled with its money back", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  const store = await storeWithApp();
+  const order = lately();
+  order.fulfillments = [];
+  await shopify(`told/${store}`, { orders: [order] });
+  await atOrders(page, "admin", store);
+  await button(page, "Connect Shopify").click();
+  await approve(page);
+  await expect(main(page)).toContainText(`Connected to ${store}.`);
+  await confirmPolicy(page);
+  const caseId = await drafted(page, request, store, {
+    message: "Please cancel order 1007.",
+    action: "cancel_order",
+    orderNumber: 1007,
+    lines: [],
+    amountCents: 14886,
+    clauses: ["6.1"],
+    reply: "Your order is cancelled.",
+  });
+  await page.goto("/asks");
+  const yes = button(page, "Approve cancelling and refunding $148.86");
+  await expect(yes).toBeVisible({ timeout: 30_000 });
+  await yes.click();
+  await expect(main(page)).toContainText("Nothing needs you.", {
+    timeout: 30_000,
+  });
+  await page.goto(`/cases/${caseId}`);
+  await expect(main(page)).toContainText(
+    "Cancelled order 1007 and refunded $148.86",
+  );
+  await expect(main(page)).toContainText("Your order is cancelled.");
+  await page.goto("/shop/1007");
+  await expect(main(page)).toContainText("Cancelled");
+  await expect(main(page)).toContainText(/Refunded\s*\$148\.86/);
+  const { cancels } = await shopify(`told/${store}`);
+  expect(cancels).toHaveLength(1);
+});
+
 test("a case whose customer's words were deleted tells what was done and no more, and its question leads to it", async ({
   page,
 }) => {

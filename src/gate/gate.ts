@@ -28,7 +28,12 @@ import {
   openQuestions,
   raises,
 } from "@/memory/questions";
-import { type CaseState, checkProposal, type Proposal } from "@/shop/actions";
+import {
+  type CaseState,
+  checkProposal,
+  countedOnce,
+  type Proposal,
+} from "@/shop/actions";
 import { bookOf } from "@/shop/book";
 import { type Book, builtIn, clauseText } from "@/shop/policy";
 import { type Currency, storeOf } from "@/shop/store";
@@ -262,6 +267,7 @@ export async function atVolume(
       and(
         eq(shopOrders.customerId, customerId ?? ""),
         inArray(shopActions.kind, [...moneyActions]),
+        countedOnce,
         gte(shopActions.createdAt, new Date(now.getTime() - 90 * day)),
       ),
     );
@@ -281,7 +287,7 @@ export async function atVolume(
       total: sql`coalesce(sum(${shopActions.amountCents}), 0)`.mapWith(Number),
     })
     .from(shopActions)
-    .where(gte(shopActions.createdAt, today));
+    .where(and(gte(shopActions.createdAt, today), countedOnce));
   return total >= workspaceDailyCents
     ? ask(
         "volume",

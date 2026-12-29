@@ -11,6 +11,7 @@ import {
 } from "@/db/schema";
 import {
   checkProposal,
+  countedOnce,
   Proposal,
   saveProposal,
   settledLines,
@@ -154,7 +155,7 @@ async function orderInFull(
       createdAt: shopActions.createdAt,
     })
     .from(shopActions)
-    .where(eq(shopActions.orderId, own.id))
+    .where(and(eq(shopActions.orderId, own.id), countedOnce))
     .orderBy(asc(shopActions.createdAt));
   const due = order.shipment?.dueAt ?? null;
   const delivered = order.shipment?.deliveredAt ?? null;

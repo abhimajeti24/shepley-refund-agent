@@ -1,13 +1,14 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { RetryableError } from "workflow";
 import { wasUndone } from "@/agent/cases";
 import { changedSince, factsAllowed } from "@/asks/asks";
 import { type Tx, withWorkspace } from "@/db/client";
-import { cases, executions, shopOrders } from "@/db/schema";
+import { cases, executions, shopActions, shopOrders } from "@/db/schema";
 import { logKind } from "@/lib/log";
 import { asking } from "@/shopify/access";
-import { look, type Paid, paymentOf, refund } from "@/shopify/act";
+import { cancel, look, notCancellable, paymentOf, refund } from "@/shopify/act";
 import { ShopifyDenied, ShopifyGone } from "@/shopify/calls";
 import { copyFor, tryCopy } from "@/shopify/copy";
 import { examine, type StoredProposal } from "./actions";
@@ -26,8 +27,8 @@ type Word =
   /** The owner of the site has stopped every real shop. */
   | "stopped"
   | "undone";
-/** Refused in a store, it can come with why, in a sentence for a person. */
-export type Outcome = Word | { refused: string };
+/** In a store it can come with why, in a sentence for a person. */
+export type Outcome = Word | { refused: string } | { in_doubt: string };
 export type State = (typeof executions.$inferSelect)["state"];
 /** A row is "undone" only where the order had changed: a person's undo leaves none. */
 export const outcome = (state: State): Word => {
@@ -144,7 +145,10 @@ export const replyInStore = (
 
 /** Another attempt may be at a request that is younger than this. */
 const YOUNG = 30_000;
-/** Shopify knows a key for 24 hours. After that the same request acts again. */
+/**
+ * Shopify knows a key for 24 hours. After that the same request acts again. A
+ * cancellation has none, and is not sent again after so long either.
+ */
 const KEY_LASTS = 23 * 3_600_000;
 /** How often Shopify is asked in a row what became of a request, and how long. */
 const LOOKS = 4;
@@ -159,12 +163,14 @@ const later = () =>
   });
 
 /**
- * Gives money back in Shopify, once. Before the first request goes out, its time
- * is stored in `sent_at`. While that is null nothing was sent. From then on
- * Shopify is asked what it has of this execution before anything else happens,
- * and only what it does not have, on an order that is still as it was approved,
- * is sent again: with the same words and the same key, for which Shopify acts
- * once. No transaction is open while Shopify is asked.
+ * Gives money back in Shopify, or cancels an order and gives back all that is
+ * left, once. Before the first request goes out, its time is stored in `sent_at`.
+ * While that is null nothing was sent. From then on Shopify is asked what it has
+ * of this execution before anything else happens, and only what it does not have,
+ * on an order that is still as it was approved, is sent again: with the same words
+ * and the same key, for which Shopify acts once. A cancellation has no key, but
+ * Shopify cancels an order only once. No transaction is open while Shopify is
+ * asked.
  * "refused" means that it surely did nothing. What is unclear is tried again, and
  * on the last try it is in doubt. "again" when another attempt has changed the
  * row in the meantime.
@@ -176,6 +182,8 @@ export async function executeInStore(
 ): Promise<Outcome | "again"> {
   const { p, id, approved } = c;
   const amountCents = p.amountCents ?? 0;
+  const cancels = p.action === "cancel_order";
+  const what = cancels ? "cancellation in Shopify" : "refund in Shopify";
   const work = <T>(fn: (tx: Tx) => Promise<T>) =>
     withWorkspace(workspaceId, fn);
   const { row, order } = await work(async (tx) => {
@@ -201,18 +209,15 @@ export async function executeInStore(
       });
     // Read before `sent_at` is stored, so that whatever goes wrong here surely
     // sent nothing.
-    let payment: Paid | null;
+    let request: Request | string;
     try {
-      payment = await paymentOf(asking(workspaceId), orderId);
+      request = await prepared();
     } catch (e) {
-      logKind("reading a payment", e);
+      logKind(`before a ${what}`, e);
       if (noAccess(e)) return refuse("Shopify no longer lets Shepley in.");
       throw later();
     }
-    if (!payment)
-      return refuse(
-        "Shopify shows no single payment that this could go back to.",
-      );
+    if (typeof request === "string") return refuse(request);
     const begun = await work(async (tx) => {
       const now = await locked(tx, c);
       if (now.state !== "pending" || now.sentAt) return "again";
@@ -231,7 +236,7 @@ export async function executeInStore(
       return sentAt as Date;
     });
     if (!(begun instanceof Date)) return begun;
-    return settle(() => send(begun, payment, true));
+    return settle(() => send(begun, request, true));
   }
   const { sentAt } = row;
   return settle(async () => {
@@ -244,8 +249,12 @@ export async function executeInStore(
     if (row.age < YOUNG || !approved || (await work(siteStopped)))
       return "later";
     await copyFor(workspaceId, p.caseId);
-    const payment = await paymentOf(asking(workspaceId), orderId);
-    if (!payment) return "later";
+    const request = await prepared();
+    if (typeof request === "string") {
+      // Perhaps because of this very request, a moment after the look.
+      const now = await lookUp();
+      return now === "nothing" ? "later" : now;
+    }
     const go = await work(async (tx) => {
       const now = await locked(tx, c);
       if (now.state !== "pending" || +(now.sentAt ?? 0) !== +sentAt)
@@ -255,14 +264,38 @@ export async function executeInStore(
       if (held) return held === "paused" ? held : "later";
       return (await asApproved(tx, c)) === "yes" ? "yes" : "changed";
     });
-    if (go === "yes") return send(sentAt, payment, false);
+    if (go === "yes") return send(sentAt, request, false);
     if (go !== "changed") return go;
-    // Perhaps by this very refund, a moment after the look.
+    // Perhaps by this very request, a moment after the look.
     const now = await lookUp();
     return now === "nothing" ? "in_doubt" : now;
   });
 
-  type Found = Outcome | "again" | "later" | "under_way" | "other";
+  type Found = Outcome | "again" | "later" | "under_way" | "other" | "not_ours";
+  /** Sends it, first at this time. */
+  type Request = (at: Date) => ReturnType<typeof refund>;
+
+  /** The request, or why there can be none by what Shopify shows now. */
+  async function prepared(): Promise<Request | string> {
+    const ask = asking(workspaceId);
+    if (cancels)
+      return (
+        (await notCancellable(ask, orderId, amountCents)) ??
+        (() => cancel(ask, orderId, id))
+      );
+    const payment = await paymentOf(ask, orderId);
+    if (!payment)
+      return "Shopify shows no single payment that this could go back to.";
+    return (at) =>
+      refund(ask, {
+        orderId,
+        payment,
+        lines: p.lines,
+        amountCents,
+        executionId: id,
+        key: `${id}:${+at}`,
+      });
+  }
 
   /** What Shopify has of it. After a success it can need a moment to show it. */
   async function lookUp(sent = false) {
@@ -270,6 +303,7 @@ export async function executeInStore(
     const ask = asking(workspaceId, time);
     for (let looks = 1; ; looks++) {
       const found = await look(ask, orderId, id, {
+        action: p.action,
         lines: p.lines,
         amountCents,
       });
@@ -280,20 +314,17 @@ export async function executeInStore(
   }
 
   /** Sends it, and believes only what Shopify then shows. */
-  async function send(at: Date, payment: Paid, first: boolean): Promise<Found> {
-    let said: Awaited<ReturnType<typeof refund>> | null = null;
+  async function send(
+    at: Date,
+    request: Request,
+    first: boolean,
+  ): Promise<Found> {
+    let said: Awaited<ReturnType<Request>> | null = null;
     try {
-      said = await refund(asking(workspaceId), {
-        orderId,
-        payment,
-        lines: p.lines,
-        amountCents,
-        executionId: id,
-        key: `${id}:${+at}`,
-      });
+      said = await request(at);
     } catch (e) {
       if (noAccess(e)) throw e;
-      logKind("refund in Shopify", e);
+      logKind(what, e);
     }
     const found = await lookUp(said === "sent");
     if (found !== "nothing") return found;
@@ -313,20 +344,40 @@ export async function executeInStore(
   /** What follows from it, once something may have gone out. */
   async function settle(act: () => Promise<Found>): Promise<Outcome | "again"> {
     let found = await act().catch((e): Found => {
-      logKind("refund in Shopify", e);
+      logKind(what, e);
       return noAccess(e) ? "in_doubt" : "later";
     });
     if (found === "under_way") found = "later";
     if (found === "later" && !lastTry) throw later();
-    if (found === "later" || found === "other") found = "in_doubt";
+    const others = found === "not_ours";
+    if (found === "later" || found === "other" || found === "not_ours")
+      found = "in_doubt";
     if (found !== "done" && found !== "in_doubt") return found;
     const state = found;
-    // It writes the refund down with its case. The next copy does if this fails.
+    // It writes a refund down with its case. The next copy does if this fails.
     if (state === "done") await tryCopy(workspaceId, p.caseId);
     return work(async (tx) => {
       if ((await locked(tx, c)).state !== "pending") return "again";
+      // A copy finds no cancellation, only the refund that Shopify made with it.
+      // A case has one action. Should it have one already, this is still done.
+      if (state === "done" && cancels)
+        await tx
+          .insert(shopActions)
+          .values({
+            workspaceId,
+            id: `act_${randomUUID()}`,
+            caseId: p.caseId,
+            orderId,
+            kind: "cancel_order",
+            amountCents,
+            lines: [],
+            executionId: id,
+          })
+          .onConflictDoNothing();
       await end(tx, c, state);
-      return state;
+      return others
+        ? { in_doubt: `Order ${p.orderNumber} was cancelled, but not by me.` }
+        : state;
     });
   }
 }

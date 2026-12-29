@@ -24,8 +24,8 @@ export const madeUpApps = (count: number, name = "example-store"): Apps =>
  * What comes of a call. "lost": it is done, and its answer never arrives.
  * "unheard": the connection breaks before anything is done. "throttled": to be
  * asked again in half a second. "refused": understood, and a no. "both": a refund
- * is made, and an error stands beside it. A number is that status with nothing in
- * it.
+ * is made or a cancellation begun, and an error stands beside it. A number is that
+ * status with nothing in it.
  */
 type Answer =
   | "yes"
@@ -54,6 +54,11 @@ type RefundInput = {
   }[];
 };
 
+/** What it is sent to cancel an order, with what stands in the query itself. */
+type CancelInput = { id: string; note: string; how: string };
+/** An order here. Whoever cancelled it can have left a note. */
+type Stored = ShopifyOrder & { cancellation?: { staffNote: string | null } };
+
 export type Told = {
   name: string;
   currency: string;
@@ -77,17 +82,20 @@ export type Told = {
   on: { [name: string]: Answer[] };
   /**
    * Calls of these names wait before anything is done, and are done once the
-   * name is taken out, also when nobody waits for the answer any more.
+   * name is taken out, also when nobody waits for the answer any more. "Job" is
+   * what a cancellation begins: its answer does not wait for that.
    */
   held: string[];
   /** What becomes of the money of the next refunds. */
   payments: string;
-  /** So many looks at an order still find it as it was before its refund. */
+  /** So many looks at an order still find it as it was before what was done. */
   late: number;
   /** That order, as it was. */
   before: ShopifyOrder | null;
   /** Every request for a refund, with its key. */
   refunds: (RefundInput & { key: string })[];
+  /** Every request to cancel. */
+  cancels: CancelInput[];
   /** What it said to each key. Shopify forgets them after 24 hours. */
   keys: { [key: string]: { asked: string; said: object | null } };
   /** The codes and tokens that work now, the newest last. */
@@ -219,21 +227,37 @@ function refunded(it: Told, input: RefundInput) {
       return noRefund("Quantity cannot refund more items than were purchased");
   }
   if (it.late) it.before = structuredClone(order);
-  const amount = (cents / 100).toFixed(2);
   // Without a transaction it is there all the same, and gives nothing back.
-  const made = refundAtShopify(
-    8_000_000 + ++refundsMade,
-    amount,
+  const made = giveBack(
+    order,
+    cents,
     transactions.map(() => it.payments),
     refundLineItems.map((l) => ({
       lineId: l.lineItemId.replace(/.*\//, ""),
       quantity: l.quantity,
     })),
-    input.note ?? null,
+    input.note,
+  );
+  return { refund: { id: made.id }, userErrors: [] };
+}
+/** Adds a refund to its order. Only money that arrived counts as refunded. */
+function giveBack(
+  order: ShopifyOrder,
+  cents: number,
+  payments: string[],
+  lines: { lineId: string; quantity: number }[],
+  note: string | null = null,
+) {
+  const made = refundAtShopify(
+    8_000_000 + ++refundsMade,
+    (cents / 100).toFixed(2),
+    payments,
+    lines,
+    note,
   );
   made.processedAt = new Date().toISOString();
   order.refunds.push(made);
-  if (it.payments === "SUCCESS" && cents) {
+  if (payments.includes("SUCCESS") && cents) {
     const all = inCents(order.totalRefundedSet.shopMoney.amount) + cents;
     order.totalRefundedSet = { shopMoney: { amount: (all / 100).toFixed(2) } };
     order.displayFinancialStatus =
@@ -241,7 +265,43 @@ function refunded(it: Told, input: RefundInput) {
         ? "PARTIALLY_REFUNDED"
         : "REFUNDED";
   }
-  return { refund: { id: made.id }, userErrors: [] };
+  return made;
+}
+
+const outThere = (order: ShopifyOrder) =>
+  order.fulfillments.some((f) => f.status !== "CANCELLED");
+/**
+ * Cancels an order as Shopify's job does, and gives back all that is left of what
+ * was paid, or nothing. The refund it makes for that has no note that we know of.
+ */
+export function cancelAtShopify(
+  order: ShopifyOrder,
+  staffNote: string | null,
+  payments: string[] = ["SUCCESS"],
+) {
+  // Someone else was faster.
+  if (order.cancelledAt || outThere(order)) return;
+  order.cancelledAt = new Date().toISOString();
+  (order as Stored).cancellation = { staffNote };
+  const paid = order.transactions
+    .filter(
+      (t) => ["SALE", "CAPTURE"].includes(t.kind) && t.status === "SUCCESS",
+    )
+    .reduce((sum, t) => sum + inCents(t.amountSet.shopMoney.amount), 0);
+  const left = paid - inCents(order.totalRefundedSet.shopMoney.amount);
+  const gone = order.refunds.flatMap((r) => r.refundLineItems.nodes);
+  if (left > 0 && payments.length)
+    giveBack(
+      order,
+      left,
+      payments,
+      order.lineItems.nodes.map((l) => ({
+        lineId: l.id.replace(/.*\//, ""),
+        quantity: gone
+          .filter((g) => g.lineItem.id === l.id)
+          .reduce((n, g) => n - g.quantity, l.quantity),
+      })),
+    );
 }
 
 /** As Shopify signs the way back. */
@@ -282,6 +342,7 @@ export async function standIn(apps: Apps, port = 0) {
       late: 0,
       before: null,
       refunds: [],
+      cancels: [],
       keys: {},
       codes: [],
       access: [],
@@ -379,7 +440,39 @@ export async function standIn(apps: Apps, port = 0) {
       if (it.before && it.late) it.late--;
       return { order };
     },
+    Cancellation: (it, _, { id }) => {
+      const order = shown(it, id);
+      if (it.before && it.late) it.late--;
+      return { order: order && { cancellation: null, ...order } };
+    },
   };
+  /** Says whether it will be cancelled. What does it has only begun by then. */
+  function cancel(it: Told, input: CancelInput, next: Answer) {
+    it.cancels.push(input);
+    const no = (message: string, code = "INVALID") => ({
+      job: null,
+      orderCancelUserErrors: [{ field: null, message, code }],
+    });
+    if (next === "refused") return no(WORDS);
+    const order = it.orders.find((o) => o.id === input.id) as
+      | ShopifyOrder
+      | undefined;
+    if (!order) return no("Order does not exist", "NOT_FOUND");
+    if (order.cancelledAt)
+      return no("Cannot cancel an order that has already been canceled");
+    if (outThere(order) || order.returnStatus === "IN_PROGRESS")
+      return no("Cannot cancel this order");
+    release(it, "Job").then(() => {
+      if (it.late) it.before = structuredClone(order);
+      const back = input.how.includes("originalPaymentMethodsRefund: true");
+      cancelAtShopify(order, input.note, back ? [it.payments] : []);
+    });
+    return {
+      job: { id: made("gid://shopify/Job/"), done: false },
+      orderCancelUserErrors:
+        next === "both" ? no(WORDS).orderCancelUserErrors : [],
+    };
+  }
   /**
    * One key, one refund. Whether Shopify remembers what it refused is not
    * stated, so this does, which is the worse of the two.
@@ -503,9 +596,10 @@ export async function standIn(apps: Apps, port = 0) {
     }
 
     const refunds = name === "Refund";
+    const cancels = name === "Cancel";
     if (
       what !== "admin/api/2026-10/graphql.json" ||
-      !(refunds || queries[name])
+      !(refunds || cancels || queries[name])
     )
       return json(404, { errors: WORDS });
     if (!it.access.includes(`${req.headers["x-shopify-access-token"]}`))
@@ -531,7 +625,7 @@ export async function standIn(apps: Apps, port = 0) {
       return json(200, said("ACCESS_DENIED", { data: null }));
     if (refunds && !/@idempotent\(key: \$key\)/.test(sent.query))
       return json(200, said("BAD_REQUEST"));
-    if (next === "refused" && !refunds)
+    if (next === "refused" && !refunds && !cancels)
       return give(
         name === "Follow"
           ? {
@@ -547,7 +641,18 @@ export async function standIn(apps: Apps, port = 0) {
     if (!refunds) await release(it, name);
     const answer = refunds
       ? { refundCreate: await refund(it, sent.variables, next) }
-      : queries[name](it, first, sent.variables);
+      : cancels
+        ? {
+            orderCancel: cancel(
+              it,
+              {
+                ...sent.variables,
+                how: /orderCancel\(([^)]*)\)/.exec(sent.query)?.[1] ?? "",
+              },
+              next,
+            ),
+          }
+        : queries[name](it, first, sent.variables);
     give({
       data: named(answer, fieldsOf(sent.query)[name]),
       extensions: {

@@ -721,12 +721,11 @@ describe("the gate of a real shop", () => {
 
 const NOT_YET =
   "Shepley can't do this in Shopify yet. Do it there, then take this case over.";
-describe("nothing but a reply or a refund, and only by a person", () => {
+describe("nothing but a reply, a refund or a cancellation, and only by a person", () => {
   const actions: Proposal[] = [
     { ...refundHat, action: "replacement", amountCents: null },
     { ...refundHat, action: "return_label", amountCents: null },
     { ...refundHat, action: "store_credit", lines: [] },
-    { ...refundHat, action: "cancel_order", lines: [], amountCents: 14886 },
   ];
 
   test("no other action can be approved, nor chosen instead", async () => {
@@ -774,6 +773,40 @@ describe("nothing but a reply or a refund, and only by a person", () => {
       });
     expect(await change(14887)).toMatchObject({ why: "refused" });
     expect(await change(2000)).toEqual({ ok: true });
+  });
+
+  test("a cancellation can be, for all that is left and while nothing is sent", async () => {
+    const all: Proposal = {
+      ...refundHat,
+      action: "cancel_order",
+      lines: [],
+      amountCents: 14886,
+    };
+    const order = orderAtShopify();
+    order.fulfillments = [];
+    const s = await store([order]);
+    await s.copy();
+    const drafted = await ask(s, all);
+    expect(await s.answer(drafted.id, drafted.approve)).toEqual({ ok: true });
+    const t = await store([order]);
+    await t.copy();
+    const { id, hash } = await ask(t, refundHat);
+    const change = (amountCents: number) =>
+      t.answer(id, {
+        choice: "change",
+        proposal: { ...all, amountCents },
+        seenHash: hash,
+      });
+    expect(await change(14885)).toMatchObject({ why: "refused" });
+    expect(await change(14886)).toEqual({ ok: true });
+    // One that is there already cannot be cancelled.
+    const there = await store();
+    await there.copy();
+    const late = await ask(there, all);
+    expect(await there.answer(late.id, late.approve)).toMatchObject({
+      why: "refused",
+      problem: "Already shipped or cancelled, so it cannot be cancelled.",
+    });
   });
 
   test("a reply can be, also in place of a refund", async () => {

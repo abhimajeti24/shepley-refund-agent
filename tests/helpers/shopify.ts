@@ -12,7 +12,7 @@ import { bareWorkspace, owner } from "./db";
  * this in `vi.hoisted`. For the same reason this file imports the app late.
  */
 export async function startShopify() {
-  const apps = madeUpApps(150, `example-store-${randomUUID()}`);
+  const apps = madeUpApps(300, `example-store-${randomUUID()}`);
   const shopify = await standIn(apps);
   Object.assign(process.env, {
     SHOPIFY_APPS: JSON.stringify(apps),

@@ -235,7 +235,7 @@ export async function execute(
   if (store) {
     const c = { p: stored, id, askId, approved };
     const ended =
-      p.action === "refund"
+      p.action === "refund" || p.action === "cancel_order"
         ? await executeInStore(workspaceId, c, lastTry)
         : await replyInStore(workspaceId, c);
     // Another attempt was faster, so it is told as it is by now.

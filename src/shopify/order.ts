@@ -66,6 +66,10 @@ function whole(money: Money): number {
 }
 const sum = (all: number[]) => all.reduce((a, b) => a + b, 0);
 
+/** Whether something goes out with it, or did. */
+export const isParcel = ({ status }: { status: string }) =>
+  !["CANCELLED", "ERROR", "FAILURE"].includes(status);
+
 /** The number at the end of one of Shopify's ids. */
 export const idOf = (gid: string) => gid.slice(gid.lastIndexOf("/") + 1);
 
@@ -123,9 +127,7 @@ export function rowsOf(
   const items = order.lineItems.nodes;
   const lines = items.map((i) => rowOfLine(i, order, shop.taxesIncluded));
 
-  const parcels = order.fulfillments.filter(
-    (f) => !["CANCELLED", "ERROR", "FAILURE"].includes(f.status),
-  );
+  const parcels = order.fulfillments.filter(isParcel);
   const arrived = parcels.every(
     (f) =>
       f.deliveredAt ||
