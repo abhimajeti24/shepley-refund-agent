@@ -466,11 +466,25 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
     }
   });
 
-  test("a refused draft goes back to the Supervisor with the reason", async () => {
+  test.for([
+    {
+      name: "the reason",
+      wrong: { amountCents: 99_999 },
+      told: expect.stringMatching(/^Amount must be between 1 and/),
+    },
+    {
+      name: "a line's number, where a person reads the item's name",
+      wrong: { lines: [{ lineId: "o1-hat", quantity: 9 }] },
+      told: "Line o1-hat has 1 left to settle, not 9. The rest was refunded or replaced before.",
+    },
+  ])("a refused draft goes back to the Supervisor with $name", async ({
+    wrong,
+    told,
+  }) => {
     const ws = await shop();
     const client = scripted(
       answers(form),
-      ...drafts("Refund the hat.", { ...refundHat, amountCents: 99_999 }),
+      ...drafts("Refund the hat.", { ...refundHat, ...wrong }),
       ...drafts("Refund the hat, at most what was paid."),
       agree(),
     );
@@ -480,7 +494,7 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
     expect(second.messages.at(-1)?.content).toMatchObject([
       {
         type: "tool_result",
-        content: expect.stringMatching(/^Amount must be between 1 and/),
+        content: told,
         is_error: true,
       },
     ]);
