@@ -829,7 +829,7 @@ describe.concurrent("a ticket of a real store", () => {
       found: [
         CHANGED,
         ...changes,
-        "Amount must be between 1 and 12553 cents for cancel_order.",
+        "The amount must be above zero and at most $125.53.",
       ],
     });
     expect(s.it.calls).not.toContain("Cancellation");

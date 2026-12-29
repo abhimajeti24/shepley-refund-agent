@@ -199,7 +199,11 @@ const rows: Row[] = [
     "what the shop would refuse is refused",
     { amountCents: 99_999 },
     null,
-    { result: "refuse", rule: "refused" },
+    {
+      result: "refuse",
+      rule: "refused",
+      why: "The amount must be above zero and at most $102.00.",
+    },
   ],
   [
     "in a sample shop, what is in the way refuses a return label too",
