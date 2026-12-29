@@ -259,6 +259,7 @@ export async function forPeople(tx: Tx, texts: string[]): Promise<string[]> {
         (_, id) => named.find((n) => n.id === id)?.name ?? "An item",
       )
       .replace(amount, (_, upTo, cents) => {
+        if (cents === "0") return "Nothing is left to refund.";
         const money = moneyInText(Number(cents), currency);
         return upTo
           ? `The amount must be above zero and at most ${money}.`

@@ -51,7 +51,11 @@ export function impossible(
     : null;
 }
 
-/** What speaks for it that this was done already, or that it is not due. */
+/**
+ * What speaks for it that the customer has this already, or that it is not due.
+ * All that was given before is told for every kind: a new item on top of the money
+ * back is something twice, too.
+ */
 export function warnings(
   p: Proposal,
   order: Bought & {
@@ -68,17 +72,18 @@ export function warnings(
   else if (p.action === "return_label" && status !== "delivered")
     found.push("The order does not show as delivered.");
   for (const { id, name } of order.lines)
-    if (settled[id] && p.lines.some((l) => l.lineId === id))
+    if (
+      settled[id] &&
+      (!p.lines.length || p.lines.some((l) => l.lineId === id))
+    )
       found.push(`Refunded or sent again before: ${settled[id]} of ${name}.`);
-  if (p.action === "store_credit") {
-    if (refundedCents)
-      found.push(`${money(refundedCents, currency)} was refunded before.`);
-    if (storeCreditCents)
-      found.push(
-        `${money(storeCreditCents, currency)} in store credit was given before.`,
-      );
-  }
-  if (p.action === "return_label" && returnLabels)
+  if (refundedCents)
+    found.push(`${money(refundedCents, currency)} was refunded before.`);
+  if (storeCreditCents)
+    found.push(
+      `${money(storeCreditCents, currency)} in store credit was given before.`,
+    );
+  if (returnLabels)
     found.push("A return label was made for this order before.");
   return found;
 }

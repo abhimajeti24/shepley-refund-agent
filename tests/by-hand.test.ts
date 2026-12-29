@@ -28,6 +28,7 @@ import {
 import { firstInShopify, warnings } from "@/shop/by-hand";
 import { possible } from "@/shop/left";
 import { storeCreditOf } from "@/shop/queries";
+import { refundAtShopify } from "../e2e/shopify-stand-in";
 import { crew } from "./helpers/crew";
 import { owner } from "./helpers/db";
 import type { Order, Store } from "./helpers/in-store";
@@ -944,6 +945,8 @@ describe("once somebody may have done it", () => {
         forPeople(tx, [
           "Amount must be between 1 and 300 cents for store_credit.",
           "Amount must be 12553 cents: cancelling refunds all of it.",
+          "Amount must be between 1 and 0 cents for refund.",
+          "Amount must be between 1 and 0 cents for cancel_order.",
           "Extra amountCents: return_label moves no money.",
           "Extra lines: store_credit takes no items.",
           "Missing orderNumber for return_label.",
@@ -953,6 +956,8 @@ describe("once somebody may have done it", () => {
     ).toEqual([
       "The amount must be above zero and at most $3.00.",
       "The amount must be $125.53: cancelling refunds all of it.",
+      "Nothing is left to refund.",
+      "Nothing is left to refund.",
       "Extra amount: return label moves no money.",
       "Extra items: store credit takes no items.",
       "Missing order for return label.",
@@ -1226,30 +1231,33 @@ describe("what speaks against doing it", () => {
 
   test("nothing is said where nothing speaks for it", () => {
     expect(told({})).toEqual(none);
-    // Another item of the order is no reason.
-    expect(told({ settled: { "100701": 1 } })).toEqual(none);
   });
-  test("items that were settled, for what is about items", () => {
-    const words = ["Refunded or sent again before: 1 of Wool hat."];
-    expect(told({ settled: { "100702": 1 } })).toEqual({
-      ...all(words),
-      store_credit: [],
-    });
-  });
-  test("money that was given, for store credit", () => {
-    expect(told({ refundedCents: 2333, storeCreditCents: 500 })).toEqual({
+  test("items that were settled, for each: those it is about, or all where it names none", () => {
+    const words = "Refunded or sent again before: 1 of Wool hat.";
+    expect(told({ settled: { "100702": 1 } })).toEqual(all([words]));
+    // Another item of the order is no reason, but for what names none.
+    const tent = "Refunded or sent again before: 1 of Tent.";
+    expect(told({ settled: { "100701": 1 } })).toEqual({
       ...none,
-      store_credit: [
-        "$23.33 was refunded before.",
-        "$5.00 in store credit was given before.",
-      ],
+      store_credit: [tent],
+    });
+    expect(told({ settled: { "100701": 1, "100702": 1 } })).toEqual({
+      ...all([words]),
+      store_credit: [tent, words],
     });
   });
-  test("a label that was made, or a parcel that has not arrived, for a label", () => {
-    expect(told({ returnLabels: 1 })).toEqual({
-      ...none,
-      return_label: ["A return label was made for this order before."],
-    });
+  test("money, store credit and a label that were given, each for each", () => {
+    const refunded = "$23.33 was refunded before.";
+    const given = "$5.00 in store credit was given before.";
+    const labelled = "A return label was made for this order before.";
+    expect(told({ refundedCents: 2333 })).toEqual(all([refunded]));
+    expect(told({ storeCreditCents: 500 })).toEqual(all([given]));
+    expect(told({ returnLabels: 1 })).toEqual(all([labelled]));
+    expect(
+      told({ refundedCents: 2333, storeCreditCents: 500, returnLabels: 1 }),
+    ).toEqual(all([refunded, given, labelled]));
+  });
+  test("a parcel that has not arrived, for a label", () => {
     for (const status of ["in_transit", "processing"])
       expect(told({ status })).toEqual({
         ...none,
@@ -1262,6 +1270,83 @@ describe("what speaks against doing it", () => {
     );
     const words = ["A return is under way for order 1007."];
     expect(told({}, words)).toEqual(all(words));
+  });
+
+  /** Staff did this in Shopify for another ticket of the same customer. */
+  const doneBefore = async (s: Store, p: Proposal) => {
+    const asked = await s.yes(await s.ask(p, await s.ticket()));
+    expect(await s.send(asked)).toBe("done");
+  };
+  test.each<[string, Proposal, (s: Store) => Promise<unknown>, string[]]>([
+    [
+      "a replacement after all of it was refunded as an amount",
+      again,
+      (s) => {
+        s.order.displayFinancialStatus = "REFUNDED";
+        s.order.totalRefundedSet = amount("148.86");
+        s.order.refunds.push(
+          refundAtShopify(
+            900,
+            "148.86",
+            ["SUCCESS"],
+            [],
+          ) as Order["refunds"][number],
+        );
+        return s.copy();
+      },
+      ["$148.86 was refunded before."],
+    ],
+    [
+      "a replacement after store credit",
+      again,
+      (s) => doneBefore(s, { ...credit, amountCents: 2333 }),
+      ["$23.33 in store credit was given before."],
+    ],
+    [
+      "store credit after the hat was sent again",
+      credit,
+      (s) => doneBefore(s, again),
+      ["Refunded or sent again before: 1 of Wool hat."],
+    ],
+    ["a replacement after nothing", again, async () => {}, []],
+    ["store credit after nothing", credit, async () => {}, []],
+  ])("%s: with a draft, under Change and in the form", async (_, p, before, words) => {
+    const s = await store();
+    await before(s);
+    const detailOf = async (askId: string) => {
+      const detail = await s.in((tx) => askDetail(tx, askId, true));
+      if (!detail) throw new Error("no such ask");
+      return detail;
+    };
+    const drafted = await detailOf((await s.ask(p)).id);
+    if (!drafted.proposal || !drafted.order) throw new Error("no draft");
+    expect(warnings(drafted.proposal, drafted.order, "USD")).toEqual(words);
+
+    // The draft was a label for the hat, and a person chooses this instead.
+    const other = await detailOf((await s.ask(label)).id);
+    if (!other.proposal || !other.order) throw new Error("no draft");
+    const { action, lines, amountCents } = p;
+    const changed = { ...other.proposal, action, lines, amountCents };
+    expect(warnings(changed, other.order, "USD")).toEqual(words);
+
+    const empty = await s.ask(label);
+    await undrafted(empty.id);
+    const { orders } = await detailOf(empty.id);
+    const form = read(
+      {
+        ...notFilled,
+        ...{ action, order: 1007, facts: orders[0].facts },
+        quantities: { "100702": 1 },
+        amount: amountCents ? "5" : null,
+        reply: p.reply,
+      },
+      orders,
+      "USD",
+      true,
+    );
+    expect(form.problems).toEqual({});
+    if (!form.order) throw new Error("no order");
+    expect(warnings(form.proposal, form.order, "USD")).toEqual(words);
   });
 });
 

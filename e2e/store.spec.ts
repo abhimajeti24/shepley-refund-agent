@@ -1175,7 +1175,7 @@ test.describe("what staff do in Shopify themselves, on a phone, by keyboard alon
     });
     await copiedEarlier(caseId);
     await expect(done).toHaveAccessibleDescription(
-      `Look at this first: The order does not show as delivered. Refunded or sent again before: 2 of Wool hat. Make the return label in Shopify first, if you haven't yet. ${THEN}`,
+      `Look at this first: The order does not show as delivered. Refunded or sent again before: 2 of Wool hat. $46.66 was refunded before. Make the return label in Shopify first, if you haven't yet. ${THEN}`,
       { timeout: 30_000 },
     );
     const hats = main(page).getByLabel("Wool hat", { exact: true });
@@ -1235,7 +1235,8 @@ test.describe("what staff do in Shopify themselves, on a phone, by keyboard alon
 
     // It is told before the button that this may be done, and by whom it can be.
     const done = button(page, "Done in Shopify");
-    const SETTLED = "Refunded or sent again before: 2 of Wool hat.";
+    const SETTLED =
+      "Refunded or sent again before: 2 of Wool hat. $46.66 was refunded before.";
     const MAYBE = `in Shopify first, if you haven't yet. ${THEN}`;
     const looked = `Look at this first: ${RETURNING} ${SETTLED}`;
     await expect(done).toHaveAccessibleDescription(
@@ -1250,7 +1251,7 @@ test.describe("what staff do in Shopify themselves, on a phone, by keyboard alon
     await main(page).getByLabel("Action").selectOption("store_credit");
     await field(page, "Amount").fill("5");
     await expect(done).toHaveAccessibleDescription(
-      `Look at this first: ${RETURNING} $46.66 was refunded before. Give $5.00 in store credit ${MAYBE}`,
+      `${looked} Give $5.00 in store credit ${MAYBE}`,
     );
 
     // A colleague would rather only write, and the question is put again.
