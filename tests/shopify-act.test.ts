@@ -949,6 +949,23 @@ describe("a cancellation that a person approved", () => {
     await wentThrough(s, asked.proposalId);
   });
 
+  test("the job begins right after a look found nothing: done, and nothing is sent again", async () => {
+    const { s, asked } = await waiting();
+    s.it.held = ["Job"];
+    await s.later(asked);
+    await s.age(asked, 31);
+    s.it.held = ["Job", "Sender"];
+    s.it.calls = [];
+    const sending = s.send(asked);
+    await until(() => expect(s.it.calls).toContain("Sender"));
+    s.it.held = ["Sender"];
+    await until(() => expect(s.order.cancelledAt).not.toBeNull());
+    s.it.held = [];
+    expect(await sending).toBe("done");
+    expect(s.it.cancels).toHaveLength(1);
+    await wentThrough(s, asked.proposalId);
+  });
+
   test("the job never runs: in doubt on the last try, and nothing more is sent", async () => {
     const { s, asked } = await waiting();
     s.it.held = ["Job"];
