@@ -928,6 +928,23 @@ The roadmap above ends with Phase 6. 7a is new. It makes the site ready for a ch
 
 **State, 1 January 2027.** 7b is released, and no shop has been invited yet. It has been tested against a stand-in for Shopify on the same computer, and not with a real store. A person does that with `pnpm test:shopify`. It made no model call, and the crew is still `crew-c544bbcd`.
 
+### Changes made in Phase 7c
+
+7c lets Shepley act in a connected store. Where it differs from the sections above:
+
+| The spec or an earlier part says | 7c does | Why |
+|---|---|---|
+| 7b: nothing but a reply can go out in a connected store | A refund and a cancellation go out too, once a person has approved them. A person still approves everything | This is what the store is connected for |
+| The executor writes down that it starts, acts, and writes down that it is done, in one transaction with the shop | In a store the time of the request is stored first. Then Shopify is asked, with no transaction open, and what became of it is looked up there | Shopify is outside the database, and an answer can get lost |
+| A case in doubt is only marked | In a store a person is asked whether it went out, with what Shopify shows. Neither answer sends anything | Somebody has to know it, and nobody may pay twice to find out |
+| Store credit, a replacement and a return label are actions of the shop | In a store the staff do them in Shopify, and press a button that notes it | The app asks for no access to do these |
+| Right before money goes out the order is compared once more | In a store it is copied again before every refund and cancellation, however new the last copy is | Staff work in Shopify at the same time |
+| Not in this plan: a stop for every shop | `pnpm stop` stops all connected stores at once, without a deployment | One fault could touch them all |
+| Not in this plan: what the gate would have done | An admin reads on the store's card how many cases Shepley would have done alone, and in how many a person decided otherwise | A shop has to see that before it may ever let something go out alone |
+| 7a: the footer says that no real money moves | It says that payments for the plans are a test | A refund in a connected store is real money |
+
+**State, 31 December 2026.** 7c is built, and it is not online yet. No shop has been invited. Reading orders was tested on 29 December 2026 against a development store of Shopify, with orders that were marked as paid by hand. A refund or a cancellation was never tried in a real store. Everything else was tested against a stand-in for Shopify on the same computer. It made no model call, and the crew is still `crew-c544bbcd`.
+
 ### README at launch
 
 One-line description, demo link, 20-second recording, architecture diagram with official logos in light and dark, results table, how one case flows, the three hardest problems and how they were solved, and setup steps that work on a clean machine.

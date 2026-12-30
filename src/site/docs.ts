@@ -69,6 +69,9 @@ export const mailsADay = 20;
 export const siteMailsADay = 70;
 /** How long ago a sign-in may be for a change of the settings. */
 export const signInHours = 24;
+/** What was tried of a connected store, and what never was. README.md, SECURITY.md and docs/ say it in the same words. */
+export const triedInStore =
+  "Reading orders was tested on 29 December 2026 against a development store of Shopify, with orders that were marked as paid by hand. A refund or a cancellation was never tried in a real store.";
 /** How many of a customer's orders are copied, and from how many days Shopify shows them. */
 export const copiedOrders = 20;
 export const shownDays = 60;

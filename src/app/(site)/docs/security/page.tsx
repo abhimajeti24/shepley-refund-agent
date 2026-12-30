@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { KEPT } from "@/daily/kept";
 import { product } from "@/lib/product";
-import { copiedOrders, shownDays } from "@/site/docs";
+import { copiedOrders, shownDays, triedInStore } from "@/site/docs";
 import { promises, storePromises } from "@/site/facts";
 import { DocsPage, link, metadataOf } from "../parts";
 
@@ -72,7 +72,17 @@ export default function Security() {
                   It sees what Shopify shows it: the {copiedOrders} newest
                   orders of the last {shownDays} days.
                 </li>
-                <li>It has not been tried with a real store yet.</li>
+                <li>
+                  Whoever takes over the session of someone who may approve can
+                  have that shop&rsquo;s orders refunded, each up to what was
+                  paid for it.
+                </li>
+                <li>
+                  It cannot always tell whether a refund or a cancellation went
+                  out. Then it asks a person, and takes their word unless
+                  Shopify shows otherwise.
+                </li>
+                <li>{triedInStore}</li>
               </ul>
               <p>
                 <Link href="/privacy#store" prefetch={false} className={link}>

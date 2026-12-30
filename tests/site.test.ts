@@ -28,8 +28,9 @@ import { mailLimits } from "@/lib/mail";
 import { product } from "@/lib/product";
 import { execute } from "@/shop/executor";
 import { builtIn, clauseText, limits } from "@/shop/policy";
+import { noteOf, refund } from "@/shopify/act";
 import { rowsOf } from "@/shopify/order";
-import { ONE_ORDER, PROBE, SENDER } from "@/shopify/queries";
+import { CANCEL, ONE_ORDER, PROBE, SENDER } from "@/shopify/queries";
 import { demo } from "@/site/demo";
 import {
   copiedOrders,
@@ -609,6 +610,63 @@ describe("the Privacy page", () => {
         "the email addresses of up to ten customers",
       ]);
       expect(PROBE).toContain("customers(first: 10)");
+    });
+
+    test("what Shepley writes to Shopify is named, and that its note says nothing of the customer", async () => {
+      said([
+        "Once a person has approved it, Shepley refunds or cancels an order in Shopify. It sends the number of the order at Shopify and a note, and for a refund also the items, the amount and the payment it goes back to.",
+        "The note is the name Shepley and a random number of ours, and says nothing about the customer. It stays in Shopify.",
+        "Shopify is told not to write to the customer about it.",
+      ]);
+      const id = `exe_${crypto.randomUUID()}`;
+      expect(noteOf(id)).toBe(`Shepley ${id}`);
+      // Whatever a request says more, the page has to say first.
+      const sent: unknown[] = [];
+      await refund(
+        async (_, variables, shape) => {
+          sent.push(variables);
+          return shape.parse({
+            refundCreate: { refund: { id: "gid://1" }, userErrors: [] },
+          });
+        },
+        {
+          orderId: "1",
+          payment: { id: "2", gateway: "bogus" },
+          lines: [{ lineId: "3", quantity: 1 }],
+          amountCents: 500,
+          executionId: id,
+          key: "k",
+        },
+      );
+      expect(sent).toEqual([
+        {
+          key: "k",
+          input: {
+            orderId: "gid://shopify/Order/1",
+            note: noteOf(id),
+            notify: false,
+            refundLineItems: [
+              {
+                lineItemId: "gid://shopify/LineItem/3",
+                quantity: 1,
+                restockType: "NO_RESTOCK",
+              },
+            ],
+            transactions: [
+              {
+                orderId: "gid://shopify/Order/1",
+                parentId: "2",
+                kind: "REFUND",
+                gateway: "bogus",
+                amount: "5.00",
+              },
+            ],
+          },
+        },
+      ]);
+      expect(CANCEL.match(/orderCancel\(([^)]*)\)/)?.[1]).toBe(
+        "orderId: $id, reason: CUSTOMER, restock: true, notifyCustomer: false, staffNote: $note, refundMethod: { originalPaymentMethodsRefund: true }",
+      );
     });
 
     test("what goes and when is what the database does", () => {

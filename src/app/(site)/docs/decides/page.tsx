@@ -272,8 +272,10 @@ export default function Decides() {
               <p>
                 A shop can be invited to connect its Shopify store. None has
                 been invited yet. Every draft goes to a person there, a plain
-                reply too. {product.name} can only reply there so far. It does
-                not refund or change an order in Shopify yet.
+                reply too. Once a person has approved a refund or a
+                cancellation, {product.name} makes it in Shopify. The money goes
+                back to the payment that the order was paid with, and Shopify is
+                told not to write to the customer.
               </p>
               <p>
                 Store credit, a replacement and a return label are done by your
@@ -284,18 +286,25 @@ export default function Decides() {
               </p>
               <p>
                 When a person approves anything else, {product.name} asks
-                Shopify for the order once more. It does so again right before
-                the reply goes out, if its copy is older than a minute by then.
-                If the order that the reply is about has changed, a person is
-                asked again. Where it is not clear which order that is, nothing
-                is compared. Nor is a reply that the person wrote.
+                Shopify for the order once more. It does so again right before a
+                refund or a cancellation, and before a reply if its copy is
+                older than a minute by then. If the order that this is about has
+                changed, a person is asked again. Where it is not clear which
+                order that is, nothing is compared. Nor is a reply that the
+                person wrote.
+              </p>
+              <p>
+                On the <strong>Orders</strong> page an admin reads how many
+                cases {product.name} would have done alone, and in how many of
+                them a person decided otherwise.
               </p>
               <p>
                 Whoever runs this site can stop {product.name} for all these
                 shops at once. Until that ends nothing can be approved there,
                 except what staff did in Shopify themselves. Meanwhile no new
-                case is read by a model, and a person gets it. A reply that was
-                approved and has not gone out yet comes back as a question. A
+                case is read by a model, and a person gets it. What was approved
+                and has not gone out yet comes back as a question. What had
+                already been sent to Shopify is looked up, and not sent again. A
                 person can still decline a draft or take a case over.
               </p>
             </>

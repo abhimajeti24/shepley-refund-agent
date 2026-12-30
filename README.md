@@ -86,9 +86,9 @@ Three rules hold in every version:
 - **A crew.** A supervisor calls in workers that each do one thing: read the message, read the orders, find the clauses, write the draft, check it. Code compares every quote from the policy with the policy itself. None of them can carry anything out.
 - **An API.** A shop's own system sends tickets with a key and reads what came of them. The [docs](https://shepley.tech/docs/api) say how.
 - **Mail about waiting questions.** Whoever may answer gets a mail after five minutes, and one more 24 hours later if nobody has answered. It names no customer and no order, and nobody can decide from it. Each person can turn it off, and gets 20 a day at most. Of the 100 mails that the whole site may send in a day, at most 70 are of this kind. A guest shop sends none.
-- **A Shopify store, by invitation.** A shop that is invited can connect its store. Shepley then copies the orders of whoever wrote, asks a person before every reply, and refunds nothing there yet. A customer's name and messages are deleted 90 days after a case ended, or sooner if the shop leaves. It has been tested against a stand-in for Shopify, not with a real store, and no shop has been invited yet. The [privacy page](https://shepley.tech/privacy) says what is copied.
-- **Plans, in test mode.** Sandbox is free and covers 50 cases a month. Team covers 250 for ₹3,999. An admin starts and ends it on a Plan page that shows what is used, and pays on Razorpay's own page with a test card, so no money moves. When a plan is used up, new tickets are refused with the reason, and open cases go on. A guest shop has the page too, but stays on Sandbox. The [docs](https://shepley.tech/docs/plans) say what counts.
-- **Leaving.** An admin can download the plan, the limits, the policy, the saved answers and the cases as one JSON file, and can delete the workspace with their account. That also cancels Team at Razorpay. The [privacy page](https://shepley.tech/privacy) says what the hosts still keep for a while.
+- **A Shopify store, by invitation.** A shop that is invited can connect its store. Shepley then copies the orders of whoever wrote, and asks a person before anything goes out, a reply too. Once a person has approved a refund or a cancellation, it makes that in Shopify, once. Staff give store credit, replacements and return labels in Shopify themselves. A customer's name and messages are deleted 90 days after a case ended, or sooner if the shop leaves. Reading orders was tested on 29 December 2026 against a development store of Shopify, with orders that were marked as paid by hand. A refund or a cancellation was never tried in a real store. All the rest is tested against a stand-in for Shopify, and no shop has been invited yet. The [privacy page](https://shepley-refund-agent.vercel.app/privacy) says what is copied.
+- **Plans, in test mode.** Sandbox is free and covers 50 cases a month. Team covers 250 for ₹3,999. An admin starts and ends it on a Plan page that shows what is used, and pays on Razorpay's own page with a test card, so no money moves. When a plan is used up, new tickets are refused with the reason, and open cases go on. A guest shop has the page too, but stays on Sandbox. The [docs](https://shepley-refund-agent.vercel.app/docs/plans) say what counts.
+- **Leaving.** An admin can download the plan, the limits, the policy, the saved answers and the cases as one JSON file, and can delete the workspace with their account. That also cancels Team at Razorpay. The [privacy page](https://shepley-refund-agent.vercel.app/privacy) says what the hosts still keep for a while.
 - **Cases.** Every case's timeline in words, step by step, with the model cost of each turn. An admin can stop all runs at once.
 
 ## How well it works
@@ -180,7 +180,8 @@ The crew and the single Sonnet agent are too close to rank on 30 cases. The crew
 | 5. Service | The shop's own policy and limits, then API keys, mail about waiting questions and a way to leave, and plans with billing in test mode | Built |
 | 6. Hardening | [Attacks on the gate](docs/THREAT-MODEL.md) with a crew that notices nothing, [40 attack and control cases](evals/README.md#when-a-message-is-an-attack) with the real one, a threat model, code scanning, a case study | Built |
 | 7a. Ready for a payment company's check | Pages that say who runs the site, what it costs and when money is given back. Sign-in links for invited people, a limit on the mails of a day, and a login for the payment company's reviewers. Payments are still a test | Built |
-| 7b. Connect a store | A shop connects its Shopify store by invitation. Its orders are copied, a person approves every reply, and customers' names and messages are deleted by a daily run. No refund goes to Shopify yet | Built, not tried with a real store |
+| 7b. Connect a store | A shop connects its Shopify store by invitation. Its orders are copied, a person approves every reply, and customers' names and messages are deleted by a daily run | Built. Reading was tested against a development store |
+| 7c. Act in the store | Shepley makes a refund or a cancellation in Shopify once a person has approved it, and asks a person when nobody can tell whether it went out. Staff note what they did there by hand | Built, never tried in a real store |
 
 Phase 1 came before the crew on purpose, so that the results could say whether several agents beat one. They say: barely, and mostly on safety. A search over the policy waits until a shop has one too long for the prompt. The [plan](docs/PLAN.md) has the reasoning, the failure cases and the costs.
 
@@ -197,7 +198,7 @@ pnpm dev
 
 Open http://localhost:3000 and press **Open a guest shop**, or sign in at `/sign-in` with any email address. Nothing is sent: the message, with its link, is added to `.local/outbox.jsonl`. With `MAIL_TRANSPORT=resend` a sign-in link goes only to someone who has an account or is invited: `pnpm invite ADDRESS` invites, `pnpm invite --remove ADDRESS` takes it back, and `pnpm invite` lists everyone.
 
-`pnpm stop` stops every shop that has a store of its own, at once and without a deployment. Nothing goes out there, nobody can approve anything there, and no case of any shop goes to a model: a person gets it. A model that is at work on a case at that moment still finishes it. `pnpm stop --off` lets them go on, and `pnpm stop --status` says which it is. Sample shops go on. It changes the database of `DATABASE_URL_OWNER`, from the shell or else from `.env.local`, and names it first. If your live site has another database than `.env.local`, set that address in the shell.
+`pnpm stop` stops every shop that has a store of its own, at once and without a deployment. Nothing goes out there, nobody can approve anything there but what staff did in Shopify themselves, and no case of any shop goes to a model: a person gets it. A refund or a cancellation that had already been sent to Shopify can't be called back. It is looked up, and not sent again. A model that is at work on a case at that moment still finishes it. `pnpm stop --off` lets them go on, and `pnpm stop --status` says which it is. Sample shops go on. It changes the database of `DATABASE_URL_OWNER`, from the shell or else from `.env.local`, and names it first. If your live site has another database than `.env.local`, set that address in the shell.
 
 ## Test it
 
@@ -220,7 +221,7 @@ The browser tests run in Chromium only. The last of them fail when the front pag
 | `src/site` | The data behind the front page, the Results page and the docs, and who runs the site |
 | `src/guest` | Guest shops: how one is opened and limited |
 | `src/billing` | The plans, what counts towards them, and the subscription at Razorpay |
-| `src/shopify` | Connecting a Shopify store, and copying its orders |
+| `src/shopify` | Connecting a Shopify store, copying its orders, and refunding or cancelling one |
 | `src/daily` | What is done once a day: deletions, cases that never started, and whether each store is still connected |
 | `src/leaving` | Deleting a guest shop or an account, what is left to do after it, and the download |
 | `src/auth` | Sign-in, who gets a link, roles and the check that runs before every request |
@@ -232,7 +233,7 @@ The browser tests run in Chromium only. The last of them fail when the front pag
 | `src/asks` | Questions to a person, their answers, and the mails about them |
 | `src/memory` | Saved answers: when one applies, how it is saved and how it is stopped |
 | `src/flows` | Durable runs: a case from ticket to end |
-| `src/shop` | The sample shop, its policy and executor |
+| `src/shop` | The sample shop, the policy, and the executor for it and for a connected store |
 | `art` | The script that builds Moss in Blender and renders the pictures |
 | `evals` | The test cases, the scoring and [the results](evals/README.md) |
 | `drizzle` | Migrations |

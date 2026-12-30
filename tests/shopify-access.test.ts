@@ -1131,7 +1131,7 @@ describe("the card on the orders page", () => {
     new: {
       set: "connected_at = null",
       says: (address: string) =>
-        `Connect ${address}, and Shepley can read the orders of the people who write to you. Shopify also asks you to let Shepley change orders, which it doesn't do yet.`,
+        `Connect ${address}, and Shepley can read the orders of the people who write to you. Shopify also asks you to let Shepley change orders. Shepley only refunds or cancels one, and only after a person says yes.`,
       button: "Connect Shopify",
     },
     connected: {

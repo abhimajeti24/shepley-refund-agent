@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { product } from "@/lib/product";
+import { triedInStore } from "@/site/docs";
 import { DocsPage, link, metadataOf } from "../parts";
 
 export const metadata = metadataOf("/docs/recorded");
@@ -114,10 +115,12 @@ export default function Recorded() {
                 and every other shop has the sample customers and orders.
               </li>
               <li>
-                {product.name} cannot refund or change an order in a connected
-                store. It can only reply, once a person has approved it. This
-                has not been tried with a real store.
+                {product.name} does nothing alone in a connected store. It
+                cannot give store credit, send a replacement or make a return
+                label there. Staff do that in Shopify.
               </li>
+              <li>{triedInStore}</li>
+              <li></li>
               <li>
                 You cannot sign up by yourself. An account is by invitation for
                 now, and a sign-in link goes only to someone who is invited or

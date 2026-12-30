@@ -50,6 +50,7 @@ import {
   siteMailsADay,
   states,
   ticketExample,
+  triedInStore,
   undoSeconds,
   volumeDays,
 } from "@/site/docs";
@@ -706,13 +707,56 @@ describe("a shop with a store of its own", () => {
     }
   });
 
+  test("what it does in Shopify, and how far that was tried, is said everywhere alike", () => {
+    // Asked of Shopify on that day, by hand. Nothing here can check it.
+    expect(triedInStore).toBe(
+      "Reading orders was tested on 29 December 2026 against a development store of Shopify, with orders that were marked as paid by hand. A refund or a cancellation was never tried in a real store.",
+    );
+    for (const path of ["/docs/recorded", "/docs/security"])
+      expect(page(path), path).toContain(triedInStore);
+    for (const file of [
+      "README.md",
+      "SECURITY.md",
+      "docs/THREAT-MODEL.md",
+      "docs/PLAN.md",
+    ])
+      expect(readFileSync(file, "utf8"), file).toContain(triedInStore);
+    expect(page("/docs/recorded")).toContain(
+      "Shepley does nothing alone in a connected store. It cannot give store credit, send a replacement or make a return label there. Staff do that in Shopify.",
+    );
+    for (const said of [
+      "It cannot always tell whether a refund or a cancellation went out. Then it asks a person, and takes their word unless Shopify shows otherwise.",
+      "Whoever takes over the session of someone who may approve can have that shop's orders refunded, each up to what was paid for it.",
+    ])
+      expect(page("/docs/security")).toContain(said);
+  });
+
+  test("no text says that it only reads, or cannot do this yet", () => {
+    const untrue =
+      /not refund or change an order|(Shepley|name\}) cannot refund|refunds nothing|can only reply|which it doesn't do yet|no refund goes to shopify|moves no real money|not (been )?tried with a real store/i;
+    const files = globSync([
+      "src/app/**/*.tsx",
+      "src/site/*.ts",
+      "src/asks/*.ts",
+      "README.md",
+      "SECURITY.md",
+      "docs/THREAT-MODEL.md",
+      ".env.example",
+    ]);
+    expect(files.length).toBeGreaterThan(80);
+    for (const file of files) {
+      const text = readFileSync(file, "utf8").replaceAll("&rsquo;", "'");
+      expect(text.replace(/\s+/g, " ").match(untrue), file).toBeNull();
+    }
+  });
+
   test("the API page says what becomes of a case whose words are deleted", () => {
     // tests/store-case.test.ts holds the code to it.
     for (const said of [
       "From then on reading the case gets not_found",
       "The same ticket sent again after that opens a new case.",
       "It opens no second case while the first can still be read.",
-      "A person approves every reply there.",
+      "A person approves every reply there, and every refund and cancellation before Shepley makes it in Shopify.",
     ])
       expect(page("/docs/api")).toContain(said);
     expect(html["/docs/api"]).toContain('href="/privacy#store"');
@@ -722,13 +766,17 @@ describe("a shop with a store of its own", () => {
     // tests/store-case.test.ts holds the code to it.
     for (const said of [
       "Every draft goes to a person there, a plain reply too.",
-      "If the order that the reply is about has changed, a person is asked again. Where it is not clear which order that is, nothing is compared. Nor is a reply that the person wrote.",
-      "It does not refund or change an order in Shopify yet.",
+      // tests/shopify-act.test.ts and tests/shopify-cancel.test.ts for these two.
+      "Once a person has approved a refund or a cancellation, Shepley makes it in Shopify. The money goes back to the payment that the order was paid with, and Shopify is told not to write to the customer.",
+      "It does so again right before a refund or a cancellation, and before a reply if its copy is older than a minute by then.",
+      "If the order that this is about has changed, a person is asked again. Where it is not clear which order that is, nothing is compared. Nor is a reply that the person wrote.",
+      // tests/alone.test.ts.
+      "On the Orders page an admin reads how many cases Shepley would have done alone, and in how many of them a person decided otherwise.",
       // tests/by-hand.test.ts for these two.
       "Store credit, a replacement and a return label are done by your staff in Shopify. For these the button that approves reads Done in Shopify. It writes down what was done, closes the case and releases the reply. The order is not compared then, because staff have just changed it.",
       "It also holds for what a person approved, but not for a plain reply, nor for what staff did in Shopify themselves.",
       // tests/site-stop.test.ts and tests/flows/stop.flow.test.ts for this one.
-      "Whoever runs this site can stop Shepley for all these shops at once. Until that ends nothing can be approved there, except what staff did in Shopify themselves. Meanwhile no new case is read by a model, and a person gets it. A reply that was approved and has not gone out yet comes back as a question. A person can still decline a draft or take a case over.",
+      "Whoever runs this site can stop Shepley for all these shops at once. Until that ends nothing can be approved there, except what staff did in Shopify themselves. Meanwhile no new case is read by a model, and a person gets it. What was approved and has not gone out yet comes back as a question. What had already been sent to Shopify is looked up, and not sent again. A person can still decline a draft or take a case over.",
     ])
       expect(page("/docs/decides")).toContain(said);
   });

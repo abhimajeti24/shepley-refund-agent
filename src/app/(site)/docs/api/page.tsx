@@ -348,8 +348,8 @@ export default function Api() {
               </p>
               <p>
                 {product.name} looks the sender up in that store. A person
-                approves every reply there. {product.name} does not refund or
-                change an order in Shopify yet.
+                approves every reply there, and every refund and cancellation
+                before {product.name} makes it in Shopify.
               </p>
               <p>
                 The customer&rsquo;s address and messages, and the reply, are

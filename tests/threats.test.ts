@@ -139,6 +139,41 @@ describe("docs/THREAT-MODEL.md on a connected store", () => {
       "right before a yes goes out an old copy is renewed, and only for that",
     ],
     [
+      "An order that staff change before an approved refund goes out",
+      "tests/shopify-act.test.ts",
+      "staff refund the order in Shopify while the question waits: the old approval does not go out",
+    ],
+    [
+      "Somebody who may not approve makes a refund happen",
+      "tests/shopify-act.test.ts",
+      "nobody approved it: refused, and Shopify is not asked",
+    ],
+    [
+      "A stolen session of someone who may approve",
+      "tests/shopify-act.test.ts",
+      "two people approve in two tabs, and the step runs twice at once: one refund",
+    ],
+    [
+      "A refund or a cancellation that goes out twice",
+      "tests/shopify-act.test.ts",
+      "the answer to a refund is lost, and the step runs again: one refund",
+    ],
+    [
+      "A note that somebody else writes in Shopify",
+      "tests/shopify-act.test.ts",
+      "a note names an execution only as a whole",
+    ],
+    [
+      "A person who says wrongly whether it went out",
+      "tests/in-doubt.test.ts",
+      "nothing goes out for this case ever again, whichever way it comes",
+    ],
+    [
+      "A fault that touches every store at once",
+      "tests/site-stop.test.ts",
+      "the executor claims nothing that a person approved, and goes on after",
+    ],
+    [
       "A message that keeps the server busy",
       "tests/store-case.test.ts",
       "a long message is read at once: %s",
@@ -167,8 +202,10 @@ describe("docs/THREAT-MODEL.md on a connected store", () => {
       "for up to a minute",
       "Whoever has both the database and the server's key",
       `the ${copiedOrders} newest orders of the last ${shownDays} days`,
-      "It has not been tried with a real store yet.",
+      "A refund or a cancellation was never tried in a real store.",
       "Where it is not clear which order that is, nothing is compared",
+      "what was sent before that is looked up and not sent again",
+      "can refund or cancel orders in that store itself",
       "A frozen or locked store counts as connected",
       `after ${KEPT.removedHours} hours in place of ${KEPT.lostDays} days`,
     ])

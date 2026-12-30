@@ -87,7 +87,7 @@ export function StoreCard({
   const says = {
     new: off
       ? "Shepley isn't set up for this store yet."
-      : `Connect ${address}, and Shepley can read the orders of the people who write to you. Shopify also asks you to let Shepley change orders, which it doesn't do yet.`,
+      : `Connect ${address}, and Shepley can read the orders of the people who write to you. Shopify also asks you to let Shepley change orders. Shepley only refunds or cancels one, and only after a person says yes.`,
     connected: `Connected to ${address}.`,
     lost: `Shopify has ended Shepley's access to the store. No new ticket is taken${off ? "" : " until you connect again"}, and open cases go to a person. ${goes(`${KEPT.lostDays} days`)}`,
     removed: `Shopify says that the app was removed. ${goes(`${KEPT.removedHours} hours`)}`,

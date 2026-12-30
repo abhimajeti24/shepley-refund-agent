@@ -166,6 +166,16 @@ export const storePromises: Promised = [
     test: "a person approves everything, a reply too",
   },
   {
+    text: "A refund that a person approved is made once in Shopify, also when Shopify’s answer never arrives.",
+    file: "tests/shopify-act.test.ts",
+    test: "the answer to a refund is lost, and the step runs again: one refund",
+  },
+  {
+    text: "If the shop’s staff changed the order in the meantime, a refund that was approved before that does not go out, and a person is asked again.",
+    file: "tests/shopify-act.test.ts",
+    test: "staff refund the order in Shopify while the question waits: the old approval does not go out",
+  },
+  {
     text: "If the order that a reply is about changed in Shopify after a person said yes, the reply is held and a person is asked again. Where it is not clear which order that is, nothing is compared. A reply that the person wrote goes out all the same.",
     file: "tests/store-case.test.ts",
     test: "a reply is held against the order as the person saw it, unless it is their own",

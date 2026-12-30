@@ -188,14 +188,17 @@ Not covered: the download needs no recent sign-in, so an admin's stolen session 
 
 ## A connected store
 
-A shop can be invited to connect its Shopify store. None has been invited yet, and this has not been tried with a real store. What could go wrong there, what stops it and what is left open is in the [threat model](docs/THREAT-MODEL.md).
+A shop can be invited to connect its Shopify store. None has been invited yet. Reading orders was tested on 29 December 2026 against a development store of Shopify, with orders that were marked as paid by hand. A refund or a cancellation was never tried in a real store. What could go wrong there, what stops it and what is left open is in the [threat model](docs/THREAT-MODEL.md).
 
 | What holds | Where it is checked |
 |---|---|
 | The access to a store is encrypted in the database, with a key that is not in it. The role that reads the shops' data cannot read it | `tests/shopify-access.test.ts`, `tests/tenancy.test.ts` |
 | Only an admin with a sign-in from the last 24 hours can connect the store, and only the one that the workspace was made for | `tests/shopify-access.test.ts` |
 | A message that the app was removed counts only when it has Shopify's signature for this store, and Shopify refuses the access as well, or the server can no longer open it because its key was changed. The access is deleted then. It is also deleted when Shopify says without such a message that it has ended. A store that is frozen or locked stays connected | `tests/shopify-webhook.test.ts`, `tests/shopify-access.test.ts` |
-| Nothing goes out without a person, not even a reply. Shepley cannot refund or change an order there yet | `tests/store-case.test.ts` |
+| Nothing goes out without a person, not even a reply. Only an approver or an admin can approve | `tests/store-case.test.ts`, `tests/asks.test.ts`, `tests/shopify-act.test.ts` |
+| An approved refund or cancellation is made once in Shopify, also when two people approve it, a step runs twice or an answer is lost. If nobody can tell whether it went out, a person is asked, and neither answer sends anything | `tests/shopify-act.test.ts`, `tests/shopify-cancel.test.ts`, `tests/in-doubt.test.ts` |
+| A refund goes only to the one payment of its order, and never for more than was paid. Shopify is told not to write to the customer | `tests/shopify-act.test.ts`, `tests/shopify-cancel.test.ts` |
+| `pnpm stop` holds back what has not been sent to Shopify. What was sent is looked up and not sent again while it lasts | `tests/shopify-act.test.ts`, `tests/shopify-cancel.test.ts`, `tests/site-stop.test.ts` |
 | A customer's name, address and messages are deleted 90 days after the last thing that happened in a case that has ended, 48 hours after Shopify said that the app was removed and refused the access, or 30 days after Shopify said only that the access has ended, as when that message never arrives. The deletion runs once a day, so it can be some days more | `tests/blank.test.ts`, `tests/daily.test.ts` |
 | Once Shepley knows that Shopify has ended the access, the store takes no new ticket until an admin connects it again. One that came in before goes to a person | `tests/ready.test.ts` |
 | No name, address, token or answer of Shopify is in the logs | `tests/shopify-access.test.ts`, `tests/store-case.test.ts` |

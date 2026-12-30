@@ -68,7 +68,7 @@ test("the foot of every page is true of a sample shop and of a store", () => {
     SiteLayout({ children: null, params: Promise.resolve({}) }),
   );
   expect(words(layout)).toContain(
-    `${product.name} is in a pilot, by invitation, and moves no real money. The sample shop is made up.`,
+    `${product.name} is in a pilot, by invitation. Payments for its plans are a test, and the sample shop is made up.`,
   );
 });
 
@@ -178,7 +178,7 @@ test("the sign-in screens say what is true of a sample shop and of a store", () 
   );
   expect(words(layout)).not.toMatch(/sample/i);
   expect(words(layout)).toContain(
-    `${product.name} is in a pilot, by invitation, and moves no real money.`,
+    `${product.name} is in a pilot, by invitation. Payments for its plans are a test.`,
   );
 });
 

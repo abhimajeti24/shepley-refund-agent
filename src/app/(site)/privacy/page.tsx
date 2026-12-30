@@ -70,6 +70,14 @@ export default function Privacy() {
           stays until the deletion below.
         </p>
         <p>
+          Once a person has approved it, {product.name} refunds or cancels an
+          order in Shopify. It sends the number of the order at Shopify and a
+          note, and for a refund also the items, the amount and the payment it
+          goes back to. The note is the name {product.name} and a random number
+          of ours, and says nothing about the customer. It stays in Shopify.
+          Shopify is told not to write to the customer about it.
+        </p>
+        <p>
           Everyone who works in the shop&rsquo;s workspace can read this, and so
           can the site&rsquo;s owner. An admin can download the messages, the
           addresses they came from and the replies. If the shop&rsquo;s own
