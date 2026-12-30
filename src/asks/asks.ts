@@ -21,7 +21,7 @@ import {
   stores,
 } from "@/db/schema";
 import { guestLimits } from "@/guest/limits";
-import { actionNouns, moneyInText } from "@/lib/format";
+import { actionNouns, moment, moneyInText } from "@/lib/format";
 import type { OpenQuestion } from "@/memory/questions";
 import { stopAnswersFrom } from "@/memory/save";
 import {
@@ -439,7 +439,7 @@ export async function saidDone(
  * its money can be a moment from getting it, or never get it: after a day it is up
  * to the person.
  */
-function itDid({ p, age }: Sent, seen: Seen, shown: boolean) {
+function itDid({ p, age, sentAt }: Sent, seen: Seen, shown: boolean) {
   const noun = actionNouns[p.action];
   if (shown)
     return {
@@ -453,7 +453,8 @@ function itDid({ p, age }: Sent, seen: Seen, shown: boolean) {
     );
   if (seen === "unfinished" && age < KEY_LASTS)
     return refused(
-      `Shopify shows something of this ${noun} now, and may still be at it. Look there again later.`,
+      // A minute more, as the time is shown without its seconds.
+      `Shopify shows something of this ${noun} now, and may still be at it. You can say that it didn't go out from ${moment(new Date(+(sentAt ?? 0) + KEY_LASTS + 60_000))} on.`,
     );
   return null;
 }

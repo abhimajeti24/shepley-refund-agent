@@ -316,9 +316,12 @@ export default function Decides() {
               </p>
               <p>
                 In a connected store a person is asked whether it went out, with
-                what Shopify shows. Neither answer sends anything. After
-                &ldquo;It didn&rsquo;t&rdquo; Shepley sends nothing more for the
-                case, and the person does in Shopify what is still to do.
+                what Shopify shows. Neither answer sends anything to Shopify.
+                &ldquo;It went out&rdquo; closes the case and releases its
+                reply. After &ldquo;It didn&rsquo;t&rdquo; Shepley sends nothing
+                more for the case. The person looks at the order in Shopify
+                first, as it can still turn up, and does there what is still to
+                do.
               </p>
               <p>
                 Two cases about one order cannot refund the same item twice

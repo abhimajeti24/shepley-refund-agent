@@ -38,6 +38,13 @@ function byLine(lines: Lines) {
     all.set(lineId, (all.get(lineId) ?? 0) + quantity);
   return all;
 }
+/** Whether both are the same items, as many of each. */
+export function sameItems(a: Lines, b: Lines): boolean {
+  const [one, other] = [byLine(a), byLine(b)];
+  return (
+    one.size === other.size && [...one].every(([id, n]) => other.get(id) === n)
+  );
+}
 
 /** What a refund goes back to. */
 export type Paid = { id: string; gateway: string };
@@ -266,21 +273,15 @@ export async function look(
   }
   const { order } = await ask(ACTED, { id: gid("Order", orderId) }, Acted);
   if (!order) return "other";
-  const wanted = byLine(lines);
   const found = order.refunds
     .filter(({ note }) => executionIn(note) === executionId)
     .map((r) => {
       const payments = r.transactions.nodes;
-      const given = byLine(
-        r.refundLineItems.nodes.map((l) => ({
-          lineId: idOf(l.lineItem.id),
-          quantity: l.quantity,
-        })),
-      );
-      const sameItems =
-        given.size === wanted.size &&
-        [...wanted].every(([id, n]) => given.get(id) === n);
-      if (!sameItems) return "other";
+      const given = r.refundLineItems.nodes.map((l) => ({
+        lineId: idOf(l.lineItem.id),
+        quantity: l.quantity,
+      }));
+      if (!sameItems(given, lines)) return "other";
       // Without a payment no money went back, or Shopify has yet to add it.
       if (!payments.length) return "unfinished";
       const cents = payments.reduce(

@@ -51,13 +51,10 @@ export type Proposal = z.infer<typeof Proposal>;
 const refunds = alias(shopActions, "refunds");
 /**
  * A refund that only a person saw in Shopify is written down under an id of ours,
- * on its case. Once a copy has Shopify's own, without a case as this one has the
- * place, both stand for the same money. So as many of ours are left out as there
- * are refunds of the same order and amount since: at least once each is counted,
- * and never twice where Shopify shows it. The five minutes are for two clocks. In
- * a sample shop no refund is without its case, so all of them count.
+ * on its case. Shopify's own row counts instead as soon as there is one: see
+ * `same_as`.
  */
-const seenByAPerson = sql`(${shopActions.kind} = 'refund' and ${shopActions.caseId} is not null and starts_with(${shopActions.id}, 'act_') and (select count(*) from ${shopActions} as ${refunds} where ${refunds.orderId} = ${shopActions.orderId} and ${refunds.kind} = 'refund' and ${refunds.amountCents} = ${shopActions.amountCents} and ${refunds.caseId} is null and ${refunds.createdAt} >= ${shopActions.createdAt} - interval '5 minutes') >= (select count(*) from ${shopActions} as ${refunds} where ${refunds.orderId} = ${shopActions.orderId} and ${refunds.kind} = 'refund' and ${refunds.amountCents} = ${shopActions.amountCents} and ${refunds.caseId} is not null and starts_with(${refunds.id}, 'act_') and (${refunds.createdAt}, ${refunds.id}) <= (${shopActions.createdAt}, ${shopActions.id})))`;
+const seenByAPerson = sql`(${shopActions.kind} = 'refund' and starts_with(${shopActions.id}, 'act_') and (${shopActions.sameAs} is not null or exists (select 1 from ${shopActions} as ${refunds} where ${refunds.orderId} = ${shopActions.orderId} and ${refunds.sameAs} = ${shopActions.executionId})))`;
 /**
  * Leaves out what other rows count too. The money of a cancellation in Shopify
  * also stands in the refund that Shopify made with it, and a copy writes that down

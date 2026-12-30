@@ -267,6 +267,13 @@
       "when": 1798527345048,
       "tag": "0037_went_out",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798670841588,
+      "tag": "0038_same_as",
+      "breakpoints": true
     }
   ]
 }

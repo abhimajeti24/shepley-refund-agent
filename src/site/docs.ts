@@ -171,7 +171,7 @@ export const states: Record<
   closed: {
     final: true,
     means:
-      "Done. `reply` has the text for your customer. `action` says what was carried out, and is null if there was only a reply.",
+      "Done. `reply` has the text for your customer. `action` says what was carried out, and is null if there was only a reply. In a connected store it can rest on the word of a person, who said that a refund or a cancellation went out when Shepley could not see it in Shopify.",
   },
   taken_over: {
     final: true,

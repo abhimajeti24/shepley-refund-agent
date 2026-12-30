@@ -37,17 +37,17 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
       All cases
     </Link>
   );
-  const read = () =>
+  const read = (noCopy = false) =>
     withWorkspace(member.workspaceId, async (tx) => {
       const left = await whatIsLeft(tx, id, member);
-      return { left, c: left ? null : await story(tx, id, member) };
+      return { left, c: left ? null : await story(tx, id, member, noCopy) };
     });
   let { left, c } = await read();
   // Somebody is about to do it by hand. What they said didn't go out can have
   // gone out since.
   if (c?.over) {
-    await copyToShow(member.workspaceId, id);
-    ({ left, c } = await read());
+    const ended = await copyToShow(member.workspaceId, id);
+    ({ left, c } = await read(ended === "down" || ended === "gone"));
   }
   if (left)
     return (

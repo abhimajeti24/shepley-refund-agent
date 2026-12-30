@@ -1041,7 +1041,7 @@ test.describe("whether something went out, on a phone, by keyboard alone", () =>
       "\u201cIt went out\u201d closes the case and releases the reply.",
     );
     await expect(no).toHaveAccessibleDescription(
-      "\u201cIt didn\u2019t\u201d makes the case yours. Shepley sends nothing more for it, so do what is still to do in Shopify.",
+      "\u201cIt didn\u2019t\u201d makes the case yours. Shepley sends nothing more for it. Look in Shopify first, and do there what is still to do.",
     );
     await expect(main(page)).toContainText(
       /I started this on .*: a refund of \$23\.33 on order 1007\./,
@@ -1144,7 +1144,7 @@ test("say that a cancellation didn't go out, and read on its case that it did la
   await no.dblclick();
   const said = main(page).getByRole("status").first();
   await expect(said).toContainText(
-    "It's yours now. Do what is still to do in Shopify.",
+    "It's yours now. Look at the order in Shopify first.",
   );
   // It arrives before they do anything there, and the case says so first.
   cancelAtShopify(order, note ?? null);

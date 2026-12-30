@@ -239,7 +239,7 @@ export async function executeInStore(
       logKind(`before a ${what}`, e);
       if (noAccess(e)) return refuse("Shopify no longer lets Shepley in.");
       if (lastTry)
-        return refuse("Shopify did not answer, so nothing was sent.");
+        return refuse("Shopify gave no usable answer, so nothing was sent.");
       throw later();
     }
     if (typeof request === "string") return refuse(request);

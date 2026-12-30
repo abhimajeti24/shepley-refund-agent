@@ -1,0 +1,1 @@
+ALTER TABLE "shop_actions" ADD COLUMN "same_as" text;

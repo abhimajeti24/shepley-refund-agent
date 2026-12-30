@@ -205,6 +205,7 @@ describe("the first copy", () => {
         amount_cents: 2333,
         lines: [{ lineId: "100302", quantity: 1 }],
         execution_id: null,
+        same_as: null,
         created_at: new Date("2026-12-12T09:00:00Z"),
       },
     ]);

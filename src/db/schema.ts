@@ -606,6 +606,13 @@ export const shopActions = pgTable(
       .$type<{ lineId: string; quantity: number }[]>()
       .notNull(),
     executionId: text("execution_id"),
+    /**
+     * Ties a person's word that a refund went out to Shopify's own row of it, so
+     * that the money counts once. A row is never changed, so whichever is stored
+     * later says it: Shopify's names the execution, a word the id of the refund.
+     * Null for all else, and always in a sample shop.
+     */
+    sameAs: text("same_as"),
     createdAt: at("created_at").notNull().defaultNow(),
   },
   (t) => [

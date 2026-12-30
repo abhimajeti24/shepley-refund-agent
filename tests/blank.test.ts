@@ -280,6 +280,7 @@ describe("a column added later", () => {
       "kind",
       "lines",
       "order_id",
+      "same_as",
     ],
     shop_customers: ["id"],
     shop_order_lines: ["id", "order_id", "product_id"],

@@ -11,7 +11,7 @@ import {
 } from "@/db/schema";
 import { logKind } from "@/lib/log";
 import { asking } from "@/shopify/access";
-import { look, type Refunded } from "@/shopify/act";
+import { look, type Refunded, sameItems } from "@/shopify/act";
 import { ShopifyDenied, ShopifyGone } from "@/shopify/calls";
 import type { StoredProposal } from "./actions";
 
@@ -48,6 +48,10 @@ export async function sentOf(tx: Tx, caseId: string) {
       p: proposals,
       orderId: shopOrders.id,
       orderStatus: shopOrders.status,
+      orderMisfit: shopOrders.misfit,
+      orderHidden: shopOrders.hidden,
+      /** Whose copy the order is from. */
+      customerId: shopOrders.customerId,
       /** Until it is settled only a copy writes one, of what Shopify shows. */
       written: sql<boolean>`exists (select 1 from ${shopActions} where ${shopActions.executionId} = ${executions.id})`,
     })
@@ -131,7 +135,7 @@ export async function close(
   tx: Tx,
   { p, id, orderId }: { p: StoredProposal; id: string; orderId: string },
   /** What Shopify shows of a refund, or when it went out if nobody sees it there. */
-  shown: Partial<Refunded> | null,
+  shown: (Partial<Refunded> & { sameAs?: string | null }) | null,
 ) {
   await tx
     .insert(shopActions)
@@ -148,6 +152,47 @@ export async function close(
     })
     .onConflictDoNothing();
   await end(tx, { p, id }, "done");
+}
+
+type Money = Pick<
+  typeof shopActions.$inferSelect,
+  "amountCents" | "lines" | "createdAt"
+>;
+/**
+ * Whether a refund without a note of ours can be the one a person meant, who said
+ * that what was sent then went out. Shopify's clock is not ours, so it can be
+ * five minutes off.
+ */
+export const canBeMeant = (word: Money, refund: Money) =>
+  refund.amountCents === word.amountCents &&
+  +refund.createdAt >= +word.createdAt - 5 * 60_000 &&
+  sameItems(refund.lines, word.lines);
+
+/**
+ * The refund that staff gave themselves, which a copy had before a person's word
+ * about it, or null. One that our note ties to an execution is no such one, nor is
+ * one that another word stands for. This holds on to the order, so no copy and no
+ * other word takes the same one meanwhile.
+ */
+async function meantBy(tx: Tx, orderId: string, word: Money) {
+  await tx
+    .select({ id: shopOrders.id })
+    .from(shopOrders)
+    .where(eq(shopOrders.id, orderId))
+    .for("update");
+  const all = await tx
+    .select()
+    .from(shopActions)
+    .where(
+      and(eq(shopActions.orderId, orderId), eq(shopActions.kind, "refund")),
+    )
+    .orderBy(asc(shopActions.createdAt));
+  const taken = all.map((r) => r.sameAs);
+  const found = all.find(
+    (r) =>
+      !r.caseId && !r.sameAs && !taken.includes(r.id) && canBeMeant(word, r),
+  );
+  return found?.id ?? null;
 }
 
 /**
@@ -171,6 +216,9 @@ export async function settleOn(
     return;
   }
   if (!orderId || !sentAt) throw new Error("settleOn: nothing was sent");
-  const shown = typeof seen === "object" ? seen : { createdAt: sentAt };
-  await close(tx, { p, id, orderId }, shown);
+  if (typeof seen === "object") return close(tx, { p, id, orderId }, seen);
+  const word = { ...p, createdAt: sentAt };
+  const sameAs =
+    p.action === "refund" ? await meantBy(tx, orderId, word) : null;
+  await close(tx, { p, id, orderId }, { createdAt: sentAt, sameAs });
 }

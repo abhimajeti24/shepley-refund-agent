@@ -17,7 +17,14 @@ import { actionNouns, longDay } from "@/lib/format";
 import { doneByHand } from "@/shop/by-hand";
 import { sentOf } from "@/shop/sent";
 import { currencyIn, storeOf } from "@/shop/store";
-import { done, onTheirWord, turnedUp, wordOf } from "./story";
+import {
+  done,
+  onTheirWord,
+  stillOpen,
+  turnedUp,
+  unasked,
+  wordOf,
+} from "./story";
 
 /**
  * What a case still tells once its customer's words were deleted. Null while
@@ -80,6 +87,7 @@ export async function whatIsLeft(tx: Tx, caseId: string, member: Member) {
     .where(eq(caseEvents.caseId, caseId));
   const word = did && onTheirWord(wordOf(decided, events), did.p.action);
   const about = did?.p ?? not;
+  const later = turnedUp(sent, currencyIn(store));
   const number = about && about.action !== "reply_only" && about.orderNumber;
   return {
     title: ended ? `${title} on ${longDay(ended)}` : title,
@@ -89,7 +97,11 @@ export async function whatIsLeft(tx: Tx, caseId: string, member: Member) {
     done: not
       ? [
           `A person said that the ${actionNouns[not.action]} didn't go out.`,
-          turnedUp(sent, currencyIn(store)),
+          !later &&
+            unasked(wordOf(decided, events, "take_over")) &&
+            "Shopify could not be asked then.",
+          later,
+          sent && stillOpen(sent),
         ]
           .filter(Boolean)
           .join(" ")

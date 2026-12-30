@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import { type Tx, withWorkspace } from "@/db/client";
 import {
   cases,
@@ -12,6 +12,7 @@ import {
   shopShipments,
 } from "@/db/schema";
 import { logKind } from "@/lib/log";
+import { canBeMeant } from "@/shop/sent";
 import { storeOf } from "@/shop/store";
 import { asking } from "./access";
 import { executionIn } from "./act";
@@ -78,6 +79,46 @@ async function ours(tx: Tx, copied: Rows[]) {
   );
 }
 type Ours = { caseId: string; executionId: string };
+
+/**
+ * These refunds as rows, each with the execution it is the money of: the one its
+ * note names, or without one the one that a person said went out, if it can be
+ * that. So their word no longer counts beside it. Each word is taken once, and
+ * only by a refund that is not stored yet. The orders are locked by now, so no
+ * word comes in between.
+ */
+async function withWords(tx: Tx, orderIds: string[], refunds: Rows["refunds"]) {
+  const stored = await tx
+    .select()
+    .from(shopActions)
+    .where(
+      and(
+        inArray(shopActions.orderId, orderIds),
+        eq(shopActions.kind, "refund"),
+      ),
+    )
+    // The newest that fits: an older one can still be what an older refund is of.
+    .orderBy(desc(shopActions.createdAt));
+  const rows = refunds
+    .filter((r) => !stored.some(({ id }) => id === r.id))
+    .map(({ note, ...r }) => ({ ...r, sameAs: executionIn(note) }));
+  const taken = new Set([...stored, ...rows].map((r) => r.sameAs));
+  for (const row of rows) {
+    if (row.sameAs) continue;
+    const word = stored.find(
+      (w) =>
+        w.id.startsWith("act_") &&
+        w.orderId === row.orderId &&
+        !w.sameAs &&
+        !taken.has(w.executionId) &&
+        canBeMeant(w, row),
+    );
+    if (!word) continue;
+    row.sameAs = word.executionId;
+    taken.add(word.executionId);
+  }
+  return rows;
+}
 
 /**
  * Copies the orders of whoever wrote this case. "sample" when the workspace has
@@ -251,9 +292,11 @@ export async function copyFor(
     if (lines.length) await tx.insert(shopOrderLines).values(mine(lines));
     const parcels = copied.flatMap((c) => c.shipments);
     if (parcels.length) await tx.insert(shopShipments).values(mine(parcels));
-    const refunds = copied
-      .flatMap((c) => c.refunds)
-      .map(({ note, ...refund }) => refund);
+    const refunds = await withWords(
+      tx,
+      orderIds,
+      copied.flatMap((c) => c.refunds),
+    );
     // A case and an execution have one action at most. So the oldest of those
     // that name one is ours, and the others are written down without it. Left
     // out, they would be missing from what is settled on the order.

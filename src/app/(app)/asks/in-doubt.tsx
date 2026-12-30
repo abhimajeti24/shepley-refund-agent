@@ -86,7 +86,7 @@ export function WentOut({
         ? arrived === "typed"
           ? "Closed. Copy the reply there. "
           : "Closed. "
-        : "It's yours now. Do what is still to do in Shopify. "}
+        : "It's yours now. Look at the order in Shopify first. "}
       <Link
         href={`/cases/${caseId}`}
         prefetch={false}
@@ -148,8 +148,8 @@ export function WentOut({
               {!shown && (
                 <p id={`${ids}-take_over`}>
                   &ldquo;It didn&rsquo;t&rdquo; makes the case yours. Shepley
-                  sends nothing more for it, so do what is still to do in
-                  Shopify.
+                  sends nothing more for it. Look in Shopify first, and do there
+                  what is still to do.
                 </p>
               )}
             </div>

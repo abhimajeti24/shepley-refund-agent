@@ -156,12 +156,13 @@ const inStore = (
   return outcomes[state];
 };
 
-/** What Shopify showed when a person said that it went out, if anybody did. */
+/** What Shopify showed when a person said whether it went out, if anybody did. */
 export const wordOf = (
   decided: { askId: string; choice: string }[],
   events: { kind: string; data: unknown }[],
+  choice: "went_out" | "take_over" = "went_out",
 ): string | null => {
-  const word = decided.find((d) => d.choice === "went_out");
+  const word = decided.find((d) => d.choice === choice);
   if (!word) return null;
   type Said = { askId?: string; shown?: string };
   const said = events
@@ -178,10 +179,16 @@ export const onTheirWord = (
   shown === null || shown === "done"
     ? null
     : `A person said that the ${actionNouns[action]} went out. ${
-        shown === "under_way"
-          ? "Shopify showed its money still on the way."
-          : "Shepley did not see it in Shopify."
+        {
+          under_way: "Shopify showed its money still on the way.",
+          unfinished:
+            "Shopify showed something of it, but not that it was finished.",
+          other: "Shepley did not see in Shopify that it did.",
+        }[shown] ?? "Shepley did not see it in Shopify."
       }`;
+/** Whether Shopify could not be asked when a person said that it didn't. */
+export const unasked = (shown: string | null) =>
+  shown === "away" || shown === "gone";
 
 /** What the last copy shows of something that a person said didn't go out. */
 export function turnedUp(sent: Sent | null, currency: Currency): string | null {
@@ -195,13 +202,37 @@ export function turnedUp(sent: Sent | null, currency: Currency): string | null {
     : null;
 }
 
-/** What whoever has it then needs to know first. */
-export function leftToDo(sent: Sent, currency: Currency): string[] {
+/** That money may be on its way there: a copy writes down only what arrived. */
+export const stillOpen = ({ p, orderMisfit }: Sent) =>
+  orderMisfit?.includes("refund_open")
+    ? `The last copy from Shopify shows a refund on order ${p.orderNumber} that gave no money back, or not yet.`
+    : null;
+
+/**
+ * What whoever has it then needs to know first. They are about to do it by hand, so
+ * nothing here may send them to pay for what went out after all.
+ */
+export function leftToDo(
+  sent: Sent,
+  currency: Currency,
+  { unseen, neverAsked }: { unseen: boolean; neverAsked: boolean },
+): string[] {
+  const { action, orderNumber } = sent.p;
   const shows = turnedUp(sent, currency);
+  const open = stillOpen(sent);
   return [
-    ...(shows ? [`${shows} Look there before you refund anything.`] : []),
-    `Shepley sends nothing more for this case, and released no reply.${shows ? "" : " Do what is still to do in Shopify."}`,
-  ];
+    shows
+      ? `${shows} Look there before you refund anything.`
+      : `Look at order ${orderNumber} in Shopify first. This ${actionNouns[action]} can still turn up there.`,
+    open && `${open} Look at it there before you refund anything.`,
+    unseen &&
+      !shows &&
+      `Shepley could not see order ${orderNumber} in Shopify just now, so it does not know what stands there.`,
+    neverAsked &&
+      !shows &&
+      "Shopify could not be asked when a person said that it didn't go out.",
+    `Shepley sends nothing more for this case, and released no reply.${shows || open ? "" : " If it isn't there, do in Shopify what is still to do."}`,
+  ].filter((text) => typeof text === "string");
 }
 
 type Turn = {
@@ -224,13 +255,20 @@ function looked(name: string, input: unknown, r: Result): string | null {
 }
 
 /** Everything that happened to one case, oldest first. */
-export async function story(tx: Tx, caseId: string, member: Member) {
+export async function story(
+  tx: Tx,
+  caseId: string,
+  member: Member,
+  /** Whether Shopify was asked for the orders just now, and gave none. */
+  noCopy = false,
+) {
   const [found] = await tx
     .select({
       subject: cases.subject,
       state: cases.state,
       replay: cases.replay,
       createdAt: cases.createdAt,
+      customerId: cases.customerId,
       customer: shopCustomers.name,
       fromEmail: cases.fromEmail,
       arrived: arrival,
@@ -452,7 +490,23 @@ export async function story(tx: Tx, caseId: string, member: Member) {
     return false;
   };
   const sent = await sentOf(tx, caseId);
-  const left = sent?.state === "refused" ? leftToDo(sent, currency) : null;
+  const left =
+    sent?.state === "refused"
+      ? leftToDo(sent, currency, {
+          // Nor does a copy tell of an order that Shopify left out of it.
+          unseen:
+            noCopy ||
+            !!sent.orderHidden ||
+            sent.customerId !== found.customerId,
+          neverAsked: unasked(
+            wordOf(
+              decided.map((d) => d.decision),
+              events,
+              "take_over",
+            ),
+          ),
+        })
+      : null;
   // A case carries out one action at most.
   const stays = carried.flatMap(({ p, state }) =>
     state === "done" || state === "in_doubt" ? [leftAsIs(p.action, state)] : [],
