@@ -84,8 +84,8 @@ type Ours = { caseId: string; executionId: string };
  * These refunds as rows, each with the execution it is the money of: the one its
  * note names, or without one the one that a person said went out, if it can be
  * that. So their word no longer counts beside it. Each word is taken once, and
- * only by a refund that is not stored yet. The orders are locked by now, so no
- * word comes in between.
+ * only by a refund that is not stored yet. The same items are of the same order.
+ * The orders are locked by now, so no word comes in between.
  */
 async function withWords(tx: Tx, orderIds: string[], refunds: Rows["refunds"]) {
   const stored = await tx
@@ -108,7 +108,6 @@ async function withWords(tx: Tx, orderIds: string[], refunds: Rows["refunds"]) {
     const word = stored.find(
       (w) =>
         w.id.startsWith("act_") &&
-        w.orderId === row.orderId &&
         !w.sameAs &&
         !taken.has(w.executionId) &&
         canBeMeant(w, row),

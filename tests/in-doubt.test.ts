@@ -184,6 +184,10 @@ const rows = (s: Store) =>
       .from(shopActions)
       .orderBy(shopActions.createdAt),
   );
+/** No token works any more, as after the app was removed in Shopify. */
+const noAccess = (s: Store) => {
+  Object.assign(s.it, { access: [], refresh: [] });
+};
 const countsNothing = async (s: Store) =>
   expect(await pastVolume(s, 1, 1)).toBeNull();
 /** How often Shopify was asked to act. */
@@ -439,7 +443,7 @@ describe("the question", () => {
     const other = await store(plain());
     const { askId } = await doubted(other, refundHat, async (id) => {
       await sent(other, 60, "in_doubt")(id);
-      await shopify.remove(other.address);
+      noAccess(other);
     });
     const { ask } = await detailOf(other, askId);
     expect(ask).toMatchObject({ rule: "in_doubt", question: REFUND });
@@ -894,7 +898,7 @@ describe("the answers", () => {
       const s = await store();
       const { id } = await asking(s);
       await s.answer(id, { choice: "went_out" });
-      giveBack(s.order, 1000, ["SUCCESS"], []);
+      giveBack(s.order, 1000, ["SUCCESS"], hat);
       await s.copy();
       await counts(s, 2, 3333);
     });
@@ -988,13 +992,16 @@ describe("the answers", () => {
         }
       });
 
-      test("both found by one copy", async () => {
+      test.each([
+        ["with our notes", true],
+        ["without a note", false],
+      ])("both found by one copy, %s", async (_, ours) => {
         const { s, other } = await threeHats();
         const one = await asking(s, refundHat, { seconds: a });
         const two = await asking(s, refundHat, { about: other, seconds: b });
         await wentOutBoth(s, [one, two]);
-        shownOf(s, one.note, a);
-        shownOf(s, two.note, b);
+        shownOf(s, ours ? one.note : null, a);
+        shownOf(s, ours ? two.note : null, b);
         await s.copy();
         await counts(s, 2, 4666);
         expect(await settled(s)).toBe(2);
@@ -1045,7 +1052,64 @@ describe("the answers", () => {
         await wentOutBoth(s, [one, two]);
         await counts(s, 2, 4666);
         expect(await settled(s)).toBe(2);
+        // The next one of theirs is of the other word.
+        shownOf(s, null, 0);
+        await s.copy();
+        await counts(s, 2, 4666);
+        expect(await settled(s)).toBe(2);
       });
+
+      test("Shopify showed the first one at the answer: staff's own is of the other", async () => {
+        const { s, other } = await threeHats();
+        const one = await asking(s, refundHat, { seconds: a });
+        const two = await asking(s, refundHat, { about: other, seconds: b });
+        shownOf(s, one.note, a);
+        await wentOutBoth(s, [one, two]);
+        await counts(s, 2, 4666);
+        shownOf(s, null, 0);
+        await s.copy();
+        await counts(s, 2, 4666);
+        expect(await settled(s)).toBe(2);
+      });
+
+      test("our note says which one it is of, though it looks like the other", async () => {
+        const { s, other } = await threeHats();
+        const one = await asking(s, refundHat, { seconds: a });
+        const two = await asking(
+          s,
+          { ...refundHat, amountCents: 2000 },
+          { about: other, seconds: b },
+        );
+        shownOf(s, two.note, 0);
+        await s.copy();
+        await wentOutBoth(s, [one, two]);
+        await counts(s, 2, 4666);
+        expect(await settled(s)).toBe(2);
+      });
+    });
+
+    test("Shepley refunded a hat for another case since, and no copy came of it: staff's own is of the word", async () => {
+      const { s, other } = await threeHats();
+      const { id } = await asking(s, refundHat, { about: other });
+      await wentOutBoth(s, [{ id }]);
+      const asked = await s.approved();
+      s.it.on.Sender = always(503);
+      expect(await s.send(asked)).toBe("done");
+      s.it.on = {};
+      await counts(s, 2, 4666);
+      shownOf(s, null, 0);
+      await s.copy();
+      await counts(s, 2, 4666);
+      expect(await settled(s)).toBe(2);
+    });
+
+    test("Shopify's clock is four minutes behind ours: it counts once", async () => {
+      const s = await store();
+      const { id } = await asking(s);
+      await wentOutBoth(s, [{ id }]);
+      shownOf(s, null, 60 + 240);
+      await s.copy();
+      await counts(s, 1, 2333);
     });
 
     test("our note names it, whatever the amount is, and whether the copy or the word was first", async () => {
@@ -1250,13 +1314,7 @@ describe("the answers", () => {
           s.it.on.Acted = always(503);
         },
       ],
-      [
-        "lets nobody in any more",
-        async (s) => {
-          s.it.follower = null;
-          await shopify.remove(s.address);
-        },
-      ],
+      ["lets nobody in any more", noAccess],
     ])("Shopify %s: their word is enough", async (_, away) => {
       const s = await store();
       const { id } = await asking(s);
@@ -1531,18 +1589,20 @@ describe("the answers", () => {
         "Shepley could not see order 1007 in Shopify just now, so it does not know what stands there.";
       const UNASKED =
         "Shopify could not be asked when a person said that it didn't go out.";
-      const didnt = async (away = false) => {
-        const s = await store(p === cancelIt ? packing() : undefined);
-        const { id, note } = await asking(s, p);
-        if (away) s.it.on[p === cancelIt ? "Cancellation" : "Acted"] = [503];
-        expect(await s.answer(id, { choice: "take_over" })).toEqual({
-          ok: true,
-        });
-        // The last copy is old enough for another.
-        await owner.query(
+      /** The last copy is old enough for another. */
+      const old = (s: Store) =>
+        owner.query(
           "update shop_customers set copied_at = copied_at - interval '1 hour' where workspace_id = $1",
           [s.workspaceId],
         );
+      const didnt = async (breaks: (s: Store) => unknown = () => {}) => {
+        const s = await store(p === cancelIt ? packing() : undefined);
+        const { id, note } = await asking(s, p);
+        await breaks(s);
+        expect(await s.answer(id, { choice: "take_over" })).toEqual({
+          ok: true,
+        });
+        await old(s);
         return { s, note };
       };
       /** What the page says between its heading and what happened. */
@@ -1599,12 +1659,7 @@ describe("the answers", () => {
             s.it.on.Sender = always(503);
           },
         ],
-        [
-          "lets Shepley in no more",
-          (s) => {
-            s.it.on.Sender = always(401);
-          },
-        ],
+        ["lets Shepley in no more", noAccess],
         [
           "no longer shows the order",
           (s) => {
@@ -1619,23 +1674,29 @@ describe("the answers", () => {
         ],
       ])("Shopify %s: the page says that it does not know", async (_, breaks) => {
         const { s } = await didnt();
-        breaks(s);
+        await breaks(s);
         expect(await page(s)).toEqual([lookFirst, UNSEEN, THEN]);
         // The same for whoever looks a moment later.
         expect(await page(s)).toEqual([lookFirst, UNSEEN, THEN]);
       });
 
       test("Shopify could not be asked when they said so: that stays with the case", async () => {
-        const { s, note } = await didnt(true);
-        expect(await page(s)).toEqual([lookFirst, UNASKED, THEN]);
-        const { s: again } = await didnt(true);
-        expect(await blanked(again)).toBe(
+        const away = (s: Store) => {
+          s.it.on[p === cancelIt ? "Cancellation" : "Acted"] = [503];
+        };
+        const once = await didnt(away);
+        expect(await page(once.s)).toEqual([lookFirst, UNASKED, THEN]);
+        expect(await blanked(once.s)).toBe(
           `${said} Shopify could not be asked then.`,
         );
-        // Once it turned up that no longer matters.
+        const gone = await didnt(noAccess);
+        expect(await page(gone.s)).toEqual([lookFirst, UNSEEN, UNASKED, THEN]);
+        // Once it turned up that no longer matters, nor whether a copy fails.
+        const { s, note } = await didnt(away);
         if (p === cancelIt) cancelAtShopify(s.order, note);
         else refundShown(s, note);
         await s.copy();
+        await old(s);
         s.it.on.Sender = always(503);
         const [first, ...rest] = await page(s);
         expect(first).toMatch(/Look there before you refund anything\.$/);
