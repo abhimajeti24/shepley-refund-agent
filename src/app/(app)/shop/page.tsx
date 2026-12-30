@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
+import { aloneIn, aloneWords } from "@/asks/alone";
 import type { Member } from "@/auth/guard";
 import { pageMember, signedInLately } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
@@ -41,18 +42,23 @@ export default async function Orders({ searchParams }: PageProps<"/shop">) {
   const wanted = find === undefined ? "" : String(find);
   const found = parseOrderNumber(wanted.trim().replace(/^#/, ""));
   if (found) redirect(`/shop/${found}`);
-  const { store, setup } = await withWorkspace(
+  const admin = hasRole(member.role, "admin");
+  const { store, setup, alone } = await withWorkspace(
     member.workspaceId,
     async (tx) => {
       const store = await storeOf(tx);
-      return { store, setup: await setUp(tx, store) };
+      return {
+        store,
+        setup: await setUp(tx, store),
+        alone: store && admin ? aloneWords(await aloneIn(tx)) : null,
+      };
     },
   );
   if (store)
     return (
       <>
         <h1 className="text-2xl font-semibold">Orders</h1>
-        <FirstSteps of={setup} admin={hasRole(member.role, "admin")} />
+        <FirstSteps of={setup} admin={admin} />
         <StoreCard
           workspace={member.workspaceId}
           address={store.address}
@@ -60,13 +66,14 @@ export default async function Orders({ searchParams }: PageProps<"/shop">) {
           who={
             !appOf(store.address)
               ? "off"
-              : !hasRole(member.role, "admin")
+              : !admin
                 ? "member"
                 : (await signedInLately())
                   ? "admin"
                   : "stale"
           }
           problem={problem}
+          alone={alone}
         />
       </>
     );

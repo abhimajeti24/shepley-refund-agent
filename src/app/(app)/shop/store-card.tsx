@@ -51,6 +51,7 @@ export function StoreCard({
   state,
   who,
   problem,
+  alone,
 }: {
   workspace: string;
   address: string;
@@ -58,6 +59,8 @@ export function StoreCard({
   who: Who;
   /** What came of the last try, from the address bar. */
   problem: unknown;
+  /** What Shepley would have done without a person, for admins. */
+  alone: string | null;
 }) {
   const [came, connect, pending] = useActionState(connectAction, undefined);
   const url = typeof came === "object" ? came.url : undefined;
@@ -99,6 +102,7 @@ export function StoreCard({
           state !== "new" &&
           " Shepley isn't set up for this store at the moment."}
       </p>
+      {alone && <p className="mt-3">{alone}</p>}
       {!off && state !== "connected" && (
         <div className="mt-3">
           {who === "member" && (
