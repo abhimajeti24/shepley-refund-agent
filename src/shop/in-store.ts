@@ -184,9 +184,12 @@ const later = () =>
  * and the same key, for which Shopify acts once. A cancellation has no key, but
  * Shopify cancels an order only once. No transaction is open while Shopify is
  * asked.
- * Of one order only one case at a time has something out there that is not
- * settled: the others wait, and see then what it did. So what is sent again needs
- * no look at the other cases: since its first request none of them could send.
+ * Of one order only one case at a time has something out there that a person can
+ * still settle: the others wait, and see then what it did. So what is sent again
+ * needs no look at the other cases: since its first request none of them could
+ * send. Those that no longer wait for it end that. Once a copy has found it, the
+ * order is not as it was approved, and for a case without its words nothing can be
+ * copied: neither is sent again.
  * "refused" means that it surely did nothing. What is unclear is tried again, and
  * on the last try it is in doubt. "again" when another attempt has changed the
  * row in the meantime.

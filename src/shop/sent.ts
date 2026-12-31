@@ -91,50 +91,55 @@ export const unsettled = (
 /**
  * What other cases sent on these orders, for as long as it can still turn up
  * without anybody here knowing. While one is `open` nobody has said what became of
- * it, and no other refund or cancellation of its order goes out. Otherwise a
- * person said that it didn't go out: that only warns, until a copy finds it all the
- * same. It locks nothing. Whoever sends has the order locked before this, and
- * compares the order after it: what is settled in between is then in the
- * comparison.
+ * it, and no other refund or cancellation of its order goes out. That holds only
+ * while somebody still can. Where a person said that it didn't go out, or its case
+ * lost its words and can't be answered any more, it only warns. Nothing is said of
+ * one that a copy has found: it is in the comparison of the order, whether its own
+ * question is answered or not. A refund with our note that does not fit is no such
+ * one, and has no `execution_id`.
+ * It locks nothing. Whoever sends has the order locked before this, and compares
+ * the order after it: what is settled in between is then in the comparison.
  */
 export async function sentElsewhere(
   tx: Tx,
   caseId: string,
   orderNumbers: number[],
 ) {
+  const denied = eq(executions.state, "refused");
+  const open = sql<boolean>`(not ${denied} and ${cases.blankedAt} is null)`;
   const found = await tx
     .selectDistinct({
       number: shopOrders.number,
       action: proposals.action,
-      open: sql<boolean>`${executions.state} <> 'refused'`,
+      open,
+      denied: sql<boolean>`${denied}`,
     })
     .from(executions)
     .innerJoin(proposals, eq(proposals.id, executions.proposalId))
+    .innerJoin(cases, eq(cases.id, proposals.caseId))
     .innerJoin(shopOrders, eq(shopOrders.number, proposals.orderNumber))
     .where(
       and(
         inArray(shopOrders.number, orderNumbers),
         ne(proposals.caseId, caseId),
         isNotNull(executions.sentAt),
-        or(
-          inArray(executions.state, ["pending", "in_doubt"]),
-          and(
-            eq(executions.state, "refused"),
-            // A copy ties a refund to its case, and shows a cancelled order.
-            ne(shopOrders.status, "cancelled"),
-            sql`not exists (select 1 from ${shopActions} where ${shopActions.executionId} = ${executions.id})`,
-          ),
-        ),
+        inArray(executions.state, ["pending", "in_doubt", "refused"]),
+        sql`not exists (select 1 from ${shopActions} where ${shopActions.executionId} = ${executions.id})`,
+        // A copy ties no cancellation to its case, but shows a cancelled order.
+        or(open, ne(shopOrders.status, "cancelled")),
       ),
     );
-  return found.map(({ number, action, open }) => {
+  return found.map(({ number, action, open, denied }) => {
     const started = `A ${actionNouns[action]} for another case of this order was started, and`;
+    const look = `look at order ${number} in Shopify first.`;
     return {
       number,
       open,
       says: open
         ? `${started} it isn't clear yet whether it went out. Until it is, Shepley sends no other refund or cancellation on this order.`
-        : `${started} a person said that it didn't go out. It can still turn up, so look at order ${number} in Shopify first.`,
+        : denied
+          ? `${started} a person said that it didn't go out. It can still turn up, so ${look}`
+          : `${started} nobody could confirm whether it went out. That case can't be answered any more, so ${look}`,
     };
   });
 }
