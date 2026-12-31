@@ -75,9 +75,10 @@ export default function Privacy() {
           and a note. For a refund it also sends the items and how many of each,
           the amount, the payment it goes back to with the name of its provider,
           that nothing goes back into stock, and a key, so that a repeated
-          request counts once. The key is the random number and the time. For a
-          cancellation it also sends that the customer asked for it, that the
-          items go back into stock, and that the money goes back to the payment.
+          request counts once. The key is the number in the note and the time.
+          For a cancellation it also sends that the customer asked for it, that
+          the items go back into stock, and that the money goes back to the
+          payment.
         </p>
         <p>
           The note is the name {product.name} and a random number of ours, and

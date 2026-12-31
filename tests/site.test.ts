@@ -616,7 +616,7 @@ describe("the Privacy page", () => {
       said([
         "Once a person has approved it, Shepley refunds or cancels an order in Shopify. For both it sends the number of the order at Shopify and a note.",
         // orderId, refundLineItems, amount, parentId with gateway, restockType, key.
-        "For a refund it also sends the items and how many of each, the amount, the payment it goes back to with the name of its provider, that nothing goes back into stock, and a key, so that a repeated request counts once. The key is the random number and the time.",
+        "For a refund it also sends the items and how many of each, the amount, the payment it goes back to with the name of its provider, that nothing goes back into stock, and a key, so that a repeated request counts once. The key is the number in the note and the time.",
         // reason, restock, refundMethod.
         "For a cancellation it also sends that the customer asked for it, that the items go back into stock, and that the money goes back to the payment.",
         "The note is the name Shepley and a random number of ours, and says nothing about the customer. The note stays in Shopify, and so does the reason that the customer asked for a cancellation.",
