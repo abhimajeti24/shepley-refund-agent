@@ -2,6 +2,7 @@ import { plans, teamIsFor } from "@/billing/plans";
 import type { Standing } from "@/billing/subscription";
 import { month, type usage, whenFull } from "@/billing/usage";
 import { day, moment, rupees } from "@/lib/format";
+import { contact } from "@/site/contact";
 import { aiLimit, whoGetsAi } from "@/site/docs";
 import { sheet } from "../../asks/screen";
 import { note } from "../setting";
@@ -119,6 +120,20 @@ export function Shown({
             </>
           )}
         </output>
+        {/* There is no button to end it then. */}
+        {asked !== "asking" && plan !== holds && (
+          <p className="mt-2">
+            Razorpay may still charge for Team. To end it before Razorpay
+            answers, write to{" "}
+            <a
+              href={`mailto:${contact.email}`}
+              className="-my-2.5 inline-block py-2.5 break-all text-carbon underline underline-offset-4 hover:no-underline"
+            >
+              {contact.email}
+            </a>
+            .
+          </p>
+        )}
         {who in barred && (
           <p className={`mt-4 py-3 ${note}`}>
             {barred[who as keyof typeof barred]}
@@ -198,13 +213,14 @@ function inWords(s: Standing, over: boolean, silent: boolean): string | null {
     return `Razorpay last answered on ${moment(s.checkedAt)}. Team was on then, but nobody can tell whether it still is. So the plan is Sandbox until Razorpay answers.`;
   switch (s.status) {
     case "active": {
-      const asked = "We asked Razorpay to end Team, but it didn't confirm.";
+      const asked = (who: string) =>
+        `We asked ${who} to end Team, but it didn't confirm. Until it does, Team can be charged again, so ask again to end it.`;
       if (s.until && over)
         return [
           `The paid month ended on ${day(s.until)} (UTC)${s.endingKnown ? ", and Team isn't charged again" : ""}.`,
           s.endingKnown
             ? "Razorpay hasn't said yet that it is over."
-            : `${s.ending ? `${asked} It` : "Razorpay"} hasn't said yet what came after.`,
+            : `Razorpay hasn't said yet what came after.${s.ending ? ` ${asked("it")}` : ""}`,
           silent
             ? "Team stays on until it answers, for three days at most."
             : "Team stays on meanwhile.",
@@ -214,7 +230,7 @@ function inWords(s: Standing, over: boolean, silent: boolean): string | null {
         : "Paid for this month";
       if (s.endingKnown)
         return `${paid}, and not charged again. After that the plan is Sandbox, and ${again}`;
-      if (s.ending) return `${paid}. ${asked}`;
+      if (s.ending) return `${paid}. ${asked("Razorpay")}`;
       return `${paid}, then charged again each month.`;
     }
     case "pending":
@@ -222,7 +238,7 @@ function inWords(s: Standing, over: boolean, silent: boolean): string | null {
     case "created":
       return "Team isn't paid yet, so the plan is Sandbox.";
     case "authenticated":
-      return "Razorpay has the card, but hasn't taken the first payment yet. The plan is Sandbox until it does.";
+      return "The way to pay is set up at Razorpay, but the first payment isn't taken yet. The plan is Sandbox until it is.";
     case "halted":
       return "Razorpay gave up on this month's payment, so the plan is Sandbox.";
     case "paused":

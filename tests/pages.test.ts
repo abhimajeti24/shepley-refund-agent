@@ -88,7 +88,10 @@ test("Refunds promises what was agreed, and what the code does", () => {
   const plan = readFileSync("src/app/(app)/(settings)/plan/shown.tsx", "utf8");
   expect(plan).toContain("Ending it keeps Team to the end of the paid month");
   expect(refunds).toContain(
-    "You can end Team on the Plan page, under Settings, at any time. It stays to the end of the paid month and is not charged again.",
+    "You can end Team on the Plan page, under Settings, at any time. It stays to the end of the paid month and is not charged again. While a month\u2019s payment has not gone through, ending takes Team away at once.",
+  );
+  expect(plan).toContain(
+    "This month isn't paid, so ending it takes Team away at once.",
   );
   // The word that people look for.
   expect(html(Refunds)).toContain(">Ending or cancelling Team</h2>");

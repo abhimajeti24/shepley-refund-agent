@@ -28,7 +28,9 @@ export default function Refunds() {
       <Part title={`Ending or cancelling ${name}`}>
         <p>
           You can end {name} on the Plan page, under Settings, at any time. It
-          stays to the end of the paid month and is not charged again.
+          stays to the end of the paid month and is not charged again. While a
+          month&rsquo;s payment has not gone through, ending takes {name} away
+          at once.
         </p>
         <p>
           You can also delete your workspace on the Account page, under

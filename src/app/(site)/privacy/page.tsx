@@ -399,8 +399,9 @@ export default function Privacy() {
           You pay on Razorpay&rsquo;s own page. Opening it shows Razorpay your
           IP address, as with any site. Whatever you type there goes to
           Razorpay, and this site keeps none of it. What Razorpay sends to the
-          site can hold your email address, your phone number and the last
-          digits of the card. The site does not store or log any of it.
+          site can hold your email address, your phone number and how you paid,
+          such as the last digits of the card. The site does not store or log
+          any of it.
           {paymentsAre() === "test" && " Never type a real card."}
         </p>
         <p>

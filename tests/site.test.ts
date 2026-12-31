@@ -527,7 +527,7 @@ describe("the Privacy page", () => {
       "Razorpay runs in test mode, and no money moves.",
       "It does not say who you are or which workspace it is for.",
       "Whatever you type there goes to Razorpay, and this site keeps none of it.",
-      "What Razorpay sends to the site can hold your email address, your phone number and the last digits of the card. The site does not store or log any of it.",
+      "What Razorpay sends to the site can hold your email address, your phone number and how you paid, such as the last digits of the card. The site does not store or log any of it.",
       "Never type a real card.",
     ])
       expect(privacy).toContain(said);

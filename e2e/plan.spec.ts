@@ -36,7 +36,7 @@ const said = (page: Page) => team(page).getByRole("alert");
 
 const UNPAID = "Team isn't paid yet, so the plan is Sandbox.";
 const CARD =
-  "Razorpay has the card, but hasn't taken the first payment yet. The plan is Sandbox until it does.";
+  "The way to pay is set up at Razorpay, but the first payment isn't taken yet. The plan is Sandbox until it is.";
 const PAID =
   /^Paid until \d+ \w+ \d{4} \(UTC\), then charged again each month\.$/;
 const ENDS =
@@ -254,7 +254,7 @@ test("an end that nobody confirmed is not promised, and can be asked for again",
   await tell(id, { loses: true });
   await end("End Team");
   await expect(state(page)).toHaveText(
-    /^Paid until .* \(UTC\)\. We asked Razorpay to end Team, but it didn't confirm\.$/,
+    /^Paid until .* \(UTC\)\. We asked Razorpay to end Team, but it didn't confirm\. Until it does, Team can be charged again, so ask again to end it\.$/,
   );
   // The page says it, and not a second time.
   await expect(said(page)).toHaveCount(0);
@@ -436,6 +436,9 @@ test("more used than the plan covers, and three days without Razorpay", async ({
   // Neither would work, as nobody can say what there is.
   await expect(button(page, "Start Team")).toHaveCount(0);
   await expect(button(page, "End Team")).toHaveCount(0);
+  await expect(team(page)).toContainText(
+    "Razorpay may still charge for Team. To end it before Razorpay answers, write to",
+  );
   await inspect(page, "fallen to Sandbox");
   await tell(id, { answers: "yes" });
   await button(page, "Ask again").click();

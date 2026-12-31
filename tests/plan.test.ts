@@ -8,6 +8,7 @@ import { Shown, type Who } from "@/app/(app)/(settings)/plan/shown";
 import type { Role } from "@/auth/roles";
 import { BillingDown, billing } from "@/billing/razorpay";
 import type { Standing } from "@/billing/subscription";
+import { contact } from "@/site/contact";
 import { aiLimit, whoGetsAi } from "@/site/docs";
 import { person, signIn } from "./helpers/auth";
 import { bareWorkspace, owner, storeIn } from "./helpers/db";
@@ -333,7 +334,7 @@ describe("what the page says", () => {
     [
       "ending, as far as anyone knows",
       team({ ending: true }),
-      "Paid until 26 Jan 2027 (UTC). We asked Razorpay to end Team, but it didn't confirm.",
+      "Paid until 26 Jan 2027 (UTC). We asked Razorpay to end Team, but it didn't confirm. Until it does, Team can be charged again, so ask again to end it.",
       ["Ask again to end Team"],
     ],
     [
@@ -355,9 +356,9 @@ describe("what the page says", () => {
       ["Start Team"],
     ],
     [
-      "the card is given, and the first payment not taken",
+      "the way to pay is given, and the first payment not taken",
       other("authenticated"),
-      "Razorpay has the card, but hasn't taken the first payment yet. The plan is Sandbox until it does.",
+      "The way to pay is set up at Razorpay, but the first payment isn't taken yet. The plan is Sandbox until it is.",
       ["Ask again", "Stay on Sandbox"],
     ],
     [
@@ -518,7 +519,7 @@ describe("what the page says", () => {
     [
       ", and its end is not confirmed",
       { ending: true },
-      "The paid month ended on 25 Dec 2026 (UTC). We asked Razorpay to end Team, but it didn't confirm. It hasn't said yet what came after.",
+      "The paid month ended on 25 Dec 2026 (UTC). Razorpay hasn't said yet what came after. We asked it to end Team, but it didn't confirm. Until it does, Team can be charged again, so ask again to end it.",
       ["Ask again to end Team"],
     ],
   ])("the paid month is over%s", (_, more, said, buttons) => {
@@ -556,6 +557,14 @@ describe("what the page says", () => {
     );
     expect(text).toContain("12 of 50 cases used");
     expect(buttons).toEqual(["Ask again"]);
+    // There is no button to end it, and the paying may go on.
+    const write = `Razorpay may still charge for Team. To end it before Razorpay answers, write to ${contact.email}`;
+    expect(text).toContain(write);
+    for (const other of [
+      render(fallen, { asked: "asking" }),
+      render(team(), { asked: "silent" }),
+    ])
+      expect(other.text).not.toContain("may still charge");
     const stale = render(fallen, { asked: "silent", who: "stale" });
     expect(stale.text).not.toContain("sign in again");
   });
