@@ -22,7 +22,8 @@ const barred = {
   member: "Only an admin can change the plan.",
 };
 
-const again = "Team can be started again.";
+const startsAgain = (noStore: boolean) =>
+  `Team can be started again${noStore ? " once a store is connected" : ""}.`;
 
 /** The plan, what is used of it, and Team. */
 export function Shown({
@@ -58,6 +59,7 @@ export function Shown({
   const { name, cases } = plans[holds];
   const total = used.closed + used.open;
   const change = asked === "asking" ? null : toChange(standing, noStore);
+  const again = startsAgain(noStore);
   const admin = who === "admin";
   const silent = asked === "silent";
   /** Whoever could have Team here, and has no other sentence that says why not. */
@@ -115,7 +117,7 @@ export function Shown({
                   {`Razorpay didn't answer. ${over ? "It last did" : "This is what it said"} on ${moment(standing.checkedAt)}.`}
                 </p>
               )}
-              {inWords(standing, over, silent)}
+              {inWords(standing, over, silent, again)}
               {noStore && could && <p className="mt-2">{teamIsFor}</p>}
             </>
           )}
@@ -207,7 +209,12 @@ function toChange(s: Standing, noStore: boolean): Change | null {
 }
 
 /** What Razorpay said of Team, in words that stay true when it was long ago. */
-function inWords(s: Standing, over: boolean, silent: boolean): string | null {
+function inWords(
+  s: Standing,
+  over: boolean,
+  silent: boolean,
+  again: string,
+): string | null {
   if (!s.url || !s.checkedAt) return null;
   if (s.plan !== s.holds)
     return `Razorpay last answered on ${moment(s.checkedAt)}. Team was on then, but nobody can tell whether it still is. So the plan is Sandbox until Razorpay answers.`;

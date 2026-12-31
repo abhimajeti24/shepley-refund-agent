@@ -441,6 +441,8 @@ describe("what the page says", () => {
     expect(page.buttons).toEqual(buttons);
     expect(page.html).not.toContain(link);
     expect(page.text).not.toContain("on Razorpay's own page");
+    // Not before that, so nothing says less.
+    expect(page.text).not.toContain("Team can be started again.");
     for (const who of ["stale", "member"] as const) {
       const theirs = render(standing, { payments: "live", noStore: true, who });
       expect(theirs.said).toContain(teamIsFor);
@@ -454,6 +456,18 @@ describe("what the page says", () => {
       expect(
         render(standing, { payments: "live", noStore: true, who }).text,
       ).not.toContain(teamIsFor);
+  });
+
+  test("without the store Team starts again only once one is connected", () => {
+    const later = "Team can be started again once a store is connected.";
+    for (const standing of [
+      team(),
+      team({ status: "pending" }),
+      team({ ending: true, endingKnown: true }),
+    ])
+      expect(
+        render(standing, { payments: "live", noStore: true }).text,
+      ).toContain(later);
   });
 
   test("whom Team is not for is not sent to a larger plan", () => {
