@@ -27,6 +27,7 @@ import {
   writePolicy,
 } from "@/shop/policy";
 import { type Seed, seedAnswer } from "../evals/fixture";
+import samplePrompts from "./fixtures/crew-prompts-v1.json";
 import { any, lateYes } from "./helpers/answers";
 import { owner } from "./helpers/db";
 import { message, scripted, type Turn } from "./helpers/model";
@@ -877,6 +878,12 @@ describe("the crew's definitions", () => {
     const say = workerMessages[role] as (a: never) => string;
     const changed = { ...workerMessages, [role]: (a: never) => `${say(a)}.` };
     expect(versionOf(changed)).not.toBe(crewVersion);
+  });
+
+  // Taken before the prompts were written for more than one shop.
+  test("the sample shop's six prompts are what they were, to the letter", () => {
+    expect(Object.keys(samplePrompts)).toHaveLength(6);
+    expect(prompts).toStrictEqual(samplePrompts);
   });
 
   // A change here is another crew, and needs its own score. It is a hash of the
