@@ -308,6 +308,23 @@ describe("leaving alone", () => {
     expect(await leaveAlone(gone.userId)).toBe("ok");
   });
 
+  // The name stays from the moment the workspace is opened, see SECURITY.md.
+  test.for([
+    "new",
+    "connected",
+    "lost",
+    "removed",
+  ] as const)("in a workspace whose store is %s, whoever is taken out or leaves keeps their name there", async (state) => {
+    const [ws, admin, out, alone] = await team("admin", "viewer", "approver");
+    await storeIn(ws, state);
+    expect(await removeMember(admin.member, out.userId)).toBe("ok");
+    expect(await leaveAlone(alone.userId)).toBe("ok");
+    const kept = await formerOf(ws);
+    expect(kept).toHaveLength(2);
+    for (const { userId, email } of [out, alone])
+      expect(kept).toContainEqual({ user_id: userId, name: "P", email });
+  });
+
   test("the last admin does not, whoever else is there", async () => {
     const [ws, admin, other] = await team("admin", "approver", "viewer");
     expect(await leaveAlone(admin.userId)).toBe("last_admin");

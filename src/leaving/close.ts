@@ -309,9 +309,9 @@ export async function runLeft(
 /**
  * Two held what the other needed, so Postgres stopped this one. Then it is tried
  * once more. Whoever deletes a shop meets somebody who answers: they hold the
- * case and need the shop's row. Whoever takes one person out needs no case, and
- * meets a membership that is being made for them: it holds the shop's row and
- * needs the person's.
+ * case and need the shop's row. Whoever deletes their account without a workspace
+ * meets themselves opening the one of a store: `openStore` holds their invitation
+ * and needs their own row, and here it is the other way round.
  */
 const oncePastDeadlock = <T>(fn: () => Promise<T>) =>
   fn()
