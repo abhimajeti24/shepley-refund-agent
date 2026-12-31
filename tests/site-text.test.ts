@@ -262,20 +262,28 @@ async function markup(node: ReactNode) {
   await stream.allReady;
   return (await new Response(stream).text()).replace(/<!--.*?-->/g, "");
 }
+const shown = (html: string) =>
+  html.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, " ");
 /** As a person reads it. */
 const words = (html: string) =>
-  flat(
-    html
-      .replace(/<(script|style)\b[\s\S]*?<\/\1>/g, " ")
-      .replace(/<[^>]*>/g, " "),
-  ).replace(/ ([.,])/g, "$1");
-/** The same of a file: without its comments, its tags and the spaces between them. */
+  flat(shown(html).replace(/<[^>]*>/g, " ")).replace(/ ([.,])/g, "$1");
+/**
+ * With its tags: a picture's text, a label and a prop stand in one, and a
+ * sentence that has a tag in the middle is only whole without them.
+ */
+const tagged = (html: string) =>
+  // A place in a drawing has as many digits as a card.
+  flat(shown(html)).replace(/\d\.\d{9,}/g, "");
+/** A file without its comments and the spaces between its tags. */
+const code = (file: string) =>
+  readFileSync(file, "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/(^|\s)\/\/.*$/gm, " ")
+    .replace(/\{" "\}/g, " ");
+/** The same without its tags. */
 const source = (file: string) =>
   words(
-    readFileSync(file, "utf8")
-      .replace(/\/\*[\s\S]*?\*\//g, " ")
-      .replace(/(^|\s)\/\/.*$/gm, " ")
-      .replace(/\{" "\}/g, " ")
+    code(file)
       .replace(/<\/?[a-z][^<>]*>/gi, " ")
       // What is left of a sign for smaller or larger is no tag.
       .replace(/[<>]/g, " "),
@@ -283,7 +291,7 @@ const source = (file: string) =>
 const load = (file: string) =>
   import(/* @vite-ignore */ pathToFileURL(resolve(file)).href);
 
-/** What this page says to whoever looks, or null where it sends them elsewhere. */
+/** What this page gives whoever looks, or null where it sends them elsewhere. */
 async function read(file: string): Promise<string | null> {
   const { default: Page, metadata, generateMetadata } = await load(file);
   const id = file.match(/(ask|answer|case)s\/\[id\]/)?.[1];
@@ -299,7 +307,7 @@ async function read(file: string): Promise<string | null> {
     const page = await markup(await Page(props));
     // Its title and its description are read too, in a search or a shared link.
     const about = metadata ?? (await generateMetadata?.(props));
-    return words(`${page} ${JSON.stringify(about ?? "")}`);
+    return `${page} ${JSON.stringify(about ?? "")}`;
   } catch (e) {
     if (/^NEXT_(REDIRECT|HTTP_ERROR_FALLBACK);/.test(String(Object(e).digest)))
       return null;
@@ -307,16 +315,14 @@ async function read(file: string): Promise<string | null> {
   }
 }
 const around = async (file: string) =>
-  words(
-    await markup(
-      await (await load(file)).default({
-        children: null,
-        params: Promise.resolve({}),
-      }),
-    ),
+  markup(
+    await (await load(file)).default({
+      children: null,
+      params: Promise.resolve({}),
+    }),
   );
 
-type Seen = { file: string; who: string; text: string };
+type Seen = { file: string; who: string; text: string; tagged: string };
 /** All of the site with these settings, as everybody sees it. */
 async function all(payments: "test" | "live", ai: "off" | "on") {
   const before = env.RAZORPAY_KEY_ID;
@@ -326,15 +332,16 @@ async function all(payments: "test" | "live", ai: "off" | "on") {
   vi.stubEnv("ANTHROPIC_BASE_URL", "http://127.0.0.1:9");
   try {
     const seen: Seen[] = [];
-    for (const file of layouts)
-      seen.push({ file, who: "all", text: await around(file) });
+    const add = (file: string, who: string, html: string) =>
+      seen.push({ file, who, text: words(html), tagged: tagged(html) });
+    for (const file of layouts) add(file, "all", await around(file));
     for (const [who, headers] of Object.entries(viewers)) {
       asking = headers;
       for (const file of pages) {
         // The public pages are the same for everybody.
         if (file.startsWith(site) && who !== "nobody") continue;
-        const text = await read(file);
-        if (text !== null) seen.push({ file, who, text });
+        const html = await read(file);
+        if (html !== null) add(file, who, html);
       }
     }
     return seen;
@@ -375,16 +382,17 @@ describe.each([
   });
 
   test("each says what payments are", () => {
-    for (const { file, who, text } of seen)
-      expect(
-        left(
-          text,
-          A_TEST,
-          listed(always, file),
-          listed(payments === "test" ? inTest : inLive, file),
-        ),
-        `${file} for ${who}`,
-      ).toEqual([]);
+    for (const { file, who, text, tagged } of seen)
+      for (const said of [text, tagged])
+        expect(
+          left(
+            said,
+            A_TEST,
+            listed(always, file),
+            listed(payments === "test" ? inTest : inLive, file),
+          ),
+          `${file} for ${who}`,
+        ).toEqual([]);
     // Each sentence of the list is said, or it does not belong there.
     for (const [list, when] of [
       [inTest, "test"],
@@ -401,12 +409,13 @@ describe.each([
   });
 
   test("none says that no model is connected where one is", () => {
-    for (const { file, who, text } of seen)
+    for (const { file, who, text, tagged } of seen)
       if (ai === "on")
-        expect(
-          left(text, NO_MODEL, ofCase[file]),
-          `${file} for ${who}`,
-        ).toEqual([]);
+        for (const said of [text, tagged])
+          expect(
+            left(said, NO_MODEL, ofCase[file]),
+            `${file} for ${who}`,
+          ).toEqual([]);
     for (const page of ["pricing", "terms", "about", "privacy", "docs/plans"])
       expect(left(of(`${site}/${page}/page.tsx`)[0], NO_MODEL).length > 0).toBe(
         ai === "off",
@@ -489,15 +498,16 @@ const files = globSync([
 test("what stands in the code and could be shown is in one of the lists", () => {
   expect(files.length).toBeGreaterThan(150);
   const texts = new Map(files.map((file) => [file, source(file)]));
-  for (const [file, text] of texts) {
-    expect(
-      left(text, A_TEST, always[file], inTest[file], inLive[file]),
-      file,
-    ).toEqual([]);
-    // The pages and the Plan page's part were read above, with a model and without.
-    if (!pages.includes(file) && !file.endsWith("/plan/shown.tsx"))
-      expect(left(text, NO_MODEL, ofCase[file]), file).toEqual([]);
-  }
+  for (const [file, text] of texts)
+    for (const said of [text, tagged(code(file))]) {
+      expect(
+        left(said, A_TEST, always[file], inTest[file], inLive[file]),
+        file,
+      ).toEqual([]);
+      // The pages and the Plan page's part were read above, with a model and without.
+      if (!pages.includes(file) && !file.endsWith("/plan/shown.tsx"))
+        expect(left(said, NO_MODEL, ofCase[file]), file).toEqual([]);
+    }
   for (const list of [always, inTest, inLive])
     for (const [file, sentences] of Object.entries(list))
       for (const said of sentences)
@@ -513,5 +523,6 @@ test("nothing says that no shop was invited or that none has connected a store: 
     "SECURITY.md",
     "docs/THREAT-MODEL.md",
   ])
-    expect(source(file).match(NO_SHOP), file).toBeNull();
+    for (const said of [source(file), tagged(code(file))])
+      expect(said.match(NO_SHOP), file).toBeNull();
 });

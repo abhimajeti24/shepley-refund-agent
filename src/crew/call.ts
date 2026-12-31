@@ -92,8 +92,8 @@ export async function callRole<T>(
 }
 
 /**
- * A role's answer, when it is JSON that fits. It throws for no answer at all: a
- * case is only put to a person once its first one was read here.
+ * A role's answer, when it is JSON that fits, and null for any other. It never
+ * throws: a case is only put to a person once its first answer was read here.
  */
 export function parse<T>(
   content: Anthropic.ContentBlock[],
