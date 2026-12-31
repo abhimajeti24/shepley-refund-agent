@@ -3,8 +3,15 @@ import type { AddressInfo } from "node:net";
 import type Anthropic from "@anthropic-ai/sdk";
 import { owner } from "./db";
 
-/** An answer, the status of an error, or "lost" for a connection that breaks. */
-type Answer = Anthropic.Message | number | "lost";
+/**
+ * An answer, the status of an error, "lost" for a connection that breaks, or a
+ * status with these very letters as the answer's body.
+ */
+type Answer =
+  | Anthropic.Message
+  | number
+  | "lost"
+  | { status: number; body: string };
 export type Reply = Answer | (() => Answer | Promise<Answer>);
 
 /**
@@ -44,9 +51,12 @@ export async function startModel() {
     const next = it.replies.shift() ?? 500;
     const reply = typeof next === "function" ? await next() : next;
     if (reply === "lost") return res.destroy();
+    const json = { "content-type": "application/json" };
+    if (typeof reply === "object" && "body" in reply)
+      return res.writeHead(reply.status, json).end(reply.body);
     const failed = typeof reply === "number";
     res
-      .writeHead(failed ? reply : 200, { "content-type": "application/json" })
+      .writeHead(failed ? reply : 200, json)
       .end(
         JSON.stringify(
           failed ? { type: "error", error: { type: "made_up" } } : reply,

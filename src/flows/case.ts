@@ -12,7 +12,7 @@ import {
 } from "drizzle-orm";
 import { createHook, getStepMetadata, RetryableError, sleep } from "workflow";
 import { wasUndone } from "@/agent/cases";
-import { mayPass, NoAllowance } from "@/agent/metered";
+import { inOurWords, mayPass, NoAllowance } from "@/agent/metered";
 import { RecordingOver, replayClient, runCase } from "@/agent/run";
 import type { Ask } from "@/agent/tools";
 import { heldBack, modelFor, type NoModel } from "@/agent/who";
@@ -347,6 +347,11 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
       throw lastTry
         ? new Error(away)
         : new RetryableError(away, { retryAfter: "30s" });
+    }
+    const failed = inOurWords(e);
+    if (failed) {
+      logKind("asking a model", Object(e).status ?? failed);
+      throw failed;
     }
     // Trying again gives nothing here: the recording is over, so a person has it.
     if (!found.replay || !(e instanceof RecordingOver)) throw e;

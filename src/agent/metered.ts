@@ -52,6 +52,20 @@ export const mayPass = (e: unknown): boolean =>
   (e instanceof Anthropic.APIError && (e.status === 429 || e.status >= 500));
 
 /**
+ * What a run may store of a call that failed for good: a sentence of ours, with
+ * the status. The library's own error holds what the provider said, and the one
+ * about an answer that is no JSON quotes it. Both can hold a customer's words.
+ * Null for every other error.
+ */
+export function inOurWords(e: unknown): Error | null {
+  if (e instanceof Anthropic.APIError && e.status)
+    return new Error(`The model could not be asked: ${e.status}`);
+  if (e instanceof SyntaxError)
+    return new Error("The model's answer could not be read");
+  return null;
+}
+
+/**
  * The same client, but the most a call can cost is booked for this workspace
  * before it is sent, and corrected when the answer comes. A crash in between, or
  * an error that does not say that nothing was done, leaves it booked.

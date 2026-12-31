@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { zstdDecompressSync } from "node:zlib";
 import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeEach, expect, test, vi } from "vitest";
@@ -272,22 +273,98 @@ test("a refund after the message, and the step breaks: the next try sends the sa
   expect(String(check.messages[0].content)).toContain(ours);
 });
 
+/** What the library stored, as text. It packs what is long, and says so in the first four letters. */
+const unpacked = (bytes: Uint8Array) => {
+  const stored = Buffer.from(bytes);
+  return `${stored.subarray(0, 4)}` === "zstd"
+    ? zstdDecompressSync(stored.subarray(4)).toString()
+    : stored.toString();
+};
 /** What the run stored of every try of a step that failed. */
 async function failures(runId: string): Promise<string[]> {
   const { data } = await (await getWorld()).events.list({
     runId,
     resolveData: "all",
   });
-  return data.flatMap((e) => {
-    if (e.eventType !== "step_retrying" && e.eventType !== "step_failed")
-      return [];
-    const stored = Buffer.from(e.eventData.error as Uint8Array);
-    // The library packs what is long, and says so in the first four letters.
-    return `${stored.subarray(0, 4)}` === "zstd"
-      ? zstdDecompressSync(stored.subarray(4)).toString()
-      : stored.toString();
-  });
+  return data.flatMap((e) =>
+    e.eventType === "step_retrying" || e.eventType === "step_failed"
+      ? unpacked(e.eventData.error as Uint8Array)
+      : [],
+  );
 }
+/** All that the host has of a run: itself, its steps, its events and its hooks. */
+async function everything(runId: string): Promise<string> {
+  const { runs, steps, events, hooks } = await getWorld();
+  const pagination = { limit: 1000 };
+  const all = await Promise.all([
+    runs.get(runId, { resolveData: "all" }),
+    steps.list({ runId, resolveData: "all", pagination }),
+    events.list({ runId, resolveData: "all", pagination }),
+    hooks.list({ runId, resolveData: "all", pagination }),
+  ]);
+  for (const part of all.slice(1))
+    expect(part).toHaveProperty("hasMore", false);
+  return JSON.stringify(all, (_, value) =>
+    value instanceof Uint8Array ? unpacked(value) : value,
+  );
+}
+
+test.each([
+  ...[400, 401, 403, 404, 413].map((status) => ({
+    status,
+    body: JSON.stringify({
+      type: "error",
+      error: {
+        type: "invalid_request_error",
+        message: "messages.0: My daughter Wren cried over the hat",
+        details: { error_code: "Wren" },
+      },
+      request_id: "Wren",
+    }),
+    said: `The model could not be asked: ${status}`,
+  })),
+  // The error of JSON.parse quotes what it could not read.
+  {
+    status: 200,
+    body: "Wren cried",
+    said: "The model's answer could not be read",
+  },
+])("what the provider says beside a $status is in no store and no log, and a person has the case", async ({
+  said,
+  ...answer
+}) => {
+  const log = (["error", "warn", "log", "info"] as const).map((name) =>
+    vi.spyOn(console, name).mockImplementation(() => {}),
+  );
+  const { admin } = await store();
+  await onTeam(admin.workspaceId);
+  model.replies = Array.from({ length: 10 }, () => answer);
+  const t = await ticket(admin);
+  expect(await t.asked()).toMatchObject({ rule: "broken", found: [] });
+  // The first try and the step's three more, as before.
+  expect(model.asked).toHaveLength(4);
+  const stored = await failures(t.runId);
+  expect(stored).toHaveLength(4);
+  for (const error of stored) expect(error).toContain(said);
+  const all = await everything(t.runId);
+  // It does look into what was stored.
+  expect(all).toContain(said);
+  expect(all).not.toMatch(/Wren|cried/);
+  const printed = inspect(
+    log.map((spy) => spy.mock.calls),
+    { depth: 9 },
+  );
+  vi.restoreAllMocks();
+  expect(printed).not.toMatch(/Wren|cried/);
+  expect(printed).toContain("asking a model: ");
+  const { rows } = await owner.query(
+    `select (select coalesce(string_agg(e::text, ''), '') from case_events e where workspace_id = $1)
+       || (select string_agg(a::text, '') from asks a where workspace_id = $1) as text`,
+    [admin.workspaceId],
+  );
+  expect(rows[0].text).toContain("broken");
+  expect(rows[0].text).not.toMatch(/Wren|cried/);
+});
 
 /** Three waits of 30 seconds. */
 const WAITS = { timeout: 170_000 };
