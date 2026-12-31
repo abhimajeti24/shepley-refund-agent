@@ -15,7 +15,7 @@ const refused: Record<string, ReactNode> = {
     "You are signed in to another workspace now. Reload the page to see its people.",
   forbidden: "Only an admin can remove somebody.",
   last_admin: "This is the only admin, so nobody was removed.",
-  failed: "Something went wrong, so nobody was removed. Try again.",
+  failed: "Something went wrong. Try again.",
   lost: noReply,
 };
 

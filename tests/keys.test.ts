@@ -155,7 +155,7 @@ describe("the list and revoking", () => {
     const who = await admin();
     const { key, id } = await made(who);
     await owner.query(`delete from auth."user" where id = $1`, [who.userId]);
-    expect((await listKeys(who)).map((k) => k.by)).toEqual([null]);
+    expect((await listKeys(who)).map((k) => k.by)).toEqual([who.userId]);
     expect(await checkKey(bearer(key))).toMatchObject({ keyId: id });
   });
 

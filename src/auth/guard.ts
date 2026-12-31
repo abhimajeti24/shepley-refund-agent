@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { former, member } from "@/db/auth-schema";
-import { authDb } from "@/db/client";
+import { type AuthTx, authDb } from "@/db/client";
 import { dropData } from "@/lib/log";
 import { loginIsGone } from "@/review/plugin";
 import { hasRole, type Role } from "./roles";
@@ -85,11 +85,12 @@ export async function requireMember(
  * Whether they were taken out of this workspace, or left it, since they were let
  * in. For a press that waited: `requireMember` was before the wait.
  */
-export async function hasLeft({
-  userId,
-  workspaceId,
-}: Member): Promise<boolean> {
-  const found = await authDb
+export async function hasLeft(
+  { userId, workspaceId }: Member,
+  /** The transaction that asks, or it would need a second connection. */
+  tx: Pick<AuthTx, "select"> = authDb,
+): Promise<boolean> {
+  const found = await tx
     .select({ userId: former.userId })
     .from(former)
     .where(

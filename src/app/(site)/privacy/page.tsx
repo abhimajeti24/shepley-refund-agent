@@ -304,8 +304,8 @@ export default function Privacy() {
           An account is kept until you delete it on its Account page. This also
           deletes the workspace, with its orders, cases, answers, keys, settings
           and plan. The other people in the workspace keep their accounts. If
-          the shop has connected its store, you can also delete only your
-          account, unless you are the last admin. An admin there can delete
+          the workspace was made for a Shopify store, you can also delete only
+          your account, unless you are the last admin. An admin there can delete
           yours, by removing you from the workspace. Before you delete your
           account, you can{" "}
           <Link href="/docs#leave" prefetch={false} className={link}>
@@ -323,14 +323,15 @@ export default function Privacy() {
         <p>
           If a workspace you worked in stays, your user id stays there beside
           what you did and the mails you were sent. It is a random id. If the
-          shop has connected its store, your name and email address stay with
-          it, so that the shop can see who decided what. They are deleted with
-          the workspace. In any other workspace the id leads to nobody once your
+          workspace was made for a Shopify store, your name and email address
+          stay with it, also when the store is not connected, so that the shop
+          can see who decided what and who made a key. They are deleted with the
+          workspace. In any other workspace the id leads to nobody once your
           account is deleted.
         </p>
         <p>
-          Everyone in the workspace of a connected store can see the email
-          address of everyone else in it.
+          Everyone in a workspace that was made for a Shopify store can see the
+          email address of everyone else in it.
         </p>
         <p>
           If you cannot sign in, or are not an admin of your workspace, ask for

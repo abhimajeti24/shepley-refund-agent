@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
-import { makeKey } from "@/api/keys";
+import { listKeys, makeKey } from "@/api/keys";
 import {
   leaveAction,
   leaveAloneAction,
 } from "@/app/(app)/(settings)/account/actions";
 import Account from "@/app/(app)/(settings)/account/page";
+import KeysPage from "@/app/(app)/(settings)/keys/page";
 import SettingsLayout from "@/app/(app)/(settings)/layout";
 import { removeAction } from "@/app/(app)/(settings)/people/actions";
 import People from "@/app/(app)/(settings)/people/page";
@@ -57,6 +58,10 @@ vi.mock("@/db/client", async (real) => {
 const { refundHat, store } = await vi.hoisted(
   () => import("./helpers/in-store"),
 );
+vi.mock("@/auth/guard", async (real) => {
+  const it = await real<typeof import("@/auth/guard")>();
+  return { ...it, hasLeft: vi.fn(it.hasLeft) };
+});
 afterEach(() => {
   vi.unstubAllEnvs();
 });
@@ -100,7 +105,7 @@ const formerOf = async (ws: string) =>
   ).rows;
 
 /** Holds a row until it is let go. */
-async function hold(query: string, id: string) {
+async function hold(query: string, ...ids: string[]) {
   const door = await owner.connect();
   let held = true;
   const letGo = async () => {
@@ -111,7 +116,7 @@ async function hold(query: string, id: string) {
   };
   onTestFinished(letGo);
   await door.query("begin");
-  await door.query(query, [id]);
+  await door.query(query, ids);
   const { rows } = await door.query("select pg_backend_pid() pid");
   /** Until this many wait: for the row, or one behind another. */
   const waiting = (count: number) =>
@@ -133,11 +138,11 @@ async function hold(query: string, id: string) {
 }
 /** Begins these while a row is held, and lets it go once all of them wait. */
 async function heldBack<T>(
-  [query, id]: [query: string, id: string],
+  held: [query: string, ...ids: string[]],
   begin: () => Promise<T>[],
   meanwhile: () => Promise<unknown> = async () => {},
 ): Promise<T[]> {
-  const door = await hold(query, id);
+  const door = await hold(...held);
   const begun = begin();
   const all = Promise.all(begun);
   await door.waiting(begun.length);
@@ -564,6 +569,27 @@ describe("somebody who was taken out", () => {
     expect(await decided(s.workspaceId)).toBe(0);
   });
 
+  test("their undo waits for the case while they are taken out: it does not count", async () => {
+    const { s, ask, gone, headers } = await opened();
+    asking = headers;
+    expect(await decideAction(ask.id, approve(ask.hash))).toMatchObject({
+      ok: true,
+    });
+    const [said] = await heldBack(
+      ["select from cases where workspace_id = $1 for update", s.workspaceId],
+      () => [undoAction(ask.id)],
+      async () => expect(await removeMember(s.admin, gone.userId)).toBe("ok"),
+    );
+    expect(said).toBe("forbidden");
+    // The yes was before that, and stands.
+    expect(await decided(s.workspaceId)).toBe(1);
+    const { rowCount } = await owner.query(
+      "select from case_events where workspace_id = $1 and kind = 'undo'",
+      [s.workspaceId],
+    );
+    expect(rowCount).toBe(0);
+  });
+
   test("an answer that was stored first stands, and says whose it was", async () => {
     const { s, ask, gone, headers } = await opened();
     asking = headers;
@@ -578,6 +604,80 @@ describe("somebody who was taken out", () => {
     expect(await hasLeft(gone.member)).toBe(true);
     expect(await decided(s.workspaceId)).toBe(1);
     expect(await nameOf(gone.userId, s.admin)).toBe(gone.email);
+  });
+});
+
+describe("a key that somebody made who is gone", () => {
+  test("the keys page says whose it is, after a removal and after leaving alone", async () => {
+    const [ws, admin, removed, left] = await team("admin", "admin", "admin");
+    await owner.query(
+      `update auth."user" set name = case id when $1 then 'Mara' else '' end
+       where id in ($1, $2)`,
+      [removed.userId, left.userId],
+    );
+    await makeKey(removed.member, "Till");
+    await makeKey(left.member, "Shelf");
+    await removeMember(admin.member, removed.userId);
+    await leaveAlone(left.userId);
+    asking = await signIn(admin.email);
+    const page = words(await html(KeysPage()));
+    expect(page).toMatch(/Shelf .*Made by .*Till .*Made by Mara,/);
+    // Without a name, by their address.
+    expect(page).toContain(`Made by ${left.email},`);
+    // It stays with the shop, and goes with it.
+    expect(await leave(admin.userId, ws)).toBe("left");
+    const { rowCount } = await owner.query(
+      "select from auth.api_key where created_by = any($1)",
+      [[removed.userId, left.userId]],
+    );
+    expect(rowCount).toBe(0);
+  });
+
+  test("they press while they are being taken out: no key is made", async () => {
+    const [ws, admin, gone] = await team("admin", "admin");
+    // The removal has the shop's row, and is held at the last it deletes.
+    await signIn(gone.email);
+    const door = await hold(
+      "select from auth.session where user_id = $1 for update",
+      gone.userId,
+    );
+    const removing = removeMember(admin.member, gone.userId);
+    await door.waiting(1);
+    const making = makeKey(gone.member, "Till");
+    await door.waiting(2);
+    await door.letGo();
+    // Only yes or no: a failing assertion would print the key.
+    expect([await removing, (await making) === "forbidden"]).toEqual([
+      "ok",
+      true,
+    ]);
+    expect(await listKeys({ ...admin.member, workspaceId: ws })).toEqual([]);
+  });
+
+  test("they press, wait for another key, and are taken out meanwhile: no key is made", async () => {
+    const [ws, admin, gone] = await team("admin", "admin");
+    const [refused] = await heldBack(
+      ["select pg_advisory_xact_lock(hashtext($1))", `keys:${ws}`],
+      () => [makeKey(gone.member, "Till").then((r) => r === "forbidden")],
+      async () =>
+        expect(await removeMember(admin.member, gone.userId)).toBe("ok"),
+    );
+    expect(refused).toBe(true);
+    expect(await listKeys(admin.member)).toEqual([]);
+  });
+
+  test("the key is stored first: the removal waits, and the key stays with its maker's id", async () => {
+    const [, admin, gone] = await team("admin", "admin");
+    // Held where it looks whether they have left, with the key in the table.
+    const door = await hold("lock table auth.former in access exclusive mode");
+    const making = makeKey(gone.member, "Till");
+    await door.waiting(1);
+    const removing = removeMember(admin.member, gone.userId);
+    await door.waiting(2);
+    await door.letGo();
+    expect([typeof (await making), await removing]).toEqual(["object", "ok"]);
+    expect(await listKeys(admin.member)).toMatchObject([{ by: gone.userId }]);
+    expect(await nameOf(gone.userId, admin.member)).toBe("P");
   });
 });
 
@@ -728,7 +828,19 @@ describe("the People page", () => {
     vi.mocked(authTransaction).mockRejectedValueOnce(new Error("lost"));
     expect(await removeAction(ws, viewer.userId)).toBe("failed");
     expect(await left(ws)).toEqual(before);
+    // The connection is lost once it is done: they are gone, and that is said.
+    const really = vi.mocked(authTransaction).getMockImplementation();
+    const doneAndLost = async (fn: Parameters<typeof authTransaction>[0]) => {
+      await really?.(fn);
+      throw new Error("lost");
+    };
+    vi.mocked(authTransaction).mockImplementationOnce(doneAndLost);
     expect(await removeAction(ws, viewer.userId)).toBe("ok");
+    expect(await left(ws)).not.toHaveProperty(viewer.userId);
+    // Nor does it say what nobody knows, when it cannot look.
+    vi.mocked(authTransaction).mockRejectedValueOnce(new Error("lost"));
+    vi.mocked(hasLeft).mockRejectedValueOnce(new Error("lost"));
+    expect(await removeAction(ws, approver.userId)).toBe("lost");
     expect(await removeAction(ws, viewer.userId)).toBe("gone");
     asking = new Headers();
     expect(await leads(removeAction(ws, approver.userId))).toBe("to /sign-in");

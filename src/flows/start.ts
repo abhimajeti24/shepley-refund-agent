@@ -377,7 +377,9 @@ async function lookFirst(
  * Does this for a member, and takes it back if they are gone from the workspace
  * by the end of it: the press may have waited for Shopify or for another one.
  * What was stored holds the shop's row, which taking somebody out needs too. So
- * either that came first and is seen here, or it comes after this is done.
+ * either that came first and is seen here, or it comes after this is done. The
+ * same answer or undo given again stores nothing and holds nothing: somebody who
+ * goes in that moment still reads what it says, and nothing changes.
  */
 async function asMember<T>(
   member: Member,

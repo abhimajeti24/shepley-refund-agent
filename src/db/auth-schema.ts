@@ -215,9 +215,11 @@ export const apiKey = auth.table(
     /** Its first 12 characters, to tell one key from another. */
     prefix: text("prefix").notNull(),
     hash: text("hash").notNull().unique(),
-    createdBy: text("created_by").references(() => user.id, {
-      onDelete: "set null",
-    }),
+    /**
+     * Whose key it is. It points at nobody, so it stays when they go: the key
+     * goes on, and the shop has to find it. Null for who went before that.
+     */
+    createdBy: text("created_by"),
     createdAt: at("created_at").notNull().defaultNow(),
     lastUsedAt: at("last_used_at"),
     revokedAt: at("revoked_at"),

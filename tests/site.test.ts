@@ -423,7 +423,9 @@ describe("the Privacy page", () => {
       "If you have no workspace, the button is on the page that asks you to name or open one.",
       // Ruling 5c-7: the app may not change what was decided in another shop.
       "If a workspace you worked in stays, your user id stays there beside what you did and the mails you were sent.",
-      "If the shop has connected its store, your name and email address stay with it, so that the shop can see who decided what. They are deleted with the workspace. In any other workspace the id leads to nobody once your account is deleted.",
+      "If the workspace was made for a Shopify store, you can also delete only your account, unless you are the last admin.",
+      "If the workspace was made for a Shopify store, your name and email address stay with it, also when the store is not connected, so that the shop can see who decided what and who made a key. They are deleted with the workspace. In any other workspace the id leads to nobody once your account is deleted.",
+      "Everyone in a workspace that was made for a Shopify store can see the email address of everyone else in it.",
       "If you cannot sign in, or are not an admin of your workspace, ask for the deletion.",
     ])
       expect(privacy).toContain(said);

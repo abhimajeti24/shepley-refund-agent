@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, count, desc, eq, isNull, sql } from "drizzle-orm";
-import type { Member } from "@/auth/guard";
+import { hasLeft, type Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
 import { apiKey } from "@/db/auth-schema";
 import { authDb, authTransaction } from "@/db/client";
@@ -11,7 +11,7 @@ export type KeyRow = {
   id: string;
   name: string;
   prefix: string;
-  /** The id of who made it, or null once they are gone. */
+  /** The id of who made it, also once they are gone. Older rows can have none. */
   by: string | null;
   createdAt: Date;
   lastUsedAt: Date | null;
@@ -36,6 +36,7 @@ export async function makeKey(
     return "bad_name";
   const key = `shp_${randomBytes(32).toString("base64url")}`;
   const id = randomUUID();
+  let gone = false;
   return authTransaction(async (tx) => {
     // One at a time, or two at once would both count the last free place.
     await tx.execute(
@@ -63,8 +64,12 @@ export async function makeKey(
       hash: hashOf(key),
       createdBy: member.userId,
     });
+    // The new row holds the shop's row, which taking somebody out needs too. So
+    // whoever is gone is seen here, or goes after this and leaves their name.
+    gone = await hasLeft(member, tx);
+    if (gone) tx.rollback();
     return { key, id };
-  }).catch(dropData);
+  }).catch((e) => (gone ? ("forbidden" as const) : dropData(e)));
 }
 
 /** Active keys before revoked ones, each newest first, 100 at most. */

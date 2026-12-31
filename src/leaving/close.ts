@@ -307,9 +307,11 @@ export async function runLeft(
 }
 
 /**
- * Someone was answering: they held the case and needed the shop's row, this
- * held that row and needed the case, so Postgres stopped this one. Then it is
- * tried once more.
+ * Two held what the other needed, so Postgres stopped this one. Then it is tried
+ * once more. Whoever deletes a shop meets somebody who answers: they hold the
+ * case and need the shop's row. Whoever takes one person out needs no case, and
+ * meets a membership that is being made for them: it holds the shop's row and
+ * needs the person's.
  */
 const oncePastDeadlock = <T>(fn: () => Promise<T>) =>
   fn()
