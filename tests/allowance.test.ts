@@ -44,6 +44,14 @@ const booked = async () => {
   );
   return Object.fromEntries(rows.map(({ k, v }) => [k, v]));
 };
+/**
+ * Opens every connection there is for this. The first to open one would be done
+ * before the others have theirs, and nothing would happen at the same moment.
+ */
+const connect = () =>
+  Promise.all(
+    Array.from({ length: 5 }, () => settle("nobody", "2027-01", 0, 0)),
+  );
 const stop = () =>
   owner.query("insert into site_stop (stopped_at) values (now())");
 
@@ -96,6 +104,7 @@ describe("booking", () => {
 
   test("twenty at the same moment, and room for one of the shop", async () => {
     await set("a", shop - 100);
+    await connect();
     const all = await Promise.all(
       Array.from({ length: 20 }, () => book("a", 100, JAN)),
     );
@@ -105,6 +114,7 @@ describe("booking", () => {
 
   test("twenty shops at the same moment, and room for one on the site", async () => {
     await set("full", site - 100);
+    await connect();
     const all = await Promise.all(
       Array.from({ length: 20 }, (_, i) => book(`s${i}`, 100, JAN)),
     );
