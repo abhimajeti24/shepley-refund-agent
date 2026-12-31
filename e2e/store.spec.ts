@@ -1374,6 +1374,9 @@ test.describe("what staff do in Shopify themselves, on a phone, by keyboard alon
     await press(done);
     await expect(said).toContainText("Done in Shopify.");
     await expect(main(page)).toContainText(/Closing the case in \d s/);
+    // The page moves on, and the focus with it. A key pressed before is lost.
+    await expect(page).toHaveURL(/\/asks$/);
+    await expect(page.locator(":focus")).toHaveRole("heading");
     await press(button(page, "Undo"));
     await expect(said).toHaveText("Stopped. Take it back in Shopify too.");
     await expect(list).toContainText("Take it back in Shopify too.", {
