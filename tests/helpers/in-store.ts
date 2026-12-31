@@ -350,7 +350,9 @@ export const pastVolume = (
     const limits = await currentLimits(tx);
     const volume = { customerActions90d, workspaceDailyCents };
     const [c] = await tx.select().from(cases).where(eq(cases.id, s.caseId));
-    const now = new Date();
+    // Half an hour ago, or shortly after midnight in UTC what a test did ten
+    // minutes ago would be of the day before, and not count for today.
+    const now = new Date(Date.now() - 1_800_000);
     return atVolume(tx, { ...limits, volume }, c.customerId, now, "USD");
   });
 
