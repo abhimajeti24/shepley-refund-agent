@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { limitsMicros } from "@/agent/cost";
 import { GET } from "@/app/.well-known/security.txt/route";
 import { KEPT } from "@/daily/kept";
 import { defaultLimits } from "@/gate/limits";
@@ -70,6 +71,14 @@ describe("docs/THREAT-MODEL.md", () => {
       .split("\n")
       .filter((l) => l.startsWith("| ") && !l.startsWith("| Threat |"));
     for (const row of rows) expect(row).toMatch(/`(tests|\.github)/);
+  });
+
+  test("a bill is held by who gets a model, by the limits and by booking first", () => {
+    const row = model
+      .split("\n")
+      .find((l) => l.startsWith("| Running up a bill |"));
+    for (const file of ["who", "allowance", "metered"])
+      expect(row).toContain(`\`tests/${file}.test.ts\``);
   });
 
   test("its numbers are those the attack tests hold", () => {
@@ -188,6 +197,46 @@ describe("docs/THREAT-MODEL.md on a connected store", () => {
       "tests/daily.test.ts",
       "whoever makes the headers up gets no more than the schedule does, and learns nothing",
     ],
+    [
+      "A shop that spends another shop's money on AI",
+      "tests/allowance.test.ts",
+      "a shop gets its limit to the micro, and nothing over it",
+    ],
+    [
+      "A shop that spends another shop's money on AI",
+      "tests/who.test.ts",
+      "a shop that never had a plan: none",
+    ],
+    [
+      "A stranger who sends a thousand tickets",
+      "tests/allowance.test.ts",
+      "twenty at the same moment, and room for one of the shop",
+    ],
+    [
+      "A call to a model that breaks off",
+      "tests/who.test.ts",
+      "a first try that is lost is not repeated, and stays booked",
+    ],
+    [
+      "Two refunds for one report",
+      "tests/after-a-no.test.ts",
+      "staff refunded a hat meanwhile: the crew hears the person, and then the change, once",
+    ],
+    [
+      "Two refunds for one report",
+      "tests/after-a-no.test.ts",
+      "in the first round, and of money without an item too",
+    ],
+    [
+      "A shop's name that gives orders",
+      "tests/crew-workers.test.ts",
+      "a name with %s stays one name in one line",
+    ],
+    [
+      "More of a customer sent to the models than is said",
+      "tests/sent-to-model.test.ts",
+      "what Anthropic gets of a shop's ticket is what the privacy page says, and nothing more",
+    ],
   ])("%s", (threat, file, title) => {
     const row = rows.find((r) => r.startsWith(`| ${threat} |`));
     expect(row, "a row of its own").toBeDefined();
@@ -209,6 +258,9 @@ describe("docs/THREAT-MODEL.md on a connected store", () => {
       "cancel every order that was not sent yet, so that its parcel stays in the shop",
       "If it does not answer, their word counts without a look",
       "A frozen or locked store counts as connected",
+      "A person can still approve a second refund for one report.",
+      `${{ 5: "Five" }[limitsMicros.site / limitsMicros.shop]} shops that reach their limit use up the limit of the whole site.`,
+      `$${limitsMicros.shop / 1e6} a month for a shop and $${limitsMicros.site / 1e6} for all shops together`,
       `after ${KEPT.removedHours} hours in place of ${KEPT.lostDays} days`,
     ])
       expect(model).toContain(said);

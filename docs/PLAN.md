@@ -831,7 +831,7 @@ Where 5b differs from the sections above:
 | Not in this plan: whose key it is | The shop's. It works until someone revokes it, also when the person who made it has left | A shop's system must not stop because a person left |
 | Not in this plan: the same ticket twice | Each ticket is sent with an `Idempotency-Key`. The same one again gives the same case, and starts its run if the first try could not | A sender that hears nothing has to be able to try again |
 | Act, reply, close | Shepley sends a customer nothing. The reply is in the case, and the shop's own system reads it and passes it on. Shepley does not call that system | Mail reaches only the owner, and a shop has its own way to write to its customers |
-| The crew works each ticket | Without a model a ticket goes to a person. A model gets it only with `LIVE_MODEL=on` and a key for the model, and the live site has neither | Anyone can send a ticket, so a key for the model must not be enough to spend money |
+| The crew works each ticket | Without a model a ticket goes to a person. A model gets it only with `LIVE_MODEL=on` and a key for the model, and the live site has neither. Since 7d the shop also needs a connected store and the Team plan | Anyone can send a ticket, so a key for the model must not be enough to spend money |
 | Approve, change, decline or take over | Where nobody drafted anything, a person can also choose the action, the order and the items, and write the reply | Before, a ticket that no model could carry on could only be taken over |
 | Decline: the crew drafts a different answer | Decline is not offered once a case has asked because no model is connected or its recording is over | Nobody would read the reason, and the same question would come back |
 | Facts are read again before acting | They are read when a person answers, and once more right before the action goes out, whoever allowed it. A plain reply is not held to them | Two tickets about one order could both be approved within the five seconds |
@@ -944,6 +944,22 @@ The roadmap above ends with Phase 6. 7a is new. It makes the site ready for a ch
 | 7a: the footer says that no real money moves | It says that payments for the plans are a test | A refund in a connected store is real money |
 
 **State, 1 January 2027.** 7c is released, and no shop has been invited yet. Reading orders, one refund and one cancellation were tested on 1 January 2027 against a development store of Shopify, with orders that were paid with Shopify's test payment. A real payment was never refunded. Everything else was tested against a stand-in for Shopify on the same computer. It made no model call, and the crew is still `crew-c544bbcd`.
+
+### Changes made in Phase 7d
+
+7d gives the crew to a connected shop that pays for it. Where it differs from the sections above:
+
+| The spec or an earlier part says | 7d does | Why |
+|---|---|---|
+| 5b: a model gets a ticket with the switch on and a key for the model | The shop also needs a connected store and the Team plan. Both are asked before every round of a case | Anyone can open a guest shop, and AI is what Team is paid for |
+| Per-visitor and daily caps | A limit of $10 a month for a shop and $50 for all shops together. The most that a call can cost is booked before it is made, and settled once the answer says what it cost | A sum that is only added up afterwards can be passed by many calls at once |
+| A call that fails is tried again | Every try is booked. One that broke off stays booked, as it may have cost money | The provider's bill must never be higher than what is counted here |
+| A case without a model asks a person | It also says why: the month's AI is used up, the plan has none, or the AI was stopped. A no brings such a case back to the crew once it can go on | Staff should know what to do about it |
+| The prompts name the sample shop and dollars | In a connected store they have the shop's own name and currency. For the sample shop they are the same as before, byte for byte | The crew's scores stand for the prompts they were made with |
+| 7b: after a no, the question says what staff did to the order | The crew is told too. It and the person are also told what was given back after the customer wrote | A report that staff have settled must not be paid a second time |
+| Not in this plan: what the calls cost, for the owner | `pnpm spend` shows it for each shop, and `pnpm spend --give-back SHOP DOLLARS` corrects a sum after an outage | Calls that failed stay counted |
+
+**State, 31 December 2026.** 7d is built. It is not online yet, and it stays switched off on the live site. The crew was checked with the real models on ten practice tickets, five in dollars and five in rupees, copied from a stand-in for Shopify. Each ended as expected. In two of them a person then said no, after staff had refunded something. One of these second rounds was wrong at first: the crew drafted a second refund for the same report. Since then code tells it what was given back after the customer wrote, and it was right in the one run after that. All of it cost $0.30, so $3.35 of the $5.00 is spent. The crew is still `crew-c544bbcd`. What is left is to put 7b to 7d online with the switch off, and to switch AI on in 7e, once payments are real.
 
 ### README at launch
 

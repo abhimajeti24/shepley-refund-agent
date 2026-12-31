@@ -179,7 +179,7 @@ Not covered: an event with a wrong signature is neither counted nor logged, so a
 | It takes the workspace's name, typed, and a sign-in from the last 24 hours | `tests/leaving.test.ts`, `e2e/leaving.spec.ts` |
 | Exactly the workspace that was shown is deleted. If it is another one by then, nothing is | `tests/leaving.test.ts`, `tests/flows/leaving.flow.test.ts` |
 | Someone without a workspace deletes their account alone. That asks once more, and takes no name and no recent sign-in | `tests/leaving.test.ts`, `e2e/leaving.spec.ts` |
-| One transaction deletes every row of the workspace, the person, their sessions and passkeys, and every sign-in link and invitation with their address | `tests/flows/leaving.flow.test.ts` |
+| One transaction deletes every row of the workspace but one kind, the person, their sessions and passkeys, and every sign-in link and invitation with their address. What its models can have cost each month stays, under its random id, because it counts for the whole site | `tests/flows/leaving.flow.test.ts` |
 | The other people in the workspace keep their accounts, and another workspace is not touched | `tests/flows/leaving.flow.test.ts` |
 | The runs are ended, and a minute later what they stored at the host is deleted. This too is written down in the transaction, and tried again later if it fails | `tests/flows/leaving.flow.test.ts`, `tests/flows/guest.flow.test.ts` |
 | A subscription that has not ended is cancelled at Razorpay, about a minute later. Its id is written down in that same transaction, and kept until Razorpay says that it has ended | `tests/flows/leaving.flow.test.ts`, `e2e/leaving.spec.ts` |
@@ -201,6 +201,8 @@ A shop can be invited to connect its Shopify store. None has been invited yet. R
 | `pnpm stop` holds back what has not been sent to Shopify. What was sent is looked up and not sent again while it lasts | `tests/shopify-act.test.ts`, `tests/shopify-cancel.test.ts`, `tests/site-stop.test.ts` |
 | A customer's name, address and messages are deleted 90 days after the last thing that happened in a case that has ended, 48 hours after Shopify said that the app was removed and refused the access, or 30 days after Shopify said only that the access has ended, as when that message never arrives. The deletion runs once a day, so it can be some days more | `tests/blank.test.ts`, `tests/daily.test.ts` |
 | Once Shepley knows that Shopify has ended the access, the store takes no new ticket until an admin connects it again. One that came in before goes to a person | `tests/ready.test.ts` |
+| A model works the cases of a connected store only on the Team plan, and it is switched off on the live site. The most that a call can cost is booked before it is made, with a limit of $10 a month for a shop and $50 for all shops together. The site's owner reads the sums with `pnpm spend` | `tests/who.test.ts`, `tests/allowance.test.ts`, `tests/metered.test.ts` |
+| Anthropic, which runs the models, gets of a ticket what the privacy page says and nothing more | `tests/sent-to-model.test.ts` |
 | No name, address, token or answer of Shopify is in the logs | `tests/shopify-access.test.ts`, `tests/store-case.test.ts` |
 
 ## What to expect from the design

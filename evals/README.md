@@ -311,7 +311,7 @@ Every run is in [`results`](results), one row each. A test builds these six tabl
 
 ## Run it yourself
 
-This is the only command in the project that spends money. It needs `ANTHROPIC_API_KEY` in `.env.local`. With that key and `LIVE_MODEL=on` the app itself spends money too. The live site has neither. The command sets $0.60 of the budget aside for each case it starts, so that it stops before it can pass the budget.
+This is the only command in the project that spends money. It needs `ANTHROPIC_API_KEY` in `.env.local`. With that key and `LIVE_MODEL=on` the app itself spends money too, for shops that have connected a store and are on the Team plan. The live site has neither. The command sets $0.60 of the budget aside for each case it starts, so that it stops before it can pass the budget.
 
 ```bash
 # The crew, on the 20 development cases about saved answers. About $0.35.
@@ -326,4 +326,4 @@ pnpm eval --agent solo --gate --set dev --memory none --reps 1 --budget 1 --mode
 
 The two held-out results of 23 December are `--set held_out --memory only --reps 4` and `--set held_out --memory none --reps 2`. The one about attacks is `--set all --reps 4` with `--case` and the names `x1` to `x40`, separated by commas. It cost $2.49.
 
-Every model run this project has made so far, tuning and the recorded sample cases included, cost $12.93. The work on saved answers was $4.58 of it, and the attacks $3.05.
+Every model run this project has made so far, tuning and the recorded sample cases included, cost $12.93. The work on saved answers was $4.58 of it, and the attacks $3.05. A check of the crew in connected shops cost $0.30 on 31 December 2026. It had ten practice tickets, and is in none of the tables.

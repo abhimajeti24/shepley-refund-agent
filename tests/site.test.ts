@@ -4,6 +4,7 @@ import pg from "pg";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test, vi } from "vitest";
+import { limitsMicros } from "@/agent/cost";
 import { keyLimits } from "@/api/facts";
 import { Facts } from "@/asks/asks";
 import { MOST_A_DAY } from "@/asks/mail";
@@ -835,6 +836,43 @@ describe("README.md and SECURITY.md", () => {
     expect(start).toContain(
       `gets a mail after ${minutes} minutes, and one more ${remindAfterHours} hours later`,
     );
+  });
+});
+
+describe("what the files say of AI for a connected shop", () => {
+  const read = (file: string) => readFileSync(file, "utf8");
+
+  test("it is built and switched off, and who gets it is said", () => {
+    for (const file of ["README.md", "docs/PLAN.md", "SECURITY.md"])
+      expect(read(file), file).toMatch(/switched off on the live site/);
+    const [shop, site] = [limitsMicros.shop / 1e6, limitsMicros.site / 1e6];
+    for (const file of ["README.md", "docs/PLAN.md", "SECURITY.md"])
+      expect(read(file), file).toContain(
+        `$${shop} a month for a shop and $${site} for all shops together`,
+      );
+    expect(read("docs/PLAN.md")).toContain(
+      "Since 7d the shop also needs a connected store and the Team plan",
+    );
+  });
+
+  test("the commands are named, as the script has them", () => {
+    expect(read("scripts/spend.ts")).toContain(
+      "pnpm spend --give-back SHOP DOLLARS",
+    );
+    for (const file of ["README.md", "docs/THREAT-MODEL.md"])
+      expect(read(file), file).toContain(
+        "`pnpm spend --give-back SHOP DOLLARS`",
+      );
+    expect(read(".env.example")).toContain(
+      "for migrations, pnpm stop, pnpm spend and tests only",
+    );
+  });
+
+  test("what stays of a deleted shop is said", () => {
+    for (const file of ["SECURITY.md", "docs/THREAT-MODEL.md"])
+      expect(read(file), file).toContain(
+        "What its models can have cost each month stays, under its random id",
+      );
   });
 });
 
