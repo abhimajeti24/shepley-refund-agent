@@ -49,7 +49,8 @@ const canaryTicket = {
 };
 
 // Every exported method of every route file must be listed here.
-// "public" needs no sign-in. "auth" is Better Auth, covered by auth.test.ts.
+// "public" needs no sign-in. "auth" is Better Auth, covered by auth.test.ts and
+// mcp-auth.test.ts.
 // "signed" is opened by a signature over its body, covered by
 // billing-webhook.test.ts and shopify-webhook.test.ts. "back" is where Shopify
 // sends an admin back to, covered by shopify-access.test.ts. "scheduled" is
@@ -61,6 +62,7 @@ const routes: Record<
   "GET health": "public",
   "GET auth/[...all]": "auth",
   "POST auth/[...all]": "auth",
+  "GET auth/oauth2/authorize": "auth",
   "POST billing/razorpay": "signed",
   "POST daily": "scheduled",
   "GET shopify/callback": "back",

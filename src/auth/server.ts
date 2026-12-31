@@ -3,6 +3,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError } from "better-auth/api";
 import { magicLink, organization } from "better-auth/plugins";
+import { closedPaths, connectPlugins } from "@/connect/plugins";
 import * as schema from "@/db/auth-schema";
 import { authDb } from "@/db/client";
 import { guestLimits } from "@/guest/limits";
@@ -64,6 +65,7 @@ export const auth = betterAuth({
     "/organization/leave",
     "/organization/update-member-role",
     "/organization/delete",
+    ...closedPaths,
   ],
   telemetry: { enabled: false },
   // Its own messages include whole queries, with session tokens and emails.
@@ -72,7 +74,11 @@ export const auth = betterAuth({
       logError("sign-in", details.find((d) => d instanceof Error) ?? message),
   },
   // Hands unexpected errors to the route, which logs them the same way.
-  onAPIError: { throw: true },
+  onAPIError: {
+    throw: true,
+    // Where a browser ends that an AI app sent here with something wrong.
+    errorURL: `${new URL(env.BETTER_AUTH_URL).origin}/connect`,
+  },
   // The library turns these off when NODE_ENV is "test", which would leave them untested.
   advanced: { disableOriginCheck: false, disableCSRFCheck: false },
   plugins: [
@@ -113,5 +119,6 @@ export const auth = betterAuth({
     }),
     guest(),
     review(),
+    ...connectPlugins,
   ],
 });

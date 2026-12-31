@@ -17,6 +17,7 @@ export default function robots(): MetadataRoute.Robots {
         "/keys",
         "/plan",
         "/welcome",
+        "/connect",
         "/api/",
         // Its address holds a one-time token.
         "/sign-in/link",

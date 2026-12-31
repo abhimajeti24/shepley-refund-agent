@@ -1,0 +1,206 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { Page } from "@playwright/test";
+import pg from "pg";
+import {
+  askForLink,
+  expect,
+  linkFor,
+  nameWorkspace,
+  newEmail,
+  signedInADayAgo,
+  signInAsNewPerson,
+  tabTo,
+  test,
+} from "./fixtures";
+import { inspect } from "./inspect";
+
+// A person connects an AI app. The app is made up, and so is the site that the
+// browser goes back to: nothing here leaves this computer.
+
+const button = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true });
+const heading = (page: Page, name: string | RegExp) =>
+  page.getByRole("heading", { level: 1, name });
+
+/** An app the server knows already, so that it asks no address for a document. */
+async function anApp(name = "Some App", redirect?: string) {
+  const site = `https://${randomUUID()}.example.com`;
+  const client = `${site}/app.json`;
+  const back = redirect ?? `${site}/back`;
+  const resource = `${process.env.BETTER_AUTH_URL}/mcp`;
+  const db = new pg.Client({
+    connectionString: process.env.DATABASE_URL_OWNER,
+  });
+  await db.connect();
+  await db.query(
+    `insert into auth.oauth_client (id, client_id, name, redirect_uris,
+       token_endpoint_auth_method, grant_types, response_types,
+       application_type, created_at, updated_at)
+     values ($1, $1, $2, $3, 'none', '{authorization_code,refresh_token}',
+       '{code}', 'native', now(), now())`,
+    [client, name, [back]],
+  );
+  await db.query(
+    `insert into auth.oauth_client_resource (id, client_id, resource_id)
+     values ($1, $1, $2)`,
+    [client, resource],
+  );
+  await db.end();
+  const asked = new URLSearchParams({
+    response_type: "code",
+    client_id: client,
+    redirect_uri: back,
+    state: "st4te",
+    scope: "shepley:read shepley:samples offline_access",
+    resource,
+    code_challenge: createHash("sha256").update("x").digest("base64url"),
+    code_challenge_method: "S256",
+  });
+  return {
+    host: new URL(site).host,
+    back,
+    way: `/api/auth/oauth2/authorize?${asked}`,
+  };
+}
+/** Stands in for the site or the program that the browser goes back to. */
+const waitsAt = (page: Page, back: string) =>
+  page.route(`${back}?**`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<h1>Back in the app</h1>",
+    }),
+  );
+const cameBack = async (page: Page) => {
+  await expect(heading(page, "Back in the app")).toBeVisible();
+  return Object.fromEntries(new URL(page.url()).searchParams);
+};
+
+test("signed out, somebody signs in by the mail's link in another tab, and connects", async ({
+  page,
+  context,
+}) => {
+  const app = await anApp();
+  const email = await signInAsNewPerson(page);
+  await nameWorkspace(page);
+  await context.clearCookies();
+
+  await page.goto(app.way);
+  await expect(page).toHaveURL(/\/sign-in\?next=/);
+  await askForLink(page, email);
+  const tab = await context.newPage();
+  await waitsAt(tab, app.back);
+  await tab.goto(await linkFor(email));
+  await button(tab, "Sign in to Shepley").click();
+  await expect(heading(tab, "Connect Some App to Shepley")).toBeVisible();
+  const main = tab.getByRole("main");
+  await expect(main).toContainText(`Some App, from ${app.host}`);
+  await expect(main).toContainText("Tarn & Field");
+  await expect(main).toContainText(`Signed in as ${email}`);
+  await inspect(tab, "the page of agreement");
+
+  // By keyboard alone.
+  await tabTo(tab, button(tab, "Connect"));
+  await tab.keyboard.press("Enter");
+  expect(await cameBack(tab)).toMatchObject({
+    code: expect.any(String),
+    state: "st4te",
+  });
+  // The same again needs no answer: the way back comes at once. It is read and
+  // not followed, as a browser would ask for the app's address.
+  const again = await tab.request.get(app.way, { maxRedirects: 0 });
+  expect(again.status()).toBe(302);
+  expect(again.headers().location).toContain(`${app.back}?code=`);
+});
+
+test("Cancel tells the app no, and a program on this computer comes with a warning", async ({
+  page,
+}) => {
+  const app = await anApp("Terminal", "http://localhost:3118/callback");
+  await signInAsNewPerson(page);
+  await nameWorkspace(page);
+  await waitsAt(page, app.back);
+  await page.goto(app.way);
+  await expect(page.getByRole("main")).toContainText(
+    "It runs on this computer. Go on only if you started it there.",
+  );
+  await tabTo(page, button(page, "Cancel"));
+  await page.keyboard.press("Enter");
+  expect(await cameBack(page)).toMatchObject({
+    error: "access_denied",
+    state: "st4te",
+  });
+});
+
+test("a very long name and a long host stay inside a small phone", async ({
+  page,
+}) => {
+  const app = await anApp("W".repeat(200));
+  await signInAsNewPerson(page);
+  await nameWorkspace(page, "M".repeat(60));
+  await page.goto(app.way);
+  await expect(heading(page, /^Connect W+… to Shepley$/)).toBeVisible();
+  await inspect(page, "an app with a long name");
+});
+
+test("a guest reads that an account is needed, and gets to the question with one", async ({
+  page,
+}) => {
+  const app = await anApp();
+  await page.goto("/sign-in");
+  await button(page, "Open a guest shop").click();
+  await expect(page).toHaveURL(/\/asks$/, { timeout: 30_000 });
+  await page.goto(app.way);
+  await expect(heading(page, "Apps connect to an account")).toBeVisible();
+  await expect(button(page, "Connect")).toHaveCount(0);
+  await inspect(page, "a guest at the page of agreement");
+  await page.getByRole("link", { name: "Sign in", exact: true }).click();
+  const email = newEmail();
+  await askForLink(page, email);
+  await page.goto(await linkFor(email));
+  await button(page, "Sign in to Shepley").click();
+  // A new account has no workspace yet.
+  await expect(heading(page, "Apps connect to a workspace")).toBeVisible();
+  await inspect(page, "somebody without a workspace at the page of agreement");
+  await expect(
+    page.getByRole("link", { name: "Open a workspace" }),
+  ).toHaveAttribute("href", "/welcome");
+});
+
+test("a sign-in from a day ago is asked for again, and another account can be used", async ({
+  page,
+}) => {
+  const app = await anApp();
+  const email = await signInAsNewPerson(page);
+  await nameWorkspace(page);
+  await page.goto(app.way);
+  await expect(heading(page, "Connect Some App to Shepley")).toBeVisible();
+  await signedInADayAgo(email);
+  // The page was open since: the press is refused, and leads to signing in.
+  await button(page, "Connect").click();
+  await expect(page).toHaveURL(/\/sign-in\?next=.*again=1$/);
+  await askForLink(page, email);
+  await page.goto(await linkFor(email));
+  await button(page, "Sign in to Shepley").click();
+  await expect(heading(page, "Connect Some App to Shepley")).toBeVisible();
+  await button(page, "Use another account").click();
+  await expect(page).toHaveURL(/\/sign-in\?next=/);
+  await expect(page.getByLabel("Email")).toBeVisible();
+});
+
+test("a request that is wrong ends in words, and not in JSON", async ({
+  page,
+}) => {
+  const { way } = await anApp();
+  for (const wrong of [
+    way.replace(
+      /redirect_uri=[^&]*/,
+      "redirect_uri=https%3A%2F%2Fevil.example.com",
+    ),
+    way.replace(/client_id=[^&]*/, "client_id=nobody"),
+    "/connect",
+  ]) {
+    await page.goto(wrong);
+    await expect(heading(page, "This app is not connected")).toBeVisible();
+  }
+  await inspect(page, "a request that is wrong");
+});

@@ -1,8 +1,11 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   check,
+  date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -289,6 +292,218 @@ export const subscription = auth.table(
       .where(sql`${t.status} not in ('cancelled', 'completed', 'expired')`),
   ],
 );
+
+/** The keys that sign the tokens of AI apps. The library encrypts the private one. */
+export const jwks = auth.table("jwks", {
+  id: text("id").primaryKey(),
+  publicKey: text("public_key").notNull(),
+  privateKey: text("private_key").notNull(),
+  createdAt: at("created_at").notNull(),
+  expiresAt: at("expires_at"),
+  alg: text("alg"),
+  crv: text("crv"),
+});
+
+/**
+ * An AI app that asked to be connected, as its own document describes it. Its id
+ * is the address of that document. A row says nothing about whether anybody
+ * agreed: `daily` deletes those that nobody did.
+ */
+export const oauthClient = auth.table("oauth_client", {
+  id: text("id").primaryKey(),
+  clientId: text("client_id").notNull().unique(),
+  clientSecret: text("client_secret"),
+  clientDiscoveryId: text("client_discovery_id"),
+  disabled: boolean("disabled").default(false),
+  skipConsent: boolean("skip_consent"),
+  enableEndSession: boolean("enable_end_session"),
+  subjectType: text("subject_type"),
+  scopes: text("scopes").array(),
+  clientCredentialsScopes: text("client_credentials_scopes").array(),
+  /** Always null: no person registers an app here. */
+  userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
+  createdAt: at("created_at"),
+  /** When its document was last read, so also when it was last used. */
+  updatedAt: at("updated_at"),
+  name: text("name"),
+  uri: text("uri"),
+  icon: text("icon"),
+  contacts: text("contacts").array(),
+  tos: text("tos"),
+  policy: text("policy"),
+  softwareId: text("software_id"),
+  softwareVersion: text("software_version"),
+  softwareStatement: text("software_statement"),
+  redirectUris: text("redirect_uris").array().notNull(),
+  postLogoutRedirectUris: text("post_logout_redirect_uris").array(),
+  backchannelLogoutUri: text("backchannel_logout_uri"),
+  backchannelLogoutSessionRequired: boolean(
+    "backchannel_logout_session_required",
+  ),
+  tokenEndpointAuthMethod: text("token_endpoint_auth_method"),
+  applicationType: text("application_type"),
+  jwks: text("jwks"),
+  jwksUri: text("jwks_uri"),
+  grantTypes: text("grant_types").array(),
+  responseTypes: text("response_types").array(),
+  requirePKCE: boolean("require_pkce"),
+  dpopBoundAccessTokens: boolean("dpop_bound_access_tokens").default(false),
+  referenceId: text("reference_id"),
+  metadata: jsonb("metadata"),
+});
+
+/** What a token can be made for. There is one: `/mcp` at the address of the site. */
+export const oauthResource = auth.table("oauth_resource", {
+  id: text("id").primaryKey(),
+  identifier: text("identifier").notNull().unique(),
+  name: text("name").notNull(),
+  accessTokenTtl: integer("access_token_ttl"),
+  refreshTokenTtl: integer("refresh_token_ttl"),
+  signingAlgorithm: text("signing_algorithm"),
+  signingKeyId: text("signing_key_id"),
+  allowedScopes: text("allowed_scopes").array(),
+  customClaims: jsonb("custom_claims"),
+  dpopBoundAccessTokensRequired: boolean(
+    "dpop_bound_access_tokens_required",
+  ).default(false),
+  disabled: boolean("disabled").default(false),
+  createdAt: at("created_at"),
+  updatedAt: at("updated_at"),
+  policyVersion: integer("policy_version").default(1),
+  metadata: jsonb("metadata"),
+});
+
+export const oauthClientResource = auth.table(
+  "oauth_client_resource",
+  {
+    id: text("id").primaryKey(),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => oauthClient.clientId, { onDelete: "cascade" }),
+    resourceId: text("resource_id")
+      .notNull()
+      .references(() => oauthResource.identifier, { onDelete: "cascade" }),
+    metadata: jsonb("metadata"),
+    createdAt: at("created_at"),
+  },
+  (t) => [
+    unique("oauth_client_resource_once").on(t.clientId, t.resourceId),
+    index("oauth_client_resource_resource_id_idx").on(t.resourceId),
+  ],
+);
+
+/**
+ * A person agreed that this app reads their workspace. Deleting the row ends the
+ * connection: its tokens go with it, and every call to `/mcp` looks for the row.
+ */
+export const oauthConsent = auth.table(
+  "oauth_consent",
+  {
+    id: text("id").primaryKey(),
+    clientId: text("client_id")
+      .notNull()
+      .references(() => oauthClient.clientId),
+    userId: userId(),
+    referenceId: text("reference_id"),
+    resources: text("resources").array(),
+    requestedUserInfoClaims: text("requested_user_info_claims").array(),
+    scopes: text("scopes").array().notNull(),
+    createdAt: at("created_at").notNull(),
+    updatedAt: at("updated_at").notNull(),
+    /** The day of its last call. The library does not know this column. */
+    lastUsedOn: date("last_used_on"),
+  },
+  (t) => [
+    // One agreement for a person and an app. The tokens below point at it.
+    unique("oauth_consent_once").on(t.clientId, t.userId),
+    index("oauth_consent_user_id_idx").on(t.userId),
+  ],
+);
+
+/** Ends with the agreement, so no token outlives it and none is made without it. */
+const ofConsent = (
+  name: string,
+  t: Record<"clientId" | "userId", AnyPgColumn>,
+) =>
+  foreignKey({
+    name,
+    columns: [t.clientId, t.userId],
+    foreignColumns: [oauthConsent.clientId, oauthConsent.userId],
+  }).onDelete("cascade");
+const sessionId = () =>
+  text("session_id").references(() => session.id, { onDelete: "set null" });
+
+/** What an app gets a new access token with. Only its hash is stored. */
+export const oauthRefreshToken = auth.table(
+  "oauth_refresh_token",
+  {
+    id: text("id").primaryKey(),
+    token: text("token").notNull().unique(),
+    clientId: text("client_id").notNull(),
+    sessionId: sessionId(),
+    userId: text("user_id").notNull(),
+    referenceId: text("reference_id"),
+    authorizationCodeId: text("authorization_code_id"),
+    resources: text("resources").array(),
+    requestedUserInfoClaims: text("requested_user_info_claims").array(),
+    expiresAt: at("expires_at").notNull(),
+    createdAt: at("created_at").notNull(),
+    revoked: at("revoked"),
+    rotatedAt: at("rotated_at"),
+    /** Encrypted. For the few seconds in which an app may ask once more. */
+    rotationReplayResponse: text("rotation_replay_response"),
+    rotationReplayExpiresAt: at("rotation_replay_expires_at"),
+    authTime: at("auth_time"),
+    confirmation: jsonb("confirmation"),
+    scopes: text("scopes").array().notNull(),
+  },
+  (t) => [
+    ofConsent("oauth_refresh_token_consent_fk", t),
+    index("oauth_refresh_token_consent_idx").on(t.userId, t.clientId),
+    index("oauth_refresh_token_session_id_idx").on(t.sessionId),
+    index("oauth_refresh_token_code_idx").on(t.authorizationCodeId),
+  ],
+);
+
+/**
+ * The library writes a row here only for a token that is made for nothing in
+ * particular. Tokens for `/mcp` are signed instead, and stored nowhere.
+ */
+export const oauthAccessToken = auth.table(
+  "oauth_access_token",
+  {
+    id: text("id").primaryKey(),
+    token: text("token").notNull().unique(),
+    clientId: text("client_id").notNull(),
+    sessionId: sessionId(),
+    userId: text("user_id"),
+    referenceId: text("reference_id"),
+    authorizationCodeId: text("authorization_code_id"),
+    resources: text("resources").array(),
+    requestedUserInfoClaims: text("requested_user_info_claims").array(),
+    refreshId: text("refresh_id").references(() => oauthRefreshToken.id, {
+      onDelete: "cascade",
+    }),
+    expiresAt: at("expires_at").notNull(),
+    createdAt: at("created_at").notNull(),
+    revoked: at("revoked"),
+    confirmation: jsonb("confirmation"),
+    scopes: text("scopes").array().notNull(),
+  },
+  (t) => [
+    ofConsent("oauth_access_token_consent_fk", t),
+    index("oauth_access_token_consent_idx").on(t.userId, t.clientId),
+    index("oauth_access_token_session_id_idx").on(t.sessionId),
+    index("oauth_access_token_refresh_id_idx").on(t.refreshId),
+    index("oauth_access_token_code_idx").on(t.authorizationCodeId),
+  ],
+);
+
+/** What an app signed to say who it is, so that nobody can send it twice. */
+export const oauthClientAssertion = auth.table("oauth_client_assertion", {
+  id: text("id").primaryKey(),
+  expiresAt: at("expires_at").notNull(),
+});
 
 export const rateLimit = auth.table("rate_limit", {
   id: text("id").primaryKey(),

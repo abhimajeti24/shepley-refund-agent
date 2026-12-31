@@ -30,6 +30,8 @@ const forGuests = new Set([
   "/magic-link/verify",
   "/passkey/generate-authenticate-options",
   "/passkey/verify-authentication",
+  // Leads to a page that says that an AI app connects to an account.
+  "/oauth2/authorize",
 ]);
 
 /**

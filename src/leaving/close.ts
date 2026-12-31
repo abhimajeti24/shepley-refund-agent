@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, lt, ne, notInArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, ne, notInArray, sql } from "drizzle-orm";
 import { createHook, RetryableError, sleep } from "workflow";
 import { deleteRuns, getHookByToken, getRun, start } from "workflow/api";
 import { HookNotFoundError } from "workflow/errors";
@@ -12,6 +12,7 @@ import {
   invitation,
   invite,
   member,
+  oauthConsent,
   organization,
   session,
   subscription,
@@ -469,6 +470,19 @@ async function deleteAll(
       .update(session)
       .set({ activeOrganizationId: null })
       .where(eq(session.activeOrganizationId, shop));
+    // The others keep their accounts, and may open another workspace. An AI app
+    // was let into this one, so it is not to read that one without being asked.
+    await tx
+      .delete(oauthConsent)
+      .where(
+        inArray(
+          oauthConsent.userId,
+          tx
+            .select({ id: member.userId })
+            .from(member)
+            .where(eq(member.organizationId, shop)),
+        ),
+      );
     await tx.delete(organization).where(eq(organization.id, shop));
   }
   await deleteAccount(tx, person);
@@ -490,13 +504,16 @@ async function deleteAccount(
   person: { id: string; email: string },
 ): Promise<void> {
   // No foreign key leads to these. A sign-in link holds the address as it was
-  // typed, and a passkey that was begun holds the id. Compared with the quotes
-  // around it, so that a@x.com does not take aa@x.com with it.
+  // typed, and a passkey that was begun holds the id, as does the code of an AI
+  // app that was just agreed to. Compared with the quotes around it, so that
+  // a@x.com does not take aa@x.com with it.
   const holds = (key: string, value: string) =>
     sql`position(${`"${key}":${JSON.stringify(value.toLowerCase())}`} in lower(${verification.value})) > 0`;
   await tx
     .delete(verification)
-    .where(sql`${holds("email", person.email)} or ${holds("id", person.id)}`);
+    .where(
+      sql`${holds("email", person.email)} or ${holds("id", person.id)} or ${holds("userid", person.id)}`,
+    );
   await tx
     .delete(invitation)
     .where(eq(sql`lower(${invitation.email})`, person.email.toLowerCase()));

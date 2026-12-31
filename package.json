@@ -23,6 +23,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.23.0",
+    "@better-auth/cimd": "1.7.31",
+    "@better-auth/mcp": "1.7.31",
     "@better-auth/passkey": "1.7.31",
     "@vercel/functions": "4.0.5",
     "@vercel/schedules": "0.1.0",

@@ -796,6 +796,8 @@ describe.concurrent("the database itself", () => {
         "select * from auth.organization",
         "select * from auth.invite",
         "select * from auth.former",
+        "select * from auth.oauth_consent",
+        "select * from auth.jwks",
         "create table public.mine (id int)",
         "drop table shop_orders",
         "alter table shop_orders disable row level security",
@@ -809,6 +811,9 @@ describe.concurrent("the database itself", () => {
         // Nor about who left a store. It goes with the workspace.
         "update auth.former set name = name",
         "delete from auth.former",
+        // A key that signs is made once, and only the library reads it.
+        "update auth.jwks set private_key = private_key",
+        "delete from auth.jwks",
         "delete from public.stores",
       ]),
     ]);

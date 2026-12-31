@@ -1,0 +1,116 @@
+import { cimd } from "@better-auth/cimd";
+import { fetchClientMetadataResource } from "@better-auth/cimd/node";
+import { mcp } from "@better-auth/mcp";
+import type { BetterAuthPlugin } from "better-auth";
+import { APIError, createAuthMiddleware } from "better-auth/api";
+import { jwt } from "better-auth/plugins";
+import { AuthError, requireMember } from "@/auth/guard";
+import { MCP, READ, SAMPLES } from "./scopes";
+
+// A member lets an AI app of their own read their workspace. The app says who it
+// is by the address of a document that it publishes, the person agrees at
+// /connect, and the app gets a token that is good for /mcp and nothing else.
+
+const DAY = 60 * 60 * 24;
+
+const signing = jwt({
+  // Or every answer about a session would hold a token of the person.
+  disableSettingJwtHeader: true,
+});
+
+const provider = mcp({
+  resource: MCP,
+  loginPage: "/connect",
+  consentPage: "/connect",
+  // None of who the person is: an app learns their id and nothing else.
+  scopes: [READ, SAMPLES, "offline_access"],
+  grantTypes: ["authorization_code", "refresh_token"],
+  // How long a code is good, and also the page at /connect.
+  codeExpiresIn: 5 * 60,
+  accessTokenExpiresIn: 60 * 60,
+  refreshTokenExpiresIn: 30 * DAY,
+  // A used one gets the same answer for these seconds, and after them ends the
+  // connection, as only a thief would send it. Not 0: an app whose answer was
+  // lost on the way asks again with the token it has, and would lose the
+  // connection for it.
+  refreshTokenReuseInterval: 10,
+  // An app has no secret here, as nobody hands one out.
+  advertisedMetadata: {
+    token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
+  },
+  // For the page at /connect, which looks up an app by its signed address. The
+  // address on the web that this opens too is closed below.
+  allowPublicClientPrelogin: true,
+  // Nobody manages apps or resources, also not through a call from this server.
+  clientPrivileges: () => false,
+  resourcePrivileges: () => false,
+});
+
+/** Lets an app come with the address of its document, and with nothing else. */
+const documents = cimd({
+  // Looks the name up once, and connects to no address that is not public. The
+  // library adds: https only, 5 seconds, 5 KB, JSON, and no redirect.
+  fetchClientMetadataResource,
+  metadataProfile: "mcp-2026-07-28",
+  metadataRevalidationInterval: "1h",
+  // An app's host that is down for a while must not end its connections.
+  metadataStaleIfError: "24h",
+  // Anybody can have us ask an address, so not often. Each server counts alone.
+  metadataFetchPolicy: {
+    minimumFetchInterval: 1,
+    maximumConcurrentFetches: 16,
+    maximumConcurrentFetchesPerOrigin: 4,
+    maximumFetchesPerMinute: 120,
+    maximumFetchesPerOriginPerMinute: 30,
+  },
+});
+
+/**
+ * What the page at /connect checks, checked again where the press arrives. The
+ * guest plugin refuses guests and reviewers there. A no needs none of it.
+ */
+const members = {
+  id: "connect",
+  hooks: {
+    before: [
+      {
+        matcher: ({ path, body }) =>
+          path === "/oauth2/consent" && body?.accept !== false,
+        handler: createAuthMiddleware(async (ctx) => {
+          await requireMember(ctx.headers ?? new Headers(), "viewer", {
+            fresh: true,
+          }).catch((e) => {
+            if (!(e instanceof AuthError)) throw e;
+            throw new APIError(
+              e.status === 401 ? "UNAUTHORIZED" : "FORBIDDEN",
+              {
+                code: e.code,
+              },
+            );
+          });
+        }),
+      },
+    ],
+  },
+} satisfies BetterAuthPlugin;
+
+export const connectPlugins = [signing, provider, documents, members];
+
+const open = new Set([
+  "/oauth2/authorize",
+  "/oauth2/consent",
+  "/oauth2/token",
+  "/oauth2/revoke",
+  "/jwks",
+]);
+/**
+ * All other addresses that these plugins bring, also one that a later version
+ * adds: 404. Most of them manage apps or tell who somebody is.
+ */
+export const closedPaths = connectPlugins
+  .flatMap((plugin) =>
+    Object.values("endpoints" in plugin ? (plugin.endpoints ?? {}) : {}),
+  )
+  .flatMap(({ path }: { path?: string }) =>
+    path && !open.has(path) ? [path] : [],
+  );
