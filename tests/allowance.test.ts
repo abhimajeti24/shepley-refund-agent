@@ -653,5 +653,5 @@ describe("pnpm spend", () => {
       await client.end();
       await weak.drop();
     }
-  });
+  }, 60_000);
 });

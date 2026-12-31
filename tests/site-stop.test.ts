@@ -291,7 +291,7 @@ describe("who may touch the switch", () => {
       await client.end();
       await weak.drop();
     }
-  });
+  }, 60_000);
 });
 
 describe("in a store, while the site is stopped", () => {

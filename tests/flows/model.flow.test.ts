@@ -333,6 +333,7 @@ test(
   async () => {
     const { admin } = await store();
     await onTeam(admin.workspaceId);
+    const at = Date.now();
     const most: number[] = [];
     model.replies = Array.from({ length: 10 }, () => async () => {
       most.push(await booked(admin.workspaceId));
@@ -352,9 +353,25 @@ test(
     const stored = await failures(t.runId);
     expect(stored).toHaveLength(4);
     for (const error of stored) {
-      expect(error).toContain("The model could not be asked now");
-      // Nothing of the answer.
-      expect(error).not.toMatch(/529|made_up/);
+      // Four letters say how it is written. Then a list: every text, time and
+      // object in it, each object with the names of its fields.
+      const parts: unknown[] = JSON.parse(error.slice(4));
+      const texts = parts.filter((part) => typeof part === "string");
+      expect(texts).not.toHaveLength(0);
+      // Nothing of the answer: each text is "Error" or our sentence, with what
+      // the library says before it and the lines of code after it.
+      for (const text of texts)
+        expect(text).toMatch(
+          /^(Error|(Step "\S+" failed after 3 retries: |(Retryable)?Error: )?The model could not be asked now(\n {4}at .+)*)$/,
+        );
+      // Not the status either: a number is the time to try again. That time and
+      // a line of code may hold the digits of the status.
+      for (const part of parts)
+        if (typeof part === "number") expect(part).toBeGreaterThan(at);
+        else if (typeof part === "object" && !Array.isArray(part))
+          expect(["name", "message", "stack", "cause", "retryAfter"]).toEqual(
+            expect.arrayContaining(Object.keys(part ?? {})),
+          );
     }
     await quiet();
     expect(model.asked).toHaveLength(4);
