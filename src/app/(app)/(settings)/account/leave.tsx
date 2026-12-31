@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { type FormEvent, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import type { EndedBy } from "@/billing/subscription";
 import { Button, buttonLook } from "@/components/button";
 import { TextField } from "@/components/text-field";
 import { useBeforeScripts } from "@/components/use-before-scripts";
@@ -17,23 +18,67 @@ const link = "text-carbon underline underline-offset-4 hover:no-underline";
 const ONLY_MINE =
   "Only your account and your sign-in are deleted. The workspace stays with all that is in it. Until somebody deletes it, it keeps your name and email address, to show what you decided. This can’t be undone.";
 
+/** What whoever pays for Team has to do before they go. */
+const TeamStays = ({
+  endedBy,
+  admin,
+}: {
+  endedBy: EndedBy;
+  admin: boolean;
+}) => (
+  <span className="mt-2 block">
+    Deleting your account does not end Team, and whoever pays for it can still
+    be charged. If that is you,{" "}
+    {endedBy === "us" ? (
+      <>
+        <Link href="/contact" prefetch={false} className={link}>
+          ask us
+        </Link>{" "}
+        to end Team first.
+      </>
+    ) : admin ? (
+      <>
+        end Team on the{" "}
+        <Link href="/plan" prefetch={false} className={link}>
+          Plan page
+        </Link>{" "}
+        first.
+      </>
+    ) : (
+      "ask an admin to end Team first."
+    )}
+  </span>
+);
+
 /** Someone in the workspace of a store deletes their account, and nothing else. */
 export function DeleteMine({
   userId,
+  admin,
+  endedBy,
   fresh,
 }: {
   /** Whose screen this is. */
   userId: string;
+  /** Whether they can end Team themselves. */
+  admin: boolean;
+  /** Who can end Team, while it can still be charged. */
+  endedBy: EndedBy | null;
   /** Whether the sign-in is recent enough to delete it. */
   fresh: boolean;
 }) {
+  const about = (
+    <>
+      {ONLY_MINE}
+      {endedBy && <TeamStays endedBy={endedBy} admin={admin} />}
+    </>
+  );
   return (
     <>
       <h3 className="mt-6 text-lg font-semibold">Delete my account</h3>
       <div className="mt-2">
         {fresh ? (
           <AskOnceMore
-            about={ONLY_MINE}
+            about={about}
             first="Delete my account"
             keep="Keep my account"
             sure="Delete it"
@@ -47,7 +92,7 @@ export function DeleteMine({
           />
         ) : (
           <>
-            <p>{ONLY_MINE}</p>
+            <p>{about}</p>
             <div className={`mt-4 py-1 ${note}`}>
               <SignInAgain what="account" />
             </div>
@@ -63,6 +108,7 @@ export function Leave({
   userId,
   workspace,
   mine,
+  endedBy,
   team,
   payments,
   installed,
@@ -77,6 +123,8 @@ export function Leave({
    * shop, which has nobody else.
    */
   mine: "possible" | "last_admin" | null;
+  /** Who can end Team, while it can still be charged. */
+  endedBy: EndedBy | null;
   /** Whether it is on Team. */
   team: boolean;
   /** What payments are, by the key in the settings. */
@@ -100,7 +148,9 @@ export function Leave({
       >
         Download your data
       </a>
-      {mine === "possible" && <DeleteMine userId={userId} fresh={fresh} />}
+      {mine === "possible" && (
+        <DeleteMine userId={userId} admin endedBy={endedBy} fresh={fresh} />
+      )}
       <h3 className="mt-8 text-lg font-semibold">
         Delete this account and workspace
       </h3>

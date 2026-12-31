@@ -11,7 +11,7 @@ import {
 } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { auth } from "@/auth/server";
-import { standing } from "@/billing/subscription";
+import { standing, stillCharged } from "@/billing/subscription";
 import { SignOut } from "@/components/sign-out";
 import { member as members } from "@/db/auth-schema";
 import { authDb, withWorkspace } from "@/db/client";
@@ -52,6 +52,8 @@ export default async function Account() {
     reviewer ? null : wantsMail(member),
     withWorkspace(member.workspaceId, storeOf),
   ]);
+  const plan = await standing(member.workspaceId);
+  const endedBy = stillCharged(plan);
   return (
     <div className="max-w-xl">
       <h1 className="text-2xl font-semibold">Account</h1>
@@ -132,7 +134,8 @@ export default async function Account() {
                     ? "possible"
                     : "last_admin")
                 }
-                team={(await standing(member.workspaceId)).plan === "team"}
+                endedBy={endedBy}
+                team={plan.plan === "team"}
                 payments={paymentsAre()}
                 installed={
                   store?.state === "connected" || store?.state === "lost"
@@ -142,6 +145,8 @@ export default async function Account() {
             ) : store ? (
               <DeleteMine
                 userId={member.userId}
+                admin={false}
+                endedBy={endedBy}
                 fresh={await signedInLately()}
               />
             ) : (

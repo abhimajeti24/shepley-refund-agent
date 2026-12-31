@@ -102,6 +102,27 @@ export async function standing(
   };
 }
 
+/** Who can end Team so that whoever pays for it is not charged any more. */
+export type EndedBy =
+  /** An admin, on the Plan page. */
+  | "admin"
+  /** Whoever runs the site, at Razorpay: the Plan page has no button for it. */
+  | "us";
+
+/**
+ * Whoever goes may be the one who pays for Team, and nobody here knows who that
+ * is. This says who can end it first, or null when nobody can be charged for it:
+ * payments are a test, there is no Team, nobody has paid yet, or Razorpay said
+ * that it ends. Without asking there: what it last said is enough to warn.
+ */
+export function stillCharged(s: Standing): EndedBy | null {
+  if (paymentsAre() === "test" || !s.url) return null;
+  if (s.status === "created" || s.endingKnown) return null;
+  // Of these two it only offers a new start. After too long a silence, nothing.
+  const givenUp = s.status === "halted" || s.status === "paused";
+  return givenUp || s.plan !== s.holds ? "us" : "admin";
+}
+
 /**
  * Stores what Razorpay said when it was asked at `asked`. Two may ask at once,
  * and the one that asked later wins, whichever is answered first: so whatever

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { plans } from "@/billing/plans";
+import { paymentsAre } from "@/lib/env";
 import { product } from "@/lib/product";
 import { contact } from "@/site/contact";
 import { link, Part } from "../part";
@@ -32,6 +33,16 @@ export default function Refunds() {
           month&rsquo;s payment has not gone through, ending takes {name} away
           at once.
         </p>
+        {paymentsAre() === "live" && (
+          <p>
+            Whoever pays for Team and has no account in the workspace any more
+            should{" "}
+            <Link href="/contact" prefetch={false} className={link}>
+              write to us
+            </Link>
+            , and we end it.
+          </p>
+        )}
         <p>
           You can also delete your workspace on the Account page, under
           Settings. That ends {name} at once. Deleting gives no money back by

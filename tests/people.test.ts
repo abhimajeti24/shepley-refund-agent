@@ -22,6 +22,7 @@ import { mayGetLink } from "@/auth/link-mail";
 import { nameOf, namesOf } from "@/auth/names";
 import type { Role } from "@/auth/roles";
 import { auth } from "@/auth/server";
+import { billing } from "@/billing/razorpay";
 import { authTransaction } from "@/db/client";
 import { leave, leaveAlone, removeMember } from "@/leaving/close";
 import { exportOf } from "@/leaving/export";
@@ -48,6 +49,10 @@ vi.mock("next/navigation", async (real) => ({
   useRouter: () => ({}),
   usePathname: () => "/account",
 }));
+// Also what a button asks after the first press.
+vi.mock("@/app/(app)/(settings)/account/ask-once-more", async (real) =>
+  (await import("./helpers/second-question")).withSecondQuestion(await real()),
+);
 // It works as it is, until a test makes one call of it fail.
 vi.mock("@/db/client", async (real) => {
   const it = await real<typeof import("@/db/client")>();
@@ -970,5 +975,148 @@ describe("the Account page of a store", () => {
     const page = await html(Account());
     expect(words(page)).toContain(said);
     expect(page).toContain('href="/refunds"');
+  });
+});
+
+describe("whoever pays for Team and goes", () => {
+  /** A subscription of this workspace, made with live keys or with test ones. */
+  const subscribed = (ws: string, status: string, set = "", live = true) =>
+    owner.query(
+      `insert into auth.subscription (id, organization_id, status, url, live, current_end, checked_at${set && `, ${set.split("=")[0]}`})
+       values ('sub_' || replace(gen_random_uuid()::text, '-', ''), $1, $2, 'https://rzp.io/rzp/x', $3,
+         ${status === "silent" ? "now() - interval '4 days', now() - interval '4 days'" : "now() + interval '20 days', now()"}${set && `, ${set.split("=")[1]}`})`,
+      [ws, status === "silent" ? "active" : status, live],
+    );
+  /** What each reads: an admin about themselves and about others, a viewer about themselves. */
+  async function read(ws: string, admin: One, viewer: One) {
+    asking = await signIn(admin.email);
+    const people = await html(People());
+    const account = await html(Account());
+    asking = await signIn(viewer.email);
+    const theirs = await html(Account());
+    // Whoever cannot remove anybody is told nothing of what removing does.
+    expect(words(await html(People()))).not.toContain("Removing them");
+    expect(words(people)).toContain("Their account and sign-in are deleted");
+    for (const page of [account, theirs])
+      expect(words(page)).toContain("Only your account and your sign-in");
+    expect(await left(ws)).toHaveProperty(viewer.userId);
+    return { people, account, theirs };
+  }
+  const MINE =
+    "This can’t be undone. Deleting your account does not end Team, and whoever pays for it can still be charged. If that is you,";
+  const THEIRS =
+    "This can’t be undone. Removing them does not end Team. If they pay for it, they can still be charged.";
+  const AGAIN =
+    "Once Team is over, it can be started again with another way to pay.";
+
+  test.for([
+    ["active", ""],
+    // Asked for, and Razorpay did not confirm.
+    ["active", "cancel_asked_at=now()"],
+    ["pending", ""],
+    ["authenticated", ""],
+    // A word that Razorpay does not have yet.
+    ["resting", ""],
+  ] as const)("a subscription that is %s %s: both pages say that it goes on, and to end it first", async ([
+    status,
+    set,
+  ]) => {
+    liveKeys();
+    const [ws, admin, , viewer] = await team("admin", "admin", "viewer");
+    await subscribed(ws, status, set);
+    const { people, account, theirs } = await read(ws, admin, viewer);
+    expect(words(account)).toContain(
+      `${MINE} end Team on the Plan page first.`,
+    );
+    expect(words(theirs)).toContain(`${MINE} ask an admin to end Team first.`);
+    expect(words(people)).toContain(
+      `${THEIRS} End Team on the Plan page first. ${AGAIN}`,
+    );
+    for (const page of [account, people])
+      expect(page).toMatch(/href="\/plan"[^>]*>Plan page<\/a>/);
+    expect(theirs).not.toContain('href="/plan"');
+  });
+
+  // The Plan page has no button to end it then.
+  test.for([
+    "halted",
+    "paused",
+    "silent",
+  ])("one that is %s: both pages say that we end it", async (status) => {
+    liveKeys();
+    const [ws, admin, , viewer] = await team("admin", "admin", "viewer");
+    await subscribed(ws, status);
+    const { people, account, theirs } = await read(ws, admin, viewer);
+    for (const page of [account, theirs])
+      expect(words(page)).toContain(`${MINE} ask us to end Team first.`);
+    expect(words(people)).toContain(
+      `${THEIRS} Ask us to end Team first. ${AGAIN}`,
+    );
+    for (const page of [account, theirs, people])
+      expect(page).toMatch(/href="\/contact"[^>]*>(A|a)sk us<\/a>/);
+  });
+
+  test("a shop whose store is lost is not told that it can start Team again", async () => {
+    liveKeys();
+    const [ws, admin, viewer] = await team("admin", "viewer");
+    await storeIn(ws, "lost");
+    await subscribed(ws, "active");
+    asking = await signIn(admin.email);
+    const people = words(await html(People()));
+    expect(people).toContain(`${THEIRS} End Team on the Plan page first.`);
+    expect(people).not.toContain(AGAIN);
+    expect(await left(ws)).toHaveProperty(viewer.userId);
+  });
+
+  test("nobody reads of it where nobody can be charged", async () => {
+    const none: [
+      string,
+      [status: string, set?: string, live?: boolean] | null,
+    ][] = [
+      ["no subscription", null],
+      ["not paid", ["created"]],
+      ["known to end", ["active", "cancel_known_at=now()"]],
+      ["known to end, and silent", ["silent", "cancel_known_at=now()"]],
+      ["over", ["cancelled"]],
+      ["over too", ["expired"]],
+      ["of the test", ["active", "", false]],
+    ];
+    liveKeys();
+    for (const [what, made] of none) {
+      const [ws, admin, , viewer] = await team("admin", "admin", "viewer");
+      if (made) await subscribed(ws, ...made);
+      const pages = await read(ws, admin, viewer);
+      for (const page of Object.values(pages))
+        expect(words(page), what).not.toMatch(/does not end Team|charged/);
+    }
+  });
+
+  test("nor while payments are a test, whatever stands there", async () => {
+    for (const live of [true, false]) {
+      const [ws, admin, , viewer] = await team("admin", "admin", "viewer");
+      await subscribed(ws, "active", "", live);
+      const pages = await read(ws, admin, viewer);
+      for (const page of Object.values(pages))
+        expect(words(page)).not.toMatch(/does not end Team|charged/);
+    }
+  });
+
+  test("with a sign-in from a day ago it stands there too, and neither page asks Razorpay", async () => {
+    liveKeys();
+    const asked = vi.spyOn(billing, "read");
+    onTestFinished(() => asked.mockRestore());
+    const [ws, admin, second] = await team("admin", "admin");
+    await subscribed(ws, "silent");
+    asking = await signIn(admin.email);
+    await aDayAgo(admin.userId);
+    const page = await html(Account());
+    expect(page).toContain("To delete it, sign in again.");
+    expect(words(page)).toContain(`${MINE} ask us to end Team first.`);
+    await html(People());
+    expect(asked).not.toHaveBeenCalled();
+    // The last admin has no such button, and what they have ends Team.
+    asking = await signIn(admin.email);
+    await removeMember(admin.member, second.userId);
+    expect(words(await html(Account()))).not.toContain("does not end Team");
   });
 });

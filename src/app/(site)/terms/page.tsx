@@ -99,6 +99,16 @@ export default function Terms() {
           You can end {name} on the Plan page, under Settings, at any time. It
           then stays to the end of the paid month.
         </p>
+        {paymentsAre() === "live" && (
+          <p>
+            Whoever pays for Team and has no account in the workspace any more
+            should{" "}
+            <Link href="/contact" prefetch={false} className={link}>
+              write to us
+            </Link>
+            , and we end it.
+          </p>
+        )}
         <p>
           You can also delete your workspace on the Account page, under
           Settings, at any time. That ends {name} at once. Deleting gives no

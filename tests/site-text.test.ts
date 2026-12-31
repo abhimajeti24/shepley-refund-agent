@@ -33,6 +33,10 @@ vi.mock("next/navigation", async (real) => ({
   useRouter: () => ({}),
   usePathname: () => "/plan",
 }));
+// Also what a button asks after the first press.
+vi.mock("@/app/(app)/(settings)/account/ask-once-more", async (real) =>
+  (await import("./helpers/second-question")).withSecondQuestion(await real()),
+);
 
 /**
  * What a page may not say once payments are real, in the words we have used and
@@ -74,7 +78,14 @@ const NO_SHOP =
   /(none|no shop) has (been|done|connected)|and none has been|no real shop has/gi;
 
 const site = "src/app/(site)";
-const buttons = "src/app/(app)/(settings)/plan/plan-buttons.tsx";
+const settings = "src/app/(app)/(settings)";
+const buttons = `${settings}/plan/plan-buttons.tsx`;
+/** A part with sentences of its own, and the page it is on. */
+const parts: Record<string, string> = {
+  [buttons]: `${settings}/plan/page.tsx`,
+  [`${settings}/account/leave.tsx`]: `${settings}/account/page.tsx`,
+  [`${settings}/people/people.tsx`]: `${settings}/people/page.tsx`,
+};
 /** True in both, so they stay: what was tried, and what is never real. By file. */
 const always: Record<string, string[]> = {
   [`${site}/docs/recorded/page.tsx`]: [
@@ -139,6 +150,15 @@ const inLive: Record<string, string[]> = {
     "for the first month on Razorpay's own page.",
     "You can end Team on this page at any time.",
   ],
+  [`${settings}/account/leave.tsx`]: [
+    "Deleting your account does not end Team, and whoever pays for it can still be charged.",
+  ],
+  [`${settings}/people/people.tsx`]: [
+    "Removing them does not end Team. If they pay for it, they can still be charged.",
+  ],
+  [`${site}/refunds/page.tsx`]: [
+    "Whoever pays for Team and has no account in the workspace any more should write to us, and we end it.",
+  ],
   [`${site}/layout.tsx`]: ["The sample shop is made up."],
   [`${site}/pricing/page.tsx`]: [
     "You pay for it each month through Razorpay, until you end it.",
@@ -151,6 +171,7 @@ const inLive: Record<string, string[]> = {
   ],
   [`${site}/terms/page.tsx`]: [
     "If the store is disconnected later, Team goes on and is charged until you end it.",
+    "Whoever pays for Team and has no account in the workspace any more should write to us, and we end it.",
   ],
   [`${site}/privacy/page.tsx`]: [
     "Team is paid through Razorpay.",
@@ -207,7 +228,10 @@ beforeAll(async () => {
         [id, ws, status, live],
       );
     }
-    return signIn((await person(ws, "admin")).email);
+    const admin = await person(ws, "admin");
+    // So that there is somebody to remove, and the admin can go alone.
+    await person(ws, "admin");
+    return signIn(admin.email);
   };
 
   const sample = await shop({ state: "waiting" });
@@ -354,11 +378,13 @@ async function all(payments: "test" | "live", ai: "off" | "on") {
     vi.unstubAllEnvs();
   }
 }
-/** The buttons are a part of the Plan page. */
-const listed = (list: Record<string, string[]>, file: string) =>
-  file.endsWith("/plan/page.tsx")
-    ? [...(list[file] ?? []), ...(list[buttons] ?? [])]
-    : list[file];
+/** What is listed for a page and for its part. */
+const listed = (list: Record<string, string[]>, file: string) => [
+  ...(list[file] ?? []),
+  ...Object.keys(parts).flatMap((part) =>
+    parts[part] === file ? (list[part] ?? []) : [],
+  ),
+];
 
 describe.each([
   ["test", "off"],
@@ -404,9 +430,7 @@ describe.each([
       for (const [file, sentences] of Object.entries(list))
         for (const said of sentences)
           expect(
-            of(file === buttons ? "/plan/page.tsx" : file).some((text) =>
-              text.includes(said),
-            ),
+            of(parts[file] ?? file).some((text) => text.includes(said)),
             `${file}: ${said}`,
           ).toBe(payments === when);
   });

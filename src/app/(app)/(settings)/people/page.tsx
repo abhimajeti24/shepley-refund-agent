@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { pageMember, signedInLately } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
+import { noStoreForTeam, standing, stillCharged } from "@/billing/subscription";
 import { member as members, user } from "@/db/auth-schema";
 import { authDb, withWorkspace } from "@/db/client";
 import { longDay } from "@/lib/format";
@@ -18,7 +19,8 @@ export const metadata: Metadata = { title: "People" };
 /** Who works in a store's workspace. A sample shop has one person, and no page. */
 export default async function People() {
   const member = await pageMember("/people");
-  if (!(await withWorkspace(member.workspaceId, storeOf))) notFound();
+  const store = await withWorkspace(member.workspaceId, storeOf);
+  if (!store) notFound();
   const people = await authDb
     .select({
       id: user.id,
@@ -33,6 +35,7 @@ export default async function People() {
     .catch(dropData);
   const admin = hasRole(member.role, "admin");
   const fresh = await signedInLately();
+  const endedBy = stillCharged(await standing(member.workspaceId));
   return (
     <div className="max-w-2xl">
       <h1 className="text-2xl font-semibold">People</h1>
@@ -65,6 +68,8 @@ export default async function People() {
         workspace={member.workspaceId}
         me={member.userId}
         canRemove={admin && fresh}
+        endedBy={endedBy}
+        startsAgain={!noStoreForTeam(store)}
         people={people.map(({ since, role, ...one }) => ({
           ...one,
           about: `${roleWords[role]}, since ${longDay(since)}`,

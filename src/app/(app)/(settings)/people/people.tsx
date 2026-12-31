@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { type ReactNode, useRef, useState } from "react";
+import type { EndedBy } from "@/billing/subscription";
 import { ifLost, noReply } from "../../answers/buttons";
 import { AskOnceMore } from "../account/ask-once-more";
 import { SignInAgain } from "../sign-in-again";
@@ -19,11 +20,45 @@ const refused: Record<string, ReactNode> = {
   lost: noReply,
 };
 
+/** What an admin has to know of Team before they remove whoever may pay for it. */
+const TeamStays = ({
+  endedBy,
+  startsAgain,
+}: {
+  endedBy: EndedBy;
+  startsAgain: boolean;
+}) => (
+  <span className="mt-2 block">
+    Removing them does not end Team. If they pay for it, they can still be
+    charged.{" "}
+    {endedBy === "us" ? (
+      <>
+        <Link href="/contact" prefetch={false} className={link}>
+          Ask us
+        </Link>{" "}
+        to end Team first.
+      </>
+    ) : (
+      <>
+        End Team on the{" "}
+        <Link href="/plan" prefetch={false} className={link}>
+          Plan page
+        </Link>{" "}
+        first.
+      </>
+    )}
+    {startsAgain &&
+      " Once Team is over, it can be started again with another way to pay."}
+  </span>
+);
+
 /** Who is in the workspace, with a button for an admin to take somebody out. */
 export function PeopleList({
   workspace,
   me,
   canRemove,
+  endedBy,
+  startsAgain,
   people,
 }: {
   /** Whose people these are. */
@@ -31,6 +66,10 @@ export function PeopleList({
   /** The id of whoever looks. */
   me: string;
   canRemove: boolean;
+  /** Who can end Team, while whoever pays for it can still be charged. */
+  endedBy: EndedBy | null;
+  /** Whether Team is for this shop, so that it can be started again. */
+  startsAgain: boolean;
   people: {
     id: string;
     email: string;
@@ -79,6 +118,9 @@ export function PeopleList({
                       API keys
                     </Link>
                     . This can&rsquo;t be undone.
+                    {endedBy && (
+                      <TeamStays endedBy={endedBy} startsAgain={startsAgain} />
+                    )}
                   </>
                 }
                 first={
