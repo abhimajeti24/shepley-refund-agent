@@ -242,9 +242,22 @@ export async function executeInStore(
         .from(shopOrders)
         .where(eq(shopOrders.id, orderId))
         .for("update");
-      const others = await sentElsewhere(tx, p.caseId, [p.orderNumber ?? 0]);
+      const others = await sentElsewhere(
+        tx,
+        p.caseId,
+        [p.orderNumber ?? 0],
+        c.askId,
+      );
       if (others.some((o) => o.open)) return "beside";
       const fits = await asApproved(tx, c);
+      if (fits === "yes" && others.some((o) => o.unread)) {
+        // The question that follows warns, and a yes to that is newer.
+        await end(tx, c, "refused");
+        return {
+          refused:
+            "Something for another case of this order can still turn up, and that wasn't known when this was approved. So nothing was sent for this one.",
+        };
+      }
       if (fits === "yes") return null;
       await end(tx, c, fits);
       return outcome(fits);

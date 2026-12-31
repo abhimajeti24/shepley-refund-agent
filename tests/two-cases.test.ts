@@ -59,6 +59,8 @@ const DENIED = (noun: string) =>
   `A ${noun} for another case of this order was started, and a person said that it didn't go out. It can still turn up, so look at order 1007 in Shopify first.`;
 const GONE = (noun: string) =>
   `A ${noun} for another case of this order was started, and nobody could confirm whether it went out. That case can't be answered any more, so look at order 1007 in Shopify first.`;
+const UNREAD =
+  "Something for another case of this order can still turn up, and that wasn't known when this was approved. So nothing was sent for this one.";
 const LAST =
   "Something for another case of this order may have gone out, so nothing was sent for this one.";
 
@@ -295,13 +297,79 @@ describe("a first one in doubt", () => {
     expect(s.requests()).toBe(0);
   });
 
-  test("didn't, a person says: it holds nobody up", async () => {
+  test("didn't, a person says after the second was approved: that is asked about again, once", async () => {
     const s = await two();
     const other = await s.second();
     await s.yes(other);
     await s.says(await doubted(s), "take_over");
-    expect(await s.go(other)).toBe("done");
+    expect(await s.go(other)).toEqual({ refused: UNREAD });
+    expect(await s.row(other.proposalId)).toMatchObject({
+      state: "refused",
+      sentAt: null,
+    });
+    expect(s.requests()).toBe(0);
+    // The same draft, now that its question warns.
+    const again = await s.askAgain(other, other.about);
+    await s.yes(again);
+    expect(await s.go({ ...again, about: other.about })).toBe("done");
     expect(s.order.refunds).toHaveLength(1);
+  });
+
+  test("didn't, a person says before the second is approved: that yes counts", async () => {
+    const s = await two();
+    const other = await s.second();
+    await s.says(await doubted(s), "take_over");
+    await s.yes(other);
+    expect(await s.go(other)).toBe("done");
+  });
+
+  test("didn't, of a cancellation, and the second is one too: asked about again before Shopify is", async () => {
+    const s = await two(packing());
+    const other = await s.second(cancelIt);
+    await s.yes(other);
+    await s.says(await doubted(s, cancelIt), "take_over");
+    s.it.calls = [];
+    expect(await s.send(other)).toEqual({ refused: UNREAD });
+    expect(s.it.calls).toEqual([]);
+  });
+
+  test("each other case can say so once, so a yes is asked for again at most once for each", async () => {
+    const s = await two();
+    const about = await s.ticket();
+    await copyFor(s.workspaceId, about);
+    for (const earlier of [await s.first(), await s.second()]) {
+      const asked = { ...(await s.ask(refundHat, about)), about };
+      await s.yes(asked);
+      await s.yes(earlier);
+      s.it.on.Refund = ["unheard"];
+      expect(await s.go(earlier, true)).toBe("in_doubt");
+      await s.says(earlier, "take_over");
+      expect(await s.go(asked)).toEqual({ refused: UNREAD });
+    }
+    const asked = { ...(await s.ask(refundHat, about)), about };
+    await s.yes(asked);
+    expect(await s.go(asked)).toBe("done");
+    expect(s.order.refunds).toHaveLength(1);
+  });
+
+  test.each([
+    ["before", -1, { refused: UNREAD }],
+    ["after", 1, "done"],
+  ])("a yes a millionth of a second %s that word is told apart from it", async (_, micros, outcome) => {
+    const s = await two();
+    const other = await s.second();
+    const one = await doubted(s);
+    await s.says(one, "take_over");
+    await s.yes(other);
+    const { rowCount } = await owner.query(
+      `update decisions set created_at = d.created_at + make_interval(secs => $3 / 1000000.0)
+       from decisions d join asks a on a.workspace_id = d.workspace_id and a.id = d.ask_id
+       where d.workspace_id = $1 and d.choice = 'take_over' and a.case_id = $4
+         and decisions.workspace_id = $1 and decisions.ask_id = $2`,
+      [s.workspaceId, other.id, micros, one.about],
+    );
+    expect(rowCount).toBe(1);
+    expect(await s.go(other)).toEqual(outcome);
   });
 
   test("Shopify said no to the first: it holds nobody up, and nobody is warned", async () => {
@@ -348,6 +416,17 @@ describe("a first one that nobody can settle any more", () => {
     s.it.on = {};
     expect(await s.go(other)).toBe("done");
     expect(s.requests()).toBe(1);
+  });
+
+  test("it was approved before those words were deleted: a person is asked again", async () => {
+    const s = await two();
+    const other = await s.second();
+    await s.yes(other);
+    await s.blank(await doubted(s));
+    expect(await s.go(other)).toEqual({ refused: UNREAD });
+    const again = await s.second();
+    await s.yes(again);
+    expect(await s.go(again)).toBe("done");
   });
 
   test("what is left of its run sends nothing again", async () => {
@@ -658,6 +737,48 @@ describe("where a person decides", () => {
     // Nothing of an order is in the way of a reply.
     const mail = await s.second(reply);
     expect(await page(mail, "admin")).not.toContain("Look at this first:");
+  });
+
+  test('a yes from before "It didn\'t" comes back as a question that warns', async () => {
+    const s = await two();
+    const third = await s.ticket();
+    await s.in((tx) =>
+      tx
+        .update(cases)
+        .set({ replay: { turns: crew(refundHat) } })
+        .where(eq(cases.id, third)),
+    );
+    const put = Promise.withResolvers<string>();
+    const go = Promise.withResolvers<void>();
+    const yes = async (askId: string) => {
+      const d = await s.in((tx) => askDetail(tx, askId));
+      const proposalHash = d?.proposal?.hash ?? "";
+      expect(
+        await s.answer(askId, { choice: "approve", proposalHash }),
+      ).toEqual({ ok: true });
+    };
+    answers.push(
+      async (askId) => {
+        await yes(askId);
+        await s.says(await doubted(s), "take_over");
+      },
+      async (askId) => {
+        put.resolve(askId);
+        await go.promise;
+      },
+    );
+    const run = caseFlow(s.workspaceId, third);
+    const askId = await put.promise;
+    const d = await s.in((tx) => askDetail(tx, askId));
+    expect(d?.ask).toMatchObject({
+      rule: "unable",
+      found: [DENIED("refund"), UNREAD],
+    });
+    expect(s.requests()).toBe(0);
+    await yes(askId);
+    go.resolve();
+    expect(await run).toBe("closed");
+    expect(s.order.refunds).toHaveLength(1);
   });
 
   test.each([

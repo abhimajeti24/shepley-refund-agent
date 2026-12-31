@@ -13,6 +13,7 @@ import {
 import type { Tx } from "@/db/client";
 import {
   cases,
+  decisions,
   executions,
   proposals,
   shopActions,
@@ -97,6 +98,9 @@ export const unsettled = (
  * one that a copy has found: it is in the comparison of the order, whether its own
  * question is answered or not. A refund with our note that does not fit is no such
  * one, and has no `execution_id`.
+ * `unread` is whether the yes on this ask is older than what it warns of. Each
+ * other case comes to that once, so it can't go round and round. The database
+ * compares: a Date has no microseconds.
  * It locks nothing. Whoever sends has the order locked before this, and compares
  * the order after it: what is settled in between is then in the comparison.
  */
@@ -104,15 +108,21 @@ export async function sentElsewhere(
   tx: Tx,
   caseId: string,
   orderNumbers: number[],
+  askId: string | null = null,
 ) {
   const denied = eq(executions.state, "refused");
   const open = sql<boolean>`(not ${denied} and ${cases.blankedAt} is null)`;
+  // The answer is stored in the same moment as the state that follows from it.
+  const since = sql`case when ${denied} then ${executions.updatedAt} else ${cases.blankedAt} end`;
   const found = await tx
     .selectDistinct({
       number: shopOrders.number,
       action: proposals.action,
       open,
       denied: sql<boolean>`${denied}`,
+      unread: sql<
+        boolean | null
+      >`${since} >= (select ${decisions.createdAt} from ${decisions} where ${decisions.askId} = ${askId})`,
     })
     .from(executions)
     .innerJoin(proposals, eq(proposals.id, executions.proposalId))
@@ -129,12 +139,13 @@ export async function sentElsewhere(
         or(open, ne(shopOrders.status, "cancelled")),
       ),
     );
-  return found.map(({ number, action, open, denied }) => {
+  return found.map(({ number, action, open, denied, unread }) => {
     const started = `A ${actionNouns[action]} for another case of this order was started, and`;
     const look = `look at order ${number} in Shopify first.`;
     return {
       number,
       open,
+      unread: !open && unread === true,
       says: open
         ? `${started} it isn't clear yet whether it went out. Until it is, Shepley sends no other refund or cancellation on this order.`
         : denied

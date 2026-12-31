@@ -343,9 +343,12 @@ export default function Decides() {
                 or a cancellation on its way for an order. A second one waits
                 until it is clear what became of the first. If that takes too
                 long, or the first one changed the order, a person is asked
-                again. After &ldquo;It didn&rsquo;t&rdquo; the other case is not
-                held up, but its question says that the first refund can still
-                turn up.
+                again. After &ldquo;It didn&rsquo;t&rdquo; the other case is no
+                longer held up, but its question says that the first refund can
+                still turn up. If the other case was approved before that, it is
+                asked about once more. The same goes for a first case whose
+                messages were deleted before anybody could say what became of
+                it.
               </p>
             </>
           ),

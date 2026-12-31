@@ -173,10 +173,10 @@ export async function store(
     });
   type Asked = Awaited<ReturnType<typeof ask>>;
   /** The same proposal once more, as after one that did not go out. */
-  const askAgain = ({ proposalId, hash }: Asked) =>
+  const askAgain = ({ proposalId, hash }: Asked, about = caseId) =>
     within(async (tx) => {
       const { id } = await openAsk(tx, {
-        caseId,
+        caseId: about,
         proposalId,
         rule: "unable",
         question: "What should happen?",
