@@ -443,8 +443,8 @@ describe("pnpm spend", () => {
       [`ws_b ${now}`]: 3_000_000,
     };
     expect(await booked()).toEqual({ ...others, [`ws_a ${now}`]: 7_650_000 });
-    // Never below nothing.
-    expect((await give("ws_a 100")).said[2]).toBe(
+    // All of it, and then there is nothing left to give.
+    expect((await give("ws_a 7.65")).said[2]).toBe(
       `${now} ws_a after: $0.00 of $10.00`,
     );
     const nothing = { ...others, [`ws_a ${now}`]: 0 };
@@ -459,6 +459,73 @@ describe("pnpm spend", () => {
     expect(await booked()).toEqual(nothing);
   }, 60_000);
 
+  test("more than is booked is refused, and all that is shown is not", async () => {
+    // Shown as $1.01, as part of a cent is a cent.
+    await set("ws_a", 1_000_001, now);
+    const { scripts } = (await import("../package.json")).default;
+    const give = (dollars: string) =>
+      typed(`${scripts.spend} --give-back ws_a ${dollars}`);
+    // A typing error, such as 15 for 1.5, would empty the row.
+    expect(await give("1.02")).toEqual({
+      code: 1,
+      said: [
+        database,
+        `spend: ws_a has $1.01 booked for ${now}, and that is less. Nothing was changed.`,
+      ],
+    });
+    expect(await booked()).toEqual({ [`ws_a ${now}`]: 1_000_001 });
+    expect((await give("1.01")).code).toBe(0);
+    expect(await booked()).toEqual({ [`ws_a ${now}`]: 0 });
+  }, 60_000);
+
+  test("the month before can be corrected too, and no other", async () => {
+    await set("ws_a", 9_000_000, now);
+    await set("ws_a", 4_000_000, before);
+    await set("ws_a", 5_000_000, older);
+    const { scripts } = (await import("../package.json")).default;
+    const give = (month: string) =>
+      typed(`${scripts.spend} --give-back ws_a 1.50 ${month}`);
+    // An outage on the last evening of a month is seen on the next day.
+    expect(await give(before)).toEqual({
+      code: 0,
+      said: [
+        database,
+        `${before} ws_a before: $4.00 of $10.00`,
+        `${before} ws_a after: $2.50 of $10.00`,
+      ],
+    });
+    expect((await give(now)).code).toBe(0);
+    for (const month of [older, "2999-01", "2027-1", "x"])
+      expect(await give(month), month).toEqual({
+        code: 1,
+        said: [
+          `spend: The month can be ${now} or ${before}. Nothing was changed.`,
+        ],
+      });
+    expect(await booked()).toEqual({
+      [`ws_a ${now}`]: 7_500_000,
+      [`ws_a ${before}`]: 2_500_000,
+      [`ws_a ${older}`]: 5_000_000,
+    });
+  }, 60_000);
+
+  test("it does not wait for ever for a server that hangs", async () => {
+    await set("a", 1_000_000, now);
+    const { scripts } = (await import("../package.json")).default;
+    const start = Date.now();
+    await hung(async () => {
+      expect(await typed(`${scripts.spend} --give-back a 1`)).toEqual({
+        code: 1,
+        said: [
+          database,
+          "spend: The row is in use. Try again in a minute. Nothing was changed.",
+        ],
+      });
+    }, theRow);
+    expect(Date.now() - start).toBeLessThan(15_000);
+    expect(await booked()).toEqual({ [`a ${now}`]: 1_000_000 });
+  }, 30_000);
+
   test("what it does not know changes nothing", async () => {
     await set("ws_a", 9_000_000, now);
     const { scripts } = (await import("../package.json")).default;
@@ -468,7 +535,7 @@ describe("pnpm spend", () => {
         "ws_a 1",
         "--give-back",
         "--give-back ws_a",
-        "--give-back ws_a 1 ws_a",
+        `--give-back ws_a 1 ${now} ws_a`,
         ...amounts.map((dollars) => `--give-back ws_a ${dollars}`),
       ].map(async (words) =>
         expect(await typed(`${scripts.spend} ${words}`), words).toEqual({
