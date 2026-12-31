@@ -17,6 +17,7 @@ import {
   settledLines,
 } from "@/shop/actions";
 import { getOrder, parseOrderNumber } from "@/shop/queries";
+import { storeOf } from "@/shop/store";
 
 export const Ask = z.object({
   reason: z.enum([
@@ -127,11 +128,26 @@ async function listOrders(tx: Tx, customerId: string, now: Date) {
   }));
 }
 
+/**
+ * What was already done for an order. `afterMessage` and the items are only there
+ * in a store, so the bytes that a sample shop was recorded with stay.
+ */
+export type EarlierAction = {
+  kind: (typeof shopActions.$inferSelect)["kind"];
+  amountCents: number | null;
+  daysAgo: number;
+  /** It was done after the customer wrote. */
+  afterMessage?: true;
+  /** What was sent again then, as in "1 x Wool hat". */
+  items?: string[];
+};
+
 async function orderInFull(
   tx: Tx,
   customerId: string,
   number: number,
   now: Date,
+  wroteAt: Date,
 ) {
   // The lock on the customer. Everything below reads only the order found here.
   const [own] = await tx
@@ -152,11 +168,15 @@ async function orderInFull(
     .select({
       kind: shopActions.kind,
       amountCents: shopActions.amountCents,
+      lines: shopActions.lines,
       createdAt: shopActions.createdAt,
     })
     .from(shopActions)
     .where(and(eq(shopActions.orderId, own.id), countedOnce))
     .orderBy(asc(shopActions.createdAt));
+  // A refund carries Shopify's own time, whenever it was copied.
+  const inStore = (await storeOf(tx)) !== null;
+  const nameOf = (id: string) => order.lines.find((l) => l.id === id)?.name;
   const due = order.shipment?.dueAt ?? null;
   const delivered = order.shipment?.deliveredAt ?? null;
   return {
@@ -178,10 +198,21 @@ async function orderInFull(
           : false,
     totalCents: order.totalCents,
     refundedCents: order.refundedCents,
-    earlierActions: earlier.map(({ createdAt, ...action }) => ({
-      ...action,
-      daysAgo: daysBetween(createdAt, now),
-    })),
+    earlierActions: earlier.map(
+      ({ createdAt, lines, ...action }): EarlierAction => ({
+        ...action,
+        daysAgo: daysBetween(createdAt, now),
+        ...(inStore &&
+          createdAt > wroteAt && {
+            afterMessage: true,
+            ...(action.kind === "replacement" && {
+              items: lines.map(
+                (l) => `${l.quantity} x ${nameOf(l.lineId) ?? "an item"}`,
+              ),
+            }),
+          }),
+      }),
+    ),
     lines: order.lines.map((l) => ({
       lineId: l.id,
       sku: l.sku,
@@ -242,11 +273,11 @@ export async function runTool(
   now: Date,
 ): Promise<ToolResult> {
   const [current] = await tx
-    .select({ customerId: cases.customerId })
+    .select({ customerId: cases.customerId, wroteAt: cases.createdAt })
     .from(cases)
     .where(eq(cases.id, caseId));
   if (!current) throw new Error("runTool: no such case");
-  const { customerId } = current;
+  const { customerId, wroteAt } = current;
 
   switch (name) {
     case "list_orders":
@@ -262,7 +293,7 @@ export async function runTool(
       const number = parseOrderNumber(String(orderNumber));
       const order =
         number && customerId
-          ? await orderInFull(tx, customerId, number, now)
+          ? await orderInFull(tx, customerId, number, now, wroteAt)
           : null;
       return order ? data(order) : problem(`No such order: ${orderNumber}.`);
     }

@@ -4,13 +4,14 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { readCase } from "@/agent/cases";
 import { NoAllowance } from "@/agent/metered";
 import type { ModelClient } from "@/agent/run";
+import { runTool } from "@/agent/tools";
 import { type Choice, undoDecision } from "@/asks/asks";
 import { askDetail } from "@/asks/queries";
 import { orderChanged } from "@/asks/question";
 import type { Member } from "@/auth/guard";
 import { noted } from "@/crew/noted";
 import { withWorkspace } from "@/db/client";
-import { asks, decisions } from "@/db/schema";
+import { asks, cases, decisions } from "@/db/schema";
 import { caseFlow } from "@/flows/case";
 import { answerAsk } from "@/flows/start";
 import type { Proposal } from "@/shop/actions";
@@ -828,6 +829,13 @@ test("a person reads what changed in lines of its own, however long the reason w
 });
 
 describe("what was given back after the customer wrote", () => {
+  /** What a Records, Policy, Resolver or Checker finding of ours says. */
+  const later = (what: string, order = 1007) =>
+    finding(
+      `${what} after the customer wrote, so it can be what this message asked for.`,
+      String(order),
+    );
+  const REFUNDED = later("$23.33 of order 1007 was refunded");
   const AFTER = "$23.33 of order 1007 was refunded after the customer wrote.";
   /** The last refund on it went out then, by Shopify's clock. */
   const at = (order: Store["order"], when = new Date()) => {
@@ -840,6 +848,180 @@ describe("what was given back after the customer wrote", () => {
     byStaff(order, total);
     at(order);
   };
+  const wrote = async (s: Going) => {
+    const [row] = await withWorkspace(s.workspaceId, (tx) =>
+      tx
+        .select({ at: cases.createdAt })
+        .from(cases)
+        .where(eq(cases.id, s.caseId)),
+    );
+    return row.at;
+  };
+  /** What the Supervisor was told that Records found. */
+  const fromRecords = (r: Request) => {
+    const [[{ content }]] = told(r) as unknown as { content: string }[][];
+    return JSON.parse(content).findings;
+  };
+  /** All that Records read of the orders in full, as it was recorded. */
+  const read = async (s: Going): Promise<string[]> =>
+    (
+      await withWorkspace(s.workspaceId, (tx) => readCase(tx, s.caseId))
+    ).events.flatMap(({ data }) => {
+      const { name, content } = data as { name?: string; content: string };
+      return name === "get_order" ? [content] : [];
+    });
+  const nothing = finding("Nothing was refunded.");
+  const refundAgain = [
+    calls("policy", { goal: "What applies?" }),
+    found(finding("Refund it.")),
+    ...drafts(refundHat),
+  ];
+
+  test.each([
+    ["USD", "$"],
+    ["INR", "₹"],
+  ] as const)("in %s, staff refund one of two and a person says go on: all four are told, and so is the person", async (currency, sign) => {
+    const s = await store(
+      currency === "INR" ? inRupees(plain()) : plain(),
+      currency,
+    );
+    const requests = asked(
+      ...reads(1007),
+      calls("ask_person", ASK),
+      look(again, 1007),
+      found(finding("One hat is settled.")),
+      ...refundAgain,
+    );
+    const ask = await until(
+      s,
+      no(s, "Go on.", () => hatNow(s.order)),
+    );
+    const [, , supervisor, policy, , resolver, checker] = requests.slice(4);
+    const ours = later(`${sign}23.33 of order 1007 was refunded`);
+    const settled = finding("One hat is settled.");
+    expect(fromRecords(supervisor)).toEqual([settled, ours]);
+    expect(given(policy).findings).toEqual([nothing, settled, ours]);
+    for (const r of [resolver, checker])
+      expect(given(r).findings).toEqual([
+        nothing,
+        settled,
+        finding("Refund it."),
+        ours,
+      ]);
+    expect(ask.found.slice(1)).toEqual([
+      `${sign}23.33 of order 1007 was refunded after the customer wrote.`,
+    ]);
+    const [first, second] = await read(s);
+    expect(first).not.toContain("afterMessage");
+    expect(JSON.parse(second).earlierActions).toEqual([
+      { kind: "refund", amountCents: 2333, daysAgo: 0, afterMessage: true },
+    ]);
+  });
+
+  test("in the first round, and of money without an item too", async () => {
+    const s = await store(plain());
+    total(s, "5.00");
+    s.order.refunds.push(refundAtShopify(950, "5.00") as never);
+    at(s.order);
+    const requests = asked(...reads(1007), ...refundAgain);
+    const ask = await until(s);
+    const [supervisor, policy, , resolver, checker] = requests.slice(3);
+    const ours = later("$5.00 of order 1007 was refunded");
+    expect(fromRecords(supervisor)).toEqual([nothing, ours]);
+    for (const r of [policy, resolver, checker])
+      expect(given(r).findings.at(-1)).toEqual(ours);
+    expect(ask.found).toContain(
+      "$5.00 of order 1007 was refunded after the customer wrote.",
+    );
+  });
+
+  test("nothing is said of what was refunded before the message, by a second or by weeks", async () => {
+    for (const seconds of [1, 20 * 86_400]) {
+      const s = await store(plain());
+      byStaff(s.order, "23.33");
+      at(s.order, new Date(+(await wrote(s)) - seconds * 1_000));
+      const requests = asked(...reads(1007), ...drafts(refundHat));
+      const ask = await until(s);
+      const [supervisor, resolver, checker] = requests.slice(3);
+      expect(fromRecords(supervisor)).toEqual([nothing]);
+      for (const r of [resolver, checker])
+        expect(given(r).findings).toEqual([nothing]);
+      expect((await read(s)).join()).not.toContain("afterMessage");
+      expect(ask.found).toEqual([WHY, BEFORE]);
+    }
+  });
+
+  test("one refund before the message and one after it: each is told as what it is", async () => {
+    const s = await store(plain());
+    total(s, "10.00");
+    s.order.refunds.push(refundAtShopify(950, "10.00") as never);
+    byStaff(s.order, "23.33");
+    at(s.order);
+    total(s, "33.33");
+    const requests = asked(...reads(1007), ...drafts(refundHat));
+    const ask = await until(s);
+    expect(given(requests[5]).findings).toEqual([nothing, REFUNDED]);
+    expect(ask.found.slice(-2)).toEqual([
+      AFTER,
+      "$10.00 of order 1007 was refunded before.",
+    ]);
+  });
+
+  test("a new reading takes the place of the older one", async () => {
+    const s = await store(plain());
+    hatNow(s.order);
+    const requests = asked(
+      ...reads(1007),
+      calls("ask_person", ASK),
+      look(again, 1007),
+      found(finding("More was refunded.")),
+      ...drafts(refundHat),
+    );
+    await until(
+      s,
+      no(s, "Go on.", () => {
+        s.order.refunds.push(refundAtShopify(950, "6.67") as never);
+        at(s.order);
+        total(s, "30.00");
+      }),
+    );
+    const [, , supervisor, resolver, checker] = requests.slice(4);
+    const ours = later("$30.00 of order 1007 was refunded");
+    expect(fromRecords(supervisor)).toEqual([
+      finding("More was refunded."),
+      ours,
+    ]);
+    for (const r of [resolver, checker])
+      expect(given(r).findings).toEqual([
+        nothing,
+        finding("More was refunded."),
+        ours,
+      ]);
+  });
+
+  test("it is still there in a round that reads nothing, and the Supervisor hears of an order when it is read", async () => {
+    const s = await store(plain());
+    s.it.orders.push(plain(1008));
+    hatNow(s.order);
+    const requests = asked(
+      ...reads(1007),
+      calls("ask_person", ASK),
+      look(again, 1008),
+      found(finding("Nothing here.", "1008")),
+      ...drafts(),
+      ...drafts(),
+    );
+    await until(s, no(s, "Go on."), no(s, "Again."));
+    const [, , supervisor, resolver, , , last] = requests.slice(4);
+    expect(fromRecords(supervisor)).toEqual([finding("Nothing here.", "1008")]);
+    const known = [nothing, finding("Nothing here.", "1008"), REFUNDED];
+    expect(given(resolver).findings).toEqual([...known, unsure(1007)]);
+    expect(given(last).findings).toEqual([
+      ...known,
+      unsure(1007),
+      unsure(1008),
+    ]);
+  });
 
   test("beside a change that is told and covers it, the person still reads that it came after the message", async () => {
     const s = await store(plain());
@@ -854,6 +1036,58 @@ describe("what was given back after the customer wrote", () => {
       "You said no to this before.",
       AFTER,
     ]);
+  });
+
+  test("a customer wrote twice, and staff refund in between or after both", async () => {
+    const s = await store(plain());
+    const other = { ...s, caseId: "" };
+    hatNow(s.order);
+    await new Promise((r) => setTimeout(r, 5));
+    other.caseId = await s.ticket();
+    for (const [going, told] of [
+      [s, [nothing, REFUNDED]],
+      [other, [nothing]],
+    ] as const) {
+      const requests = asked(...reads(1007), ...drafts());
+      await until(going);
+      expect(given(requests[5]).findings).toEqual(told);
+    }
+    hatNow(s.order, "46.66");
+    await s.copy();
+    const full = await s.in((tx) =>
+      runTool(tx, other.caseId, "get_order", { orderNumber: 1007 }, new Date()),
+    );
+    expect(
+      JSON.parse(full.content).earlierActions.map(
+        (a: { afterMessage?: boolean }) => a.afterMessage,
+      ),
+    ).toEqual([undefined, true]);
+  });
+
+  test.each<[string, Proposal, string]>([
+    ["a refund", refundHat, "$23.33 of order 1007 was refunded"],
+    [
+      "a replacement",
+      { ...refundHat, action: "replacement", amountCents: null },
+      "1 x Wool hat of order 1007 was replaced",
+    ],
+    [
+      "store credit",
+      { ...refundHat, action: "store_credit", lines: [], amountCents: 500 },
+      "$5.00 of store credit for order 1007 was given",
+    ],
+  ])("%s for another open case of the same customer", async (_, p, what) => {
+    const s = await store(plain());
+    // A name is Shopify's, and stays within its line.
+    s.order.lineItems.nodes[1].name = "Wool\nhat";
+    await s.copy();
+    const second = await s.ticket();
+    const asked2 = await s.yes(await s.ask(p, second));
+    expect(await s.send(asked2)).toBe("done");
+    const requests = asked(...reads(1007), ...drafts());
+    await until(s);
+    expect(fromRecords(requests[3])).toEqual([nothing, later(what)]);
+    expect(given(requests[5]).findings).toEqual([nothing, later(what)]);
   });
 
   test("a refund that only a person saw in Shopify is told, once, and leaves what was before as it is", async () => {
@@ -877,6 +1111,57 @@ describe("what was given back after the customer wrote", () => {
     expect(ask.found.slice(-2)).toEqual([
       AFTER,
       "$10.00 of order 1007 was refunded before.",
+    ]);
+  });
+
+  test("a record from before the time was kept says nothing", async () => {
+    const s = await store(plain());
+    hatNow(s.order);
+    const requests = asked(
+      ...reads(1007),
+      calls("ask_person", ASK),
+      ...drafts(refundHat),
+    );
+    const ask = await until(
+      s,
+      no(s, "Go on.", async () => {
+        const { rowCount } = await owner.query(
+          `update case_events set data = jsonb_set(data, '{content}', to_jsonb(replace(data->>'content', ',"afterMessage":true', '')))
+           where workspace_id = $1 and data->>'name' = 'get_order'`,
+          [s.workspaceId],
+        );
+        expect(rowCount).toBe(1);
+      }),
+    );
+    expect((await read(s)).join()).not.toContain("afterMessage");
+    expect(given(requests[6]).findings).toEqual([nothing, unsure(1007)]);
+    // The person's line is read from the order.
+    expect(ask.found).toEqual([WHY, AFTER]);
+  });
+
+  test("a sample shop is told nothing", async () => {
+    const workspaceId = await sampleShop();
+    const s: Going = {
+      workspaceId,
+      caseId: "case1",
+      admin: { workspaceId, userId: "u1", role: "admin" },
+    };
+    await owner.query(
+      `insert into shop_actions (workspace_id, id, order_id, kind, amount_cents, lines, created_at)
+       select workspace_id, 'later', id, 'refund', 500, '[]', now() + interval '1 second' from shop_orders
+       where workspace_id = $1 and number = 10001`,
+      [workspaceId],
+    );
+    const requests = asked(
+      ...reads(10001),
+      ...drafts({ ...reply, orderNumber: 10001 }),
+    );
+    await caseFlow(s.workspaceId, s.caseId);
+    expect(fromRecords(requests[3])).toEqual([nothing]);
+    expect(given(requests[5]).findings).toEqual([nothing]);
+    const [order] = await read(s);
+    expect(JSON.parse(order).earlierActions).toEqual([
+      { kind: "refund", amountCents: 500, daysAgo: 0 },
     ]);
   });
 });

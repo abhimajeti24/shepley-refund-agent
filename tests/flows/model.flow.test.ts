@@ -8,6 +8,7 @@ import type { Member } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
 import { asks, caseEvents, cases } from "@/db/schema";
 import { answerAsk, startCase } from "@/flows/start";
+import { refundAtShopify } from "../../e2e/shopify-stand-in";
 import { crew, drafts, looks } from "../helpers/crew";
 import { bareWorkspace, owner } from "../helpers/db";
 import { book, booked, onTeam } from "../helpers/model-server";
@@ -35,7 +36,7 @@ afterAll(async () => {
 });
 
 /** Starts a ticket here, and gives what a test does with it. */
-async function ticket(member: Member) {
+async function ticket(member: Member, first: () => void = () => {}) {
   const { workspaceId } = member;
   const caseId = await withWorkspace(workspaceId, (tx) =>
     openCase(tx, {
@@ -44,6 +45,7 @@ async function ticket(member: Member) {
       message: "My hat came torn.",
     }),
   );
+  first();
   const { runId } = await startCase(workspaceId, caseId, true);
   return {
     runId,
@@ -224,6 +226,50 @@ test("staff refund before a no, and the step breaks twice: each next try sends t
   expect(sent).toContain(mayHave(1009));
   // It was read again.
   expect(sent).not.toContain(mayHave(1008));
+});
+
+test("a refund after the message, and the step breaks: the next try sends the same bytes, whatever staff refunded since", async () => {
+  const { admin, order } = await store();
+  await onTeam(admin.workspaceId);
+  const refunds = (id: number, cents: string, total: string) => {
+    const made = refundAtShopify(id, cents);
+    made.processedAt = new Date().toISOString();
+    order.refunds.push(made as (typeof order.refunds)[number]);
+    order.displayFinancialStatus = "PARTIALLY_REFUNDED";
+    order.totalRefundedSet = amount(total);
+  };
+  /** Not one to wait for, so the step comes again at once. */
+  const breaks = () => {
+    refunds(900 + order.refunds.length, "5.00", "28.33");
+    return 400;
+  };
+  const [intake, supervisor, resolver, checker] = crew();
+  const [look, found] = looks([1007]);
+  model.replies = [
+    // After the message, and before anything is read.
+    intake,
+    look,
+    found,
+    breaks,
+    supervisor,
+    resolver,
+    () => 400,
+    checker,
+  ];
+  const t = await ticket(admin, () => refunds(900, "23.33", "23.33"));
+  await t.asked();
+  const [broken, again, , brokenCheck, check, ...rest] = model.asked.slice(3);
+  expect(rest).toEqual([]);
+  // The database sorts the keys of the model's own turn. What we say is the same.
+  expect(again).toEqual(broken);
+  expect(JSON.stringify(again.messages.at(-1))).toBe(
+    JSON.stringify(broken.messages.at(-1)),
+  );
+  expect(JSON.stringify(check)).toBe(JSON.stringify(brokenCheck));
+  const ours =
+    "$23.33 of order 1007 was refunded after the customer wrote, so it can be what this message asked for.";
+  expect(JSON.stringify(again.messages.at(-1))).toContain(ours);
+  expect(String(check.messages[0].content)).toContain(ours);
 });
 
 /** What the run stored of every try of a step that failed. */

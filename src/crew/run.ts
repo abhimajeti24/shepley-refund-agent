@@ -11,13 +11,17 @@ import {
   tokensOf,
   unusable,
 } from "@/agent/run";
+import type { EarlierAction } from "@/agent/tools";
 import { type Tx, withWorkspace } from "@/db/client";
 import { caseEvents, cases } from "@/db/schema";
+import { moneyInText } from "@/lib/format";
 import { candidates, type Shown } from "@/memory/answers";
 import type { Kind } from "@/memory/questions";
 import { checkProposal, saveProposal } from "@/shop/actions";
 import { bookOf } from "@/shop/book";
+import { oneLine } from "@/shop/clause";
 import type { Book } from "@/shop/policy";
+import type { Currency } from "@/shop/store";
 import type { CrewTurn } from "./call";
 import type { Finding, IntakeForm, WorkerResult } from "./forms";
 import {
@@ -98,6 +102,40 @@ const ours = (claim: string, order: number): Finding => ({
   quote: null,
 });
 
+/**
+ * What a recorded reading of an order says was given back after the customer
+ * wrote. No worker can see that from the days alone, and then asks for it twice.
+ */
+function givenSince(content: string, order: number, currency: Currency) {
+  const { earlierActions } = JSON.parse(content) as {
+    earlierActions?: EarlierAction[];
+  };
+  const since = (earlierActions ?? []).filter((a) => a.afterMessage);
+  const sum = (kind: EarlierAction["kind"]) =>
+    since.reduce((n, a) => n + (a.kind === kind ? (a.amountCents ?? 0) : 0), 0);
+  const refunded = sum("refund");
+  const credit = sum("store_credit");
+  return [
+    ...(refunded
+      ? [`${moneyInText(refunded, currency)} of order ${order} was refunded`]
+      : []),
+    ...(credit
+      ? [
+          `${moneyInText(credit, currency)} of store credit for order ${order} was given`,
+        ]
+      : []),
+    // Shopify names the items.
+    ...since
+      .flatMap((a) => a.items ?? [])
+      .map((item) => `${oneLine(item)} of order ${order} was replaced`),
+  ].map((what) =>
+    ours(
+      `${what} after the customer wrote, so it can be what this message asked for.`,
+      order,
+    ),
+  );
+}
+
 /** What the workers get when Intake could not read the message. */
 const unread: IntakeForm = {
   intent: "other",
@@ -130,6 +168,7 @@ type Said = { content: string; isError: boolean };
 type OrderRead = {
   name: string;
   input: { orderNumber: number };
+  content: string;
   isError: boolean;
 };
 type Ended = {
@@ -209,8 +248,13 @@ export async function runCrew(opts: {
   const ordersRead = new Set<number>();
   // Those that nobody compared at a person's no, until Records reads them again.
   const unsure = new Set<number>();
-  const withUnsure = (list: Finding[]) => [
+  // What was given back after the message, by the latest reading of each order,
+  // and the orders that Records read since it was last asked.
+  const given = new Map<number, Finding[]>();
+  const justRead = new Set<number>();
+  const withOurs = (list: Finding[]) => [
     ...list,
+    ...[...given.values()].flat(),
     ...[...unsure].map((n) => ours(mayHaveChanged(n), n)),
   ];
   // The workers' calls pass the caps here, replayed or not, so a rerun stops
@@ -220,11 +264,16 @@ export async function runCrew(opts: {
     async next(kind, run) {
       if (kind === "tool_result") toolCall();
       const data = await j.next(kind, run);
-      const { name, input, isError } = data as Partial<OrderRead>;
+      const { name, input, content, isError } = data as Partial<OrderRead>;
       if (name === "get_order" && input) {
-        if (!isError) ordersRead.add(input.orderNumber);
+        const n = input.orderNumber;
+        if (!isError && content) {
+          ordersRead.add(n);
+          justRead.add(n);
+          given.set(n, givenSince(content, n, book.currency));
+        }
         // That it is there no more is news as well.
-        unsure.delete(input.orderNumber);
+        unsure.delete(n);
       }
       return data;
     },
@@ -355,7 +404,11 @@ export async function runCrew(opts: {
     if ("gaveUp" in done) throw new Stop(done.gaveUp);
     return done.value;
   };
-  const heard = (r: WorkerResult, from: "records" | "policy"): Said => {
+  const heard = (
+    r: WorkerResult,
+    from: "records" | "policy",
+    also: Finding[] = [],
+  ): Said => {
     if (from === "records") fromRecords.push(...r.findings);
     findings.push(...r.findings);
     // The worker's latest blocking facts replace its earlier ones, even if it
@@ -365,7 +418,9 @@ export async function runCrew(opts: {
       if (u.kind === "fact") {
         if (u.blocking) blocking[from].push(u.what);
       } else if (from === "policy") open.push({ kind: u.kind, what: u.what });
-    return { content: JSON.stringify(r), isError: false };
+    // The workers get ours anew each time, as a later reading can replace it.
+    const all = { ...r, findings: [...r.findings, ...also] };
+    return { content: JSON.stringify(all), isError: false };
   };
 
   const draft = async ({
@@ -386,7 +441,7 @@ export async function runCrew(opts: {
           now,
           claims,
           requestedOutcome,
-          findings: withUnsure(findings),
+          findings: withOurs(findings),
           goal,
           problem,
         },
@@ -418,7 +473,7 @@ export async function runCrew(opts: {
           draft: drafted,
           claims,
           requestedOutcome,
-          findings: withUnsure(findings),
+          findings: withOurs(findings),
           open: rests.open,
           personSaid,
         },
@@ -459,10 +514,10 @@ export async function runCrew(opts: {
       case "records": {
         const input = parsed.data as Inputs["records"];
         const a = { workspaceId, caseId, now, ...input };
-        return heard(
-          await value(records(w, client, a, signal, book)),
-          "records",
-        );
+        justRead.clear();
+        const r = await value(records(w, client, a, signal, book));
+        const also = [...justRead].flatMap((n) => given.get(n) ?? []);
+        return heard(r, "records", also);
       }
       case "policy": {
         const { goal } = parsed.data as Inputs["policy"];
@@ -486,7 +541,7 @@ export async function runCrew(opts: {
           now,
           intent,
           requestedOutcome,
-          findings: withUnsure(fromRecords),
+          findings: withOurs(fromRecords),
           goal,
           savedAnswers: JSON.parse(saved.content) as Shown[],
         };
