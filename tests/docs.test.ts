@@ -800,7 +800,15 @@ describe("a shop with a store of its own", () => {
 test("what is said of a no, of credit and of who may answer", () => {
   expect(shown["/docs/decides"]).toContain("An approver or an admin.");
   expect(shown["/docs/decides"]).toContain(
-    "Where no model can carry on, there is no Decline.",
+    "They can approve the draft, change it, decline it or take the case over. If there is no draft, they can write the action and the reply themselves, or press Answer, and the agents read it and carry on. Where no model can carry on, as when none is connected, there is no Decline and no Answer.",
+  );
+  // `nobodyReads` in src/asks/asks.ts leaves these three out.
+  expect(shown["/docs/decides"]).toContain(
+    "Where the month\u2019s AI is used up, the plan has none or the AI is stopped, a person can still press Answer or Decline. If there is AI again by then, the agents go on. If not, the case comes back to a person.",
+  );
+  // src/agent/who.ts and src/billing/razorpay.ts.
+  expect(shown["/docs/recorded"]).toContain(
+    "You can run Shepley yourself, with AI too. That takes an Anthropic key of your own, a connected Shopify store, and a Team plan paid at Razorpay in test mode. A sample shop gets no model there either. The example settings say how, and that it costs money.",
   );
   expect(shown["/docs/decides"]).toContain(
     "Store credit is not tied to an item, so two cases can each give some.",

@@ -98,8 +98,10 @@ export default function Recorded() {
                 page has the short version.
               </p>
               <p>
-                You can run {product.name} yourself, and connect a model with an
-                Anthropic key of your own.{" "}
+                You can run {product.name} yourself, with AI too. That takes an
+                Anthropic key of your own, a connected Shopify store, and a Team
+                plan paid at Razorpay in test mode. A sample shop gets no model
+                there either.{" "}
                 <a href={file(".env.example")} className={link}>
                   The example settings
                 </a>{" "}

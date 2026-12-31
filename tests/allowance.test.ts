@@ -374,11 +374,15 @@ describe("who may touch it", () => {
 });
 
 /** Types this in a terminal, with this database. */
-const typed = (command: string, address = own.urls.DATABASE_URL_OWNER) =>
+const typed = (
+  command: string,
+  address = own.urls.DATABASE_URL_OWNER,
+  more: Record<string, string> = {},
+) =>
   new Promise<{ code: number; said: string[] }>((done) => {
     exec(
       command,
-      { env: { ...process.env, DATABASE_URL_OWNER: address } },
+      { env: { ...process.env, ...more, DATABASE_URL_OWNER: address } },
       (e, out, err) => {
         // pnpm says first what it runs.
         const lines = (out + err).split(/\r?\n/);
@@ -508,6 +512,71 @@ describe("pnpm spend", () => {
       [`ws_a ${older}`]: 5_000_000,
     });
   }, 60_000);
+
+  test("in January the month before is December of the year before", async () => {
+    await set("ws_a", 4_000_000, "2026-12");
+    const { scripts } = (await import("../package.json")).default;
+    // The script asks the clock, so it is given another one.
+    const clock = `const Real = Date;
+      globalThis.Date = class extends Real {
+        constructor(...a) { super(...(a.length ? a : ["2027-01-01T00:30:00Z"])); }
+      };`;
+    const give = (month: string) =>
+      typed(`${scripts.spend} --give-back ws_a 1.50 ${month}`, undefined, {
+        NODE_OPTIONS: `--import data:text/javascript,${encodeURIComponent(clock)}`,
+      });
+    expect(await give("2026-12")).toEqual({
+      code: 0,
+      said: [
+        database,
+        "2026-12 ws_a before: $4.00 of $10.00",
+        "2026-12 ws_a after: $2.50 of $10.00",
+      ],
+    });
+    expect((await give("2026-11")).said).toEqual([
+      "spend: The month can be 2027-01 or 2026-12. Nothing was changed.",
+    ]);
+    expect(await booked()).toEqual({ "ws_a 2026-12": 2_500_000 });
+  }, 60_000);
+
+  test("two corrections at once: the second starts from what the first left", async () => {
+    await set("ws_a", 9_000_000, now);
+    const { scripts } = (await import("../package.json")).default;
+    const give = () => typed(`${scripts.spend} --give-back ws_a 2`);
+    let both: ReturnType<typeof give>[] = [];
+    // Both wait for the row before either has read it.
+    await hung(async () => {
+      both = [give(), give()];
+      await vi.waitFor(
+        async () => {
+          const { rowCount } = await owner.query(
+            "select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+          );
+          expect(rowCount).toBe(2);
+        },
+        { timeout: 10_000 },
+      );
+    }, "select from ai_months for update");
+    const said = (await Promise.all(both)).map((r) => r.said.slice(1));
+    expect(said.sort()).toEqual([
+      [
+        `${now} ws_a before: $7.00 of $10.00`,
+        `${now} ws_a after: $5.00 of $10.00`,
+      ],
+      [
+        `${now} ws_a before: $9.00 of $10.00`,
+        `${now} ws_a after: $7.00 of $10.00`,
+      ],
+    ]);
+    expect(await booked()).toEqual({ [`ws_a ${now}`]: 5_000_000 });
+  }, 60_000);
+
+  test("a command that is not whole says how it goes, with the month, and when", async () => {
+    const { scripts } = (await import("../package.json")).default;
+    expect((await typed(`${scripts.spend} --give-back`)).said).toEqual([
+      "spend: Type pnpm spend, or pnpm spend --give-back SHOP DOLLARS, such as ws_1 2.50. For the month before, put it behind that, such as 2026-12. Do this when no case is being worked on. Nothing was changed.",
+    ]);
+  }, 30_000);
 
   test("it does not wait for ever for a server that hangs", async () => {
     await set("a", 1_000_000, now);

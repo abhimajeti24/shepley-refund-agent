@@ -71,9 +71,11 @@ export default function Privacy() {
           stays until the deletion below.
         </p>
         <p>
-          AI models can also work on a message.{" "}
+          {modelOn()
+            ? "On the Team plan, AI models also work on a message."
+            : "AI models could also work on a message. On this site that is switched off."}{" "}
           <a href="#ai" className={link}>
-            What Anthropic gets then
+            {modelOn() ? "What Anthropic gets" : "What Anthropic would get"}
           </a>
         </p>
         <p>
@@ -188,15 +190,20 @@ export default function Privacy() {
         <ul className={list}>
           <li>the message, its subject and the email address it came from</li>
           <li>
-            the customer&rsquo;s newest orders as copied above: the number, the
-            day and the state of each, its total, what was refunded, and what
-            was in it
+            whether that address belongs to a customer of the shop, and the
+            customer&rsquo;s newest orders as copied above: the number, the day
+            and the state of each, its total, what was refunded, and what was in
+            it
           </li>
           <li>
             of the orders that are read in full, also who delivered the parcel,
-            when it was due and when it came, what was given back or sent again
-            for it before, and for each item its numbers, what was paid, what it
-            costs today and whether it was on final sale
+            when it was due and when it came, and for each item its numbers,
+            what was paid, what it costs today and whether it was on final sale
+          </li>
+          <li>
+            what was done for such an order before, how much it was and when: a
+            refund, store credit, a replacement, a return label or a
+            cancellation
           </li>
           <li>the shop&rsquo;s name, its policy and its limits</li>
           <li>
@@ -204,8 +211,9 @@ export default function Privacy() {
             customer
           </li>
           <li>
-            why a person said no to a draft, in their own words, and what
-            changed on the order since
+            what a person at the shop answers to a question about the case, and
+            why they say no to a draft, in their own words, and what changed on
+            the order since
           </li>
           <li>
             what the models wrote on the case before, such as a draft of the
@@ -225,8 +233,9 @@ export default function Privacy() {
           >
             within 30 days
           </a>
-          . It keeps them longer where the law asks for it, and for up to 2
-          years where they are flagged for breaking its rules. By default it{" "}
+          . It keeps them longer where the law asks for it. Where they are
+          flagged for breaking its rules, it keeps them for up to 2 years, and
+          the trust and safety scores it gave them for up to 7. By default it{" "}
           <a
             href="https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training"
             className={link}

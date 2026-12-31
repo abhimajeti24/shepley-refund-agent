@@ -142,6 +142,10 @@ describe("whether a model can be asked here", () => {
     expect(words(html(Privacy))).toContain(
       "On this site that is switched off, so nothing is sent to Anthropic, and a person at the shop works on each message.",
     );
+    // Where the store is spoken of, not only behind the link.
+    expect(words(html(Privacy))).toContain(
+      "AI models could also work on a message. On this site that is switched off. What Anthropic would get",
+    );
     expect(words(html(Plans))).toContain(
       "The number of cases is all that differs for now, as no AI model is connected on this site yet.",
     );
@@ -157,6 +161,9 @@ describe("whether a model can be asked here", () => {
     for (const page of [Pricing, About, Api, Plans])
       expect(words(html(page))).toContain(only);
     expect(words(html(Privacy))).toContain("On this site that is switched on.");
+    expect(words(html(Privacy))).toContain(
+      "On the Team plan, AI models also work on a message. What Anthropic gets",
+    );
     expect(words(html(Recorded))).toContain(
       "No model reads a ticket that you send to a sample shop.",
     );

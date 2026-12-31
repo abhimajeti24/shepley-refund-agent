@@ -5,6 +5,8 @@
 //   pnpm spend --give-back SHOP DOLLARS 2026-12   the same for the month before
 // The second is for after an outage of the provider: calls that failed stay
 // counted, though they may have cost nothing. See the provider's bill first.
+// Do it when no case is being worked on: a call that is still open is booked in
+// the sum too, and what it cost is not counted once its booking was given back.
 // Reads .env.local unless DATABASE_URL_OWNER is already set.
 import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -31,7 +33,7 @@ async function run() {
     : !positionals.length;
   if (!wellSaid)
     throw new Error(
-      "Type pnpm spend, or pnpm spend --give-back SHOP DOLLARS, such as ws_1 2.50. Nothing was changed.",
+      "Type pnpm spend, or pnpm spend --give-back SHOP DOLLARS, such as ws_1 2.50. For the month before, put it behind that, such as 2026-12. Do this when no case is being worked on. Nothing was changed.",
     );
   const now = new Date();
   const [thisMonth, before] = [0, 1].map((back) =>

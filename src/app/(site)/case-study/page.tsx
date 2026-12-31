@@ -35,6 +35,8 @@ const built = {
   from: "20 December",
   to: "27 December 2026",
   modelCost: "$12.93",
+  // The check of the crew in connected shops came after the rest.
+  spentTo: "31 December",
 };
 
 export default function CaseStudy() {
@@ -193,7 +195,7 @@ export default function CaseStudy() {
       <Part title="What it cost">
         <p>
           It was built from {built.from} to {built.to}. All the model runs of
-          the project together, tuning and scoring included, cost{" "}
+          the project up to {built.spentTo}, tuning and scoring included, cost{" "}
           {built.modelCost}. A case costs {cost(memory)} in models, at the
           median.
         </p>

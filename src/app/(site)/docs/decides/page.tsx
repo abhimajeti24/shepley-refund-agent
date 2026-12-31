@@ -52,8 +52,10 @@ export default function Decides() {
                 <dd>
                   An approver or an admin. They can approve the draft, change
                   it, decline it or take the case over. If there is no draft,
-                  they can write the action and the reply themselves. Where no
-                  model can carry on, there is no Decline.
+                  they can write the action and the reply themselves, or press
+                  Answer, and the agents read it and carry on. Where no model
+                  can carry on, as when none is connected, there is no Decline
+                  and no Answer.
                 </dd>
               </div>
             </dl>
@@ -119,6 +121,12 @@ export default function Decides() {
                 A case can also reach a person without a draft, such as when no
                 model is connected, when the month&rsquo;s AI is used up or when
                 the models get stuck.
+              </p>
+              <p>
+                Where the month&rsquo;s AI is used up, the plan has none or the
+                AI is stopped, a person can still press Answer or Decline. If
+                there is AI again by then, the agents go on. If not, the case
+                comes back to a person.
               </p>
               <p>
                 Some of these rules act on what the models report. What the

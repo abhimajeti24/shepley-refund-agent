@@ -363,6 +363,9 @@ describe("the case study", () => {
     expect(readme).toContain(
       `tuning and the recorded sample cases included, cost ${spent}.`,
     );
+    expect(study).toContain(
+      `All the model runs of the project up to 31 December, tuning and scoring included, cost ${spent}. `,
+    );
     // Those of before, and the check of phase 7d.
     expect(spent).toBe("$12.93");
   });
@@ -765,7 +768,7 @@ describe("the Privacy page", () => {
         // tests/who.test.ts.
         "This is only for a shop that has connected its store and is on the Team plan. Nothing is sent for any other shop.",
         // privacy.claude.com, articles 7996866 and 7996868, read on 31 December 2026.
-        "Anthropic says that it deletes what it got, and what its models wrote, within 30 days . It keeps them longer where the law asks for it, and for up to 2 years where they are flagged for breaking its rules. By default it does not train its models on them .",
+        "Anthropic says that it deletes what it got, and what its models wrote, within 30 days . It keeps them longer where the law asks for it. Where they are flagged for breaking its rules, it keeps them for up to 2 years, and the trust and safety scores it gave them for up to 7. By default it does not train its models on them .",
         "The deletion described above does not reach what Anthropic keeps.",
         "The models' own words also stay in the case here, and are deleted with the customer's.",
       ]);
@@ -863,6 +866,8 @@ describe("what the files say of AI for a connected shop", () => {
       expect(read(file), file).toContain(
         "`pnpm spend --give-back SHOP DOLLARS`",
       );
+    for (const file of ["README.md", "docs/THREAT-MODEL.md", "docs/PLAN.md"])
+      expect(read(file), file).toContain("when no case is being worked on");
     expect(read(".env.example")).toContain(
       "for migrations, pnpm stop, pnpm spend and tests only",
     );
