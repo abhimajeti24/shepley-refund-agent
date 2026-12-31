@@ -11,6 +11,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
+import { forgetApps } from "@/connect/clear";
 import { authDb, withWorkspace } from "@/db/client";
 import { cases, stores } from "@/db/schema";
 import { startCase } from "@/flows/start";
@@ -30,7 +31,7 @@ const HOUR = 3_600_000;
  * the deletions that were begun, delete the words of customers that are no longer
  * needed, start the cases whose run never started, tell the admins of a store that
  * lost its access and were not told, and ask each store whether it still lets
- * Shepley in.
+ * Shepley in. Also what AI apps left that nobody needs any more.
  *
  * It takes no more than `seconds`. Each part has its own end, so one that hangs
  * leaves the others their time, and what fails is counted and stops nothing else.
@@ -95,6 +96,8 @@ export async function daily(now: Date, seconds = 240) {
       if (end.aborted || (!finished && stuck.size === before)) return;
     }
   });
+
+  await part("clearing up after AI apps", 0.3, () => forgetApps(now));
 
   // The words go first and the runs after them: a host that does not answer must
   // not hold up what is in our own hands. A run that still goes can store nothing

@@ -852,6 +852,123 @@ describe("a store that lost its access", () => {
   });
 });
 
+describe("what AI apps leave behind", () => {
+  const MCP = `${new URL(env.BETTER_AUTH_URL).origin}/mcp`;
+  const anApp = async (id: string, at: Date) =>
+    put(owner, "auth.oauth_client", {
+      id,
+      client_id: id,
+      redirect_uris: "{https://app.example.com/back}",
+      updated_at: at,
+    });
+  const agreed = async (app: string, resource = MCP) => {
+    const { userId } = await person(await bareWorkspace(), "viewer");
+    await put(owner, "auth.oauth_consent", {
+      id: `${app}-${userId}`,
+      client_id: app,
+      user_id: userId,
+      resources: `{${resource}}`,
+      scopes: "{shepley:read}",
+      created_at: daysAgo(400),
+      updated_at: daysAgo(400),
+    });
+    return userId;
+  };
+  const token = (app: string, userId: string, id: string, until: Date) =>
+    put(owner, "auth.oauth_refresh_token", {
+      id,
+      token: id,
+      client_id: app,
+      user_id: userId,
+      scopes: "{offline_access}",
+      created_at: daysAgo(31),
+      expires_at: until,
+    });
+  const ids = async (table: string) =>
+    (
+      await owner.query<{ id: string }>(
+        `select id from auth.${table} order by id`,
+      )
+    ).rows.map((r) => r.id);
+  beforeEach(async () => {
+    await owner.query(
+      `truncate auth.oauth_client, auth.oauth_resource,
+         auth.oauth_client_assertion cascade`,
+    );
+  });
+
+  test("tokens and signatures past their end go, and those that hold stay", async () => {
+    await anApp("app", daysAgo(400));
+    const who = await agreed("app");
+    await token("app", who, "over", hoursAgo(1));
+    await token("app", who, "good", hoursAgo(-1));
+    for (const [id, until] of [
+      ["over", hoursAgo(1)],
+      ["good", hoursAgo(-1)],
+    ] as const) {
+      await put(owner, "auth.oauth_client_assertion", {
+        id,
+        expires_at: until,
+      });
+      await put(owner, "auth.oauth_access_token", {
+        id,
+        token: id,
+        client_id: "app",
+        user_id: who,
+        scopes: "{}",
+        created_at: daysAgo(1),
+        expires_at: until,
+      });
+    }
+    expect(await aDay()).toEqual(nothing);
+    for (const table of [
+      "oauth_refresh_token",
+      "oauth_access_token",
+      "oauth_client_assertion",
+    ])
+      expect(await ids(table), table).toEqual(["good"]);
+    // However long ago it was last heard of.
+    expect(await ids("oauth_client")).toEqual(["app"]);
+  });
+
+  test("an app that nobody agreed to goes a day after it was last there", async () => {
+    await anApp("asked now", hoursAgo(23));
+    await anApp("asked once", hoursAgo(25));
+    await anApp("agreed", hoursAgo(25));
+    await agreed("agreed");
+    expect(await aDay()).toEqual(nothing);
+    expect(await ids("oauth_client")).toEqual(["agreed", "asked now"]);
+  });
+
+  test("the site has another address: what was agreed for the old one ends", async () => {
+    for (const identifier of [MCP, "https://old.example.com/mcp"])
+      await put(owner, "auth.oauth_resource", {
+        id: identifier,
+        identifier,
+        name: identifier,
+      });
+    await anApp("app", daysAgo(3));
+    const old = await agreed("app", "https://old.example.com/mcp");
+    await token("app", old, "old", hoursAgo(-1));
+    const now = await agreed("app");
+    expect(await aDay()).toEqual(nothing);
+    expect(await ids("oauth_resource")).toEqual([MCP]);
+    expect(await ids("oauth_consent")).toEqual([`app-${now}`]);
+    expect(await ids("oauth_refresh_token")).toEqual([]);
+  });
+
+  test("they cannot be deleted: it counts, and the rest is done", async () => {
+    const ws = await workspaceWith(owner, {});
+    await caseOf(owner, ws, anyone());
+    await broken(
+      "revoke delete on auth.oauth_refresh_token from shepley_auth",
+      "grant delete on auth.oauth_refresh_token to shepley_auth",
+    );
+    expect(await aDay()).toEqual({ ...nothing, blanked: 1, failed: 1 });
+    expect(errors.mock.calls.flat().join()).toContain("oauth_refresh_token");
+  });
+});
+
 describe("one part fails", () => {
   test("the stores cannot be listed: what needs none of them is done", async () => {
     await put(owner, "auth.closing", {

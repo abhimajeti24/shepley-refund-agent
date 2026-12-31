@@ -1,0 +1,52 @@
+import { and, eq, exists, lt, ne, not, sql } from "drizzle-orm";
+import {
+  oauthAccessToken,
+  oauthClient,
+  oauthClientAssertion,
+  oauthConsent,
+  oauthRefreshToken,
+  oauthResource,
+} from "@/db/auth-schema";
+import { authDb } from "@/db/client";
+import { dropData } from "@/lib/log";
+import { MCP } from "./scopes";
+
+/**
+ * Deletes what AI apps leave behind, as the library never does: tokens and
+ * signatures past their end, and apps that nobody agreed to and that were not
+ * there for a day. Anybody can have such a row made, by naming a document.
+ */
+export async function forgetApps(now: Date): Promise<void> {
+  for (const table of [
+    oauthRefreshToken,
+    oauthAccessToken,
+    oauthClientAssertion,
+  ])
+    await authDb.delete(table).where(lt(table.expiresAt, now)).catch(dropData);
+  // Once the site has another address, a token for the old one opens nothing. An
+  // app has to be connected again, and so its old agreement is no agreement.
+  await authDb
+    .delete(oauthConsent)
+    .where(not(sql`${MCP} = any(${oauthConsent.resources})`))
+    .catch(dropData);
+  await authDb
+    .delete(oauthResource)
+    .where(ne(oauthResource.identifier, MCP))
+    .catch(dropData);
+  await authDb
+    .delete(oauthClient)
+    .where(
+      and(
+        lt(oauthClient.updatedAt, new Date(+now - 24 * 3_600_000)),
+        not(
+          exists(
+            authDb
+              .select({ id: oauthConsent.id })
+              .from(oauthConsent)
+              .where(eq(oauthConsent.clientId, oauthClient.clientId)),
+          ),
+        ),
+      ),
+    )
+    .catch(dropData);
+}
