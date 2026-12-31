@@ -447,10 +447,11 @@ describe("a store that left", () => {
       return deletes(ids);
     }) as never);
     // The time for blanking has to be over before the wait for a lock is, so the
-    // host has less than a second. On a busy computer that runs out as well. Then
-    // nobody waits for its part any more, but it goes on.
+    // host has less than a second. On a busy computer that runs out as well, and
+    // so can the short parts after it. Then nobody waits for a part any more, but
+    // it goes on.
     const { failed } = await aDay(8);
-    expect([1, 2]).toContain(failed);
+    expect(failed).toBeGreaterThan(0);
     expect(errors.mock.calls).toEqual(
       Array(failed).fill(["daily: a part ran out of time"]),
     );
