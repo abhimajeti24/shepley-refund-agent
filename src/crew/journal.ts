@@ -7,13 +7,18 @@ import {
 import type { ModelId } from "@/agent/cost";
 import type { GaveUp } from "@/agent/run";
 import { type Tx, withWorkspace } from "@/db/client";
-import type { Changed } from "./noted";
+import type { Compared } from "./noted";
 
 /**
  * A person's no, and what changed on the order of the draft that they said it
- * to. Two fields, so that neither can pass for the other.
+ * to. Two fields, so that neither can pass for the other. In a sample shop, and
+ * in a record from before it was kept, there is no second one.
  */
-export type Heard = { content: string; changed?: Changed };
+export type Heard = { content: string; compared?: Compared | null };
+/** Compares the order of this draft, or of none. Undefined in a sample shop. */
+export type SinceAsked = (
+  proposalId: string | null,
+) => Promise<Compared | null | undefined>;
 
 export type Journal = {
   /**
@@ -89,7 +94,7 @@ const isDecline = (e: Event) =>
 export async function openJournal(
   workspaceId: string,
   caseId: string,
-  sinceAsked?: (proposalId: string) => Promise<Changed | null>,
+  sinceAsked?: SinceAsked,
 ): Promise<Journal> {
   const { events } = await withWorkspace(workspaceId, (tx) =>
     readCase(tx, caseId),
@@ -148,14 +153,13 @@ export async function openJournal(
     return take<Heard>("tool_result", async () => {
       // Of a draft from before the last call, the crew has heard it already.
       const ended = since.findLast((e) => e.kind === "outcome");
-      const draft = (ended?.data as Outcome | undefined)?.proposalId;
-      const changed = draft && (await sinceAsked?.(draft));
+      const draft = (ended?.data as Outcome | undefined)?.proposalId ?? null;
       return {
         data: {
           role: "supervisor",
           name: "person",
           content: `A person at the shop answered instead: ${reasons.join("\n")}`,
-          ...(changed && { changed }),
+          compared: await sinceAsked?.(draft),
         },
       };
     });

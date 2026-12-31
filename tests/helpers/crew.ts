@@ -40,6 +40,15 @@ export const drafts = (proposal = reply) => [
   json("resolver", proposal),
   json("checker", { agree: true, problem: null }),
 ];
+/** The Supervisor has Records read these orders, and it reports nothing. */
+export const looks = (orderNumbers: number[]) => [
+  answered(
+    "supervisor",
+    toolUse("records", { goal: "What was in it?", orderNumbers }),
+    "tool_use",
+  ),
+  json("records", { status: "done", findings: [], unknowns: [] }),
+];
 /** The crew's turns for one ticket, from Intake to an accepted draft. */
 export const crew = (proposal = reply, orderNumbers = [1007]) => [
   json("intake", {

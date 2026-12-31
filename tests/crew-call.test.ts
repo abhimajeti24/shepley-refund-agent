@@ -308,7 +308,7 @@ describe.concurrent("the journal", () => {
     ]);
   });
 
-  test("what changed is asked for the draft that the person said no to, and once", async () => {
+  test("what changed is asked for the draft that the person said no to, or for none, and once", async () => {
     const ws = await shop();
     const no = { choice: "decline", reason: "No refund." };
     const ended = (proposalId: string | null) => ({
@@ -319,33 +319,32 @@ describe.concurrent("the journal", () => {
     await add(ws, 1, "model_turn", turn);
     await add(ws, 2, "outcome", ended("prop_1"));
     await add(ws, 3, "decision", no);
-    const asked: string[] = [];
-    const changed = { orderNumber: 1007, lines: ["It was refunded."] };
-    const open = () =>
-      openJournal(ws, "case1", async (id) => {
+    const asked: (string | null)[] = [];
+    const compared = { orderNumber: 1007, lines: ["It was refunded."] };
+    const open = async () => {
+      const j = await openJournal(ws, "case1", async (id) => {
         asked.push(id);
-        return changed;
+        return id ? compared : null;
       });
-    for (const _ of ["recorded now", "handed back"]) {
-      const j = await open();
       await j.next("model_turn", never);
-      expect(await j.heard()).toMatchObject({ changed });
+      return j;
+    };
+    for (const _ of ["recorded now", "handed back"]) {
+      expect(await (await open()).heard()).toMatchObject({ compared });
       expect(asked).toEqual(["prop_1"]);
     }
     // The round after it broke, or ended without a draft.
     await add(ws, 5, "decision", no);
     let j = await open();
-    await j.next("model_turn", never);
     await j.heard();
-    expect(await j.heard()).not.toHaveProperty("changed");
+    expect(await j.heard()).toMatchObject({ compared: null });
     await add(ws, 7, "outcome", ended(null));
     await add(ws, 8, "decision", no);
     j = await open();
-    await j.next("model_turn", never);
     await j.heard();
     await j.heard();
-    expect(await j.heard()).not.toHaveProperty("changed");
-    expect(asked).toEqual(["prop_1"]);
+    expect(await j.heard()).toMatchObject({ compared: null });
+    expect(asked).toEqual(["prop_1", null, null]);
   });
 
   test("an outcome recorded now finishes the run", async () => {

@@ -8,7 +8,7 @@ import type { Member } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
 import { asks, caseEvents, cases } from "@/db/schema";
 import { answerAsk, startCase } from "@/flows/start";
-import { crew, drafts } from "../helpers/crew";
+import { crew, drafts, looks } from "../helpers/crew";
 import { bareWorkspace, owner } from "../helpers/db";
 import { book, booked, onTeam } from "../helpers/model-server";
 import { amount, plain } from "../helpers/shopify";
@@ -82,7 +82,7 @@ async function store() {
   const { admin, it } = await shopify.ready();
   const order = plain();
   it.orders = [order];
-  return { admin, order };
+  return { admin, order, it };
 }
 const USED_UP = {
   rule: "no_allowance",
@@ -163,21 +163,31 @@ test("a limit in the middle of a case is met once, and only a person's no goes o
   expect(await t.turns()).toBe(crew().length);
 });
 
-test("staff refund before a no, and the step breaks: its next try sends the same bytes, whatever changed since", async () => {
-  const { admin, order } = await store();
+test("staff refund before a no, and the step breaks twice: each next try sends the same bytes, whatever changed since", async () => {
+  const { admin, order, it } = await store();
+  it.orders.push(plain(1008), plain(1009));
   await onTeam(admin.workspaceId);
   const total = (text: string) => {
     order.displayFinancialStatus = "PARTIALLY_REFUNDED";
     order.totalRefundedSet = amount(text);
   };
+  /** Not one to wait for, so the step comes again at once. */
+  const breaks = (text: string) => () => {
+    total(text);
+    return 400;
+  };
+  const [intake, ...draft] = crew();
+  const [supervisor, resolver, checker] = drafts();
   model.replies = [
-    ...crew(),
-    // Not one to wait for, so the step comes again at once.
-    () => {
-      total("30.00");
-      return 400;
-    },
-    ...drafts(),
+    intake,
+    ...looks([1007, 1008, 1009]),
+    ...draft,
+    breaks("30.00"),
+    ...looks([1008]),
+    supervisor,
+    resolver,
+    breaks("40.00"),
+    checker,
   ];
   const t = await ticket(admin);
   const first = await t.asked();
@@ -186,10 +196,14 @@ test("staff refund before a no, and the step breaks: its next try sends the same
   const second = await t.asked(first.id);
   expect(second.proposalId).not.toBeNull();
   // What came later is on the question.
-  expect(second.facts).toMatchObject({ refundedCents: 3000 });
-  const [broken, again, ...rest] = model.asked.slice(crew().length);
-  expect(rest).toHaveLength(2);
+  expect(second.facts).toMatchObject({ refundedCents: 4000 });
+  const [broken, again, , , , brokenCheck, check, ...rest] =
+    model.asked.slice(6);
+  expect(rest).toEqual([]);
   expect(JSON.stringify(again)).toBe(JSON.stringify(broken));
+  expect(JSON.stringify(check)).toBe(JSON.stringify(brokenCheck));
+  const mayHave = (n: number) =>
+    `Order ${n} may have changed since you read it. Read it again before you draft.`;
   expect(again.messages.slice(-2)).toEqual([
     {
       role: "user",
@@ -202,10 +216,14 @@ test("staff refund before a no, and the step breaks: its next try sends the same
     },
     {
       role: "user",
-      content:
-        "Since you read the order, this changed:\n$23.33 more was refunded.",
+      content: `Since you read order 1007, this changed:\n$23.33 more was refunded.\n\n${mayHave(1008)}\n\n${mayHave(1009)}`,
     },
   ]);
+  const sent = String(check.messages[0].content);
+  expect(sent).toContain("After the reading above: $23.33 more was refunded.");
+  expect(sent).toContain(mayHave(1009));
+  // It was read again.
+  expect(sent).not.toContain(mayHave(1008));
 });
 
 /** What the run stored of every try of a step that failed. */

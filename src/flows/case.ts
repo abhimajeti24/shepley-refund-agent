@@ -35,7 +35,7 @@ import {
 } from "@/asks/question";
 import { type CrewTurn, parse } from "@/crew/call";
 import { IntakeForm } from "@/crew/forms";
-import { type Changed, type Note, noted } from "@/crew/noted";
+import { type Compared, type Note, noted } from "@/crew/noted";
 import { CANNOT_READ, crewSignals, runCrew } from "@/crew/run";
 import { type Tx, withWorkspace } from "@/db/client";
 import {
@@ -642,14 +642,15 @@ async function sinceLastAsk(
  * What changed on the order of a draft of the crew since a person was first asked
  * about it, for the crew to hear with their no. The same draft can have been put
  * to them again since, and that question holds the order as it was by then. Null
- * when nothing changed, when no order was known, and in a sample shop.
+ * when there is no draft or no order was known, undefined in a sample shop.
  */
 async function sinceAsked(
   workspaceId: string,
-  proposalId: string,
-): Promise<Changed | null> {
+  proposalId: string | null,
+): Promise<Compared | null | undefined> {
   return withWorkspace(workspaceId, async (tx) => {
-    if (!(await storeOf(tx))) return null;
+    if (!(await storeOf(tx))) return undefined;
+    if (!proposalId) return null;
     const [first] = await tx
       .select({
         caseId: asks.caseId,
@@ -664,8 +665,8 @@ async function sinceAsked(
     if (!first) return null;
     const { caseId, facts, number } = first;
     const orderNumber = number ?? (facts as Facts).orderNumber;
+    if (orderNumber === undefined) return null;
     const changes = await changedSince(tx, caseId, facts, number);
-    if (orderNumber === undefined || !changes.length) return null;
     // Shopify names the products, and a name with a line of its own could pass
     // for another change.
     return { orderNumber, lines: changes.map(oneLine) };

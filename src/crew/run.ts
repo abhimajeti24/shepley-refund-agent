@@ -26,9 +26,10 @@ import {
   openJournal,
   RecordMismatch,
   SentBack,
+  type SinceAsked,
 } from "./journal";
 import { crewModels, EFFORT, MAX_TOKENS } from "./models";
-import { type Changed, noted, SAVED_ANSWERS } from "./noted";
+import { noted, SAVED_ANSWERS } from "./noted";
 import { promptsFor, supervisorInputs, supervisorTools } from "./prompts";
 import {
   ANSWER,
@@ -64,7 +65,6 @@ const MAX_TOOL_CALLS = 25;
 const MAX_COST_MICROS = 600_000;
 const MAX_MS = 180_000;
 const REMINDER = "Finish with draft or ask_person.";
-const CHANGED = "Since you read the order, this changed:";
 const STUCK = "I couldn't finish this one. What should happen?";
 export const CANNOT_READ = "I couldn't read this message.";
 const CACHE = { type: "ephemeral" } as const;
@@ -87,6 +87,15 @@ const askingUnder = (
   tools: supervisorTools,
   tool_choice: { type: "auto", disable_parallel_tool_use: true },
   output_config: { effort: EFFORT },
+});
+
+const mayHaveChanged = (order: number) =>
+  `Order ${order} may have changed since you read it. Read it again before you draft.`;
+/** What code says of an order, among what the workers found. */
+const ours = (claim: string, order: number): Finding => ({
+  claim,
+  sourceId: String(order),
+  quote: null,
 });
 
 /** What the workers get when Intake could not read the message. */
@@ -149,8 +158,8 @@ export async function runCrew(opts: {
   now: Date;
   client: ModelClient;
   signal?: AbortSignal;
-  /** What changed on a draft's order since a person was asked about it. */
-  sinceAsked?: (proposalId: string) => Promise<Changed | null>;
+  /** Looks what changed on a draft's order since a person was asked about it. */
+  sinceAsked?: SinceAsked;
 }): Promise<RunResult> {
   const { workspaceId, caseId, now, client } = opts;
   const limit = AbortSignal.timeout(MAX_MS);
@@ -198,6 +207,12 @@ export async function runCrew(opts: {
     result.toolCalls++;
   };
   const ordersRead = new Set<number>();
+  // Those that nobody compared at a person's no, until Records reads them again.
+  const unsure = new Set<number>();
+  const withUnsure = (list: Finding[]) => [
+    ...list,
+    ...[...unsure].map((n) => ours(mayHaveChanged(n), n)),
+  ];
   // The workers' calls pass the caps here, replayed or not, so a rerun stops
   // where the first run stopped. Their only tool calls are Records' reads.
   const w: Journal = {
@@ -206,8 +221,11 @@ export async function runCrew(opts: {
       if (kind === "tool_result") toolCall();
       const data = await j.next(kind, run);
       const { name, input, isError } = data as Partial<OrderRead>;
-      if (name === "get_order" && input && !isError)
-        ordersRead.add(input.orderNumber);
+      if (name === "get_order" && input) {
+        if (!isError) ordersRead.add(input.orderNumber);
+        // That it is there no more is news as well.
+        unsure.delete(input.orderNumber);
+      }
       return data;
     },
     beforeCall: afford,
@@ -291,20 +309,32 @@ export async function runCrew(opts: {
 
   // A person's answer goes to whatever the Supervisor left open, and the
   // round starts afresh.
-  const resume = ({ content: text, changed }: Heard) => {
+  const resume = ({ content: text, compared }: Heard) => {
     say(
       pending.length || answers.length
         ? [...answers, ...pending.map((c) => answerTo(c.id, { content: text }))]
         : text,
     );
-    if (changed) {
-      // A message of its own to the Supervisor. The others get it as a finding,
-      // after the older ones that it corrects.
-      const claim = [CHANGED, ...changed.lines].join("\n");
-      const sourceId = String(changed.orderNumber);
-      say(claim);
-      fromRecords.push({ claim, sourceId, quote: null });
-      findings.push({ claim, sourceId, quote: null });
+    if (compared !== undefined) {
+      const { orderNumber = 0, lines = [] } = compared ?? {};
+      const others = [...ordersRead].filter((n) => n !== orderNumber);
+      // A message of its own to the Supervisor. The others get findings, and a
+      // change stands after the older ones that it corrects.
+      const news = [
+        ...(lines.length
+          ? [
+              `Since you read order ${orderNumber}, this changed:\n${lines.join("\n")}`,
+            ]
+          : []),
+        ...others.map(mayHaveChanged),
+      ];
+      if (news.length) say(news.join("\n\n"));
+      const changes = lines.map((line) =>
+        ours(`After the reading above: ${line}`, orderNumber),
+      );
+      fromRecords.push(...changes);
+      findings.push(...changes);
+      for (const n of others) unsure.add(n);
     }
     pending = [];
     answers = [];
@@ -352,7 +382,14 @@ export async function runCrew(opts: {
       resolve(
         w,
         client,
-        { now, claims, requestedOutcome, findings, goal, problem },
+        {
+          now,
+          claims,
+          requestedOutcome,
+          findings: withUnsure(findings),
+          goal,
+          problem,
+        },
         signal,
         book,
       ),
@@ -381,7 +418,7 @@ export async function runCrew(opts: {
           draft: drafted,
           claims,
           requestedOutcome,
-          findings,
+          findings: withUnsure(findings),
           open: rests.open,
           personSaid,
         },
@@ -449,7 +486,7 @@ export async function runCrew(opts: {
           now,
           intent,
           requestedOutcome,
-          findings: fromRecords,
+          findings: withUnsure(fromRecords),
           goal,
           savedAnswers: JSON.parse(saved.content) as Shown[],
         };

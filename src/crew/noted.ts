@@ -1,15 +1,18 @@
 import type { WorkerResult } from "./forms";
 
-/** What changed on an order, in sentences of ours. */
-export type Changed = { orderNumber: number; lines: string[] };
+/**
+ * The order of the draft that a person said no to, and what changed on it since
+ * they were asked, in sentences of ours. No lines when nothing did.
+ */
+export type Compared = { orderNumber: number; lines: string[] };
 
 export type Note = {
   role?: string;
   name: string;
   content: string;
   isError?: boolean;
-  /** Beside a person's no. */
-  changed?: Changed;
+  /** Beside a person's no in a store. Null when there was no order to compare. */
+  compared?: Compared | null;
 };
 
 /** The name of the recorded list of saved answers that Policy was shown. */
@@ -21,7 +24,7 @@ export function noted({
   name,
   content,
   isError,
-  changed,
+  compared,
 }: Note): string[] {
   // Records' own reads of the orders: its findings cover them. The check of a
   // draft names a function, and a draft it refused has its own row. The saved
@@ -43,9 +46,9 @@ export function noted({
     if (!lines.length) lines = [`${name}: found nothing`];
   }
   // Lines of their own, or a long reason would cut them off.
-  if (changed)
+  if (compared)
     lines.push(
-      ...changed.lines.map((l) => `order ${changed.orderNumber}: ${l}`),
+      ...compared.lines.map((l) => `order ${compared.orderNumber}: ${l}`),
     );
   return lines.map((line) => line.slice(0, 500));
 }
