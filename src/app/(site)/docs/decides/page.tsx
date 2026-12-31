@@ -338,6 +338,15 @@ export default function Decides() {
                 approved it. Store credit is not tied to an item, so two cases
                 can each give some.
               </p>
+              <p>
+                In a connected store only one case at a time can have a refund
+                or a cancellation on its way for an order. A second one waits
+                until it is clear what became of the first. If that takes too
+                long, or the first one changed the order, a person is asked
+                again. After &ldquo;It didn&rsquo;t&rdquo; the other case is not
+                held up, but its question says that the first refund can still
+                turn up.
+              </p>
             </>
           ),
         },

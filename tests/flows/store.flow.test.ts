@@ -929,6 +929,79 @@ describe.concurrent("a ticket of a real store", () => {
     expect(s.it.calls).toEqual(["Sender", "OneOrder"]);
   });
 
+  test(
+    "two cases of one order are approved while an admin has stopped all runs: resumed, one is refunded and the other asked again",
+    { timeout: 200_000 },
+    async () => {
+      const order = plain();
+      const s = await store({ order, turns: crew(refund) });
+      const other = await s.in(async (tx) => {
+        const id = await openCase(tx, {
+          fromEmail: "mara@example.com",
+          subject: "Torn hat again",
+          message: "Did you get my mail? One of the hats came torn.",
+        });
+        const replay = { turns: crew(refund) };
+        await tx.update(cases).set({ replay }).where(eq(cases.id, id));
+        return id;
+      });
+      /** The questions of one case, the newest last. */
+      const asksOf = (caseId: string) =>
+        s.in((tx) =>
+          tx
+            .select()
+            .from(asks)
+            .where(eq(asks.caseId, caseId))
+            .orderBy(asks.createdAt),
+        );
+      const both = [s.caseId, other];
+      const runs = await Promise.all(
+        both.map(
+          async (id) => (await startCase(s.workspaceId, id, true)).runId,
+        ),
+      );
+      const most = { timeout: 40_000, interval: 100 };
+      for (const id of both)
+        await vi.waitFor(
+          async () => expect(await asksOf(id)).toHaveLength(1),
+          most,
+        );
+      await stopAll(s.admin, true);
+      for (const [i, id] of both.entries()) {
+        const [{ id: askId, proposalId }] = await asksOf(id);
+        expect(await s.approve(askId)).toEqual({ ok: true });
+        const token = `resume:${proposalId}`;
+        await waitForHook(getRun(runs[i]), { token });
+      }
+      await stopAll(s.admin, false);
+
+      // Whoever finds the other one at it comes again after half a minute.
+      const states = () =>
+        s.in(async (tx) =>
+          (await tx.select({ state: cases.state }).from(cases))
+            .map((c) => c.state)
+            .toSorted(),
+        );
+      await vi.waitFor(
+        async () => expect(await states()).toEqual(["closed", "waiting"]),
+        { timeout: 150_000, interval: 200 },
+      );
+      expect(order.refunds).toHaveLength(1);
+      expect(s.it.refunds).toHaveLength(1);
+      const all = await Promise.all(both.map(asksOf));
+      expect(all.map((a) => a.length).toSorted()).toEqual([1, 2]);
+      const again = all.find((a) => a.length === 2)?.[1];
+      expect(again).toMatchObject({
+        found: [
+          CHANGED,
+          "$23.33 more was refunded.",
+          "1 more of Wool hat was refunded or replaced.",
+          WHY,
+        ],
+      });
+    },
+  );
+
   test("a reply that a person wrote rests on their word, however long it was held", async () => {
     const order = plain();
     const s = await store({ order });

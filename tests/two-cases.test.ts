@@ -1,6 +1,10 @@
 import { eq } from "drizzle-orm";
+import { createElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { RetryableError } from "workflow";
+import { Desk } from "@/app/(app)/asks/keys";
+import { AskView } from "@/app/(app)/asks/screen";
 import { type Choice, changedSince, openAsk } from "@/asks/asks";
 import { askDetail } from "@/asks/queries";
 import { asks, cases, executions } from "@/db/schema";
@@ -29,6 +33,10 @@ const {
   store,
   until,
 } = await vi.hoisted(() => import("./helpers/in-store"));
+vi.mock("next/navigation", async (real) => ({
+  ...(await real<object>()),
+  useRouter: () => ({}),
+}));
 afterEach(() => {
   answers.length = 0;
 });
@@ -476,6 +484,39 @@ describe("where a person decides", () => {
       DENIED("refund"),
     ]);
     expect(await s.approve(other)).toEqual({ ok: true });
+  });
+
+  test.each([
+    ["open", OPEN("refund")],
+    ["said not to have gone out", DENIED("refund")],
+  ])("the page says it once, before the button, which is described by it: %s", async (how, line) => {
+    const s = await two();
+    const other = await s.second();
+    const one = await doubted(s);
+    if (how !== "open") await s.says(one, "take_over");
+    // The question can have it too, and then says it to whoever cannot answer.
+    const page = async (asked: Asked, role: "admin" | "viewer") => {
+      const detail = await s.detail(asked);
+      const view = await AskView({
+        detail: { ...detail, ask: { ...detail.ask, found: [line] } },
+        member: { ...s.admin, role },
+        level: 1,
+        next: null,
+      });
+      const desk = {} as { children: ReactNode };
+      return renderToStaticMarkup(createElement(Desk, desk, view))
+        .replaceAll("&#x27;", "'")
+        .replaceAll("&quot;", '"');
+    };
+    const seen = await page(other, "admin");
+    expect(seen.split(line)).toHaveLength(2);
+    expect(seen.indexOf(line)).toBeLessThan(seen.indexOf("Approve refund of"));
+    const [, id] = /id="([^"]+-first)"/.exec(seen) ?? [];
+    expect(seen).toContain(`aria-describedby="${id} `);
+    expect((await page(other, "viewer")).split(line)).toHaveLength(2);
+    // Nothing of an order is in the way of a reply.
+    const mail = await s.second(reply);
+    expect(await page(mail, "admin")).not.toContain("Look at this first:");
   });
 
   test('the question that is put after "It didn\'t" keeps the warning', async () => {
