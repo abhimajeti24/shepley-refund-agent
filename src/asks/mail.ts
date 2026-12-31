@@ -93,6 +93,7 @@ const reasons: Record<
   | "store_gone"
   | "site_stopped"
   | "ai_stopped"
+  | "no_allowance"
   | "does_not_fit"
   | "unseen_order",
   string
@@ -132,6 +133,7 @@ const reasons: Record<
   store_gone: `${product.name} can no longer read the orders in Shopify.`,
   site_stopped: `${product.name} was stopped for all shops before this went out.`,
   ai_stopped: `${product.name}'s AI was stopped when this case came to it.`,
+  no_allowance: "the shop had no AI to go on with.",
   does_not_fit: `the customer has an order of a kind ${product.name} cannot work on.`,
   unseen_order: "the message names an order that Shopify does not show.",
 };

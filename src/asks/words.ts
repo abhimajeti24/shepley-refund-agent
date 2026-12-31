@@ -50,6 +50,7 @@ export const reasonWords: Record<string, string> = {
   store_gone: "I can't read this shop's orders any more.",
   site_stopped: "I was stopped before I could carry this out.",
   ai_stopped: "I can't work on a case while my AI is stopped.",
+  no_allowance: "I can't go on without AI.",
   does_not_fit: "Some orders are of a kind I can't work on.",
   unseen_order: "I can only work on orders that Shopify shows me.",
 };

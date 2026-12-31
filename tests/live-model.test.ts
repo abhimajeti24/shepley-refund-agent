@@ -6,7 +6,6 @@ import { withWorkspace } from "@/db/client";
 import { asks, cases } from "@/db/schema";
 import { caseFlow } from "@/flows/case";
 import { env } from "@/lib/env";
-import { fails, scripted } from "./helpers/model";
 import { shop } from "./helpers/shop";
 
 // A stand-in takes the client's place, so nothing here can reach the network.
@@ -60,7 +59,6 @@ async function run(replay?: Anthropic.Message[]) {
   expect(asked).toHaveLength(1);
   return asked[0].rule;
 }
-const down = () => scripted(fails(new Error("the stand-in is down")));
 
 test("tests start with the switch off, whatever .env.local says", () =>
   expect(env.LIVE_MODEL).toBe("off"));
@@ -69,21 +67,13 @@ test.each([
   ["a key alone", "off", "made-up"],
   ["the switch alone", "on", ""],
   ["neither", "off", ""],
+  // A sample shop never gets one. Who does is in tests/who.test.ts.
+  ["the switch and a key", "on", "made-up"],
 ] as const)("%s makes no client: a person is asked", async (_, live, key) => {
   env.LIVE_MODEL = live;
   vi.stubEnv("ANTHROPIC_API_KEY", key);
   expect(await run()).toBe("model_unavailable");
   expect(made).not.toHaveBeenCalled();
-});
-
-test("the switch and a key: the model is asked", async () => {
-  env.LIVE_MODEL = "on";
-  vi.stubEnv("ANTHROPIC_API_KEY", "made-up");
-  const client = down();
-  made.mockReturnValue(client);
-  expect(await run()).toBe("broken");
-  expect(made).toHaveBeenCalledTimes(1);
-  expect(JSON.stringify(client.requests)).toContain("Please help.");
 });
 
 test("a recording never makes a client, whatever the switch says", async () => {

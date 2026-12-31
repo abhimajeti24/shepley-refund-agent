@@ -1,7 +1,7 @@
 // The switch for every shop with a store of its own. While it is on, nothing of
 // them goes out, nobody there can approve anything, and no case of any shop goes
-// to a model. What an agent has begun, it finishes. It works at once, without a
-// deployment.
+// to a model. An agent at work is stopped at its next call to the model, and a
+// person gets the case. It works at once, without a deployment.
 //   pnpm stop            stops them
 //   pnpm stop --off      lets them go on
 //   pnpm stop --status   says which

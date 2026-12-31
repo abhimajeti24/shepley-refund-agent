@@ -35,7 +35,7 @@ const schema = z
     MAIL_FILE: z.string().min(1).optional(),
     RESEND_API_KEY: z.string().min(1).optional(),
     MAIL_FROM: z.string().min(1).optional(),
-    /** Whether a case without a recording may ask the model, which costs money. */
+    /** Whether a paying shop's cases may ask the model, which costs money. */
     LIVE_MODEL: z.enum(["off", "on"]).default("off"),
     /** The two keys may stand alone, for the refund tests. Plans need all four. */
     RAZORPAY_KEY_ID: setting,
@@ -107,6 +107,13 @@ const schema = z
       refuse("REVIEW_LOGIN", "must be 64 hex digits");
 
     if (e.VERCEL_ENV === "production") {
+      // Whoever pays with a test card would have the model for nothing.
+      if (
+        e.LIVE_MODEL === "on" &&
+        e.RAZORPAY_KEY_ID &&
+        isTestKey(e.RAZORPAY_KEY_ID)
+      )
+        refuse("LIVE_MODEL", "must be off while payments are a test");
       for (const name of [
         "CONTACT_NAME",
         "CONTACT_EMAIL",

@@ -1085,6 +1085,7 @@ describe("anything can be approved in a store, and only by a person", () => {
     "shopify_down",
     "site_stopped",
     "ai_stopped",
+    "no_allowance",
   ])("%s: a no with a reason tries again", async (rule) => {
     const s = await store();
     const { id } = await s.in((tx) =>
@@ -1235,6 +1236,7 @@ describe("why a question was asked, in the history of its case", () => {
           ["store_gone", 1],
           ["site_stopped", 1],
           ["ai_stopped", 1],
+          ["no_allowance", 1],
           ["unable", 1],
         ],
         -1,
@@ -1245,6 +1247,7 @@ describe("why a question was asked, in the history of its case", () => {
       "Asked: Shopify no longer lets it in",
       "Asked: Shepley was stopped for all shops",
       "Asked: Shepley's AI was stopped",
+      "Asked: the shop had no AI to go on with",
       "Asked: the shop couldn't carry it out",
     ]);
   });
@@ -1794,6 +1797,7 @@ describe("the page of a question", () => {
       "store_gone",
       "site_stopped",
       "ai_stopped",
+      "no_allowance",
       "does_not_fit",
       "unseen_order",
     ])

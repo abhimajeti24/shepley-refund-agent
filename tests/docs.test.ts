@@ -222,7 +222,7 @@ describe("the API page", () => {
     expect(said).toBeGreaterThan(0);
     expect(said).toBeLessThan(html["/docs/api"].indexOf("<pre"));
     // The code still does so without one, and in these words.
-    expect(readFileSync("src/flows/case.ts", "utf8")).toContain(
+    expect(readFileSync("src/agent/who.ts", "utf8")).toContain(
       `question: "${caseExamples.waiting.question?.text}"`,
     );
   });

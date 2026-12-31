@@ -1,4 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import {
   and,
   count,
@@ -11,13 +11,10 @@ import {
 } from "drizzle-orm";
 import { createHook, getStepMetadata, sleep } from "workflow";
 import { wasUndone } from "@/agent/cases";
-import {
-  type ModelClient,
-  RecordingOver,
-  replayClient,
-  runCase,
-} from "@/agent/run";
+import { NoAllowance } from "@/agent/metered";
+import { RecordingOver, replayClient, runCase } from "@/agent/run";
 import type { Ask } from "@/agent/tools";
+import { heldBack, modelFor, type NoModel } from "@/agent/who";
 import {
   changedSince,
   type Facts,
@@ -51,7 +48,6 @@ import {
   shopOrders,
 } from "@/db/schema";
 import { gate, UNREAD, warning } from "@/gate/gate";
-import { env } from "@/lib/env";
 import { logError } from "@/lib/log";
 import { recordUses } from "@/memory/answers";
 import type { CaseState } from "@/shop/actions";
@@ -67,7 +63,6 @@ import {
   sentOf,
   unsettled,
 } from "@/shop/sent";
-import { siteStopped } from "@/shop/site-stop";
 import { stopped } from "@/shop/stop";
 import { storeOf } from "@/shop/store";
 import { tryCopy } from "@/shopify/copy";
@@ -309,36 +304,12 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
       .where(
         and(eq(caseEvents.caseId, caseId), eq(caseEvents.kind, "model_turn")),
       );
-    return { ...c, turns, stopped: await siteStopped(tx) };
+    return { ...c, turns };
   });
-  const live = env.LIVE_MODEL === "on" && process.env.ANTHROPIC_API_KEY;
-  let client: ModelClient;
-  if (found.replay)
-    client = replayClient(
-      found.replay.turns.slice(found.turns) as Anthropic.Message[],
-    );
-  // Anyone can send a ticket, so having a key is not enough to spend with it.
-  // Stopped in a sample shop too: every call to a real model costs money.
-  // ponytail: looked at before the first call only. A case that is at work when
-  // the stop comes makes the rest of its calls, for up to the three minutes that
-  // a run may take. To cut it off, look again before each one.
-  else if (live && !found.stopped) client = new Anthropic();
-  else {
-    const nobody = { proposalId: null, found: [], wouldDo: "" };
-    // Two rules, as only the stop ends: a no brings the case back to the crew.
-    // It can be read days later, so it says how it was.
-    const ask = live
-      ? {
-          rule: "ai_stopped",
-          question:
-            "Shepley's AI was stopped when this case came to it, so this one is yours.",
-        }
-      : {
-          rule: "model_unavailable",
-          question: "No model is connected here, so this one is yours.",
-        };
-    return { ask: { ...nobody, ...ask } };
-  }
+  const client = found.replay
+    ? replayClient(found.replay.turns.slice(found.turns) as Anthropic.Message[])
+    : await modelFor(workspaceId);
+  if ("rule" in client) return noModel(workspaceId, caseId, client);
   const opts = {
     workspaceId,
     caseId,
@@ -354,7 +325,11 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
       ? await runCase({ ...opts, model: MODEL, effort: EFFORT })
       : await runCrew(opts);
   } catch (e) {
-    // Not a fault to retry: there is nothing more to play, so a person has it.
+    // Not a fault to retry, or the case would run against the limit again and
+    // again. A person has it, and only their no brings it back.
+    if (e instanceof NoAllowance)
+      return noModel(workspaceId, caseId, heldBack[e.why]);
+    // Nor is this: there is nothing more to play.
     if (!found.replay || !(e instanceof RecordingOver)) throw e;
     return {
       ask: {
@@ -383,6 +358,32 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
 }
 agentStep.maxRetries = TRIES_AGAIN;
 
+/** No model works on it, or none goes on: a person has it, with what was found. */
+const noModel = async (
+  workspaceId: string,
+  caseId: string,
+  why: NoModel,
+): Promise<Next> => ({
+  ask: {
+    ...why,
+    proposalId: null,
+    found: await withWorkspace(workspaceId, (tx) => foundSoFar(tx, caseId)),
+    wouldDo: "",
+  },
+});
+
+/** What the crew found on a case, also in a round that has not ended. */
+async function foundSoFar(tx: Tx, caseId: string): Promise<string[]> {
+  const notes = await tx
+    .select({ data: caseEvents.data })
+    .from(caseEvents)
+    .where(
+      and(eq(caseEvents.caseId, caseId), eq(caseEvents.kind, "tool_result")),
+    )
+    .orderBy(caseEvents.seq);
+  return notes.flatMap(({ data }) => noted(data as Note));
+}
+
 /**
  * The new ask keeps the order as it is now, so what changed since a person was
  * last asked about this proposal is said here or never. Where nobody was, it
@@ -399,13 +400,7 @@ async function brokenStep(
 ): Promise<Question> {
   "use step";
   return withWorkspace(workspaceId, async (tx) => {
-    const notes = await tx
-      .select({ data: caseEvents.data })
-      .from(caseEvents)
-      .where(
-        and(eq(caseEvents.caseId, caseId), eq(caseEvents.kind, "tool_result")),
-      )
-      .orderBy(caseEvents.seq);
+    const notes = await foundSoFar(tx, caseId);
     const [p] = proposalId
       ? await tx.select().from(proposals).where(eq(proposals.id, proposalId))
       : [];
@@ -440,7 +435,7 @@ async function brokenStep(
       found: [
         ...(byStaff ? [SAID_DONE] : []),
         ...(changes.length ? [orderChanged, ...changes] : []),
-        ...notes.flatMap(({ data }) => noted(data as Note)),
+        ...notes,
       ],
       wouldDo: p ? inWords(p, store) : "",
     };

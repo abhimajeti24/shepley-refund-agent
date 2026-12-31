@@ -31,6 +31,7 @@ import { orderBehind } from "@/shopify/seen";
 import { broken } from "./helpers/addresses";
 import { bareWorkspace, owner } from "./helpers/db";
 import { fails, scripted } from "./helpers/model";
+import { onTeam } from "./helpers/model-server";
 import { ownDatabase } from "./helpers/own-database";
 import { shop as sampleShop } from "./helpers/shop";
 import { orderAtShopify } from "./helpers/shopify";
@@ -41,6 +42,8 @@ import { orderAtShopify } from "./helpers/shopify";
 const { own, shopify } = await vi.hoisted(async () => {
   const own = await (await import("./helpers/own-database")).ownDatabase();
   Object.assign(process.env, own.urls);
+  const { payments } = await import("./helpers/model-server");
+  Object.assign(process.env, payments);
   const { startShopify } = await import("./helpers/shopify");
   return { own, shopify: await startShopify() };
 });
@@ -471,13 +474,15 @@ describe("a run, while the site is stopped", () => {
     const client = scripted(fails(new Error("the stand-in is down")));
     made.mockReturnValue(client);
   };
+  const paying = async () => {
+    const s = await store();
+    await onTeam(s.workspaceId);
+    return s;
+  };
 
-  test.each([
-    ["a store", store],
-    ["a sample shop", sample],
-  ])("no model is asked in %s, and a person has the case", async (_, open) => {
+  test("no model is asked in a store, and a person has the case", async () => {
     live();
-    const s = await open();
+    const s = await paying();
     await stop();
     expect(await caseFlow(s.workspaceId, s.caseId)).toBe("taken_over");
     expect(made).not.toHaveBeenCalled();
@@ -489,12 +494,16 @@ describe("a run, while the site is stopped", () => {
     });
     // The switch alone made the difference.
     await goOn();
-    const t = await open();
+    const t = await paying();
     expect(await caseFlow(t.workspaceId, t.caseId)).toBe("taken_over");
     expect(made).toHaveBeenCalledTimes(1);
   });
 
-  test("where no model is connected it says that, as before", async () => {
+  test.each([
+    ["off", () => {}],
+    ["on", live],
+  ])("a sample shop has no model anyway and says that, with the switch %s", async (_, turned) => {
+    turned();
     const s = await sample();
     await stop();
     await caseFlow(s.workspaceId, s.caseId);
@@ -502,6 +511,7 @@ describe("a run, while the site is stopped", () => {
       rule: "model_unavailable",
       question: "No model is connected here, so this one is yours.",
     });
+    expect(made).not.toHaveBeenCalled();
   });
 
   test("why is said in words that hold during the stop and after it, on the page, in the mail and in the history", async () => {

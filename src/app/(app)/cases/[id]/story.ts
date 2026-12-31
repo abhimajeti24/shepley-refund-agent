@@ -85,6 +85,7 @@ export const askedAbout: Record<string, string> = {
   store_gone: "Shopify no longer lets it in",
   site_stopped: "Shepley was stopped for all shops",
   ai_stopped: "Shepley's AI was stopped",
+  no_allowance: "the shop had no AI to go on with",
   does_not_fit: "an order it can't work on",
   unseen_order: "an order it can't see",
   checker: "the checker still disagrees",
@@ -103,6 +104,7 @@ const ownReason = [
   "store_gone",
   "site_stopped",
   "ai_stopped",
+  "no_allowance",
 ];
 
 /** What a proposal did, once the shop or its staff carried it out. */

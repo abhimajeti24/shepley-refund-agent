@@ -141,6 +141,16 @@ const keys = {
   RAZORPAY_KEY_ID: "rzp_test_MadeUp",
   RAZORPAY_KEY_SECRET: "made-up-secret",
 };
+test("in production no model works while payments are a test", () => {
+  const on = { ...live, LIVE_MODEL: "on" };
+  expect(() => loadEnv({ ...on, ...keys })).toThrow(
+    "LIVE_MODEL: must be off while payments are a test",
+  );
+  expect(loadEnv({ ...live, ...keys }).LIVE_MODEL).toBe("off");
+  // Without a key nobody can pay, so nobody gets one: tests/who.test.ts.
+  expect(loadEnv(on).LIVE_MODEL).toBe("on");
+  expect(loadEnv({ ...ok, ...keys, LIVE_MODEL: "on" }).LIVE_MODEL).toBe("on");
+});
 const plan = {
   RAZORPAY_WEBHOOK_SECRET: "w".repeat(32),
   RAZORPAY_TEAM_PLAN: "plan_MadeUp",
