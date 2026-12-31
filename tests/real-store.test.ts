@@ -601,6 +601,14 @@ describe("the two steps that write", () => {
     );
     it.on.Refund = ["lost"];
     expect(await why()).toBe(`The connection to Shopify failed. ${LOOK}`);
+    // The same request again, and nobody knows what became of that one.
+    for (const gone of ["lost", "unheard"] as const) {
+      it.orders = [orderAtShopify(1007), unsent(1008)];
+      it.on.Refund = ["yes", gone];
+      expect(await why()).toBe(
+        "The connection to Shopify failed. Order 1007 has one item refunded, and a second one may be refunded now. Look at it in Shopify.",
+      );
+    }
     expect(it.cancels).toEqual([]);
     it.orders = [orderAtShopify(1007), unsent(1008)];
     it.on = { Cancel: ["refused"] };

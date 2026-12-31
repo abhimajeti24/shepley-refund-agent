@@ -71,11 +71,19 @@ export default function Privacy() {
         </p>
         <p>
           Once a person has approved it, {product.name} refunds or cancels an
-          order in Shopify. It sends the number of the order at Shopify and a
-          note, and for a refund also the items, the amount and the payment it
-          goes back to. The note is the name {product.name} and a random number
-          of ours, and says nothing about the customer. It stays in Shopify.
-          Shopify is told not to write to the customer about it.
+          order in Shopify. For both it sends the number of the order at Shopify
+          and a note. For a refund it also sends the items and how many of each,
+          the amount, the payment it goes back to with the name of its provider,
+          that nothing goes back into stock, and a key, so that a repeated
+          request counts once. The key is the random number and the time. For a
+          cancellation it also sends that the customer asked for it, that the
+          items go back into stock, and that the money goes back to the payment.
+        </p>
+        <p>
+          The note is the name {product.name} and a random number of ours, and
+          says nothing about the customer. The note stays in Shopify, and so
+          does the reason that the customer asked for a cancellation. Shopify is
+          told not to write to the customer about it.
         </p>
         <p>
           Everyone who works in the shop&rsquo;s workspace can read this, and so

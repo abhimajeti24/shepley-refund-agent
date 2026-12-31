@@ -181,6 +181,7 @@ export async function tryWrites(
     );
   }
   if (notDone) throw fail(notDone);
+  left = `Order ${first.number} has one item refunded, and a second one may be refunded now. Look at it in Shopify.`;
   const again = await request();
   const count = (await refunds()).length;
   const has = `${count} ${count === 1 ? "refund" : "refunds"}`;

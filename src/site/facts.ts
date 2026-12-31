@@ -166,7 +166,7 @@ export const storePromises: Promised = [
     test: "a person approves everything, a reply too",
   },
   {
-    text: "A refund that a person approved is made once in Shopify, also when Shopify’s answer never arrives.",
+    text: "A refund that a person approved is made at most once in Shopify, also when Shopify’s answer never arrives.",
     file: "tests/shopify-act.test.ts",
     test: "the answer to a refund is lost, and the step runs again: one refund",
   },

@@ -75,7 +75,7 @@ export default function Security() {
                 <li>
                   Whoever takes over the session of someone who may approve can
                   have that shop&rsquo;s orders refunded, each up to what was
-                  paid for it.
+                  paid for it, and those that were not sent yet cancelled.
                 </li>
                 <li>
                   It cannot always tell whether a refund or a cancellation went

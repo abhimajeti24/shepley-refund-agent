@@ -206,6 +206,8 @@ describe("docs/THREAT-MODEL.md on a connected store", () => {
       "Where it is not clear which order that is, nothing is compared",
       "what was sent before that is looked up and not sent again",
       "can refund or cancel orders in that store itself",
+      "cancel every order that was not sent yet, so that its parcel stays in the shop",
+      "If it does not answer, their word counts without a look",
       "A frozen or locked store counts as connected",
       `after ${KEPT.removedHours} hours in place of ${KEPT.lostDays} days`,
     ])

@@ -725,8 +725,9 @@ describe("a shop with a store of its own", () => {
       "Shepley does nothing alone in a connected store. It cannot give store credit, send a replacement or make a return label there. Staff do that in Shopify.",
     );
     for (const said of [
+      "A refund that a person approved is made at most once in Shopify",
       "It cannot always tell whether a refund or a cancellation went out. Then it asks a person, and takes their word unless Shopify shows otherwise.",
-      "Whoever takes over the session of someone who may approve can have that shop's orders refunded, each up to what was paid for it.",
+      "Whoever takes over the session of someone who may approve can have that shop's orders refunded, each up to what was paid for it, and those that were not sent yet cancelled.",
     ])
       expect(page("/docs/security")).toContain(said);
   });
