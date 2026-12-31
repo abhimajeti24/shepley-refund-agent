@@ -7,6 +7,7 @@ import {
   integer,
   jsonb,
   pgSchema,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -118,6 +119,24 @@ export const member = auth.table(
     uniqueIndex("member_one_workspace").on(t.userId),
     check("member_role", sql`${t.role} in ('viewer', 'approver', 'admin')`),
   ],
+);
+
+/**
+ * Who worked in the workspace of a store and is gone, with their account. What
+ * they decided holds only their id, and the shop has to know who approved a
+ * refund. It goes with the workspace.
+ */
+export const former = auth.table(
+  "former",
+  {
+    organizationId: organizationId(),
+    /** Of an account that is deleted, so it leads to nothing. */
+    userId: text("user_id").notNull(),
+    name: text("name").notNull(),
+    email: text("email").notNull(),
+    leftAt: at("left_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.userId] })],
 );
 
 export const invitation = auth.table(

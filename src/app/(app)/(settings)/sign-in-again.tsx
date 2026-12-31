@@ -10,6 +10,7 @@ const toDo = {
   policy: `change ${named.policy}`,
   keys: "make a key",
   account: "delete it",
+  people: "remove somebody",
   plan: "change the plan",
   shop: "connect the store",
 };

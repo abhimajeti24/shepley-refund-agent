@@ -17,7 +17,7 @@ import { invitedFor, openStore } from "@/auth/store-invite";
 import { authTransaction, withWorkspace } from "@/db/client";
 import { cases, shopOrders } from "@/db/schema";
 import { comesNext, startSampleCase } from "@/flows/start";
-import { leave } from "@/leaving/close";
+import { leave, leaveAlone } from "@/leaving/close";
 import { seedSampleShop } from "@/shop/seed";
 import { storeOf } from "@/shop/store";
 import { seedAnswer } from "../evals/fixture";
@@ -283,7 +283,10 @@ describe("opening the workspace of a store", () => {
 });
 
 describe("a role that was lowered stays lowered", () => {
-  /** Two admins of one store. The first has made the second a viewer. */
+  /**
+   * Two admins of one store. The second was made a viewer: by the site's owner,
+   * as the first cannot do that here.
+   */
   async function lowered() {
     const [store, first, email] = [newStore(), newEmail(), newEmail("mara")];
     const [admin, headers] = await Promise.all(
@@ -304,7 +307,10 @@ describe("a role that was lowered stays lowered", () => {
       { memberId: rows[0].member, role: "viewer", organizationId: ws },
       admin,
     );
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(404);
+    await owner.query("update auth.member set role = 'viewer' where id = $1", [
+      rows[0].member,
+    ]);
     return { store, ws, email, id: rows[0].id, headers };
   }
 
@@ -331,11 +337,10 @@ describe("a role that was lowered stays lowered", () => {
     expect((await workspacesOf(store))[0].people).not.toHaveProperty(id);
   });
 
-  // On its Account page a viewer cannot delete theirs, so they ask for it.
   test("nor with a new account for the same address", async () => {
     const { store, ws, id, email } = await lowered();
     expect(await leave(id, ws)).toBe("forbidden");
-    await owner.query(`delete from auth."user" where id = $1`, [id]);
+    expect(await leaveAlone(id)).toBe("ok");
     expect(await mayGetLink(email)).toBe(false);
     asking = await signIn(email);
     expect(await press()).toBe("");

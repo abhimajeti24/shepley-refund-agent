@@ -1,5 +1,14 @@
 // What the settings that a shop saves in versions have in common.
 
+import type { Role } from "@/auth/roles";
+
+/** What someone is in a workspace. */
+export const roleWords: Record<Role, string> = {
+  viewer: "Viewer",
+  approver: "Approver",
+  admin: "Admin",
+};
+
 /** Each as a sentence names it. */
 export const named = { limits: "limits", policy: "the policy" } as const;
 /** Also the name of its page. */

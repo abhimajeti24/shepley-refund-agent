@@ -3,9 +3,12 @@ import { and, asc, eq, lt, ne, notInArray, sql } from "drizzle-orm";
 import { createHook, RetryableError, sleep } from "workflow";
 import { deleteRuns, getHookByToken, getRun, start } from "workflow/api";
 import { HookNotFoundError } from "workflow/errors";
+import type { Member } from "@/auth/guard";
+import { hasRole } from "@/auth/roles";
 import { billing, ENDED } from "@/billing/razorpay";
 import {
   closing,
+  former,
   invitation,
   invite,
   member,
@@ -22,7 +25,7 @@ import {
   type Tx,
   withWorkspace,
 } from "@/db/client";
-import { asks, cases, proposals } from "@/db/schema";
+import { asks, cases, proposals, stores } from "@/db/schema";
 import { wake } from "@/flows/wake";
 import { guestLimits } from "@/guest/limits";
 import { paymentsAre } from "@/lib/env";
@@ -86,6 +89,58 @@ export async function leave(
       (e) => logError("finishing a deletion", e),
     );
   return "left";
+}
+
+/**
+ * An admin takes somebody out of the workspace of a store. Their account goes
+ * too: nobody is in two workspaces, a unique index holds that. "gone" also for
+ * whoever is in another one, whose rows are not even locked.
+ */
+export async function removeMember(
+  by: Member,
+  userId: string,
+): Promise<"ok" | "forbidden" | "last_admin" | "gone"> {
+  "use step";
+  if (!hasRole(by.role, "admin")) return "forbidden";
+  return oncePastDeadlock(() =>
+    authTransaction(async (tx) => {
+      const there = await tx
+        .select({ id: member.id })
+        .from(member)
+        .where(
+          and(
+            eq(member.organizationId, by.workspaceId),
+            eq(member.userId, userId),
+          ),
+        );
+      const person = there.length ? await lockPerson(tx, userId) : undefined;
+      return person ? takeOut(tx, person, by.workspaceId, by.userId) : "gone";
+    }),
+  );
+}
+
+/**
+ * Someone deletes their account, and the workspace of the store stays with all
+ * that is in it. "ok" also when they were gone before.
+ */
+export async function leaveAlone(userId: string): Promise<"ok" | "last_admin"> {
+  "use step";
+  return oncePastDeadlock(() =>
+    authTransaction(async (tx) => {
+      const person = await lockPerson(tx, userId);
+      if (!person) return "ok";
+      const [theirs] = await tx
+        .select({ shop: member.organizationId })
+        .from(member)
+        .where(eq(member.userId, userId));
+      const done = theirs ? await takeOut(tx, person, theirs.shop) : "gone";
+      if (done === "forbidden") throw new Error("leaveAlone: no store");
+      if (done === "last_admin") return done;
+      // The workspace went first, or they never had one.
+      if (done === "gone") await deleteAccount(tx, person);
+      return "ok";
+    }),
+  );
 }
 
 /**
@@ -267,7 +322,12 @@ const oncePastDeadlock = <T>(fn: () => Promise<T>) =>
 /** Two at once wait for each other here, and the second finds nobody. */
 const lockPerson = async (tx: AuthTx, userId: string) => {
   const [found] = await tx
-    .select({ id: user.id, email: user.email, guest: user.guest })
+    .select({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      guest: user.guest,
+    })
     .from(user)
     .where(eq(user.id, userId))
     .for("update");
@@ -283,6 +343,47 @@ const lockShop = async (tx: AuthTx, shop: string) => {
     .for("update");
   return found.length > 0;
 };
+
+/**
+ * Deletes the account of someone in this shop, whose own row is locked. The
+ * shop's row comes next, as wherever a shop is deleted, and lets one do this at a
+ * time. So who is in and who is an admin is read behind that wait, and stays so.
+ */
+async function takeOut(
+  tx: AuthTx,
+  person: { id: string; name: string; email: string },
+  shop: string,
+  /** Who asks for it, unless it is their own account. */
+  by?: string,
+): Promise<"ok" | "forbidden" | "last_admin" | "gone"> {
+  await lockShop(tx, shop);
+  const people = await tx
+    .select({ userId: member.userId, role: member.role })
+    .from(member)
+    .where(eq(member.organizationId, shop))
+    .orderBy(asc(member.id))
+    .for("update");
+  const roleOf = (id: string) => people.find((p) => p.userId === id)?.role;
+  if (by !== undefined && roleOf(by) !== "admin") return "forbidden";
+  const role = roleOf(person.id);
+  if (!role) return "gone";
+  // A sample shop has one person, and keeps no names.
+  const store = await tx
+    .select({ id: stores.workspaceId })
+    .from(stores)
+    .where(eq(stores.workspaceId, shop));
+  if (!store.length) return "forbidden";
+  if (role === "admin" && people.filter((p) => p.role === role).length === 1)
+    return "last_admin";
+  await tx.insert(former).values({
+    organizationId: shop,
+    userId: person.id,
+    name: person.name,
+    email: person.email,
+  });
+  await deleteAccount(tx, person);
+  return "ok";
+}
 
 const deleteGuest = (userId: string) =>
   authTransaction(async (tx) => {
@@ -368,6 +469,24 @@ async function deleteAll(
       .where(eq(session.activeOrganizationId, shop));
     await tx.delete(organization).where(eq(organization.id, shop));
   }
+  await deleteAccount(tx, person);
+  if (leavesTest) testLeft();
+  if (!hooks.length && !runIds.length && !toCancel) return false;
+  await tx.insert(closing).values({
+    id,
+    hooks,
+    runIds,
+    subscriptionId: toCancel?.id,
+    subscriptionLive: toCancel?.live,
+  });
+  return true;
+}
+
+/** Deletes this person, whose row is locked, and every way in that they had. */
+async function deleteAccount(
+  tx: AuthTx,
+  person: { id: string; email: string },
+): Promise<void> {
   // No foreign key leads to these. A sign-in link holds the address as it was
   // typed, and a passkey that was begun holds the id. Compared with the quotes
   // around it, so that a@x.com does not take aa@x.com with it.
@@ -381,16 +500,6 @@ async function deleteAll(
     .where(eq(sql`lower(${invitation.email})`, person.email.toLowerCase()));
   await tx.delete(invite).where(eq(invite.email, person.email.toLowerCase()));
   await tx.delete(user).where(eq(user.id, person.id));
-  if (leavesTest) testLeft();
-  if (!hooks.length && !runIds.length && !toCancel) return false;
-  await tx.insert(closing).values({
-    id,
-    hooks,
-    runIds,
-    subscriptionId: toCancel?.id,
-    subscriptionLive: toCancel?.live,
-  });
-  return true;
 }
 
 /**

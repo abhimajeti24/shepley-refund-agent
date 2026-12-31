@@ -1,7 +1,4 @@
-import { execFile } from "node:child_process";
 import { randomInt, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { promisify } from "node:util";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { crewModels, type Role } from "../src/crew/models";
 import type { Proposal } from "../src/shop/actions";
@@ -10,9 +7,13 @@ import {
   answers,
   askedFor,
   blankedCase,
+  colleague,
   copiedEarlier,
+  emailOf,
   expect,
-  newEmail,
+  invite,
+  invited,
+  newStore,
   signedInADayAgo,
   signInAsNewPerson,
   tabTo,
@@ -27,14 +28,6 @@ import {
   type Told,
 } from "./shopify-stand-in";
 
-/** Runs `pnpm invite` with these words, without pnpm. */
-async function invite(...words: string[]) {
-  const { scripts } = JSON.parse(await readFile("package.json", "utf8"));
-  const [, ...given] = scripts.invite.split(" ");
-  await promisify(execFile)(process.execPath, [...given, ...words]);
-}
-/** One store has one workspace, and each test needs its own. This one has no app. */
-const newStore = () => `example-store-${randomUUID()}.myshopify.com`;
 /** Asks or tells the stand-in for Shopify. */
 async function shopify(path: string, told: Partial<Told> = {}) {
   const res = await fetch(`${process.env.SHOPIFY_API}/${path}`, {
@@ -46,13 +39,6 @@ async function shopify(path: string, told: Partial<Told> = {}) {
 /** One that has an app, and that no other test uses. */
 const storeWithApp = async (): Promise<string> =>
   (await shopify("free")).address;
-/** Someone signed in who is invited for a store of their own, on the welcome screen. */
-async function invited(page: Page, role = "admin", store = newStore()) {
-  const email = newEmail();
-  await invite(email, "--store", store, "--role", role);
-  await signInAsNewPerson(page, email);
-  return { email, store };
-}
 const main = (page: Page) => page.getByRole("main");
 
 test.describe("on a phone, by keyboard alone", () => {
@@ -684,6 +670,32 @@ test("a yes to a typed ticket leads to its case, until it is taken back or anoth
   await page.goto(first);
   await expect(main(page)).toContainText("Taken over");
   await expect(button(page, "Copy reply")).toHaveCount(0);
+});
+
+test("an approver who is removed while their page is open can approve nothing on it", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const { email } = await atForm(page);
+  const opened = await openCase(page);
+  const other = await colleague(browser, email, "approver");
+  await other.goto("/asks");
+  await button(other, "Finish it yourself").click({ timeout: 30_000 });
+  await field(other, "Reply").fill("A new hat is on its way.");
+
+  await page.goto("/people");
+  await button(page, `Remove ${await emailOf(other)}`).click();
+  await button(page, "Remove them").click();
+  await expect(main(page)).toContainText("is removed.");
+  await button(other, "Approve reply").click();
+  await expect(other).toHaveURL(/\/sign-in(\?|$)/);
+  await other.goto(opened);
+  await expect(other).toHaveURL(/\/sign-in\?next=/);
+  await other.context().close();
+  // It still waits, for somebody who works there.
+  await page.goto("/asks");
+  await expect(button(page, "Finish it yourself")).toBeVisible();
 });
 
 test("the reply is there to copy once it has gone through, and a browser that refuses says so", async ({

@@ -378,6 +378,25 @@ export async function underVersions(
   expect(rowCount).toBe(1);
 }
 
+/** Runs `pnpm invite` with these words, without pnpm. */
+export async function invite(...words: string[]) {
+  const { scripts } = JSON.parse(await readFile("package.json", "utf8"));
+  const [, ...given] = scripts.invite.split(" ");
+  await promisify(execFile)(process.execPath, [...given, ...words]);
+}
+/** One store has one workspace, and each test needs its own. This one has no app. */
+export const newStore = () => `example-store-${randomUUID()}.myshopify.com`;
+/** Someone signed in who is invited for a store of their own, on the welcome screen. */
+export async function invited(page: Page, role = "admin", store = newStore()) {
+  const email = newEmail();
+  await invite(email, "--store", store, "--role", role);
+  await signInAsNewPerson(page, email);
+  return { email, store };
+}
+/** The address of whoever is signed in there. */
+export const emailOf = async (page: Page): Promise<string> =>
+  (await (await page.request.get("/api/auth/get-session")).json()).user.email;
+
 /** Someone else, signed in from their own address, added to `owner`'s shop. */
 export async function colleague(browser: Browser, owner: string, role: string) {
   const context = await browser.newContext({

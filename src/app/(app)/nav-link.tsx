@@ -15,6 +15,7 @@ export function NavLink({
     | "/answers"
     | "/shop"
     | "/account"
+    | "/people"
     | "/limits"
     | "/policy"
     | "/keys"

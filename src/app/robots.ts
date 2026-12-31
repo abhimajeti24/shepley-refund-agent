@@ -11,6 +11,7 @@ export default function robots(): MetadataRoute.Robots {
         "/answers",
         "/shop",
         "/account",
+        "/people",
         "/limits",
         "/policy",
         "/keys",

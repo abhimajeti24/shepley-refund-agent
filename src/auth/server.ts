@@ -54,11 +54,16 @@ export const auth = betterAuth({
   // they are given, so an admin could tell by the time they take who has an
   // account. The third would let someone whose role was lowered leave, and come
   // back with a better one if they hold a second invitation that was never used.
+  // With the fourth two admins could make each other viewers at the same moment,
+  // and the shop had none. The last one deletes a workspace, and leaves its runs
+  // and its subscription at Razorpay going: src/leaving/close.ts ends both.
   // This refuses requests only: a call from our own code would still get through.
   disabledPaths: [
     "/organization/invite-member",
     "/organization/remove-member",
     "/organization/leave",
+    "/organization/update-member-role",
+    "/organization/delete",
   ],
   telemetry: { enabled: false },
   // Its own messages include whole queries, with session tokens and emails.

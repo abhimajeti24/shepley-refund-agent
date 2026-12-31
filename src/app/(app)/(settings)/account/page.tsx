@@ -1,3 +1,4 @@
+import { and, eq } from "drizzle-orm";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import type { ReactNode } from "react";
@@ -8,28 +9,34 @@ import {
   pageMember,
   signedInLately,
 } from "@/auth/page";
-import { hasRole, type Role } from "@/auth/roles";
+import { hasRole } from "@/auth/roles";
 import { auth } from "@/auth/server";
 import { standing } from "@/billing/subscription";
 import { SignOut } from "@/components/sign-out";
-import { withWorkspace } from "@/db/client";
+import { member as members } from "@/db/auth-schema";
+import { authDb, withWorkspace } from "@/db/client";
+import { paymentsAre } from "@/lib/env";
 import { day } from "@/lib/format";
 import { dropData } from "@/lib/log";
 import { REVIEW } from "@/review/plugin";
 import { storeOf } from "@/shop/store";
+import { roleWords } from "../setting";
 import { closeShopAction } from "./actions";
 import { AskMail } from "./ask-mail";
 import { AskOnceMore } from "./ask-once-more";
-import { Leave } from "./leave";
+import { DeleteMine, Leave } from "./leave";
 import { Passkeys } from "./passkeys";
 
 export const metadata: Metadata = { title: "Account" };
 
-const roleWords: Record<Role, string> = {
-  viewer: "Viewer",
-  approver: "Approver",
-  admin: "Admin",
-};
+/** Whether this admin can go and leave another one in the workspace. */
+const notTheLast = async (workspaceId: string) =>
+  (await authDb
+    .$count(
+      members,
+      and(eq(members.organizationId, workspaceId), eq(members.role, "admin")),
+    )
+    .catch(dropData)) > 1;
 
 export default async function Account() {
   const member = await pageMember("/account");
@@ -119,10 +126,22 @@ export default async function Account() {
               <Leave
                 userId={member.userId}
                 workspace={workspace?.name ?? ""}
+                mine={
+                  store &&
+                  ((await notTheLast(member.workspaceId))
+                    ? "possible"
+                    : "last_admin")
+                }
                 team={(await standing(member.workspaceId)).plan === "team"}
+                payments={paymentsAre()}
                 installed={
                   store?.state === "connected" || store?.state === "lost"
                 }
+                fresh={await signedInLately()}
+              />
+            ) : store ? (
+              <DeleteMine
+                userId={member.userId}
                 fresh={await signedInLately()}
               />
             ) : (

@@ -8,9 +8,10 @@ import { setAskMail } from "@/asks/mail";
 import { AuthError, openSession, requireMember } from "@/auth/guard";
 import { turnAway } from "@/auth/page";
 import { organization, user } from "@/db/auth-schema";
-import { authDb } from "@/db/client";
-import { closeShop, leave } from "@/leaving/close";
+import { authDb, withWorkspace } from "@/db/client";
+import { closeShop, leave, leaveAlone } from "@/leaving/close";
 import { dropData, logError } from "@/lib/log";
+import { storeOf } from "@/shop/store";
 import { noReply } from "../../answers/no-reply";
 
 /**
@@ -49,6 +50,61 @@ const unread = {
   problem: "That could not be read. Reload the page and try again.",
 };
 
+/** Who cannot delete the workspace, and in a sample shop not themselves either. */
+const askAnAdmin = { problem: "An admin of this workspace can delete it." };
+
+/**
+ * After a deletion that failed: whether they are gone all the same, as an
+ * earlier press may have gone through, or this one before it failed. Being
+ * signed out alone does not say so.
+ */
+const stillThere = (userId: string): Promise<boolean | "unknown"> =>
+  authDb
+    .select({ id: user.id })
+    .from(user)
+    .where(eq(user.id, userId))
+    .then(
+      (found) => found.length > 0,
+      () => "unknown" as const,
+    );
+
+/**
+ * Deletes whoever presses it, and nobody and nothing else: the workspace of the
+ * store stays. `userId` and "left" mean the same as below.
+ */
+export async function leaveAloneAction(
+  userId: unknown,
+): Promise<{ problem: string; why?: "stale" } | "left"> {
+  if (typeof userId !== "string") return unread;
+  try {
+    const cookie = await headers();
+    const member = await requireMember(cookie, "viewer", { fresh: true });
+    if (member.userId !== userId) return elsewhere;
+    if (!(await withWorkspace(member.workspaceId, storeOf))) return askAnAdmin;
+    if ((await leaveAlone(userId)) === "last_admin")
+      return {
+        problem:
+          "You are the only admin now, so nothing was deleted. Reload the page.",
+      };
+  } catch (e) {
+    const code = e instanceof AuthError ? e.code : null;
+    if (!code) logError("deleting an account", e);
+    const still = await stillThere(userId);
+    if (still === "unknown") return { problem: noReply };
+    if (still) {
+      if (code === "signed_out") redirect("/sign-in");
+      if (code === "stale")
+        return { why: code, problem: "To delete it, sign in again." };
+      if (code === "no_workspace")
+        return {
+          problem: "This changed since you opened it. Reload the page.",
+        };
+      return { problem: "It wasn't deleted. Try again." };
+    }
+  }
+  return "left";
+}
+
 /**
  * Deletes whoever presses it, with their workspace. `userId` is whose screen it
  * was pressed on, and `typed` the workspace's name as they typed it, or null on
@@ -69,7 +125,6 @@ export async function leaveAction(
     problem:
       "This changed since you opened the page, so this press deleted nothing. Reload the page.",
   };
-  const forbidden = { problem: "An admin of this workspace can delete it." };
   try {
     const cookie = await headers();
     const current = await openSession(cookie);
@@ -97,23 +152,17 @@ export async function leaveAction(
     }
     const done = await leave(userId, workspaceId);
     if (done === "changed") return changed;
-    if (done === "forbidden") return forbidden;
+    if (done === "forbidden") return askAnAdmin;
   } catch (e) {
     const code = e instanceof AuthError ? e.code : null;
     if (!code) logError("deleting an account", e);
-    // An earlier press may have gone through, or this one before it failed.
-    // Being signed out alone does not say so.
-    const found = await authDb
-      .select({ id: user.id })
-      .from(user)
-      .where(eq(user.id, userId))
-      .catch(() => null);
-    if (!found) return { problem: noReply };
-    if (found.length) {
+    const still = await stillThere(userId);
+    if (still === "unknown") return { problem: noReply };
+    if (still) {
       if (code === "signed_out") redirect("/sign-in");
       if (code === "stale")
         return { why: code, problem: "To delete it, sign in again." };
-      if (code === "forbidden") return forbidden;
+      if (code === "forbidden") return askAnAdmin;
       if (code === "no_workspace") return changed;
       return { problem: "It wasn't deleted. Try again." };
     }

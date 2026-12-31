@@ -139,6 +139,14 @@ export default function Start() {
                 </Link>
               </p>
               <p>
+                In a shop that connected its store, nobody has to ask. Everyone
+                but the last admin finds <strong>Delete my account</strong> on
+                the Account page, and the workspace stays. An admin can also
+                remove somebody, on the People page under Settings, which
+                deletes that person&rsquo;s account. Each time the workspace
+                keeps their name and email address, to show who decided what.
+              </p>
+              <p>
                 If you have no workspace, the button is{" "}
                 <strong>Delete this account</strong>, on the page that asks you
                 to name or open one. In a guest shop the button is{" "}

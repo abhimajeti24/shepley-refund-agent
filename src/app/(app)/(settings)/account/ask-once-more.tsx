@@ -1,7 +1,14 @@
 "use client";
 
 import { unstable_rethrow } from "next/navigation";
-import { useEffect, useId, useRef, useState, useTransition } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 import { Button } from "@/components/button";
 import { noReply } from "../../answers/buttons";
 
@@ -16,10 +23,10 @@ export function AskOnceMore({
   act,
 }: {
   /** What stands above the button. */
-  about: string;
+  about: ReactNode;
   /** What takes its place once it asks. */
-  warning?: string;
-  first: string;
+  warning?: ReactNode;
+  first: ReactNode;
   keep: string;
   sure: string;
   /** What `sure` says while it is done. */
@@ -28,11 +35,11 @@ export function AskOnceMore({
    * Leads to sign-in, says that what the page is about has "left", or why not.
    * Nothing where the page itself tells what came of it.
    */
-  act: () => Promise<{ problem: string } | "left" | undefined>;
+  act: () => Promise<{ problem: ReactNode } | "left" | undefined>;
 }) {
   const words = useId();
   const [asked, setAsked] = useState<boolean | null>(null);
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState<ReactNode>("");
   const [acting, startActing] = useTransition();
   const firstButton = useRef<HTMLButtonElement>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
@@ -96,9 +103,12 @@ export function AskOnceMore({
         )}
       </div>
       {problem && (
-        <p role="alert" className="mt-3 text-red">
+        <div
+          role="alert"
+          className={typeof problem === "string" ? "mt-3 text-red" : "mt-3"}
+        >
           {problem}
-        </p>
+        </div>
       )}
     </>
   );

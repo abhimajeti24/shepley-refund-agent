@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { type FormEvent, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Button, buttonLook } from "@/components/button";
@@ -8,13 +9,62 @@ import { useBeforeScripts } from "@/components/use-before-scripts";
 import { ifLost, noReply } from "../../answers/buttons";
 import { note } from "../setting";
 import { SignInAgain } from "../sign-in-again";
-import { leaveAction } from "./actions";
+import { leaveAction, leaveAloneAction } from "./actions";
+import { AskOnceMore } from "./ask-once-more";
+
+const link = "text-carbon underline underline-offset-4 hover:no-underline";
+
+const ONLY_MINE =
+  "Only your account and your sign-in are deleted. The workspace stays with all that is in it. Until somebody deletes it, it keeps your name and email address, to show what you decided. This can’t be undone.";
+
+/** Someone in the workspace of a store deletes their account, and nothing else. */
+export function DeleteMine({
+  userId,
+  fresh,
+}: {
+  /** Whose screen this is. */
+  userId: string;
+  /** Whether the sign-in is recent enough to delete it. */
+  fresh: boolean;
+}) {
+  return (
+    <>
+      <h3 className="mt-6 text-lg font-semibold">Delete my account</h3>
+      <div className="mt-2">
+        {fresh ? (
+          <AskOnceMore
+            about={ONLY_MINE}
+            first="Delete my account"
+            keep="Keep my account"
+            sure="Delete it"
+            busy="Deleting…"
+            act={async () => {
+              const result = await leaveAloneAction(userId);
+              return result !== "left" && result.why === "stale"
+                ? { problem: <SignInAgain what="account" /> }
+                : result;
+            }}
+          />
+        ) : (
+          <>
+            <p>{ONLY_MINE}</p>
+            <div className={`mt-4 py-1 ${note}`}>
+              <SignInAgain what="account" />
+            </div>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
 
 /** An admin takes everything along, or deletes it with their account. */
 export function Leave({
   userId,
   workspace,
+  mine,
   team,
+  payments,
   installed,
   fresh,
 }: {
@@ -22,8 +72,15 @@ export function Leave({
   userId: string;
   /** The workspace's name, which has to be typed. */
   workspace: string;
+  /**
+   * Whether they can also go alone: not as its last admin. Null in a sample
+   * shop, which has nobody else.
+   */
+  mine: "possible" | "last_admin" | null;
   /** Whether it is on Team. */
   team: boolean;
+  /** What payments are, by the key in the settings. */
+  payments: "test" | "live";
   /** Whether it is of a store that may still have our app. */
   installed: boolean;
   /** Whether the sign-in is recent enough to delete it. */
@@ -43,13 +100,34 @@ export function Leave({
       >
         Download your data
       </a>
+      {mine === "possible" && <DeleteMine userId={userId} fresh={fresh} />}
       <h3 className="mt-8 text-lg font-semibold">
         Delete this account and workspace
       </h3>
+      {mine === "last_admin" && (
+        <p className="mt-2">
+          You are the only admin here, so your account can only go together with
+          the workspace. If the workspace should stay,{" "}
+          <Link href="/contact" prefetch={false} className={link}>
+            ask us
+          </Link>{" "}
+          to invite another admin first.
+        </p>
+      )}
       <p id={warning} className="mt-2">
         Its orders, cases, answers, keys and settings are deleted, and so is
         your sign-in. Anyone else in the workspace loses it too, and keeps their
-        account. {team && "Team ends at once too. "}This can&rsquo;t be undone.
+        account. {team && "Team ends at once too. "}
+        {team && payments === "live" && (
+          <>
+            Deleting gives no money back by itself, and the cases on{" "}
+            <Link href="/refunds" prefetch={false} className={link}>
+              Refunds
+            </Link>{" "}
+            still count.{" "}
+          </>
+        )}
+        This can&rsquo;t be undone.
         {installed && " If the app is still in Shopify, remove it there too."}
       </p>
       {fresh ? (

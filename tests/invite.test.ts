@@ -237,23 +237,30 @@ test("an invitation of the sign-in library gives nobody a link", async () => {
 
 // The first two look the address up, so an admin could tell by time who has an
 // account. The third is in tests/store-invite.test.ts, with what it was good for.
+// The last two know nothing of the last admin, and of what a workspace leaves.
 test.each([
   "/organization/invite-member",
   "/organization/remove-member",
   "/organization/leave",
+  "/organization/update-member-role",
+  "/organization/delete",
 ])("%s is off for an admin too, however it is written", async (path) => {
   const { workspaceId, headers } = await createWorkspace(
     await signIn(newEmail()),
     "Tarn",
   );
-  const { email } = await person(workspaceId, "viewer");
+  const { email, userId } = await person(workspaceId, "viewer");
   const stranger = newEmail();
+  const { rows: found } = await owner.query(
+    "select id from auth.member where user_id = $1",
+    [userId],
+  );
   const rows = async () =>
     (
       await owner.query(
-        `select email from auth.invitation where organization_id = $1
+        `select email, role from auth.invitation where organization_id = $1
          union all
-         select u.email from auth.member m join auth."user" u on u.id = m.user_id
+         select u.email, m.role from auth.member m join auth."user" u on u.id = m.user_id
          where m.organization_id = $1 order by email`,
         [workspaceId],
       )
@@ -276,7 +283,8 @@ test.each([
         written,
         {
           email: address,
-          role: "viewer",
+          role: "approver",
+          memberId: found[0].id,
           memberIdOrEmail: address,
           organizationId: workspaceId,
         },

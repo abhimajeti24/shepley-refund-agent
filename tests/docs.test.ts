@@ -495,6 +495,7 @@ describe("the other pages", () => {
     for (const [name, file] of [
       ["Download your data", `${at}/leave.tsx`],
       ["Delete everything", `${at}/leave.tsx`],
+      ["Delete my account", `${at}/leave.tsx`],
       ["Close this shop now", `${at}/page.tsx`],
       ["Delete this account", "src/app/(auth)/welcome/page.tsx"],
     ]) {

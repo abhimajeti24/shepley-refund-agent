@@ -970,7 +970,7 @@ describe("what a guest may not do", () => {
     expect(await auth.api.listPasskeys({ headers: real.headers })).toEqual([]);
     // These are off for everyone, admins too. See tests/invite.test.ts.
     const off: string[] = auth.options.disabledPaths;
-    expect(off).toHaveLength(3);
+    expect(off).toHaveLength(5);
     const refused: string[] = [];
     let revoking = false;
     for (const endpoint of listed) {
@@ -1055,6 +1055,8 @@ describe("what a guest may not do", () => {
       method: "POST",
       path: "/organization/delete",
       body: (m: Member) => ({ organizationId: m.workspaceId }),
+      // Off for everyone.
+      answer: [404, undefined],
     },
   ])("$name", async ({ method, path, body, answer = [403, "GUEST"] }) => {
     const { member, headers } = await open();

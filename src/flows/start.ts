@@ -8,7 +8,7 @@ import {
 import { openCase } from "@/agent/cases";
 import { type Choice, decide, STOPPED, undoDecision } from "@/asks/asks";
 import { stillWaits } from "@/asks/queries";
-import { AuthError, type Member } from "@/auth/guard";
+import { AuthError, hasLeft, type Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
 import { type Tx, withWorkspace } from "@/db/client";
 import { asks, cases, decisions, proposals } from "@/db/schema";
@@ -374,6 +374,28 @@ async function lookFirst(
 }
 
 /**
+ * Does this for a member, and takes it back if they are gone from the workspace
+ * by the end of it: the press may have waited for Shopify or for another one.
+ * What was stored holds the shop's row, which taking somebody out needs too. So
+ * either that came first and is seen here, or it comes after this is done.
+ */
+async function asMember<T>(
+  member: Member,
+  fn: (tx: Tx) => Promise<T>,
+): Promise<T | "forbidden"> {
+  let gone = false;
+  return withWorkspace(member.workspaceId, async (tx) => {
+    const result = await fn(tx);
+    gone = await hasLeft(member);
+    if (gone) tx.rollback();
+    return result;
+  }).catch((e) => {
+    if (gone) return "forbidden" as const;
+    throw e;
+  });
+}
+
+/**
  * Stores a person's answer, then wakes the run waiting on it. The run reads
  * the answer from the database, so the wake carries nothing. Answering again
  * wakes it again, which is how a lost wake is recovered. In a real shop a yes
@@ -383,7 +405,7 @@ export async function answerAsk(member: Member, askId: string, c: Choice) {
   const problem = await recheck(member, askId, c);
   if (problem) return { ok: false as const, why: "refused" as const, problem };
   const seen = await lookFirst(member, askId, c);
-  const result = await withWorkspace(member.workspaceId, (tx) =>
+  const result = await asMember(member, (tx) =>
     decide(tx, member, askId, c, seen),
   );
   if (
@@ -400,7 +422,7 @@ export async function answerAsk(member: Member, askId: string, c: Choice) {
  * seconds are up.
  */
 export async function undo(member: Member, askId: string) {
-  const result = await withWorkspace(member.workspaceId, (tx) =>
+  const result = await asMember(member, (tx) =>
     undoDecision(tx, member, askId),
   );
   if (result === "undone") await wake(`undo:${askId}`);

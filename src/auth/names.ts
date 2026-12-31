@@ -1,10 +1,13 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Member } from "@/auth/guard";
-import { user } from "@/db/auth-schema";
+import { former, user } from "@/db/auth-schema";
 import { authDb } from "@/db/client";
 import { dropData } from "@/lib/log";
 
-/** A person as the screens name them to this member. */
+/**
+ * A person as the screens name them to this member. Someone who worked in this
+ * member's store and is gone keeps the name they had, here and nowhere else.
+ */
 export async function nameOf(
   userId: string,
   member: Member,
@@ -16,11 +19,22 @@ export async function nameOf(
   } = {},
 ) {
   if (userId === member.userId) return inside ? "you" : "You";
-  const [row] = await authDb
+  let [row] = await authDb
     .select({ name: user.name, email: user.email })
     .from(user)
     .where(eq(user.id, userId))
     .catch(dropData);
+  if (!row)
+    [row] = await authDb
+      .select({ name: former.name, email: former.email })
+      .from(former)
+      .where(
+        and(
+          eq(former.organizationId, member.workspaceId),
+          eq(former.userId, userId),
+        ),
+      )
+      .catch(dropData);
   return (
     row?.name || (address && row?.email) || (inside ? "someone" : "Someone")
   );

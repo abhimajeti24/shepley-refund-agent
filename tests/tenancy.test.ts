@@ -792,6 +792,7 @@ describe.concurrent("the database itself", () => {
         "select * from auth.session",
         "select * from auth.organization",
         "select * from auth.invite",
+        "select * from auth.former",
         "create table public.mine (id int)",
         "drop table shop_orders",
         "alter table shop_orders disable row level security",
@@ -802,6 +803,9 @@ describe.concurrent("the database itself", () => {
         "create table auth.mine (id int)",
         // Someone is invited or not. Nothing else about it ever changes.
         "update auth.invite set email = email",
+        // Nor about who left a store. It goes with the workspace.
+        "update auth.former set name = name",
+        "delete from auth.former",
         "delete from public.stores",
       ]),
     ]);

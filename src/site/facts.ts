@@ -151,6 +151,16 @@ export const storePromises: Promised = [
     test: "another admin's state is refused, and so is one for another workspace",
   },
   {
+    text: "Whoever is removed from a shop, or leaves it, can do and see nothing more there from the next press on. An API key that they know works until an admin revokes it.",
+    file: "tests/people.test.ts",
+    test: "gets nothing on any way in",
+  },
+  {
+    text: "A shop is never left without an admin, also when two of them leave at the same moment.",
+    file: "tests/people.test.ts",
+    test: "two admins leave alone: one goes, and the other is the last",
+  },
+  {
     text: "A message that the app was removed counts only with the signature of that store’s own app.",
     file: "tests/shopify-webhook.test.ts",
     test: "a store cannot speak for another one",
