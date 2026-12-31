@@ -772,11 +772,7 @@ async function withRefunds(
       before: cents(false),
     })
     .from(shopOrders)
-    // A reply can name anyone's order. Nothing can be given on that.
-    .innerJoin(
-      cases,
-      and(eq(cases.id, caseId), eq(cases.customerId, shopOrders.customerId)),
-    )
+    .innerJoin(cases, eq(cases.id, caseId))
     .leftJoin(
       shopActions,
       and(
@@ -886,21 +882,36 @@ async function openAskStep(
               number: proposals.orderNumber,
               author: proposals.author,
               caseId: proposals.caseId,
+              /** The same number, where that order is the case's customer's. */
+              own: shopOrders.number,
             })
             .from(proposals)
+            .innerJoin(cases, eq(cases.id, proposals.caseId))
+            .leftJoin(
+              shopOrders,
+              and(
+                eq(shopOrders.number, proposals.orderNumber),
+                eq(shopOrders.customerId, cases.customerId),
+              ),
+            )
             .where(eq(proposals.id, question.proposalId));
           // One that is still open can be settled before this is read, so only
           // the page says that.
           if (p?.number && p.action !== "reply_only")
             for (const other of await sentElsewhere(tx, caseId, [p.number]))
               if (!other.open) said.push(other.says);
+          // Also while the case has no customer: once Shopify knows them again,
+          // a yes to this very question can still send it.
+          if (p && movesMoney(p.action)) gives = p.number;
           // A reply gives nothing itself. But a person can change one that names
           // its order to store credit or a cancellation of that, and one that they
-          // wrote themselves to anything, on any order there is to choose.
-          if (p && (movesMoney(p.action) || p.action === "reply_only"))
+          // wrote themselves to anything, on any order there is to choose. It can
+          // also name the order of someone else, and of that nothing is told.
+          if (p?.action === "reply_only")
             gives =
-              p.number ??
-              ((await byHand(tx, p)) ? await toChoose(tx, caseId) : null);
+              p.number === null && (await byHand(tx, p))
+                ? await toChoose(tx, caseId)
+                : p.own;
           compared = p?.number ?? restsOn;
         }
         if (!question.proposalId) gives = await toChoose(tx, caseId);

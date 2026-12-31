@@ -1391,6 +1391,38 @@ describe("what was given back after the customer wrote", () => {
     expect(ask.found).toEqual([WHY, AFTER]);
   });
 
+  test("a refund whose customer Shopify does not know for a while keeps the line, as a yes can still send it", async () => {
+    const s = await store(plain());
+    hatNow(s.order);
+    await s.copy();
+    asked(...crew(refundHat));
+    const known = s.it.customers;
+    const end = until(
+      s,
+      async (askId) => {
+        expect(await yes(s, askId)).toEqual({ ok: true });
+        s.it.customers = [];
+      },
+      async (askId) => {
+        const [c] = await s.in((tx) =>
+          tx.select().from(cases).where(eq(cases.id, s.caseId)),
+        );
+        expect(c.customerId).toBeNull();
+        s.it.customers = known;
+        // That the order came back is not told as a change, so the yes stands.
+        expect(await yes(s, askId)).toEqual({ ok: true });
+      },
+    );
+    await expect(end).rejects.toThrow("It ended: closed");
+    const [first, second, ...more] = await questions(s);
+    expect(more).toEqual([]);
+    expect(first.found).toEqual([WHY, AFTER]);
+    expect(second.found).toContain("No such order: 1007.");
+    expect(second.found.at(-1)).toBe(AFTER);
+    // The line is all that says it: this is the second refund of a hat.
+    expect(await s.look()).toMatchObject({ refunds: 2, refundedInCopy: 4666 });
+  });
+
   describe("a question about a reply", () => {
     /** The reply of a person on a ticket that nobody drafted, taken back. */
     const ownReply =
