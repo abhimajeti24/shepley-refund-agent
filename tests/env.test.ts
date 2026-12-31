@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
-import { loadEnv } from "@/lib/env";
+import { env, loadEnv, paymentsAre } from "@/lib/env";
 import { shopifyAt } from "@/shopify/calls";
+import { LIVE_KEY, liveKeys } from "./helpers/live-keys";
 
 const ok = {
   DATABASE_URL: "postgres://a",
@@ -160,9 +161,9 @@ const plan = {
   RAZORPAY_WEBHOOK_SECRET: "w".repeat(32),
   RAZORPAY_TEAM_PLAN: "plan_MadeUp",
 };
-const messageOf = (more: Record<string, string>) => {
+const messageOf = (more: Record<string, string | undefined>, base = ok) => {
   try {
-    loadEnv({ ...ok, ...more });
+    loadEnv({ ...base, ...more });
   } catch (error) {
     return (error as Error).message;
   }
@@ -202,11 +203,72 @@ test("any other part of the four is refused with the names that are missing", ()
   }
 });
 
-test("a live key of Razorpay is refused, and not printed", () => {
-  for (const id of ["rzp_live_MadeUp", "MadeUp", " rzp_test_MadeUp"]) {
-    const message = messageOf({ ...keys, RAZORPAY_KEY_ID: id });
-    expect(message).toMatch(/RAZORPAY_KEY_ID: must begin with rzp_test_/);
-    expect(message).not.toContain("MadeUp");
+const liveFour = { ...keys, ...plan, RAZORPAY_KEY_ID: LIVE_KEY };
+
+test("a live key of Razorpay is refused everywhere but on the live site, and not printed", () => {
+  // Each with all that the live site has, so that only this can be wrong.
+  for (const base of [ok, live])
+    for (const VERCEL_ENV of [
+      undefined,
+      "",
+      "preview",
+      "development",
+      "Production",
+      "production ",
+    ]) {
+      const message = messageOf({ ...liveFour, VERCEL_ENV }, base);
+      expect(message, VERCEL_ENV).toBe(
+        "Environment is not valid.\nRAZORPAY_KEY_ID: a live key is for the live site alone",
+      );
+    }
+});
+
+test("a key of Razorpay that is neither of the test nor live is refused, and not printed", () => {
+  for (const base of [ok, live])
+    for (const id of [
+      "MadeUp",
+      " rzp_test_MadeUp",
+      ` ${LIVE_KEY}`,
+      LIVE_KEY.toUpperCase(),
+    ]) {
+      const message = messageOf({ ...liveFour, RAZORPAY_KEY_ID: id }, base);
+      expect(message).toBe(
+        "Environment is not valid.\nRAZORPAY_KEY_ID: must begin with rzp_test_, or with rzp_live_ on the live site",
+      );
+    }
+});
+
+test("the live site takes a live key with all four settings and not with fewer, and then the model too", () => {
+  expect(loadEnv({ ...live, ...liveFour })).toMatchObject(liveFour);
+  expect(loadEnv({ ...live, ...liveFour, LIVE_MODEL: "on" }).LIVE_MODEL).toBe(
+    "on",
+  );
+  // As it is today.
+  expect(loadEnv({ ...live, ...keys, ...plan })).toMatchObject(keys);
+  for (const name of Object.keys(liveFour)) {
+    const message = messageOf({ ...liveFour, [name]: "" }, live);
+    expect(message).toMatch(
+      new RegExp(
+        `^Environment is not valid\\.\n${name}: needed with [A-Z_, and]+$`,
+      ),
+    );
+  }
+  // The pair alone, as the refund tests have it.
+  const pair = messageOf({ ...keys, RAZORPAY_KEY_ID: LIVE_KEY }, live);
+  expect(pair).toContain("RAZORPAY_WEBHOOK_SECRET: needed");
+  expect(pair).toContain("RAZORPAY_TEAM_PLAN: needed");
+  expect(pair).not.toMatch(/EXAMPLE|made-up/);
+  expect(
+    messageOf({ ...liveFour, RAZORPAY_API: "http://localhost:3101" }, live),
+  ).toContain("RAZORPAY_API: must not be set on Vercel");
+});
+
+test("payments are real with a live key and with nothing else", () => {
+  for (const id of [undefined, keys.RAZORPAY_KEY_ID]) {
+    liveKeys();
+    expect(paymentsAre()).toBe("live");
+    env.RAZORPAY_KEY_ID = id;
+    expect(paymentsAre()).toBe("test");
   }
 });
 

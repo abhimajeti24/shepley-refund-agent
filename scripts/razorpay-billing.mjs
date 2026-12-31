@@ -8,13 +8,15 @@ import { existsSync } from "node:fs";
 import { tsImport } from "tsx/esm/api";
 
 if (existsSync(".env.local")) process.loadEnvFile(".env.local");
-// Refuses a live key, before anything is asked.
-const { env } = await tsImport("../src/lib/env.ts", import.meta.url);
+const { env, isTestKey } = await tsImport("../src/lib/env.ts", import.meta.url);
 const { plans } = await tsImport("../src/billing/plans.ts", import.meta.url);
 if (!env.RAZORPAY_TEAM_PLAN)
   throw new Error(
     "RAZORPAY_TEAM_PLAN and RAZORPAY_WEBHOOK_SECRET are not set. See .env.example.",
   );
+// The settings of the live site may hold a live one.
+if (!isTestKey(env.RAZORPAY_KEY_ID))
+  throw new Error("RAZORPAY_KEY_ID is not a test key");
 
 const site = process.argv[2] && new URL(process.argv[2]);
 if (site && site.protocol !== "https:")

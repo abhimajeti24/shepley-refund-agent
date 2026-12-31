@@ -21,7 +21,7 @@ import { authTransaction, withWorkspace } from "@/db/client";
 import { asks, cases } from "@/db/schema";
 import { caseFlow } from "@/flows/case";
 import { startCase, startSampleCase } from "@/flows/start";
-import { finishClosing, finishFlow, leave } from "@/leaving/close";
+import { finishClosing, finishFlow, leave, sweep } from "@/leaving/close";
 import { env } from "@/lib/env";
 import { seedAnswer } from "../../evals/fixture";
 import { lateYes } from "../helpers/answers";
@@ -33,6 +33,7 @@ import {
   signIn,
 } from "../helpers/auth";
 import { bareWorkspace, owner } from "../helpers/db";
+import { liveKeys } from "../helpers/live-keys";
 import { savePolicy } from "../helpers/shop";
 
 // Each works as it is, until a test makes one call of it fail.
@@ -704,6 +705,133 @@ describe("the subscription of a deleted workspace", () => {
     );
     await finishClosing(id);
     expect(await holding(id)).toEqual([]);
+  });
+});
+
+describe("the subscription of a deleted workspace, made with the other kind of keys", () => {
+  /** Whoever asks Razorpay about one is told no, for ever. */
+  function razorpay() {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const cancel = vi
+      .spyOn(billing, "cancel")
+      .mockImplementation(async (id) => ({
+        id,
+        status: "cancelled",
+        currentEnd: null,
+        url: "",
+        paise: null,
+      }));
+    return { cancel, logged: () => log.mock.calls.flat() };
+  }
+  /** Made with live keys. The code before them writes nothing of it. */
+  const subscribedLive = async (workspaceId: string) => {
+    const id = subscriptionId();
+    await owner.query(
+      `insert into auth.subscription (id, organization_id, status, url, live)
+       values ($1, $2, 'active', 'https://rzp.io/rzp/MadeUp', true)`,
+      [id, workspaceId],
+    );
+    return id;
+  };
+  const noted = async (id: string) =>
+    (
+      await owner.query(
+        "select subscription_id, subscription_live from auth.closing where id = $1",
+        [id],
+      )
+    ).rows;
+  const OF_TEST =
+    "finishing a deletion: a subscription of the test was not cancelled, as payments are real now";
+  const LIVE =
+    "finishing a deletion: a live subscription goes on at Razorpay, as payments are a test here. Cancel it there";
+
+  test("one of each: the live one is cancelled, and the one of the test is left with a line in the log", async () => {
+    const it = razorpay();
+    const { member } = await signedUp();
+    const ofTest = await subscribed(member.workspaceId, "active");
+    const paid = await subscribedLive(member.workspaceId);
+    liveKeys();
+    expect(await leave(member.userId, member.workspaceId)).toBe("left");
+    const { id } = await finishing();
+    expect(await noted(id)).toEqual([
+      { subscription_id: paid, subscription_live: true },
+    ]);
+    expect(it.logged()).toEqual([OF_TEST]);
+    await finishClosing(id);
+    expect(it.cancel.mock.calls).toEqual([[paid, "now"]]);
+    expect(await holding(id, paid, ofTest, member.workspaceId)).toEqual([]);
+    expect(it.logged()).toEqual([OF_TEST]);
+  });
+
+  test("one of the test alone: nothing is left to do, and Razorpay is not asked", async () => {
+    const it = razorpay();
+    const { member } = await signedUp();
+    const ofTest = await subscribed(member.workspaceId, "active");
+    liveKeys();
+    expect(await leave(member.userId, member.workspaceId)).toBe("left");
+    expect(start).not.toHaveBeenCalled();
+    expect(await holding(ofTest, member.workspaceId)).toEqual([]);
+    expect(it.cancel).not.toHaveBeenCalled();
+    expect(it.logged()).toEqual([OF_TEST]);
+  });
+
+  test("one that has ended is not spoken of", async () => {
+    const it = razorpay();
+    const { member } = await signedUp();
+    await subscribed(member.workspaceId, "cancelled");
+    liveKeys();
+    expect(await leave(member.userId, member.workspaceId)).toBe("left");
+    expect(it.logged()).toEqual([]);
+  });
+
+  test("a deletion from before the change is finished after it: its runs go, and the subscription is dropped with one line", async () => {
+    const it = razorpay();
+    // As the code before live keys writes it.
+    const id = await note([], unknown(1), subscriptionId());
+    liveKeys();
+    // The host is away once: all of it stays, and nothing is said yet.
+    vi.mocked(deleteRuns).mockRejectedValueOnce(new Error("the host is down"));
+    await expect(finishClosing(id)).rejects.toThrow("the host is down");
+    expect(await noted(id)).toHaveLength(1);
+    expect(it.logged()).toEqual([]);
+    await finishClosing(id);
+    await finishClosing(id);
+    expect(deleteRuns).toHaveBeenCalledWith(unknown(1));
+    expect(await noted(id)).toEqual([]);
+    expect(it.cancel).not.toHaveBeenCalled();
+    expect(it.logged()).toEqual([OF_TEST]);
+  });
+
+  test("the sweep, which the daily run calls too, finishes one as well", async () => {
+    const it = razorpay();
+    const id = await note([], [], subscriptionId());
+    await owner.query(
+      "update auth.closing set tried_at = '2020-01-01' where id = $1",
+      [id],
+    );
+    liveKeys();
+    const failed = new Set<string>();
+    await sweep(new Date(), failed);
+    expect(failed).not.toContain(id);
+    expect(await noted(id)).toEqual([]);
+    expect(it.cancel).not.toHaveBeenCalled();
+  });
+
+  test("a live one where payments are a test again: Razorpay is not asked, and the log says what to do", async () => {
+    const it = razorpay();
+    const { member } = await signedUp();
+    await subscribedLive(member.workspaceId);
+    expect(await leave(member.userId, member.workspaceId)).toBe("left");
+    expect(it.logged()).toEqual([LIVE]);
+    const id = await note([], [], subscriptionId());
+    await owner.query(
+      "update auth.closing set subscription_live = true where id = $1",
+      [id],
+    );
+    await finishClosing(id);
+    expect(await noted(id)).toEqual([]);
+    expect(it.cancel).not.toHaveBeenCalled();
+    expect(it.logged()).toEqual([LIVE, LIVE]);
   });
 });
 

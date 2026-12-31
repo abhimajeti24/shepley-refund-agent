@@ -4,7 +4,7 @@ import type { Member } from "@/auth/guard";
 import { pageMember, signedInLately } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { billing } from "@/billing/razorpay";
-import { standing, syncHere } from "@/billing/subscription";
+import { standing, staysOnSandbox, syncHere } from "@/billing/subscription";
 import { usage } from "@/billing/usage";
 import { withWorkspace } from "@/db/client";
 import { storeOf } from "@/shop/store";
@@ -48,11 +48,13 @@ async function look(member: Member) {
     ? "guest"
     : !billing.ready
       ? "off"
-      : !hasRole(member.role, "admin")
-        ? "member"
-        : fresh
-          ? "admin"
-          : "stale";
+      : staysOnSandbox(workspaceId)
+        ? "reviewer"
+        : !hasRole(member.role, "admin")
+          ? "member"
+          : fresh
+            ? "admin"
+            : "stale";
   return {
     workspace: workspaceId,
     who,

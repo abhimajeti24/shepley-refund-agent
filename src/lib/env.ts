@@ -1,7 +1,9 @@
 import { z } from "zod";
 
-/** The only keys Shepley talks to Razorpay with: no real money moves with these. */
+/** No real money moves with these. Everything but the plans takes no others. */
 export const isTestKey = (keyId: string) => keyId.startsWith("rzp_test_");
+/** Real money moves with these. Only the plans take them, and only on the live site. */
+export const isLiveKey = (keyId: string) => keyId.startsWith("rzp_live_");
 
 /** An empty one counts as not set, as in a copy of .env.example. So do spaces. */
 const setting = z
@@ -37,7 +39,7 @@ const schema = z
     MAIL_FROM: z.string().min(1).optional(),
     /** Whether a paying shop's cases may ask the model, which costs money. */
     LIVE_MODEL: z.enum(["off", "on"]).default("off"),
-    /** The two keys may stand alone, for the refund tests. Plans need all four. */
+    /** Two test keys may stand alone, for the refund tests. Plans need all four. */
     RAZORPAY_KEY_ID: setting,
     RAZORPAY_KEY_SECRET: setting,
     RAZORPAY_WEBHOOK_SECRET: setting,
@@ -79,11 +81,17 @@ const schema = z
     const plan = ["RAZORPAY_WEBHOOK_SECRET", "RAZORPAY_TEAM_PLAN"] as const;
     const all = [...keys, ...plan];
     const set = all.filter((name) => e[name]);
+    const live = isLiveKey(e.RAZORPAY_KEY_ID ?? "");
     if (set.length)
-      for (const name of plan.some((n) => e[n]) ? all : keys)
+      for (const name of live || plan.some((n) => e[n]) ? all : keys)
         if (!e[name]) refuse(name, `needed with ${set.join(" and ")}`);
-    if (e.RAZORPAY_KEY_ID && !isTestKey(e.RAZORPAY_KEY_ID))
-      refuse("RAZORPAY_KEY_ID", "must begin with rzp_test_");
+    if (live && e.VERCEL_ENV !== "production")
+      refuse("RAZORPAY_KEY_ID", "a live key is for the live site alone");
+    if (e.RAZORPAY_KEY_ID && !live && !isTestKey(e.RAZORPAY_KEY_ID))
+      refuse(
+        "RAZORPAY_KEY_ID",
+        "must begin with rzp_test_, or with rzp_live_ on the live site",
+      );
     if (e.RAZORPAY_WEBHOOK_SECRET && e.RAZORPAY_WEBHOOK_SECRET.length < 32)
       refuse("RAZORPAY_WEBHOOK_SECRET", "must have 32 characters or more");
     if (e.RAZORPAY_TEAM_PLAN && !/^plan_\w+$/.test(e.RAZORPAY_TEAM_PLAN))
@@ -200,3 +208,10 @@ export const env = loadEnv(process.env);
  */
 export const modelOn = () =>
   env.LIVE_MODEL === "on" && Boolean(process.env.ANTHROPIC_API_KEY);
+
+/**
+ * Whether whoever starts Team pays with real money. The pages say which it is,
+ * and a subscription counts only where it was made with the same kind of keys.
+ */
+export const paymentsAre = (): "test" | "live" =>
+  isLiveKey(env.RAZORPAY_KEY_ID ?? "") ? "live" : "test";

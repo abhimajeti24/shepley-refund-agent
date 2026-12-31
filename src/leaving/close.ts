@@ -4,7 +4,6 @@ import { createHook, RetryableError, sleep } from "workflow";
 import { deleteRuns, getHookByToken, getRun, start } from "workflow/api";
 import { HookNotFoundError } from "workflow/errors";
 import { billing, ENDED } from "@/billing/razorpay";
-import { goesOn } from "@/billing/subscription";
 import {
   closing,
   invitation,
@@ -26,6 +25,7 @@ import {
 import { asks, cases, proposals } from "@/db/schema";
 import { wake } from "@/flows/wake";
 import { guestLimits } from "@/guest/limits";
+import { paymentsAre } from "@/lib/env";
 import { dropData, logError } from "@/lib/log";
 
 // What this file exports besides the workflows is marked as a step, so that the
@@ -119,8 +119,9 @@ export async function finishClosing(id: string): Promise<void> {
   // One that fails must not keep the others' data: all are tried first. A wake
   // that failed counts too, since a run nobody wrote down has only its hook.
   const failed: unknown[] = [];
+  const ofThisMode = left.subscriptionLive === (paymentsAre() === "live");
   // First, as it costs money. One that ended meanwhile is no error.
-  if (left.subscriptionId)
+  if (left.subscriptionId && ofThisMode)
     await billing
       .cancel(left.subscriptionId, "now")
       .then(({ status }) => {
@@ -136,7 +137,24 @@ export async function finishClosing(id: string): Promise<void> {
   await erase([...left.runIds, ...found], failed);
   if (failed.length) throw toThrow(failed);
   await forget(id, left);
+  // Last, so that a deletion that is tried again says it once.
+  if (left.subscriptionId && !ofThisMode) notCancelled();
 }
+
+/**
+ * Razorpay knows a subscription only with the kind of keys that made it. With the
+ * others it would say no for ever, so nobody asks, and the deletion goes on. One
+ * of the test costs nobody anything.
+ */
+const notCancelled = () =>
+  logError(
+    "finishing a deletion",
+    new Error(
+      paymentsAre() === "live"
+        ? "a subscription of the test was not cancelled, as payments are real now"
+        : "a live subscription goes on at Razorpay, as payments are a test here. Cancel it there",
+    ),
+  );
 
 /**
  * Closes guest shops that outlived their own run by an hour, and finishes the
@@ -310,7 +328,9 @@ async function deleteAll(
   hooks: string[] = [],
 ): Promise<boolean> {
   const runIds: string[] = [];
+  const subscriptionLive = paymentsAre() === "live";
   let subscriptionId: string | undefined;
+  let another = false;
   if (shop) {
     // ponytail: this takes a second connection while it holds the shop's row.
     // Five tickets for that shop at this moment can hold all of that pool and
@@ -321,12 +341,18 @@ async function deleteAll(
     hooks.push(...runs.hooks);
     runIds.push(...runs.runIds);
     // Read under the lock on the shop, which a new one needs to be stored: none
-    // is missed. A guest has none.
-    const [plan] = await tx
-      .select({ id: subscription.id })
+    // is missed. A guest has none. One of the test and a live one can both go on.
+    const plans = await tx
+      .select({ id: subscription.id, live: subscription.live })
       .from(subscription)
-      .where(and(eq(subscription.organizationId, shop), goesOn));
-    subscriptionId = plan?.id;
+      .where(
+        and(
+          eq(subscription.organizationId, shop),
+          notInArray(subscription.status, ENDED),
+        ),
+      );
+    subscriptionId = plans.find((p) => p.live === subscriptionLive)?.id;
+    another = plans.some((p) => p.live !== subscriptionLive);
     // The sessions of the others stay, and no foreign key clears this.
     await tx
       .update(session)
@@ -347,8 +373,11 @@ async function deleteAll(
     .where(eq(sql`lower(${invitation.email})`, person.email.toLowerCase()));
   await tx.delete(invite).where(eq(invite.email, person.email.toLowerCase()));
   await tx.delete(user).where(eq(user.id, person.id));
+  if (another) notCancelled();
   if (!hooks.length && !runIds.length && !subscriptionId) return false;
-  await tx.insert(closing).values({ id, hooks, runIds, subscriptionId });
+  await tx
+    .insert(closing)
+    .values({ id, hooks, runIds, subscriptionId, subscriptionLive });
   return true;
 }
 
@@ -389,6 +418,7 @@ const leftOf = async (id: string) => {
       hooks: closing.hooks,
       runIds: closing.runIds,
       subscriptionId: closing.subscriptionId,
+      subscriptionLive: closing.subscriptionLive,
     })
     .from(closing)
     .where(eq(closing.id, id))

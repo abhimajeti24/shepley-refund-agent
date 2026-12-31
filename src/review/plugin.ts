@@ -14,9 +14,9 @@ import { clearPlaces, takePlaces } from "@/lib/counted";
 import { env } from "@/lib/env";
 import { logError } from "@/lib/log";
 import { seedSampleShop } from "@/shop/seed";
+import { REVIEW } from "./id";
 
-/** The id of the one user that all reviewers share, and of their workspace. */
-export const REVIEW = "review";
+export { REVIEW };
 
 /** Whether this is the reviewers' user, and the setting that lets them in is gone. */
 export const loginIsGone = (userId: string) =>

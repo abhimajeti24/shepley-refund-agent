@@ -221,6 +221,8 @@ export const closing = auth.table("closing", {
   runIds: jsonb("run_ids").$type<string[]>().notNull(),
   /** Razorpay's id of it, when one went on. */
   subscriptionId: text("subscription_id"),
+  /** Whether that one was made with live keys. With other keys nobody can cancel it. */
+  subscriptionLive: boolean("subscription_live").notNull().default(false),
   /** When it was written down, and from then on when a sweep last took it. */
   triedAt: at("tried_at").notNull().defaultNow(),
 });
@@ -249,15 +251,20 @@ export const subscription = auth.table(
     cancelAskedAt: at("cancel_asked_at"),
     /** When Razorpay was known to have said yes to that. */
     cancelKnownAt: at("cancel_known_at"),
+    /**
+     * Whether it was made with live keys. One of the test, which nobody paid
+     * for, counts for nothing once payments are real, and the other way round.
+     */
+    live: boolean("live").notNull().default(false),
     /** When Razorpay was asked for what stands here, by this database's clock. */
     checkedAt: at("checked_at").notNull().defaultNow(),
     createdAt: at("created_at").notNull().defaultNow(),
   },
   (t) => [
     index("subscription_organization_id_idx").on(t.organizationId),
-    // One at a time that has not ended.
+    // One at a time that has not ended, of the test and of live payments each.
     uniqueIndex("subscription_one_going_on")
-      .on(t.organizationId)
+      .on(t.organizationId, t.live)
       .where(sql`${t.status} not in ('cancelled', 'completed', 'expired')`),
   ],
 );

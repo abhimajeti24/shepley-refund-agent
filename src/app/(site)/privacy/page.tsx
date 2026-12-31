@@ -403,18 +403,20 @@ export default function Privacy() {
         </p>
         <p>
           For each subscription the site keeps Razorpay&rsquo;s id for it, its
-          state, the end of the paid month and the link to Razorpay&rsquo;s
-          page. It also keeps when the subscription was made, when Razorpay was
-          last asked about it, when it was asked to end it, and when it said
-          yes. It does not keep who pressed the button. This is deleted with the
-          workspace.
+          state, whether it is a test, the end of the paid month and the link to
+          Razorpay&rsquo;s page. It also keeps when the subscription was made,
+          when Razorpay was last asked about it, when it was asked to end it,
+          and when it said yes. It does not keep who pressed the button. This is
+          deleted with the workspace.
         </p>
         <p>
           Once you delete the workspace, the site cancels its subscription at
           Razorpay, about a minute later. If Razorpay does not answer, the site
           tries again a few times, and after that every day, and when a visitor
           opens a guest shop an hour or more later. Until that is done, it keeps
-          the subscription&rsquo;s id.
+          the subscription&rsquo;s id and whether it is a test. Once payments
+          are real, one that was a test is not cancelled. Nobody is charged for
+          it.
         </p>
         <p>
           The site cannot delete what Razorpay itself keeps.{" "}

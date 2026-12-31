@@ -28,6 +28,7 @@ import { env } from "@/lib/env";
 import { person } from "./helpers/auth";
 import { crew, drafts, reply } from "./helpers/crew";
 import { bareWorkspace, owner } from "./helpers/db";
+import { liveKeys } from "./helpers/live-keys";
 import { calls, message } from "./helpers/model";
 import { book, booked, onTeam, teamEnds } from "./helpers/model-server";
 import { shop as sampleShop } from "./helpers/shop";
@@ -226,6 +227,19 @@ describe("who gets a model", () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
+  test.each([
+    { over: false },
+    { over: true },
+  ])("once payments are real, Team from a test card brings none, and paid Team does: %o", async (when) => {
+    const { workspaceId } = await shopify.ready();
+    await onTeam(workspaceId, when);
+    liveKeys();
+    expect(await modelFor(workspaceId)).toEqual(NO_PLAN);
+    expect(read).not.toHaveBeenCalled();
+    await onTeam(workspaceId, { live: true });
+    expect(await modelFor(workspaceId)).toHaveProperty("messages");
+  });
+
   // Each has a plan that Razorpay would have to be asked about.
   test.each([
     ["a guest", (ws: string) => person(ws, "admin", { guest: true })],
@@ -366,6 +380,26 @@ describe("a case", () => {
       { proposalId: expect.any(String) },
     ]);
     expect(model.replies).toEqual([]);
+  });
+
+  test("payments become real between two rounds: Team from a test card brings no more calls", async () => {
+    const s = await paying();
+    model.replies = [...crew(), ...drafts()];
+    answers = [
+      async (id) => {
+        liveKeys();
+        await no(id);
+      },
+      no,
+    ];
+    await s.run();
+    expect((await s.asked()).toReversed()).toMatchObject([
+      { rule: "real_shop" },
+      { ...NO_PLAN, proposalId: null },
+      { ...NO_PLAN, proposalId: null },
+    ]);
+    expect(model.asked).toHaveLength(crew().length);
+    expect(read).not.toHaveBeenCalled();
   });
 
   test.each([

@@ -10,6 +10,7 @@ import { BillingDown, billing } from "@/billing/razorpay";
 import type { Standing } from "@/billing/subscription";
 import { person, signIn } from "./helpers/auth";
 import { bareWorkspace, owner } from "./helpers/db";
+import { liveKeys } from "./helpers/live-keys";
 
 // What Next.js gives a page and an action.
 let asking = new Headers();
@@ -140,7 +141,7 @@ describe("the page", () => {
   const open = async () => {
     const stream = await renderToReadableStream(await PlanPage());
     await stream.allReady;
-    return new Response(stream).text();
+    return (await new Response(stream).text()).replaceAll("<!-- -->", "");
   };
   const START = "Start Team";
 
@@ -154,6 +155,21 @@ describe("the page", () => {
     await has(ws, "created");
     expect(await open()).toContain("0 of 250 cases used");
     expect(calls).toEqual(["read"]);
+  });
+
+  test("once payments are real, Team from a test card is Sandbox, and it can be started", async () => {
+    const calls = razorpay("active");
+    const { ws } = await signedIn();
+    await has(ws, "active");
+    expect(await open()).toContain("Current plan: Team");
+    expect(calls.splice(0)).toEqual(["read"]);
+    liveKeys();
+    const html = await open();
+    expect(html).toContain("Current plan: Sandbox");
+    expect(html).toContain("0 of 50 cases used");
+    expect(html).toContain(START);
+    expect(html).not.toContain(link);
+    expect(calls).toEqual([]);
   });
 
   test("on a copy that has no keys, nothing is asked and nothing can be pressed", async () => {
@@ -324,7 +340,13 @@ describe("what the page says", () => {
     expect(page.text).toContain("₹3,999 a month for 250 cases a month.");
 
     // Only an admin who signed in lately gets a button that changes it, or the link.
-    for (const who of ["member", "off", "guest", "stale"] as const) {
+    for (const who of [
+      "member",
+      "off",
+      "guest",
+      "reviewer",
+      "stale",
+    ] as const) {
       const theirs = render(standing, { who });
       expect(theirs.said).toBe(said);
       expect(theirs.html).not.toContain(link);
@@ -438,6 +460,7 @@ describe("what the page says", () => {
 
   test.each([
     ["guest", "A guest shop stays on Sandbox."],
+    ["reviewer", "The reviewers' shop stays on Sandbox."],
     ["member", "Only an admin can change the plan."],
     ["off", "Plans can't be changed on this copy of Shepley."],
   ] as const)("%s: why there is no button", (who, said) => {

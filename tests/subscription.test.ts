@@ -18,6 +18,7 @@ import { authDb } from "@/db/client";
 import { leave } from "@/leaving/close";
 import { person } from "./helpers/auth";
 import { bareWorkspace, owner } from "./helpers/db";
+import { liveKeys } from "./helpers/live-keys";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -116,6 +117,7 @@ type Row = {
   cancel_asked_at: Date | null;
   cancel_known_at: Date | null;
   checked_at: Date;
+  live: boolean;
 };
 const rows = async (workspaceId: string) =>
   (
@@ -234,6 +236,22 @@ describe("the table", () => {
     await expect(has(a, "created")).rejects.toMatchObject({ code: "23505" });
   });
 
+  // `has` writes what the code before live keys writes: nothing of the mode.
+  test("one of the test and a live one go on side by side, and no second of either", async () => {
+    const a = await bareWorkspace();
+    await has(a, "active");
+    expect(await rows(a)).toMatchObject([{ live: false }]);
+    const live = () =>
+      owner.query(
+        `insert into auth.subscription (id, organization_id, status, url, live)
+         values ($1, $2, 'created', 'https://rzp.io/rzp/x', true)`,
+        [`sub_${randomUUID().replaceAll("-", "")}`, a],
+      );
+    await live();
+    for (const second of [live, () => has(a, "halted")])
+      await expect(second()).rejects.toMatchObject({ code: "23505" });
+  });
+
   test("goes with its workspace", async () => {
     const a = await bareWorkspace();
     await has(a, "active");
@@ -254,6 +272,7 @@ describe("the table", () => {
       for (const change of [
         "update auth.subscription set organization_id = organization_id where id = $1",
         "update auth.subscription set url = url where id = $1",
+        "update auth.subscription set live = true where id = $1",
         "delete from auth.subscription where id = $1",
       ])
         await expect(signIn.query(change, [id])).rejects.toMatchObject(no);
@@ -475,6 +494,91 @@ describe("starting Team", () => {
     expect(await pressed).toBe("down");
     expect(await rows(who.workspaceId)).toEqual([]);
     expect(await subscribe(other)).toEqual({ url: expect.any(String) });
+  });
+});
+
+describe("once payments are real", () => {
+  /** An admin whose workspace got Team with a test card. */
+  const tester = async (
+    status = "active",
+    more: Parameters<typeof has>[2] = { end: nextMonth() },
+  ) => {
+    const who = await someone();
+    const id = await has(who.workspaceId, status, more);
+    const [before] = await rows(who.workspaceId);
+    return { who, id, before };
+  };
+
+  test.each([
+    // The paid month goes on, or is over and Razorpay would be asked about it.
+    ["active", { end: nextMonth() }],
+    ["active", { end: ago(HOUR), checked: ago(2 * HOUR) }],
+    ["pending", { end: ago(HOUR), checked: ago(2 * HOUR) }],
+    ["created", { checked: ago(2 * HOUR) }],
+    ["halted", { checked: ago(2 * HOUR) }],
+  ])("one of the test that is %s gives Sandbox at once, and Razorpay is asked nothing about it", async (status, more) => {
+    const { who, id, before } = await tester(status, more);
+    liveKeys();
+    expect(await planNow(who.workspaceId, new Date())).toBe("sandbox");
+    expect(await standing(who.workspaceId)).toEqual({
+      plan: "sandbox",
+      holds: "sandbox",
+      status: null,
+      until: null,
+      ending: false,
+      endingKnown: false,
+      url: null,
+      checkedAt: null,
+    });
+    expect(await syncHere(who.workspaceId)).toBe(true);
+    await sync(id);
+    expect(await cancelPlan(who)).toBe("none");
+    expect(razorpay.calls).toEqual([]);
+    expect(await rows(who.workspaceId)).toEqual([before]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  test("a new one starts beside it, is paid, holds and ends, and the old one is left alone", async () => {
+    const { who, before } = await tester();
+    liveKeys();
+    const started = await subscribe(who);
+    const [, made] = await rows(who.workspaceId);
+    expect(made).toMatchObject({ status: "created", live: true });
+    expect(started).toEqual({ url: `https://rzp.io/rzp/${made.id}` });
+    expect(await subscribe(who)).toEqual(started);
+    expect(await planNow(who.workspaceId, new Date())).toBe("sandbox");
+
+    razorpay.has.set(made.id, { status: "active", currentEnd: nextMonth() });
+    await sync(made.id);
+    expect(await planNow(who.workspaceId, new Date())).toBe("team");
+    expect(await standing(who.workspaceId)).toMatchObject({
+      plan: "team",
+      ending: false,
+    });
+    expect(await cancelPlan(who)).toBe("ok");
+    expect(razorpay.has.get(made.id)?.ends).toBe(true);
+    expect(razorpay.has.get(before.id)?.ends).toBeUndefined();
+    expect(razorpay.calls).toEqual(["create", "read", "read", "cancel at_end"]);
+    expect((await rows(who.workspaceId))[0]).toEqual(before);
+  });
+
+  test("one that Razorpay gave up on in the test is not cancelled for the new one", async () => {
+    const { who } = await tester("halted");
+    liveKeys();
+    expect(await subscribe(who)).toEqual({ url: expect.any(String) });
+    expect(razorpay.calls).toEqual(["create"]);
+  });
+
+  test("a live one counts for nothing where payments are a test", async () => {
+    const who = await someone();
+    await has(who.workspaceId, "active", { end: nextMonth() });
+    await owner.query(
+      "update auth.subscription set live = true where organization_id = $1",
+      [who.workspaceId],
+    );
+    expect(await planNow(who.workspaceId, new Date())).toBe("sandbox");
+    expect(await cancelPlan(who)).toBe("none");
+    expect(razorpay.calls).toEqual([]);
   });
 });
 

@@ -16,6 +16,7 @@ import { BillingDown, billing, billingWith, Refused } from "@/billing/razorpay";
 // Two forms, as the test account answers: creating and cancelling with the
 // plan, reading with the plan's id alone.
 import recorded from "./fixtures/razorpay-subscription.json";
+import { LIVE_KEY } from "./helpers/live-keys";
 
 const { plan } = recorded.created;
 
@@ -115,21 +116,46 @@ describe("which settings are enough", () => {
     expect(asked).toEqual([]);
   });
 
-  test("a live key is refused before anything is sent", async () => {
+  // These settings never went through `loadEnv`, which refuses them too.
+  test.each([
+    [LIVE_KEY, undefined],
+    [LIVE_KEY, "preview"],
+    [LIVE_KEY, "development"],
+    ["MadeUp", "production"],
+    [` ${LIVE_KEY}`, "production"],
+  ])("the key %s where VERCEL_ENV is %s: refused before anything is sent", async (RAZORPAY_KEY_ID, VERCEL_ENV) => {
     const asked = answering();
-    const live = billingWith({
-      ...settings,
-      RAZORPAY_KEY_ID: "rzp_live_MadeUp",
-    });
+    const live = billingWith({ ...settings, RAZORPAY_KEY_ID, VERCEL_ENV });
     for (const call of [
       live.create(),
       live.read("sub_MadeUp"),
       live.cancel("sub_MadeUp", "now"),
     ])
       expect((await errorOf(call)).message).toBe(
-        "RAZORPAY_KEY_ID is not a test key",
+        "RAZORPAY_KEY_ID is not a key for this copy of Shepley",
       );
     expect(asked).toEqual([]);
+  });
+
+  test("on the live site a live key is used, and is in no error", async () => {
+    // Nobody is at this address, and `fetch` is ours.
+    const asked = answering(says(), reads(), refuses, refuses);
+    const live = billingWith({
+      ...settings,
+      RAZORPAY_KEY_ID: LIVE_KEY,
+      VERCEL_ENV: "production",
+      RAZORPAY_API: "http://localhost:9",
+    });
+    expect((await live.create()).status).toBe("created");
+    await live.read(recorded.read.id);
+    const error = await errorOf(live.cancel(recorded.read.id, "now"));
+    const basic = Buffer.from(`${LIVE_KEY}:made-up-secret`).toString("base64");
+    expect(inspect(error, { depth: 9 })).not.toContain(basic);
+    expect(asked).toHaveLength(4);
+    for (const { url, headers } of asked) {
+      expect(url).toMatch(/^http:\/\/localhost:9\/v1\/subscriptions/);
+      expect(headers.authorization).toBe(`Basic ${basic}`);
+    }
   });
 });
 
@@ -666,8 +692,25 @@ describe("the scripts", () => {
     [
       "a live key",
       [],
-      { RAZORPAY_KEY_ID: "rzp_live_MadeUp" },
-      "RAZORPAY_KEY_ID: must begin",
+      { RAZORPAY_KEY_ID: LIVE_KEY },
+      "RAZORPAY_KEY_ID: a live key is for the live site alone",
+    ],
+    [
+      "a live key, with the settings of the live site",
+      ["https://shepley.example"],
+      {
+        RAZORPAY_KEY_ID: LIVE_KEY,
+        VERCEL_ENV: "production",
+        BETTER_AUTH_URL: "https://shepley.example",
+        MAIL_TRANSPORT: "resend",
+        RESEND_API_KEY: "made-up",
+        MAIL_FROM: "hello@shepley.example",
+        CONTACT_NAME: "Example Traders",
+        CONTACT_EMAIL: "hello@shepley.example",
+        CONTACT_PHONE: "+91 00000 00000",
+        CONTACT_ADDRESS: "1 Example Street",
+      },
+      "RAZORPAY_KEY_ID is not a test key",
     ],
     [
       "the two keys alone",
@@ -692,7 +735,7 @@ describe("the scripts", () => {
     const { status, stderr, asked } = run(
       [],
       [],
-      { RAZORPAY_KEY_ID: "rzp_live_MadeUp" },
+      { RAZORPAY_KEY_ID: LIVE_KEY },
       "razorpay-test-payment.mjs",
     );
     expect(stderr).toContain("RAZORPAY_KEY_ID is not a test key");

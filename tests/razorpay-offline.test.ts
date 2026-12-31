@@ -8,6 +8,7 @@ import { executions, proposals, shopActions, shopOrders } from "@/db/schema";
 import { type Proposal, saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { razorpayProvider } from "@/shop/razorpay";
+import { LIVE_KEY } from "./helpers/live-keys";
 import { shop } from "./helpers/shop";
 
 // Empty keys: any call to Razorpay would throw, so these prove none is made.
@@ -133,7 +134,7 @@ describe("what razorpayProvider sends and accepts", () => {
   test("a live key is refused before anything is sent, and not printed", async () => {
     const asked = answering({ id: "rfnd_1", items: [] });
     const { ws, id } = await paidRefund("pay_x");
-    const live = razorpayProvider({ keyId: "rzp_live_k", keySecret: "s" });
+    const live = razorpayProvider({ keyId: LIVE_KEY, keySecret: "s" });
     const error = await withWorkspace(ws, async (tx) => {
       const [p] = await tx.select().from(proposals).where(eq(proposals.id, id));
       return live.apply(tx, "exe_1", p);

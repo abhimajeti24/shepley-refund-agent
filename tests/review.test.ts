@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inspect } from "node:util";
 import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import {
   afterAll,
   afterEach,
@@ -17,6 +17,8 @@ import {
   vi,
 } from "vitest";
 import Account from "@/app/(app)/(settings)/account/page";
+import { endAction, startAction } from "@/app/(app)/(settings)/plan/actions";
+import PlanPage from "@/app/(app)/(settings)/plan/page";
 import ReviewPage, { metadata } from "@/app/(auth)/review/page";
 import SignInLink from "@/app/(auth)/sign-in/link/page";
 import SignIn from "@/app/(auth)/sign-in/page";
@@ -26,6 +28,7 @@ import robots from "@/app/robots";
 import { requireMember } from "@/auth/guard";
 import { currentUser, pageMember } from "@/auth/page";
 import { auth } from "@/auth/server";
+import { billing } from "@/billing/razorpay";
 import { authTransaction, withWorkspace } from "@/db/client";
 import { shopOrders } from "@/db/schema";
 import { leave } from "@/leaving/close";
@@ -42,6 +45,7 @@ import {
   signIn,
 } from "./helpers/auth";
 import { owner } from "./helpers/db";
+import { liveKeys } from "./helpers/live-keys";
 
 let asking = new Headers();
 vi.mock("next/headers", () => ({ headers: async () => asking }));
@@ -312,6 +316,52 @@ test("taking the setting away signs them out", async () => {
   const other = await signIn(newEmail());
   asking = other;
   expect(await currentUser()).toBeDefined();
+});
+
+describe("the plan of the shop that all reviewers share", () => {
+  /** The page once Razorpay has answered, and what pressing gives. */
+  const open = async () => {
+    const stream = await renderToReadableStream(await PlanPage());
+    await stream.allReady;
+    return (await new Response(stream).text()).replaceAll("<!-- -->", "");
+  };
+  const NOT_HERE = "The reviewers&#x27; shop stays on Sandbox.";
+  let create: ReturnType<typeof vi.spyOn>;
+  beforeEach(async () => {
+    await forgetShop();
+    asking = await reviewer();
+    vi.spyOn(billing, "ready", "get").mockReturnValue(true);
+    create = vi.spyOn(billing, "create").mockImplementation(async () => ({
+      id: `sub_${crypto.randomUUID().replaceAll("-", "")}`,
+      status: "created",
+      currentEnd: null,
+      url: "https://rzp.io/rzp/MadeUp",
+      paise: 399_900,
+    }));
+  });
+
+  test("they can start Team while payments are a test", async () => {
+    const html = await open();
+    expect(html).toContain("Start Team");
+    expect(html).not.toContain(NOT_HERE);
+    expect(await startAction(REVIEW)).toBe("ok");
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  test("once payments are real they can't, whatever is pressed, and the page says so", async () => {
+    // One that they started before shows no link either.
+    await startAction(REVIEW);
+    create.mockClear();
+    liveKeys();
+    const html = await open();
+    expect(html).toContain("Current plan: Sandbox");
+    expect(html).toContain(NOT_HERE);
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("https://rzp.io");
+    expect(await startAction(REVIEW)).toBe("forbidden");
+    expect(await endAction(REVIEW)).toBe("none");
+    expect(create).not.toHaveBeenCalled();
+  });
 });
 
 test("only the guard reads a session", () => {

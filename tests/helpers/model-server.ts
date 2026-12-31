@@ -66,18 +66,25 @@ export async function startModel() {
 }
 
 const HOUR = 3_600_000;
-/** This workspace has Team. `over`: its month is, and nobody has asked since. */
-export async function onTeam(workspaceId: string, { over = false } = {}) {
+/**
+ * This workspace has Team. `over`: its month is, and nobody has asked since.
+ * `live`: it was paid with real money, and otherwise with a test card.
+ */
+export async function onTeam(
+  workspaceId: string,
+  { over = false, live = false } = {},
+) {
   const id = `sub_${crypto.randomUUID().replaceAll("-", "")}`;
   const days = over ? -1 : 20;
   await owner.query(
-    `insert into auth.subscription (id, organization_id, status, current_end, url, checked_at)
-     values ($1, $2, 'active', $3, 'https://rzp.io/rzp/made-up', $4)`,
+    `insert into auth.subscription (id, organization_id, status, current_end, url, checked_at, live)
+     values ($1, $2, 'active', $3, 'https://rzp.io/rzp/made-up', $4, $5)`,
     [
       id,
       workspaceId,
       new Date(Date.now() + days * 24 * HOUR),
       new Date(Date.now() - 2 * HOUR),
+      live,
     ],
   );
 }

@@ -5,6 +5,7 @@ import { standing } from "@/billing/subscription";
 import { authDb } from "@/db/client";
 import recorded from "./fixtures/razorpay-subscription.json";
 import { bareWorkspace, owner } from "./helpers/db";
+import { liveKeys } from "./helpers/live-keys";
 
 // Made up, and at an address where nobody answers: whatever this file forgets
 // to stand in for reaches no Razorpay.
@@ -147,6 +148,39 @@ describe("what the row says after a knock is what Razorpay says when asked", () 
     await taken(await knock(event("sub_Nobody")));
     expect(asked).toEqual([]);
     expect(log).not.toHaveBeenCalled();
+  });
+});
+
+describe("once payments are real", () => {
+  const row = async (id: string) =>
+    (await owner.query("select * from auth.subscription where id = $1", [id]))
+      .rows;
+
+  test("a late message about one of the test, rightly signed, is answered, changes nothing and asks nothing", async () => {
+    // Paid with a test card, and Razorpay would say so.
+    const { ws, id } = await has("created", "active");
+    const before = await row(id);
+    liveKeys();
+    for (const name of ["activated", "charged", "cancelled"])
+      await taken(await knock(event(id, name)));
+    expect(asked).toEqual([]);
+    expect(await row(id)).toEqual(before);
+    expect((await standing(ws)).plan).toBe("sandbox");
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  test("one about a live subscription is asked about, and with the keys of the test it is not", async () => {
+    const { ws, id } = await has("created", "active");
+    await owner.query(
+      "update auth.subscription set live = true where id = $1",
+      [id],
+    );
+    await taken(await knock(event(id)));
+    expect(asked).toEqual([]);
+    liveKeys();
+    await taken(await knock(event(id)));
+    expect(asked).toEqual([`GET ${id}`]);
+    expect((await standing(ws)).plan).toBe("team");
   });
 });
 

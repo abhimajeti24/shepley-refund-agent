@@ -3,12 +3,17 @@ import type { Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
 import { subscription } from "@/db/auth-schema";
 import { authDb, authTransaction } from "@/db/client";
+import { paymentsAre } from "@/lib/env";
 import { dropData, logError } from "@/lib/log";
+import { REVIEW } from "@/review/id";
 import { type PlanName, plans } from "./plans";
 import { BillingDown, billing, ENDED, Refused, type Remote } from "./razorpay";
 
 // The sign-in tables have no row-level security: every query here names the
-// workspace or one subscription.
+// workspace or one subscription. Every one that reads names the mode too: a
+// subscription that was made with the other kind of keys, test or live, is as if
+// it were not there. Nobody pays for one of the test, and these keys can neither
+// ask about it nor cancel it.
 //
 // Razorpay may take 8 seconds for an answer. No row is locked in that time, and
 // no transaction holds a change, so whoever opens a case, reads the plan or
@@ -42,8 +47,10 @@ const HOUR = 3_600_000;
 /** How long Team holds past the paid month when Razorpay cannot be asked. */
 const GRACE = 3 * 24 * HOUR;
 
+/** Of one that was made with the kind of keys there is now. */
+const ofThisMode = () => eq(subscription.live, paymentsAre() === "live");
 /** Of one that has not ended, as far as we know. */
-export const goesOn = notInArray(subscription.status, ENDED);
+const goesOn = notInArray(subscription.status, ENDED);
 const planOf = (status: string | undefined): PlanName =>
   status === "active" || status === "pending" ? "team" : "sandbox";
 
@@ -62,7 +69,7 @@ async function latest(workspaceId: string) {
   const [row] = await authDb
     .select()
     .from(subscription)
-    .where(eq(subscription.organizationId, workspaceId))
+    .where(and(eq(subscription.organizationId, workspaceId), ofThisMode()))
     .orderBy(desc(subscription.createdAt))
     .limit(1)
     .catch(dropData);
@@ -119,13 +126,16 @@ const keep = (said: Remote, asked: string) =>
     )
     .catch(dropData);
 
-/** Asks Razorpay and keeps the answer. Null for one we do not have. */
+/**
+ * Asks Razorpay and keeps the answer. Null for one we do not have, and for one
+ * that was made with the other kind of keys, of which nothing is asked.
+ */
 async function look(id: string): Promise<(Remote & { asked: string }) | null> {
   // The database's clock, as servers may differ. As text, to the microsecond.
   const [row] = await authDb
     .select({ asked: sql<string>`clock_timestamp()::text` })
     .from(subscription)
-    .where(eq(subscription.id, id))
+    .where(and(eq(subscription.id, id), ofThisMode()))
     .catch(dropData);
   if (!row) return null;
   const said = await billing.read(id);
@@ -258,6 +268,13 @@ function alone<T>(
   return mine;
 }
 
+/**
+ * Whether this is the shop that all reviewers share, while payments are real. It
+ * starts no plan then: they press everything there is, and would really pay.
+ */
+export const staysOnSandbox = (workspaceId: string) =>
+  workspaceId === REVIEW && paymentsAre() === "live";
+
 /** Gives the link to pay at. One that is not paid yet gives its own again. */
 export async function subscribe(
   member: Member,
@@ -265,6 +282,7 @@ export async function subscribe(
   if (!hasRole(member.role, "admin")) return "forbidden";
   if (member.guest) return "guest";
   const { workspaceId } = member;
+  if (staysOnSandbox(workspaceId)) return "forbidden";
   return alone("starting a plan", workspaceId, async () => {
     const row = await current(workspaceId);
     if (row?.status === "created") return { url: row.url };
@@ -306,6 +324,7 @@ async function begin(workspaceId: string): Promise<{ url: string } | "down"> {
       status: made.status,
       currentEnd: made.currentEnd,
       url: made.url,
+      live: paymentsAre() === "live",
     })
     // Another one goes on: our connection with the lock was lost on the way.
     .onConflictDoNothing()

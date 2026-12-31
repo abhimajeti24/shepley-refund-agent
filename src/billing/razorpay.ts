@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type Env, env, isTestKey } from "@/lib/env";
+import { type Env, env, isLiveKey, isTestKey } from "@/lib/env";
 
 /** A subscription as Razorpay has it now. Nothing else it says is kept. */
 export type Remote = {
@@ -56,6 +56,7 @@ type Settings = Partial<
     | "RAZORPAY_WEBHOOK_SECRET"
     | "RAZORPAY_TEAM_PLAN"
     | "RAZORPAY_API"
+    | "VERCEL_ENV"
   >
 >;
 type Ask = (path: string, body?: object) => Promise<unknown>;
@@ -75,7 +76,10 @@ export function billingWith(settings: Settings) {
   /** One call of ours, which may ask Razorpay more than once, in 8 seconds together. */
   const asking = (): Ask => {
     if (!keyId || !ready) throw new Error("Razorpay is not set up");
-    if (!isTestKey(keyId)) throw new Error("RAZORPAY_KEY_ID is not a test key");
+    // `loadEnv` refuses these too. This lock does not rest on that one.
+    const onLiveSite = settings.VERCEL_ENV === "production";
+    if (!isTestKey(keyId) && !(isLiveKey(keyId) && onLiveSite))
+      throw new Error("RAZORPAY_KEY_ID is not a key for this copy of Shepley");
     const signal = AbortSignal.timeout(8_000);
     return async (path, body) => {
       let res: Response;

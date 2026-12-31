@@ -8,12 +8,14 @@ import { SignInAgain } from "../sign-in-again";
 import { PlanButtons } from "./plan-buttons";
 
 /**
- * Who looks at the page. "off": on this copy nobody can change a plan. "stale":
- * an admin who signed in more than a day ago.
+ * Who looks at the page. "off": on this copy nobody can change a plan.
+ * "reviewer": nobody in this shop can while payments are real. "stale": an admin
+ * who signed in more than a day ago.
  */
-export type Who = "admin" | "stale" | "member" | "guest" | "off";
+export type Who = "admin" | "stale" | "member" | "guest" | "reviewer" | "off";
 const barred = {
   guest: "A guest shop stays on Sandbox.",
+  reviewer: "The reviewers' shop stays on Sandbox.",
   off: "Plans can't be changed on this copy of Shepley.",
   member: "Only an admin can change the plan.",
 };
@@ -110,7 +112,7 @@ export function Shown({
             <SignInAgain what="plan" />
           </div>
         )}
-        {asked !== "asking" && who !== "guest" && who !== "off" && (
+        {asked !== "asking" && ["admin", "stale", "member"].includes(who) && (
           <PlanButtons
             workspace={workspace}
             state={`${status} ${holds} ${ending}`}
