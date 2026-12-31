@@ -898,6 +898,12 @@ test("the page of a question follows the order in Shopify, and a yes to the old 
   ).toHaveCount(0);
   await page.goto(`/cases/${caseId}`);
   await expect(main(page)).toContainText("It arrived five days ago.");
+  // It was asked only because a person approves everything in a store, both times.
+  await page.goto("/shop");
+  await expect(main(page)).toContainText(
+    "Shepley would have done 1 of 1 case alone. Nobody decided otherwise. Only cases that a person has answered count.",
+  );
+  await inspect(page, "the orders of a store, with what it would do alone");
 });
 
 test("approve a refund, see it on the order, also where Shopify says no at first", async ({

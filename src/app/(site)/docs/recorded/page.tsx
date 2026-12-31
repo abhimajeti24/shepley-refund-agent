@@ -120,7 +120,6 @@ export default function Recorded() {
                 label there. Staff do that in Shopify.
               </li>
               <li>{triedInStore}</li>
-              <li></li>
               <li>
                 You cannot sign up by yourself. An account is by invitation for
                 now, and a sign-in link goes only to someone who is invited or

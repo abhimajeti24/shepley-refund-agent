@@ -814,11 +814,12 @@ describe("all of them", () => {
     }
   });
 
-  test("no exclamation mark, no semicolon and no dash in what they say", () => {
+  test("no exclamation mark, no semicolon and no dash in what they say, and nothing empty", () => {
     for (const [path, markup] of Object.entries(html)) {
       const prose = words(markup.replace(/<pre[\s\S]*?<\/pre>/g, " "));
       expect(prose.length, path).toBeGreaterThan(500);
       expect(prose, path).not.toMatch(/[!;\u2013\u2014]/);
+      expect(markup, path).not.toMatch(/<(li|p)[^>]*><\/\1>/);
     }
   });
 
