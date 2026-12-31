@@ -91,15 +91,18 @@ export async function callRole<T>(
   return { gaveUp: "no_decision" };
 }
 
-/** A role's answer, when it is JSON that fits. */
+/**
+ * A role's answer, when it is JSON that fits. It throws for no answer at all: a
+ * case is only put to a person once its first one was read here.
+ */
 export function parse<T>(
   content: Anthropic.ContentBlock[],
   schema: z.ZodType<T>,
 ): { value: T } | null {
-  const text = content
-    .flatMap((block) => (block.type === "text" ? [block.text] : []))
-    .join("");
   try {
+    const text = content
+      .flatMap((block) => (block.type === "text" ? [block.text] : []))
+      .join("");
     const parsed = schema.safeParse(JSON.parse(text));
     return parsed.success ? { value: parsed.data } : null;
   } catch {

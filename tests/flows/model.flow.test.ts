@@ -398,6 +398,50 @@ test("the name of a model we did not ask is in no store of the run and in no log
     expect(text).not.toMatch(/Wren|cried/);
 });
 
+/** What no answer should be, and can be all the same. */
+const malformed = [
+  ["a text for its blocks", { content: "Wren cried" }],
+  ["no blocks at all", { content: null }],
+  ["a block that is none", { content: [null] }],
+  [
+    "a text that is none",
+    { content: [{ type: "text", text: { toString: "Wren cried" } }] },
+  ],
+  ["a reason to stop that every object has", { stop_reason: "constructor" }],
+] as const;
+test.each(
+  malformed.flatMap(([what, wrong]) => [
+    ["Intake's answer", what, 0, wrong] as const,
+    ["the Supervisor's answer", what, 1, wrong] as const,
+  ]),
+)("%s has %s: a person has the case, within seconds", async (_, __, at, wrong) => {
+  const { admin } = await store();
+  await onTeam(admin.workspaceId);
+  const turns = crew();
+  const bad = { ...turns[at], ...wrong } as unknown as (typeof turns)[0];
+  model.replies = [
+    ...turns.slice(0, at),
+    ...Array.from({ length: 10 }, () => bad),
+  ];
+  const t = await ticket(admin);
+  const ask = await t.asked(undefined, 20_000);
+  // Asked for again a few times, and never without an end.
+  expect(model.asked.length).toBeLessThanOrEqual(at + 4);
+  expect(JSON.stringify(ask)).not.toMatch(/Wren|cried/);
+  expect(await everything(t.runId)).not.toMatch(/Wren|cried/);
+  // The case's page reads the blocks of each turn, and that person opens it.
+  const { rows } = await owner.query(
+    `select e.data->'content' as blocks from case_events e
+     where workspace_id = $1 and kind = 'model_turn'`,
+    [admin.workspaceId],
+  );
+  expect(rows).not.toHaveLength(0);
+  for (const { blocks } of rows) {
+    expect(blocks).toBeInstanceOf(Array);
+    expect(blocks).not.toContain(null);
+  }
+});
+
 /** Three waits of 30 seconds. */
 const WAITS = { timeout: 170_000 };
 

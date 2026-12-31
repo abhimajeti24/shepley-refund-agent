@@ -66,6 +66,16 @@ export function inOurWords(e: unknown): Error | null {
 }
 
 /**
+ * What is a block in an answer. Everything behind this counts on a list of them,
+ * and what is recorded is read again each time the case is put to a person. An
+ * answer without any is asked for once more, and then a person has the case.
+ */
+const blocksOf = (content: unknown): Anthropic.ContentBlock[] =>
+  Array.isArray(content)
+    ? content.filter((block) => typeof block?.type === "string")
+    : [];
+
+/**
  * The same client, but the most a call can cost is booked for this workspace
  * before it is sent, and corrected when the answer comes. A crash in between, or
  * an error that does not say that nothing was done, leaves it booked.
@@ -103,7 +113,7 @@ export function metered(client: ModelClient, workspaceId: string): ModelClient {
             throw e;
           });
         await cost(costMicros(model, answer.usage));
-        return answer;
+        return { ...answer, content: blocksOf(answer.content) };
       },
     },
   };
