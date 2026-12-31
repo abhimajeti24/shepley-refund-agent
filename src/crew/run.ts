@@ -149,7 +149,8 @@ export async function runCrew(opts: {
 
   const { ticket, book } = await withWorkspace(workspaceId, async (tx) => {
     const ticket = await readCase(tx, caseId);
-    if (!ticket.events.length)
+    // Nobody has worked it yet, though a person can have sent it back already.
+    if (ticket.events.every((e) => e.kind === "decision"))
       await tx
         .update(cases)
         .set({ agentVersion: crewVersion })

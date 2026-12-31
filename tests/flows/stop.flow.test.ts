@@ -111,7 +111,7 @@ async function ticket(turns: Anthropic.Message[] | null) {
 const AI_STOPPED = {
   rule: "ai_stopped",
   question:
-    "Shepley's AI was stopped when this case came to it, so this one is yours.",
+    "Shepley's AI was stopped when this case needed it, so this one is yours.",
   proposalId: null,
 };
 

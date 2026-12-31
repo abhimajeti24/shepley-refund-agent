@@ -1,3 +1,4 @@
+import Anthropic from "@anthropic-ai/sdk";
 import { logError } from "@/lib/log";
 import { book, type Full, settle } from "./allowance";
 import {
@@ -41,6 +42,14 @@ function costsNothing(e: unknown): boolean {
   // Turned away before a model saw it, or 529: overloaded.
   return (status >= 400 && status < 500) || status === 529 || neverLeft(e);
 }
+
+/**
+ * Whether a call failed for a reason that can pass by itself: too many at once,
+ * a fault at the provider, or a connection that was lost or took too long.
+ */
+export const mayPass = (e: unknown): boolean =>
+  e instanceof Anthropic.APIConnectionError ||
+  (e instanceof Anthropic.APIError && (e.status === 429 || e.status >= 500));
 
 /**
  * The same client, but the most a call can cost is booked for this workspace

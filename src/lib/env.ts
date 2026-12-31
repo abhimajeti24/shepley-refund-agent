@@ -106,14 +106,18 @@ const schema = z
     if (e.REVIEW_LOGIN && !/^[\da-f]{64}$/i.test(e.REVIEW_LOGIN))
       refuse("REVIEW_LOGIN", "must be 64 hex digits");
 
+    // Whoever reaches a deployment, a preview too, and pays with a test card
+    // would have the model for nothing. "development" is `vercel dev`.
+    if (
+      e.VERCEL_ENV &&
+      e.VERCEL_ENV !== "development" &&
+      e.LIVE_MODEL === "on" &&
+      e.RAZORPAY_KEY_ID &&
+      isTestKey(e.RAZORPAY_KEY_ID)
+    )
+      refuse("LIVE_MODEL", "must be off while payments are a test");
+
     if (e.VERCEL_ENV === "production") {
-      // Whoever pays with a test card would have the model for nothing.
-      if (
-        e.LIVE_MODEL === "on" &&
-        e.RAZORPAY_KEY_ID &&
-        isTestKey(e.RAZORPAY_KEY_ID)
-      )
-        refuse("LIVE_MODEL", "must be off while payments are a test");
       for (const name of [
         "CONTACT_NAME",
         "CONTACT_EMAIL",

@@ -9,9 +9,9 @@ import {
   notInArray,
   sql,
 } from "drizzle-orm";
-import { createHook, getStepMetadata, sleep } from "workflow";
+import { createHook, getStepMetadata, RetryableError, sleep } from "workflow";
 import { wasUndone } from "@/agent/cases";
-import { NoAllowance } from "@/agent/metered";
+import { mayPass, NoAllowance } from "@/agent/metered";
 import { RecordingOver, replayClient, runCase } from "@/agent/run";
 import type { Ask } from "@/agent/tools";
 import { heldBack, modelFor, type NoModel } from "@/agent/who";
@@ -48,7 +48,7 @@ import {
   shopOrders,
 } from "@/db/schema";
 import { gate, UNREAD, warning } from "@/gate/gate";
-import { logError } from "@/lib/log";
+import { logError, logKind } from "@/lib/log";
 import { recordUses } from "@/memory/answers";
 import type { CaseState } from "@/shop/actions";
 import { doneByHand } from "@/shop/by-hand";
@@ -329,7 +329,17 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
     // again. A person has it, and only their no brings it back.
     if (e instanceof NoAllowance)
       return noModel(workspaceId, caseId, heldBack[e.why]);
-    // Nor is this: there is nothing more to play.
+    // The library does not wait and try again, so the step does. The run stores
+    // what is thrown here, so it holds nothing. Why is in the log, and of an
+    // answer only its status.
+    if (mayPass(e)) {
+      logKind("asking a model", Object(e).status ?? e);
+      const away = "The model could not be asked now";
+      throw lastTry
+        ? new Error(away)
+        : new RetryableError(away, { retryAfter: "30s" });
+    }
+    // Trying again gives nothing here: the recording is over, so a person has it.
     if (!found.replay || !(e instanceof RecordingOver)) throw e;
     return {
       ask: {

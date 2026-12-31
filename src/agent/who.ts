@@ -18,19 +18,22 @@ const NONE: NoModel = {
   question: "No model is connected here, so this one is yours.",
 };
 // Rules of their own, as these pass: a no then brings the case back to the crew.
-// Each can be read days later, so it says how it was.
+// Each can be read days later, and can come in the middle of a case, so it says
+// how it was when the crew needed a model.
 const STOPPED: NoModel = {
   rule: "ai_stopped",
   question:
-    "Shepley's AI was stopped when this case came to it, so this one is yours.",
+    "Shepley's AI was stopped when this case needed it, so this one is yours.",
 };
 const NO_PLAN: NoModel = {
   rule: "no_allowance",
-  question: "This shop's plan has no AI, so this one is yours.",
+  question:
+    "This shop's plan had no AI when this case needed it, so this one is yours.",
 };
 const USED_UP: NoModel = {
   rule: "no_allowance",
-  question: "This month's AI is used up, so this one is yours.",
+  question:
+    "The month's AI was used up when this case needed it, so this one is yours.",
 };
 /** The same when it is a call in the middle of a case that may not be made. */
 export const heldBack: Record<Full, NoModel> = {

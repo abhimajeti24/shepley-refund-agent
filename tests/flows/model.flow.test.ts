@@ -1,5 +1,7 @@
+import { zstdDecompressSync } from "node:zlib";
 import { desc, eq } from "drizzle-orm";
 import { afterAll, beforeEach, expect, test, vi } from "vitest";
+import { getWorld } from "workflow/runtime";
 import { openCase } from "@/agent/cases";
 import { limitsMicros } from "@/agent/cost";
 import type { Member } from "@/auth/guard";
@@ -42,12 +44,13 @@ async function ticket(member: Member) {
       message: "My hat came torn.",
     }),
   );
-  await startCase(workspaceId, caseId, true);
+  const { runId } = await startCase(workspaceId, caseId, true);
   return {
+    runId,
     no: (askId: string) =>
       answerAsk(member, askId, { choice: "decline", reason: "Try again." }),
     /** The question that waits, once there is one that is not `before`. */
-    asked: (before?: string) =>
+    asked: (before?: string, timeout = 40_000) =>
       vi.waitFor(
         () =>
           withWorkspace(workspaceId, async (tx) => {
@@ -66,7 +69,7 @@ async function ticket(member: Member) {
             expect(ask.id).not.toBe(before);
             return ask;
           }),
-        { timeout: 40_000, interval: 100 },
+        { timeout, interval: 100 },
       ),
     turns: () =>
       withWorkspace(workspaceId, (tx) =>
@@ -82,10 +85,11 @@ async function store() {
 }
 const USED_UP = {
   rule: "no_allowance",
-  question: "This month's AI is used up, so this one is yours.",
+  question:
+    "The month's AI was used up when this case needed it, so this one is yours.",
   proposalId: null,
 };
-/** Long enough for all tries of a step, which are a second apart. */
+/** Long enough for all tries of a step that waits for nothing. */
 const quiet = () => new Promise((r) => setTimeout(r, 6_000));
 
 test("a shop that pays: the crew works its ticket, and at the limit the next one goes to a person", async () => {
@@ -111,7 +115,8 @@ test("a Sandbox shop's ticket goes to a person, with a store or without one", as
   const admin = await store();
   expect(await (await ticket(admin)).asked()).toMatchObject({
     rule: "no_allowance",
-    question: "This shop's plan has no AI, so this one is yours.",
+    question:
+      "This shop's plan had no AI when this case needed it, so this one is yours.",
   });
   const sample: Member = {
     workspaceId: await bareWorkspace(),
@@ -152,28 +157,91 @@ test("a limit in the middle of a case is met once, and only a person's no goes o
   expect(await t.turns()).toBe(crew().length);
 });
 
-test.each([
-  429, 529,
-])("%i on every try: each is booked and given back, and a person has the case", async (status) => {
-  const admin = await store();
-  await onTeam(admin.workspaceId);
-  const most: number[] = [];
-  model.replies = Array.from({ length: 10 }, () => async () => {
-    most.push(await booked(admin.workspaceId));
-    return status;
+/** What the run stored of every try of a step that failed. */
+async function failures(runId: string): Promise<string[]> {
+  const { data } = await (await getWorld()).events.list({
+    runId,
+    resolveData: "all",
   });
-  const t = await ticket(admin);
-  const ask = await t.asked();
-  expect(ask).toMatchObject({
-    rule: "broken",
-    question: "I couldn't finish this one. What should happen?",
-    found: [],
+  return data.flatMap((e) => {
+    if (e.eventType !== "step_retrying" && e.eventType !== "step_failed")
+      return [];
+    const stored = Buffer.from(e.eventData.error as Uint8Array);
+    // The library packs what is long, and says so in the first four letters.
+    return `${stored.subarray(0, 4)}` === "zstd"
+      ? zstdDecompressSync(stored.subarray(4)).toString()
+      : stored.toString();
   });
-  // The first try and the step's three more, and never two bookings at once.
-  expect(most).toHaveLength(4);
-  expect(most[0]).toBeGreaterThan(0);
-  expect(new Set(most).size).toBe(1);
-  expect(await booked(admin.workspaceId)).toBe(0);
-  await quiet();
-  expect(model.asked).toHaveLength(4);
-});
+}
+
+/** Three waits of 30 seconds. */
+const WAITS = { timeout: 170_000 };
+
+test(
+  "the model is away three times and back: the crew works, and nobody was asked",
+  WAITS,
+  async () => {
+    const admin = await store();
+    await onTeam(admin.workspaceId);
+    const at: number[] = [];
+    const now = () => at.push(Date.now());
+    const [intake, ...rest] = crew();
+    model.replies = [
+      intake,
+      ...([429, "lost", 529] as const).map((reply) => () => {
+        now();
+        return reply;
+      }),
+      () => {
+        now();
+        return rest[0];
+      },
+      ...rest.slice(1),
+    ];
+    const t = await ticket(admin);
+    const ask = await t.asked(undefined, 150_000);
+    expect(ask).toMatchObject({ rule: "real_shop" });
+    for (const i of [1, 2, 3])
+      expect(at[i] - at[i - 1]).toBeGreaterThan(29_000);
+    // What was answered before was not asked again.
+    expect(model.asked).toHaveLength(crew().length + 3);
+    expect(await t.turns()).toBe(crew().length);
+    expect(
+      await withWorkspace(admin.workspaceId, (tx) => tx.$count(asks)),
+    ).toBe(1);
+  },
+);
+
+test(
+  "the model is away for good: each try is booked and given back, and a person has the case",
+  WAITS,
+  async () => {
+    const admin = await store();
+    await onTeam(admin.workspaceId);
+    const most: number[] = [];
+    model.replies = Array.from({ length: 10 }, () => async () => {
+      most.push(await booked(admin.workspaceId));
+      return 529;
+    });
+    const t = await ticket(admin);
+    expect(await t.asked(undefined, 150_000)).toMatchObject({
+      rule: "broken",
+      question: "I couldn't finish this one. What should happen?",
+      found: [],
+    });
+    // The first try and the step's three more, and never two bookings at once.
+    expect(most).toHaveLength(4);
+    expect(most[0]).toBeGreaterThan(0);
+    expect(new Set(most).size).toBe(1);
+    expect(await booked(admin.workspaceId)).toBe(0);
+    const stored = await failures(t.runId);
+    expect(stored).toHaveLength(4);
+    for (const error of stored) {
+      expect(error).toContain("The model could not be asked now");
+      // Nothing of the answer.
+      expect(error).not.toMatch(/529|made_up/);
+    }
+    await quiet();
+    expect(model.asked).toHaveLength(4);
+  },
+);

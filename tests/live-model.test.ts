@@ -13,6 +13,8 @@ const made = vi.hoisted(() => vi.fn());
 vi.mock("@anthropic-ai/sdk", () => ({
   default: class {
     static APIUserAbortError = class extends Error {};
+    static APIError = class extends Error {};
+    static APIConnectionError = class extends Error {};
     messages = made().messages;
   },
 }));

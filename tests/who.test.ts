@@ -6,6 +6,7 @@ import {
   beforeEach,
   describe,
   expect,
+  type MockInstance,
   test,
   vi,
 } from "vitest";
@@ -18,6 +19,7 @@ import { askDetail } from "@/asks/queries";
 import { askWords } from "@/asks/words";
 import type { Member } from "@/auth/guard";
 import { billing } from "@/billing/razorpay";
+import { crewVersion } from "@/crew/workers";
 import { type Tx, withWorkspace } from "@/db/client";
 import { asks, caseEvents, cases } from "@/db/schema";
 import { caseFlow } from "@/flows/case";
@@ -46,11 +48,20 @@ vi.mock("workflow/api", async (real) => ({
 }));
 // Without the workflow plugin a run and its steps are plain functions. Whoever
 // is asked answers with the next of these, and in the end takes the case over.
+let attempt = 1;
+/** Every wait before a next try that a step asked for. */
+let waits: object[] = [];
 let answers: ((askId: string) => Promise<unknown>)[] = [];
 vi.mock("workflow", async (real) => ({
   ...(await real<typeof import("workflow")>()),
   sleep: async () => {},
-  getStepMetadata: () => ({ attempt: 1 }),
+  getStepMetadata: () => ({ attempt }),
+  RetryableError: class extends Error {
+    constructor(message: string, options: object) {
+      super(message);
+      waits.push({ ...options, message });
+    }
+  },
   createHook: ({ token }: { token: string }) => ({
     getConflict: async () => null,
     dispose: () => {},
@@ -70,15 +81,18 @@ const no = (askId: string) =>
 
 const stop = () =>
   owner.query("insert into site_stop (stopped_at) values (now())");
-const read = vi.spyOn(billing, "read");
 const { ready } = billing;
+let read: MockInstance<typeof billing.read>;
 beforeEach(() => {
-  read.mockReset();
+  read = vi.spyOn(billing, "read").mockRejectedValue(new Error("not here"));
   model.asked = [];
   model.replies = [];
   answers = [];
+  attempt = 1;
+  waits = [];
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   env.LIVE_MODEL = "on";
   vi.stubEnv("ANTHROPIC_API_KEY", "made-up");
   billing.ready = ready;
@@ -98,15 +112,17 @@ const NONE = {
 const STOPPED = {
   rule: "ai_stopped",
   question:
-    "Shepley's AI was stopped when this case came to it, so this one is yours.",
+    "Shepley's AI was stopped when this case needed it, so this one is yours.",
 };
 const NO_PLAN = {
   rule: "no_allowance",
-  question: "This shop's plan has no AI, so this one is yours.",
+  question:
+    "This shop's plan had no AI when this case needed it, so this one is yours.",
 };
 const USED_UP = {
   rule: "no_allowance",
-  question: "This month's AI is used up, so this one is yours.",
+  question:
+    "The month's AI was used up when this case needed it, so this one is yours.",
 };
 
 /** A connected store with Team, and a ticket of who placed its one order. */
@@ -405,6 +421,48 @@ describe("a case", () => {
     expect(model.asked).toEqual([]);
   });
 
+  test("no limit and no missing plan is waited for", async () => {
+    const s = await paying();
+    await book(s.workspaceId, limitsMicros.shop);
+    await s.run();
+    const t = await paying();
+    await teamEnds(t.workspaceId);
+    await t.run();
+    expect(waits).toEqual([]);
+  });
+
+  test("one that met a limit first has the crew's version once the crew works it", async () => {
+    const s = await paying();
+    const version = () =>
+      s.in(async (tx) => {
+        const [c] = await tx.select({ v: cases.agentVersion }).from(cases);
+        return c.v;
+      });
+    await book(s.workspaceId, limitsMicros.shop);
+    model.replies = crew();
+    answers = [
+      async (id) => {
+        expect(await version()).toBe(crewVersion);
+        // As it is where a plan or a stop came first: nobody has begun.
+        await s.in((tx) => tx.update(cases).set({ agentVersion: null }));
+        await book(s.workspaceId, 0);
+        await no(id);
+      },
+      async (id) => {
+        expect(await version()).toBe(crewVersion);
+        // Worked by an earlier crew, and sent back.
+        await s.in((tx) =>
+          tx.update(cases).set({ agentVersion: "crew-made-up" }),
+        );
+        model.replies = drafts({ ...reply, reply: "Which hat?" });
+        await no(id);
+      },
+    ];
+    await s.run();
+    expect(await s.asked()).toHaveLength(3);
+    expect(await version()).toBe("crew-made-up");
+  });
+
   test("why is said in words that hold for both reasons, on the page, in the mail and in the history", async () => {
     const s = await paying();
     await teamEnds(s.workspaceId);
@@ -415,7 +473,7 @@ describe("a case", () => {
       await story(tx, s.caseId, who),
     ]);
     expect(detail && askWords(detail).why).toEqual([
-      "I can't go on without AI.",
+      "I had no AI to go on with.",
     ]);
     expect(askMail({ id, rule }, null, "first").text).toContain(
       "Why: the shop had no AI to go on with.",
@@ -423,5 +481,100 @@ describe("a case", () => {
     const asked = told?.entries.map((e) => e.text) ?? [];
     expect(asked).toContain("Asked: the shop had no AI to go on with");
     expect(JSON.stringify([detail, asked])).not.toMatch(/model is connected/);
+  });
+});
+
+describe("a call that fails", () => {
+  let logged: string[];
+  beforeEach(() => {
+    logged = [];
+    vi.spyOn(console, "error").mockImplementation((line) => logged.push(line));
+  });
+  const WAIT = {
+    message: "The model could not be asked now",
+    retryAfter: "30s",
+  };
+  /** The library's request ends so, and nothing else that is fetched does. */
+  const real = globalThis.fetch;
+  const fetchFails = (cause: Error) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (to, init) => {
+      if (String(to).endsWith("/v1/messages"))
+        throw new TypeError("fetch failed", { cause });
+      return real(to, init);
+    });
+  };
+  const coded = (code: string) => Object.assign(new Error(code), { code });
+
+  test.each<[string, () => unknown, string]>([
+    ...[429, 500, 503, 529].map((status): [string, () => unknown, string] => [
+      `a ${status}`,
+      () => (model.replies = [status]),
+      `asking a model: ${status}`,
+    ]),
+    [
+      "a lost connection",
+      () => (model.replies = ["lost"]),
+      "asking a model: other side closed",
+    ],
+    [
+      "a server that nobody reaches",
+      () => fetchFails(coded("ECONNREFUSED")),
+      "asking a model: ECONNREFUSED",
+    ],
+    [
+      "a timeout",
+      () => fetchFails(new Error("Connect Timeout Error: timed out")),
+      "timed out",
+    ],
+  ])("%s: the next try waits 30 seconds, and after the last a person has it", async (_, given, line) => {
+    given();
+    const s = await paying();
+    await s.run();
+    expect(waits).toEqual([WAIT]);
+    // One line for the failure, with its kind alone.
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatch(/^asking a model: /);
+    expect(logged[0]).toContain(line);
+
+    given();
+    attempt = 4;
+    const t = await paying();
+    await t.run();
+    expect(waits).toEqual([WAIT]);
+    expect(await t.asked()).toMatchObject([{ rule: "broken" }]);
+    expect(logged.join()).not.toMatch(/torn|mara|made_up/i);
+  });
+
+  test.each([400, 401, 403, 404])("a %i is not waited for", async (status) => {
+    model.replies = [status];
+    const s = await paying();
+    await s.run();
+    expect(waits).toEqual([]);
+    expect(await s.asked()).toMatchObject([{ rule: "broken" }]);
+  });
+
+  test("nor is an answer from another model", async () => {
+    const [intake] = crew();
+    model.replies = [{ ...intake, model: "claude-made-up" }];
+    const s = await paying();
+    await s.run();
+    expect(waits).toEqual([]);
+  });
+
+  test("nor is the end of the crew's own time, which a person reads as before", async () => {
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+      timeout(ms === 180_000 ? 300 : ms),
+    );
+    model.replies = [() => new Promise(() => {})];
+    const s = await paying();
+    await s.run();
+    expect(waits).toEqual([]);
+    expect(await s.asked()).toMatchObject([
+      {
+        rule: "time_cap",
+        question: "I couldn't finish this one. What should happen?",
+      },
+    ]);
   });
 });

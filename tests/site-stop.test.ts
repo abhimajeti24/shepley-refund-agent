@@ -52,6 +52,8 @@ const made = vi.hoisted(() => vi.fn());
 vi.mock("@anthropic-ai/sdk", () => ({
   default: class {
     static APIUserAbortError = class extends Error {};
+    static APIError = class extends Error {};
+    static APIConnectionError = class extends Error {};
     messages = made().messages;
   },
 }));
@@ -489,7 +491,7 @@ describe("a run, while the site is stopped", () => {
     expect(await newest(s)).toMatchObject({
       rule: "ai_stopped",
       question:
-        "Shepley's AI was stopped when this case came to it, so this one is yours.",
+        "Shepley's AI was stopped when this case needed it, so this one is yours.",
       proposalId: null,
     });
     // The switch alone made the difference.
@@ -528,7 +530,7 @@ describe("a run, while the site is stopped", () => {
       "I can't work on a case while my AI is stopped.",
     ]);
     expect(askMail({ id, rule }, null, "first").text).toContain(
-      "Why: Shepley's AI was stopped when this case came to it.",
+      "Why: Shepley's AI was stopped when this case needed it.",
     );
     const asked = told?.entries.map((e) => e.text) ?? [];
     expect(asked).toContain("Asked: Shepley's AI was stopped");
