@@ -20,6 +20,7 @@ import {
   type Facts,
   factsAllowed,
   factsOf,
+  moreRefunded,
   openAsk,
   ordersUnknown,
 } from "@/asks/asks";
@@ -47,7 +48,8 @@ import {
   proposals,
   shopOrders,
 } from "@/db/schema";
-import { gate, UNREAD, warning } from "@/gate/gate";
+import { gate, movesMoney, UNREAD, warning } from "@/gate/gate";
+import { moneyInText } from "@/lib/format";
 import { logError, logKind } from "@/lib/log";
 import { recordUses } from "@/memory/answers";
 import type { CaseState } from "@/shop/actions";
@@ -65,7 +67,7 @@ import {
   unsettled,
 } from "@/shop/sent";
 import { stopped } from "@/shop/stop";
-import { storeOf } from "@/shop/store";
+import { currencyIn, type Store, storeOf } from "@/shop/store";
 import { tryCopy } from "@/shopify/copy";
 import { cannotSee, orderBehind, unseen } from "@/shopify/seen";
 import { beforeCrew, beforeSending } from "./before-crew";
@@ -729,6 +731,30 @@ async function sentFirst(
 }
 
 /**
+ * What of an order was refunded before, for the person who is asked about giving
+ * more: the crew can have read it before that, and then nothing else says so.
+ * Nothing where a change that is told already covers all of it.
+ */
+async function refundedBefore(
+  tx: Tx,
+  orderNumber: number,
+  store: Store,
+  told: string[],
+): Promise<string[]> {
+  const [order] = await tx
+    .select({ cents: shopOrders.refundedCents })
+    .from(shopOrders)
+    .where(eq(shopOrders.number, orderNumber));
+  if (!order?.cents) return [];
+  const amount = moneyInText(order.cents, currencyIn(store));
+  const change = moreRefunded(amount);
+  return told.includes(change) ||
+    told.includes(`order ${orderNumber}: ${change}`)
+    ? []
+    : [`${amount} of order ${orderNumber} was refunded before.`];
+}
+
+/**
  * Puts the ask, and says whether anyone wants a mail about it. In a store it can
  * find that nothing is left to ask: then it says how the case ended.
  */
@@ -747,7 +773,9 @@ async function openAskStep(
       // The ask that says it could not read the message needs no second word of it.
       if (said[0] === UNREAD && question.question === CANNOT_READ) said = [];
       let restsOn: number | null = null;
-      if (await storeOf(tx)) {
+      let before: string[] = [];
+      const store = await storeOf(tx);
+      if (store) {
         // What Shopify shows is not known while it cannot be asked.
         const missing = (await ordersUnknown(tx, caseId, question.rule))
           ? []
@@ -769,11 +797,16 @@ async function openAskStep(
           if (p?.number && p.action !== "reply_only")
             for (const other of await sentElsewhere(tx, caseId, [p.number]))
               if (!other.open) said.push(other.says);
+          if (p?.number && movesMoney(p.action))
+            before = await refundedBefore(tx, p.number, store, [
+              ...said,
+              ...question.found,
+            ]);
         }
       }
       // Every question about a flagged message says so first, whatever it asks.
       // No line is said twice.
-      const found = [...new Set([...said, ...question.found])];
+      const found = [...new Set([...said, ...question.found, ...before])];
       await openAsk(tx, { id: askId, caseId, ...question, found, restsOn });
       return null;
     });

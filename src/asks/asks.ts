@@ -332,6 +332,9 @@ const refused = (problem: string) => ({
   problem,
 });
 
+/** How it is told that this much was refunded since. */
+export const moreRefunded = (money: string) => `${money} more was refunded.`;
+
 /**
  * What changed on the proposal's order since the ask stored its facts, in words.
  * Where the proposal names none, it is the order that the facts are of.
@@ -361,7 +364,7 @@ async function differences(
   if (now.status !== before.status)
     changes.push(`The order went from ${before.status} to ${now.status}.`);
   const more = now.refundedCents - before.refundedCents;
-  if (more > 0) changes.push(`${await amount(more)} more was refunded.`);
+  if (more > 0) changes.push(moreRefunded(await amount(more)));
   else if (more < 0)
     changes.push(
       `The refunded total went from ${await amount(before.refundedCents)} to ${await amount(now.refundedCents)}.`,

@@ -6,6 +6,7 @@ import { NoAllowance } from "@/agent/metered";
 import type { ModelClient } from "@/agent/run";
 import { type Choice, undoDecision } from "@/asks/asks";
 import { askDetail } from "@/asks/queries";
+import { orderChanged } from "@/asks/question";
 import type { Member } from "@/auth/guard";
 import { noted } from "@/crew/noted";
 import { withWorkspace } from "@/db/client";
@@ -19,7 +20,7 @@ import { owner } from "./helpers/db";
 import type { Store } from "./helpers/in-store";
 import { calls, fails, message, scripted, type Turn } from "./helpers/model";
 import { shop as sampleShop } from "./helpers/shop";
-import { amount, orderAtShopify, plain } from "./helpers/shopify";
+import { amount, inRupees, orderAtShopify, plain } from "./helpers/shopify";
 
 // What the crew hears after a person's no, when staff changed the order in
 // Shopify while the person thought.
@@ -30,9 +31,8 @@ vi.mock("@/agent/who", async (real) => ({
   modelFor: async () => model.client,
 }));
 // After the mock, as this loads the app.
-const { answers, byStaff, refundHat, step, store } = await vi.hoisted(
-  () => import("./helpers/in-store"),
-);
+const { answers, byStaff, cancelIt, packing, refundHat, step, store } =
+  await vi.hoisted(() => import("./helpers/in-store"));
 
 /** What the model answers, over all rounds. Gives what it was asked. */
 function asked(...turns: (Anthropic.Message | Turn)[]) {
@@ -161,6 +161,10 @@ const reads = (...orderNumbers: number[]) => [
   found(finding("Nothing was refunded.")),
 ];
 const again = "What is it like now?";
+const BEFORE = "$23.33 of order 1007 was refunded before.";
+/** All that a person was asked, in that order. */
+const questions = (s: Store) =>
+  s.in((tx) => tx.select().from(asks).orderBy(asks.createdAt));
 
 describe.each<[string, Proposal]>([
   ["a refund", refundHat],
@@ -265,7 +269,7 @@ test("a sample shop hears the person alone, whatever changed", async () => {
 test.each([
   ["the month's AI was used up", () => fails(new NoAllowance("shop_full"))],
   ["the crew asked a person", () => calls("ask_person", ASK)],
-])("%s before a draft, and staff refund a hat: the crew is sent to read again", async (_, stops) => {
+])("%s before a draft, and staff refund a hat: the crew is sent to read again, and the question tells of the refund", async (_, stops) => {
   const s = await store(plain());
   const requests = asked(
     ...reads(1007),
@@ -296,10 +300,10 @@ test.each([
     },
   ]);
   expect(ask).toMatchObject({ question: "Refund $23.33 on order 1007?" });
-  expect(ask.found).toEqual([WHY]);
+  expect(ask.found).toEqual([WHY, BEFORE]);
 });
 
-test("the crew does not read again: the workers are told", async () => {
+test("the crew does not read again: the workers are told, and so is the person", async () => {
   const s = await store(plain());
   const requests = asked(
     ...reads(1007),
@@ -322,10 +326,10 @@ test("the crew does not read again: the workers are told", async () => {
       unsure(1007),
     ]);
   expect(given(checker).personSaid).toBe(`${SAID} It was not worn.`);
-  expect(ask.found).toEqual([WHY]);
+  expect(ask.found).toEqual([WHY, BEFORE]);
 });
 
-test("the no names another order than the draft's: the crew is sent to read that one again", async () => {
+test("the no names another order than the draft's: the crew is sent to read that one again, and the question tells of its refund", async () => {
   const s = await store(plain());
   const other = plain(1008);
   s.it.orders.push(other);
@@ -362,7 +366,7 @@ test("the no names another order than the draft's: the crew is sent to read that
       finding("Nothing was refunded."),
       finding("2333 cents were refunded.", "1008"),
     ]);
-  expect(ask.found).toEqual([WHY]);
+  expect(ask.found).toEqual([WHY, "$23.33 of order 1008 was refunded before."]);
 });
 
 test("four orders were read and one was compared: its changes are told, and only what is read again is sure again", async () => {
@@ -471,6 +475,113 @@ test("a record from before this was kept is played back as it was, and the no af
     finding("Nothing was refunded."),
     unsure(1007),
   ]);
+});
+
+describe("what was refunded before", () => {
+  const cents: [string, Proposal][] = [
+    ["a refund", refundHat],
+    [
+      "store credit",
+      { ...refundHat, action: "store_credit", lines: [], amountCents: 500 },
+    ],
+    [
+      "a replacement",
+      { ...refundHat, action: "replacement", amountCents: null },
+    ],
+  ];
+  test.each(
+    cents,
+  )("stands on a question about %s, in the shop's own money", async (_, draft) => {
+    for (const [currency, line] of [
+      ["USD", BEFORE],
+      ["INR", "₹23.33 of order 1007 was refunded before."],
+    ] as const) {
+      const order = orderAtShopify();
+      const s = await store(
+        currency === "INR" ? inRupees(order) : order,
+        currency,
+      );
+      total(s, "23.33");
+      asked(...crew(draft));
+      const { found, proposalId } = await until(s);
+      expect(proposalId).not.toBeNull();
+      expect(found.filter((f) => f === line)).toHaveLength(1);
+      expect(found.at(-1)).toBe(line);
+    }
+  });
+
+  test("and on one about a cancellation", async () => {
+    const s = await store(packing());
+    total(s, "23.33");
+    asked(...crew({ ...cancelIt, amountCents: 14886 - 2333 }));
+    expect((await until(s)).found).toContain(BEFORE);
+  });
+
+  test("not where nothing was, nor on a reply", async () => {
+    const s = await store(plain());
+    asked(...crew(refundHat));
+    expect((await until(s)).found).toEqual([WHY]);
+    const t = await store(plain());
+    total(t, "23.33");
+    asked(...crew());
+    expect((await until(t)).found).toEqual([WHY]);
+  });
+
+  test("not beside a change that covers it, and beside one that covers a part", async () => {
+    const s = await store(plain());
+    const tent: Proposal = {
+      ...refundHat,
+      lines: [{ lineId: "100701", quantity: 1 }],
+      amountCents: 9720,
+    };
+    asked(...crew(tent), ...drafts(tent), ...drafts(tent));
+    const last = await until(
+      s,
+      no(s, "One.", () => byStaff(s.order, "23.33")),
+      no(s, "Two.", () => byStaff(s.order, "46.66")),
+    );
+    const saidNo = "You said no to this before.";
+    const [, second] = await questions(s);
+    expect(second.found).toEqual([orderChanged, ...ONE_HAT, saidNo]);
+    expect(last.found).toEqual([
+      orderChanged,
+      ...ONE_HAT,
+      saidNo,
+      "$46.66 of order 1007 was refunded before.",
+    ]);
+  });
+
+  test("nor where the question tells what the crew heard of it", async () => {
+    const s = await store(plain());
+    asked(...crew(refundHat), ...drafts(refundHat));
+    const last = await until(
+      s,
+      no(s, "One.", () => byStaff(s.order, "23.33")),
+      async (askId) => {
+        expect(await yes(s, askId)).toEqual({ ok: true });
+        // Shopify is away, and here a step has only one try.
+        s.it.next = [503];
+      },
+    );
+    expect(last).toMatchObject({ rule: "broken" });
+    expect(last.proposalId).not.toBeNull();
+    expect(last.found).toEqual([
+      `person: ${SAID} One.`,
+      ...ONE_HAT.map((line) => `order 1007: ${line}`),
+    ]);
+  });
+
+  test("nor on the same question put again because of it", async () => {
+    const s = await store(plain());
+    asked(...crew(refundHat));
+    const last = await until(s, async (askId) => {
+      total(s, "23.33");
+      await s.copy();
+      expect(await yes(s, askId)).toMatchObject({ why: "facts_changed" });
+    });
+    expect(last.found).toContain("$23.33 more was refunded.");
+    expect(last.found).not.toContain(BEFORE);
+  });
 });
 
 test("each no brings what changed since the one before it", async () => {
