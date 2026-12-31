@@ -119,4 +119,6 @@ const server = createServer(async (req, res) => {
   }
   answer(it, true);
 });
+// The side that asks closes a resting connection first: see shopify-stand-in.ts.
+server.keepAliveTimeout = 0;
 server.listen(new URL(origin).port);

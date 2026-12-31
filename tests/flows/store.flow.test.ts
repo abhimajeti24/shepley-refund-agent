@@ -389,7 +389,7 @@ describe.concurrent("a ticket of a real store", () => {
 
   test.concurrent(
     "a cancellation that a person approves is asked for once, and closes the case when its job is done",
-    { timeout: 110_000 },
+    { timeout: 170_000 },
     async () => {
       const { s, order, runId, ask } = await toCancel();
       expect(s.it.cancels).toEqual([]);
@@ -402,7 +402,8 @@ describe.concurrent("a ticket of a real store", () => {
           expect(
             s.it.calls.filter((c) => c === "Cancellation").length,
           ).toBeGreaterThanOrEqual(5),
-        { timeout: 40_000, interval: 100 },
+        // The first four take 7 seconds, and the run tries again after 30.
+        { timeout: 100_000, interval: 100 },
       );
       expect(await s.look()).toMatchObject({ state: "working", actions: 0 });
       s.it.held = [];

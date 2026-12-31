@@ -28,6 +28,8 @@ const server = createServer((req, res) => {
   asked++;
   req.resume().on("end", () => reply(res));
 });
+// The side that asks closes a resting connection first: see shopify-stand-in.ts.
+server.keepAliveTimeout = 0;
 await new Promise<void>((up) => server.listen(0, "127.0.0.1", up));
 const real = (baseURL: string, fetch?: typeof globalThis.fetch) =>
   new Anthropic({ apiKey: "made-up", baseURL, maxRetries: 0, fetch });

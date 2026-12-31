@@ -725,6 +725,10 @@ export async function standIn(apps: Apps, port = 0) {
       server.close();
     },
   };
+  // By itself Node closes a connection after five seconds without a call, and the
+  // app may send its next one on it at that moment, which is then lost. Without
+  // that limit the side that asks closes it first.
+  server.keepAliveTimeout = 0;
   await new Promise<void>((ok) => server.listen(port, "localhost", ok));
   self.origin += `:${(server.address() as AddressInfo).port}`;
   return self;

@@ -53,6 +53,8 @@ export async function startModel() {
         ),
       );
   });
+  // The side that asks closes a resting connection first: see shopify-stand-in.ts.
+  server.keepAliveTimeout = 0;
   await new Promise<void>((up) => server.listen(0, "127.0.0.1", up));
   Object.assign(process.env, {
     LIVE_MODEL: "on",
