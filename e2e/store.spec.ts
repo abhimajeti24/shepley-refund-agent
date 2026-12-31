@@ -1170,6 +1170,94 @@ test("say that a cancellation didn't go out, and read on its case that it did la
   await expect(main(page)).toContainText(/Refunded\s*\$148\.86/);
 });
 
+test("two cases of one order: the second waits for the first, and is warned once that is said not to have gone out", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(180_000);
+  const store = await storeWithApp();
+  await shopify(`told/${store}`, { orders: [lately()] });
+  await atOrders(page, "admin", store);
+  await button(page, "Connect Shopify").click();
+  await approve(page);
+  await expect(main(page)).toContainText(`Connected to ${store}.`);
+  await confirmPolicy(page);
+  const refund = {
+    action: "refund" as const,
+    orderNumber: 1007,
+    lines: [{ lineId: "100702", quantity: 1 }],
+    amountCents: 2333,
+    clauses: ["4.1"],
+    reply: "Your refund is on its way.",
+  };
+  await drafted(page, request, store, {
+    message: "One of the hats of order 1007 came torn.",
+    ...refund,
+  });
+  await page.goto("/asks");
+  const yes = button(page, "Approve refund of $23.33");
+  await expect(yes).toBeVisible({ timeout: 30_000 });
+  await shopify(`told/${store}`, { denied: ["refundCreate"] });
+  await yes.click();
+  const list = page.getByRole("navigation", { name: "Asks" });
+  const doubt = list.getByRole("link", { name: /I can't tell whether/ });
+  await expect(doubt).toBeVisible({ timeout: 30_000 });
+  const second = await drafted(page, request, store, {
+    message: "Did you get my mail? A hat of order 1007 came torn.",
+    ...refund,
+  });
+
+  await page.goto("/asks");
+  const other = list.getByRole("link", {
+    name: /Refund \$23\.33 on order 1007/,
+  });
+  await expect(other).toBeVisible({ timeout: 30_000 });
+  await other.click();
+  await expect(page).toHaveURL(/\/asks\/ask_/);
+  const OPEN =
+    "A refund for another case of this order was started, and it isn't clear yet whether it went out. Until it is, Shepley sends no other refund or cancellation on this order.";
+  await expect(main(page).getByText(OPEN)).toHaveCount(1);
+  await expect(yes).toHaveAccessibleDescription(new RegExp(OPEN));
+  await inspect(page, "a refund beside one that nobody can tell of");
+  await yes.click();
+  await expect(
+    main(page).getByRole("alert").getByText(`${OPEN} So nothing was decided.`),
+  ).toBeVisible();
+  // What staff do there themselves is only told of it. A reply is not.
+  await button(page, "Change").click();
+  const action = main(page).getByRole("combobox", { name: "Action" });
+  await action.selectOption({ label: "Store credit" });
+  await expect(button(page, "Done in Shopify")).toHaveAccessibleDescription(
+    new RegExp(OPEN),
+  );
+  await action.selectOption({ label: "Reply only" });
+  await expect(main(page).getByText("Look at this first:")).toHaveCount(0);
+  await button(page, "Cancel").click();
+
+  const at = page.url();
+  await doubt.click();
+  await button(page, "It didn\u2019t").click();
+  await expect(main(page).getByRole("status").first()).toContainText(
+    "It's yours now.",
+  );
+  await page.goto(at);
+  const DENIED =
+    "A refund for another case of this order was started, and a person said that it didn't go out. It can still turn up, so look at order 1007 in Shopify first.";
+  await expect(main(page).getByText(DENIED)).toHaveCount(1);
+  await inspect(page, "a refund beside one that is said not to have gone out");
+  await shopify(`told/${store}`, { denied: [] });
+  await yes.click();
+  await expect(main(page)).toContainText("Nothing needs you.", {
+    timeout: 30_000,
+  });
+  await page.goto(`/cases/${second}`);
+  await expect(main(page)).toContainText("Refunded $23.33", {
+    timeout: 30_000,
+  });
+  const { refunds } = await shopify(`told/${store}`);
+  expect(refunds).toHaveLength(1);
+});
+
 test.describe("what staff do in Shopify themselves, on a phone, by keyboard alone", () => {
   test.use({ viewport: { width: 375, height: 700 } });
   const THEN = "Then press this. It closes the case and releases the reply.";
