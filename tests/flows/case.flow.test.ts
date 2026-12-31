@@ -1705,13 +1705,12 @@ describe.concurrent("a case as a durable run", () => {
         name: "the putting of a question that said it",
         limit: 1000,
         undone: true,
-        // Without an outcome, that step looks for its warning in Intake's turn.
-        breaks: `update case_events set data = case kind when 'outcome' then '{}'
-                   else data - 'content' || jsonb_build_object('kept', data->'content') end
-                 where case_id = 'case1' and (kind = 'outcome' or data->>'role' = 'intake')`,
-        repairs: `update case_events
-                  set data = data - 'kept' || jsonb_build_object('content', data->'kept')
-                  where case_id = 'case1' and data ? 'kept'`,
+        // Looking for Intake's turn, that step meets one of nobody first.
+        breaks: `insert into case_events (workspace_id, case_id, seq, kind, data)
+                 select workspace_id, id, 999, 'model_turn', 'null'
+                 from cases where id = 'case1'`,
+        repairs:
+          "delete from case_events where case_id = 'case1' and seq = 999",
       },
     ])("breaks after the other went out: the question says what changed. It is $name", async (c) => {
       const ws = await twoTickets(credit, c.limit);
