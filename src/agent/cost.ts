@@ -17,7 +17,7 @@ export type ModelId = keyof typeof prices;
 export const limitsMicros = { shop: 10_000_000, site: 50_000_000 };
 
 /** Above this many prompt tokens Haiku costs more than the price above. */
-const HAIKU_PROMPT = 100_000;
+export const HAIKU_PROMPT = 100_000;
 
 /**
  * The most a turn can cost, in millionths of a dollar: every prompt token at
