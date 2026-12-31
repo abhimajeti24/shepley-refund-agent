@@ -311,7 +311,7 @@ async function begin(workspaceId: string): Promise<{ url: string } | "down"> {
   if (made.paise !== plans.team.paise) {
     logError(
       "starting a plan",
-      new Error("Razorpay's plan has another price than ours"),
+      new Error("Razorpay's plan is not our price in rupees each month"),
     );
     await billing.cancel(made.id, "now");
     return "down";

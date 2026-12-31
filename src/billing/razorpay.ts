@@ -14,8 +14,10 @@ export type Remote = {
   /** Razorpay's page to pay on. */
   url: string;
   /**
-   * What the plan costs a month, or null where the answer does not say. Only
-   * the answers to `create` and `cancel` carry the plan, never one to `read`.
+   * What the plan costs a month, or null where the answer does not say, and for
+   * a plan that is not in rupees or not charged each month: somebody made it by
+   * hand. Only the answers to `create` and `cancel` carry the plan, never one to
+   * `read`.
    */
   paise: number | null;
 };
@@ -45,7 +47,16 @@ const shape = z.object({
   // Seconds since 1970.
   current_end: z.number().int().positive().nullable(),
   short_url: z.string(),
-  plan: z.object({ item: z.object({ amount: z.number().int() }) }).optional(),
+  plan: z
+    .object({
+      item: z.object({
+        amount: z.number().int(),
+        currency: z.string().optional(),
+      }),
+      period: z.string().optional(),
+      interval: z.number().optional(),
+    })
+    .optional(),
 });
 
 type Settings = Partial<
@@ -129,12 +140,15 @@ export function billingWith(settings: Settings) {
       !(standIn && s.short_url.startsWith(`${standIn}/`))
     )
       throw new BillingDown("Razorpay sent a link to another host");
+    const { item, period, interval } = s.plan ?? {};
+    const eachMonth =
+      item?.currency === "INR" && period === "monthly" && interval === 1;
     return {
       id: s.id,
       status: s.status,
       currentEnd: s.current_end === null ? null : new Date(s.current_end * 1e3),
       url: s.short_url,
-      paise: s.plan?.item.amount ?? null,
+      paise: eachMonth ? item.amount : null,
     };
   };
   const pathOf = (id: string) => {

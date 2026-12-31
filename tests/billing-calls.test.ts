@@ -211,6 +211,16 @@ describe("what is asked, and what is kept of the answer", () => {
     ]);
   });
 
+  test.for([
+    ["in another currency", { item: { ...plan.item, currency: "USD" } }],
+    ["by the week", { period: "weekly" }],
+    ["every two months", { interval: 2 }],
+    ["that does not say how often", { period: undefined }],
+  ] as const)("a plan %s has no price a month in paise", async ([, more]) => {
+    answering(says({ plan: { ...plan, ...more } }));
+    expect(await team.create()).toEqual({ ...created, paise: null });
+  });
+
   test("nothing about a person is kept", async () => {
     const person = {
       customer_id: "cust_MadeUp",

@@ -147,6 +147,7 @@ An admin can move a workspace to the Team plan and back. The payment is made on 
 | Pressing twice, or on two servers at once, makes one subscription | `tests/subscription.test.ts` |
 | To start Team, Shepley sends Razorpay the id of the plan, and nothing about the person or the workspace | `tests/billing-calls.test.ts` |
 | Of Razorpay's answers it keeps the subscription's id, its state, the end of the paid month and the link to pay. No name, address, phone number or card is kept | `tests/billing-calls.test.ts` |
+| Nobody gets a link to pay unless Razorpay says that its plan costs our price, in rupees and each month. Otherwise the new subscription is cancelled at once | `tests/billing-calls.test.ts`, `tests/subscription.test.ts` |
 | The link to pay leads to Razorpay's own host, or it is not used | `tests/billing-calls.test.ts` |
 | The database role that reads the shops' data cannot read subscriptions | `tests/subscription.test.ts` |
 

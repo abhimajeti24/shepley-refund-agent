@@ -77,7 +77,14 @@ const server = createServer(async (req, res) => {
       current_end: it.current_end,
       short_url: `${origin}/pay/${id}`,
       plan_id: planId,
-      ...(withPlan && { plan: { id: planId, item: { amount: 399_900 } } }),
+      ...(withPlan && {
+        plan: {
+          id: planId,
+          period: "monthly",
+          interval: 1,
+          item: { amount: 399_900, currency: "INR" },
+        },
+      }),
     });
 
   if (!id) {
