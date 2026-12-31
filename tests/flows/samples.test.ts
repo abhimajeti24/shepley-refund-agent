@@ -269,11 +269,21 @@ describe.concurrent("sample cases", () => {
     // refused, and the run never hears of it.
     const askId = over?.id as string;
     const { runId } = await getHookByToken(`ask:${askId}`);
+    const ran = async () =>
+      (await (await getWorld()).events.list({ runId })).data;
+    // The step that asks ends a moment after its question is there. One that
+    // ran twice never comes to this: it started more often than it ended.
+    await until(async () => {
+      const events = await ran();
+      const steps = (type: string) =>
+        events.flatMap((e) => (e.eventType === type ? [e.correlationId] : []));
+      expect(steps("step_completed")).toEqual(steps("step_started"));
+    });
     const kept = async () => ({
       events: await withWorkspace(ws, (tx) =>
         tx.$count(caseEvents, eq(caseEvents.caseId, caseId)),
       ),
-      run: (await (await getWorld()).events.list({ runId })).data.length,
+      run: (await ran()).length,
     });
     const before = await kept();
     expect(before.run).toBeGreaterThan(0);

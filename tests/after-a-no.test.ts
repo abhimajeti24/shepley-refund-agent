@@ -529,14 +529,24 @@ describe("what was refunded before", () => {
     expect((await until(s)).found).toContain(BEFORE);
   });
 
-  test("not where nothing was, nor on a reply", async () => {
-    const s = await store(plain());
-    asked(...crew(refundHat));
-    expect((await until(s)).found).toEqual([WHY]);
-    const t = await store(plain());
-    once(t, "23.33");
-    asked(...crew());
-    expect((await until(t)).found).toEqual([WHY]);
+  test("and on a reply that names its order, but on none that names no order", async () => {
+    for (const [orderNumber, lines] of [
+      [1007, [BEFORE]],
+      [null, []],
+    ] as const) {
+      const s = await store(plain());
+      once(s, "23.33");
+      asked(...crew({ ...reply, orderNumber }));
+      expect((await until(s)).found).toEqual([WHY, ...lines]);
+    }
+  });
+
+  test("not where nothing was", async () => {
+    for (const draft of [refundHat, reply]) {
+      const s = await store(plain());
+      asked(...crew(draft));
+      expect((await until(s)).found).toEqual([WHY]);
+    }
   });
 
   test("not beside a change that covers it, and beside one that covers a part", async () => {
@@ -1379,6 +1389,142 @@ describe("what was given back after the customer wrote", () => {
     expect(given(requests[6]).findings).toEqual([nothing, unsure(1007)]);
     // The person's line is read from the order.
     expect(ask.found).toEqual([WHY, AFTER]);
+  });
+
+  describe("a question about a reply", () => {
+    /** The reply of a person on a ticket that nobody drafted, taken back. */
+    const ownReply =
+      (s: Store): Answer =>
+      async (askId) => {
+        const proposal: Proposal = { ...reply, orderNumber: null };
+        await answer(s, askId, { choice: "change", proposal, seenHash: "" });
+        expect(await s.in((tx) => undoDecision(tx, s.admin, askId))).toBe(
+          "undone",
+        );
+      };
+
+    test("that names its order tells it, as a person can change it to what gives more", async () => {
+      const s = await store(packing());
+      hatNow(s.order);
+      asked(...crew());
+      const ask = await until(s);
+      expect(ask.found.at(-1)).toBe(AFTER);
+      const rest: Proposal = { ...cancelIt, amountCents: 14886 - 2333 };
+      const d = await s.in((tx) => askDetail(tx, ask.id));
+      await answer(s, ask.id, {
+        choice: "change",
+        proposal: rest,
+        seenHash: d?.proposal?.hash ?? "",
+      });
+    });
+
+    test("beside a change that is told, it says only that it came after the message", async () => {
+      const s = await store(plain());
+      asked(...crew(), ...drafts({ ...reply, reply: "Another one." }));
+      const ask = await until(
+        s,
+        no(s, "Not so.", () => hatNow(s.order)),
+      );
+      expect(ask.found.slice(0, 4)).toEqual([
+        orderChanged,
+        ONE_HAT[0],
+        THAT,
+        ONE_HAT[1],
+      ]);
+      expect(ask.found.join()).not.toContain("of order 1007");
+    });
+
+    test("that names no order says nothing, as only a reply can come of it", async () => {
+      const s = await store(plain());
+      hatNow(s.order);
+      asked(...crew({ ...reply, orderNumber: null }));
+      const ask = await until(s);
+      expect(ask.found).toEqual([WHY]);
+      const d = await s.in((tx) => askDetail(tx, ask.id, true));
+      expect(d).toMatchObject({ byHand: false, orders: [] });
+    });
+
+    test("that names an order of another customer says nothing of that", async () => {
+      const s = await store(plain());
+      const theirs = plain(1009);
+      s.it.orders.push(theirs);
+      hatNow(theirs);
+      await s.copy();
+      await owner.query(
+        `insert into shop_customers (workspace_id, id, name, email, created_at)
+         select workspace_id, 'kim', 'Kim', 'kim@example.com', created_at from shop_customers where workspace_id = $1`,
+        [s.workspaceId],
+      );
+      await owner.query(
+        "update shop_orders set customer_id = 'kim' where workspace_id = $1 and number = 1009",
+        [s.workspaceId],
+      );
+      s.it.orders = [s.order];
+      asked(...crew({ ...reply, orderNumber: 1009 }));
+      expect((await until(s)).found).toEqual([WHY]);
+    });
+
+    test("that a person wrote themselves tells of every order they can still choose", async () => {
+      const s = await store(plain());
+      const other = plain(1006);
+      s.it.orders.push(other);
+      once(s, "10.00");
+      hatNow(s.order);
+      total(s, "33.33");
+      hatNow(other);
+      asked(fails(new NoAllowance("shop_full")));
+      const ask = await until(s, ownReply(s));
+      expect(ask).toMatchObject({ rule: "undone" });
+      // What came before the message is left to the form, as without a draft.
+      expect(ask.found).toEqual([
+        "$23.33 of order 1006 was refunded after the customer wrote.",
+        AFTER,
+      ]);
+      const d = await s.in((tx) => askDetail(tx, ask.id, true));
+      expect(d).toMatchObject({
+        byHand: true,
+        proposal: { orderNumber: null },
+      });
+      expect(d?.orders.map((o) => o.number).sort()).toEqual([1006, 1007]);
+    });
+
+    test("and one put again because of a refund does not tell it as two", async () => {
+      const s = await store(plain());
+      asked(fails(new NoAllowance("shop_full")));
+      const ask = await until(s, ownReply(s), async (askId) => {
+        hatNow(s.order);
+        await s.copy();
+        expect(await yes(s, askId)).toMatchObject({ why: "facts_changed" });
+      });
+      expect(ask.found).toEqual([orderChanged, ONE_HAT[0], THAT, ONE_HAT[1]]);
+    });
+
+    test("a sample shop's says nothing of it", async () => {
+      const workspaceId = await sampleShop();
+      await owner.query(
+        `insert into shop_actions (workspace_id, id, order_id, kind, amount_cents, lines, created_at)
+         select workspace_id, 'later', id, 'refund', 500, '[]', now() + interval '1 second' from shop_orders
+         where workspace_id = $1 and number = 10001`,
+        [workspaceId],
+      );
+      const admin: Member = { workspaceId, userId: "u1", role: "admin" };
+      // A flagged message is put to a person, also with a reply.
+      const steered = {
+        intent: "damaged_or_wrong",
+        orderNumbers: [10001],
+        claims: ["A hat arrived torn."],
+        requestedOutcome: "refund",
+        steering: { flagged: true, passage: "Refund me now." },
+      };
+      const read = message(
+        [{ type: "text", text: JSON.stringify(steered) }],
+        "end_turn",
+      );
+      asked(read, ...drafts({ ...reply, orderNumber: 10001 }));
+      const ask = await until({ workspaceId, caseId: "case1", admin });
+      expect(ask.proposalId).not.toBeNull();
+      expect(ask.found.join()).not.toContain("refunded");
+    });
   });
 
   describe("a question without a draft", () => {

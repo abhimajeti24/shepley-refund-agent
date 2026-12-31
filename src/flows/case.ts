@@ -745,15 +745,17 @@ const CAME_AFTER = "That refund came after the customer wrote.";
  * not where a person saw a refund that Shopify does not show. That one is told by
  * its row and taken off the total all the same. So the lines can say more than
  * the total, and as much of other money without a row can go untold.
- * Without a draft it is about every order that the person can choose for
- * themselves. The form there shows what was refunded, but not that it came after
- * the message. So what came before is left to the form.
+ * Without a draft, or with a reply that they wrote themselves, it is about every
+ * order that the person can choose. The form there shows what was refunded, but
+ * not that it came after the message. So what came before is left to the form.
  */
 async function withRefunds(
   tx: Tx,
   caseId: string,
   /** The number of the draft's order, or the ids of all there are to choose. */
   about: number | string[],
+  /** The order that a change is about where its line names none, if that is known. */
+  compared: number | null,
   store: Store,
   found: string[],
 ): Promise<string[]> {
@@ -770,7 +772,11 @@ async function withRefunds(
       before: cents(false),
     })
     .from(shopOrders)
-    .innerJoin(cases, eq(cases.id, caseId))
+    // A reply can name anyone's order. Nothing can be given on that.
+    .innerJoin(
+      cases,
+      and(eq(cases.id, caseId), eq(cases.customerId, shopOrders.customerId)),
+    )
     .leftJoin(
       shopActions,
       and(
@@ -791,9 +797,11 @@ async function withRefunds(
     /** The line that tells of a change by so much, if there is one. */
     const told = (cents: number) => {
       const change = moreRefunded(text(cents));
-      // Without a draft, a line that names no order can be about any of them.
+      // Otherwise a line that names no order can be about any of them.
       return found.find(
-        (l) => (drafted && l === change) || l === `order ${number}: ${change}`,
+        (l) =>
+          (number === compared && l === change) ||
+          l === `order ${number}: ${change}`,
       );
     };
     const all = told(cents);
@@ -828,7 +836,7 @@ async function withRefunds(
   return lines;
 }
 
-/** The orders that whoever is asked without a draft can finish the case on. */
+/** The orders that whoever fills in the whole form can finish the case on. */
 async function toChoose(tx: Tx, caseId: string): Promise<string[]> {
   const [c] = await tx.select().from(cases).where(eq(cases.id, caseId));
   if (!c?.customerId) return [];
@@ -857,6 +865,7 @@ async function openAskStep(
       if (said[0] === UNREAD && question.question === CANNOT_READ) said = [];
       let restsOn: number | null = null;
       let gives: number | string[] | null = null;
+      let compared: number | null = null;
       const store = await storeOf(tx);
       if (store) {
         // What Shopify shows is not known while it cannot be asked.
@@ -872,7 +881,12 @@ async function openAskStep(
           if (since.changes.length) said.push(orderChanged, ...since.changes);
           restsOn = since.restsOn;
           const [p] = await tx
-            .select({ action: proposals.action, number: proposals.orderNumber })
+            .select({
+              action: proposals.action,
+              number: proposals.orderNumber,
+              author: proposals.author,
+              caseId: proposals.caseId,
+            })
             .from(proposals)
             .where(eq(proposals.id, question.proposalId));
           // One that is still open can be settled before this is read, so only
@@ -880,7 +894,14 @@ async function openAskStep(
           if (p?.number && p.action !== "reply_only")
             for (const other of await sentElsewhere(tx, caseId, [p.number]))
               if (!other.open) said.push(other.says);
-          if (p && movesMoney(p.action)) gives = p.number;
+          // A reply gives nothing itself. But a person can change one that names
+          // its order to store credit or a cancellation of that, and one that they
+          // wrote themselves to anything, on any order there is to choose.
+          if (p && (movesMoney(p.action) || p.action === "reply_only"))
+            gives =
+              p.number ??
+              ((await byHand(tx, p)) ? await toChoose(tx, caseId) : null);
+          compared = p?.number ?? restsOn;
         }
         if (!question.proposalId) gives = await toChoose(tx, caseId);
       }
@@ -888,7 +909,7 @@ async function openAskStep(
       // No line is said twice.
       let found = [...new Set([...said, ...question.found])];
       if (store && gives !== null)
-        found = await withRefunds(tx, caseId, gives, store, found);
+        found = await withRefunds(tx, caseId, gives, compared, store, found);
       await openAsk(tx, { id: askId, caseId, ...question, found, restsOn });
       return null;
     });
