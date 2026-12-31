@@ -420,7 +420,12 @@ export const oauthConsent = auth.table(
   ],
 );
 
-/** Ends with the agreement, so no token outlives it and none is made without it. */
+/**
+ * Ends with the agreement: nothing that is stored outlives it. A signed token is
+ * not stored and is good for its hour, and an app that asked for no longer can
+ * still get one for a code from just before the end. Only the look at the
+ * agreement on every call of /mcp stops those.
+ */
 const ofConsent = (
   name: string,
   t: Record<"clientId" | "userId", AnyPgColumn>,

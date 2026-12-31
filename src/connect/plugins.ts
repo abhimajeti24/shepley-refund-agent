@@ -5,6 +5,7 @@ import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { jwt } from "better-auth/plugins";
 import { AuthError, requireMember } from "@/auth/guard";
+import { REVIEW } from "@/review/plugin";
 import { MCP, READ, SAMPLES } from "./scopes";
 
 // A member lets an AI app of their own read their workspace. The app says who it
@@ -12,6 +13,20 @@ import { MCP, READ, SAMPLES } from "./scopes";
 // /connect, and the app gets a token that is good for /mcp and nothing else.
 
 const DAY = 60 * 60 * 24;
+
+/**
+ * Whether whoever is signed in may connect an app now: a member, no guest and
+ * not the reviewers, who signed in within the last 24 hours.
+ */
+async function mayConnect(headers: Headers): Promise<boolean> {
+  try {
+    const who = await requireMember(headers, "viewer", { fresh: true });
+    return !who.guest && who.userId !== REVIEW;
+  } catch (e) {
+    if (e instanceof AuthError) return false;
+    throw e;
+  }
+}
 
 const signing = jwt({
   // Or every answer about a session would hold a token of the person.
@@ -22,6 +37,14 @@ const provider = mcp({
   resource: MCP,
   loginPage: "/connect",
   consentPage: "/connect",
+  // Made for a page to sign up at. It is the one thing that the library asks
+  // before every code, however it got there: also for an agreement that is there
+  // already, and for a request that is sent along with another call. The page
+  // says what is missing.
+  signup: {
+    page: "/connect",
+    shouldRedirect: async ({ headers }) => !(await mayConnect(headers)),
+  },
   // None of who the person is: an app learns their id and nothing else.
   scopes: [READ, SAMPLES, "offline_access"],
   grantTypes: ["authorization_code", "refresh_token"],
@@ -49,7 +72,10 @@ const provider = mcp({
 /** Lets an app come with the address of its document, and with nothing else. */
 const documents = cimd({
   // Looks the name up once, and connects to no address that is not public. The
-  // library adds: https only, 5 seconds, 5 KB, JSON, and no redirect.
+  // library adds: https only, 5 seconds, 5 KB, JSON, and no redirect. The keys of
+  // an app that signs (`jwks_uri`) come the same way, from the app's own host.
+  // They may have 64 KB, and the counts below do not hold for them: only the
+  // limit of the token address does.
   fetchClientMetadataResource,
   metadataProfile: "mcp-2026-07-28",
   metadataRevalidationInterval: "1h",

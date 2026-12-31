@@ -9,7 +9,7 @@ import { authDb } from "@/db/client";
 import { guestLimits } from "@/guest/limits";
 import { guest } from "@/guest/plugin";
 import { env } from "@/lib/env";
-import { logError } from "@/lib/log";
+import { logError, logNoAddress } from "@/lib/log";
 import { product } from "@/lib/product";
 import { review } from "@/review/plugin";
 import { seedSampleShop } from "@/shop/seed";
@@ -68,10 +68,14 @@ export const auth = betterAuth({
     ...closedPaths,
   ],
   telemetry: { enabled: false },
-  // Its own messages include whole queries, with session tokens and emails.
+  // Its own messages include whole queries, with session tokens and emails, and
+  // the addresses of AI apps.
   logger: {
     log: (_level, message, ...details) =>
-      logError("sign-in", details.find((d) => d instanceof Error) ?? message),
+      logNoAddress(
+        "sign-in",
+        details.find((d) => d instanceof Error) ?? message,
+      ),
   },
   // Hands unexpected errors to the route, which logs them the same way.
   onAPIError: {

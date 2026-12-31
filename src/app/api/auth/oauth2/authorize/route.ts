@@ -1,7 +1,25 @@
 import { auth } from "@/auth/server";
+import { wayBack } from "@/connect/app-name";
 import { MCP, READ } from "@/connect/scopes";
 import { env } from "@/lib/env";
 import { logError } from "@/lib/log";
+
+/** Where an app is sent that wants no question, without a code it may not have. */
+function unasked(to: string, here: boolean): URL {
+  const url = new URL(to, env.BETTER_AUTH_URL);
+  const said = url.searchParams;
+  // What the library says for the page to sign up at, see src/connect/plugins.ts.
+  if (said.get("error") === "interaction_required") {
+    said.set("error", "login_required");
+    said.set("error_description", "authentication required");
+  }
+  // The code is known to nobody then, and ends by itself.
+  if (here && said.has("code")) {
+    said.delete("code");
+    said.set("error", "consent_required");
+  }
+  return url;
+}
 
 /**
  * Where an AI app sends the browser of somebody who wants to connect it. The
@@ -19,7 +37,12 @@ export async function GET(req: Request) {
   // whether they agree. Asked for a sign-in alone, the library would come back
   // to the same page for ever.
   const prompt = query.get("prompt")?.split(" ") ?? [];
-  if (prompt.length && !prompt.includes("none")) query.set("prompt", "consent");
+  const quiet = prompt.includes("none");
+  // Any program on their computer can say that it is this app, and wait there for
+  // the code. So the person is asked every time, whatever they agreed to before.
+  const back = query.get("redirect_uri") ?? "";
+  const here = URL.canParse(back) && wayBack(back).here;
+  if (!quiet && (prompt.length || here)) query.set("prompt", "consent");
   query.delete("max_age");
   // A token for something else, or for nothing in particular, opens nothing. So
   // the app is told now, and not after a person agreed. The library does not
@@ -33,7 +56,9 @@ export async function GET(req: Request) {
   let error = "app";
   try {
     const res = await auth.handler(new Request(url, { headers }));
-    if (res.headers.has("location")) return res;
+    const to = res.headers.get("location");
+    if (to && quiet) return Response.redirect(unasked(to, here));
+    if (to) return res;
     if (res.status === 429) error = "busy";
   } catch (e) {
     logError("GET /api/auth/oauth2/authorize", e);

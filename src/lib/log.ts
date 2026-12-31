@@ -26,6 +26,18 @@ export function logKind(where: string, error: unknown) {
 }
 
 /**
+ * The same without addresses. The library that signs people in names the AI app
+ * that it could not reach. The second is how Node names a host: it stands after
+ * the code of the error.
+ */
+export function logNoAddress(where: string, error: unknown) {
+  const text = reason(error)
+    .replace(/[a-z][a-z\d+.-]*:\/\/\S+/gi, "…")
+    .replace(/\b(E[A-Z_]{3,}) \S+/g, "$1 …");
+  console.error(`${where}: ${text}`);
+}
+
+/**
  * For `.catch()`: passes a failure on with its reason alone. Next.js prints
  * whatever a page throws, causes included.
  */

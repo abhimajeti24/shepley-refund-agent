@@ -11,7 +11,7 @@ import {
 import { auth } from "@/auth/server";
 import { SignOut } from "@/components/sign-out";
 import { appName, wayBack } from "@/connect/app-name";
-import { SAMPLES } from "@/connect/scopes";
+import { READ, SAMPLES } from "@/connect/scopes";
 import { withWorkspace } from "@/db/client";
 import { dropData } from "@/lib/log";
 import { product } from "@/lib/product";
@@ -38,11 +38,14 @@ export default async function Connect({ searchParams }: PageProps<"/connect">) {
     .getOAuthClientPublicPrelogin({
       body: { client_id: client, oauth_query: asked.toString() },
     })
-    .catch((e) => (isAPIError(e) ? null : dropData(e)));
-  if (!app)
+    .catch((e) => {
+      if (!isAPIError(e)) dropData(e);
+      return e.statusCode === 429 ? "busy" : null;
+    });
+  if (!app || app === "busy")
     return (
       <Instead title="This app is not connected">
-        {asked.get("error") === "busy"
+        {app === "busy" || asked.get("error") === "busy"
           ? "There were too many tries. Wait a minute, then start again from your app."
           : "Its request was not complete, or it is more than five minutes old. Go back to your app and connect it again from there."}
       </Instead>
@@ -98,16 +101,18 @@ export default async function Connect({ searchParams }: PageProps<"/connect">) {
       </h1>
       <p className="mt-3 break-words">
         <strong className="font-semibold">{name}</strong>, from{" "}
-        <strong className="font-semibold">{host}</strong>, wants to read your
+        <strong className="font-semibold">{host}</strong>, wants access to your
         workspace <strong className="font-semibold">{workspace.name}</strong>.
         Any app can choose this name, so check the address.
       </p>
       <h2 className="mt-6 font-semibold">What it can do</h2>
       <ul className="mt-2 list-disc space-y-1 pl-5">
-        <li>
-          Read what waits for an answer, the cases, the policy with its limits
-          and the saved answers
-        </li>
+        {scopes.includes(READ) && (
+          <li>
+            Read what waits for an answer, the cases, the policy with its limits
+            and the saved answers
+          </li>
+        )}
         {scopes.includes(SAMPLES) && (
           <li>Start a sample case, only in a sample shop</li>
         )}

@@ -191,6 +191,122 @@ describe("the apps that people use", () => {
     );
   });
 
+  /** Where an app ends that wants its answer without a question. */
+  const quietly = async (client: string, redirect: string, who: Headers) => {
+    const asked = request(client, redirect, { prompt: "none" });
+    const back = await open(asked, who);
+    expect(back.origin + back.pathname).toBe(redirect);
+    expect(back.searchParams.get("state")).toBe("st4te");
+    expect(back.searchParams.get("iss")).toBe(
+      `${env.BETTER_AUTH_URL}/api/auth`,
+    );
+    const { error, code } = Object.fromEntries(back.searchParams);
+    return code ? "a code" : error;
+  };
+  /** It leads to the page, and what was agreed to before gives no code. */
+  const isAsked = async (client: string, redirect: string, who: Headers) => {
+    const page = await open(request(client, redirect), who);
+    expect(page.origin + page.pathname).toBe(`${env.BETTER_AUTH_URL}/connect`);
+    expect(page.searchParams.has("sig")).toBe(true);
+    expect(page.searchParams.has("code")).toBe(false);
+    return page;
+  };
+
+  test("who agreed and signed in more than a day ago gets no code from it", async () => {
+    const { email, userId } = await person(await bareWorkspace(), "viewer");
+    const old = await signIn(email);
+    const { client, redirect } = app();
+    await connect(old, client, redirect);
+    expect(await quietly(client, redirect, old)).toBe("a code");
+    await owner.query(
+      `update auth.session set created_at = now() - interval '25 hours'
+       where user_id = $1`,
+      [userId],
+    );
+    const page = await isAsked(client, redirect, old);
+    expect((await decide(page, old)).status).toBe(401);
+    expect(await quietly(client, redirect, old)).toBe("login_required");
+    // Signed in again, they are at the same page, and it takes their yes.
+    const { url } = await (await decide(page, await signIn(email))).json();
+    expect(new URL(url).searchParams.get("code")).toBeTruthy();
+  });
+
+  test("the same request, sent along with another call, gets no code either", async () => {
+    const ws = await bareWorkspace();
+    const { email, userId } = await person(ws, "admin");
+    const headers = await signIn(email);
+    const { client, redirect } = app();
+    await connect(headers, client, redirect);
+    await owner.query(
+      `update auth.session set created_at = now() - interval '25 hours'
+       where user_id = $1`,
+      [userId],
+    );
+    const page = await open(request(client, redirect));
+    // The library goes on with it after any answer that sets the cookie anew.
+    const res = await post(
+      "/organization/set-active",
+      { organizationId: ws, oauth_query: page.search.slice(1) },
+      headers,
+    );
+    expect(res.headers.getSetCookie().join()).toContain("session_token");
+    const { url } = await res.json();
+    expect(new URL(url, env.BETTER_AUTH_URL).pathname).toBe("/connect");
+  });
+
+  test.each([
+    [
+      "is a guest",
+      `update auth."user" set guest = true where id = $1`,
+      "Apps connect to an account",
+    ],
+    [
+      "has no workspace any more",
+      "delete from auth.member where user_id = $1",
+      "Apps connect to a workspace",
+    ],
+  ])("who agreed and %s gets no code from it", async (_, change) => {
+    const { email, userId } = await person(await bareWorkspace(), "admin");
+    const headers = await signIn(email);
+    const { client, redirect } = app();
+    await connect(headers, client, redirect);
+    await owner.query(change, [userId]);
+    await isAsked(client, redirect, headers);
+    expect(await quietly(client, redirect, headers)).toBe("login_required");
+  });
+
+  test("nobody signed in, or nobody who agreed: an app that wants no question is told which", async () => {
+    const { client, redirect } = app();
+    expect(await quietly(client, redirect, new Headers())).toBe(
+      "login_required",
+    );
+    expect(await quietly(client, redirect, await member())).toBe(
+      "consent_required",
+    );
+  });
+
+  test("a program on this computer is asked about every time", async () => {
+    const [, code] = Object.keys(published);
+    const headers = await member();
+    for (const back of [
+      "http://localhost:3118/callback",
+      "http://127.0.0.1:49152/callback",
+    ]) {
+      await connect(headers, code, back);
+      await isAsked(code, back, headers);
+      expect(await quietly(code, back, headers)).toBe("consent_required");
+      // The question can be answered as often as it is asked.
+      await connect(headers, code, back);
+    }
+    const own = "com.example.app:/oauth";
+    const { client } = app({
+      application_type: "native",
+      redirect_uris: [own],
+    });
+    await connect(headers, client, own);
+    await isAsked(client, own, headers);
+  });
+
   test("one that asks for more asks the person again, and there is one agreement", async () => {
     const headers = await member();
     const { client, redirect } = app();
@@ -393,6 +509,10 @@ describe("what an app publishes about itself", () => {
       (await open(request(client, redirect), headers)).searchParams.has("code"),
     ).toBe(true);
     expect(net.asked.filter((url) => url === client)).toHaveLength(2);
+    // The library says so with the address of the app.
+    const said = JSON.stringify(errors.mock.calls);
+    expect(said).toContain("cimd is serving the stored client …");
+    expect(said).not.toContain(new URL(client).host);
   });
 
   test("a minute has room for 30 of one host, then the person reads why", async () => {
@@ -545,6 +665,31 @@ describe("the code", () => {
     ]);
     expect((await exchange(client, redirect, code)).ok).toBe(false);
     expect(await rows("oauth_refresh_token", client)).toEqual([]);
+  });
+
+  // Nothing is stored of such a token, so nothing can refuse it here. /mcp has to
+  // look for the agreement on every call.
+  test("the agreement is gone, and it asked for no more than an hour: a token that names no agreement", async () => {
+    const headers = await member();
+    const { client, redirect } = app();
+    const page = await open(
+      request(client, redirect, { scope: "shepley:read" }),
+      headers,
+    );
+    const { url } = await (await decide(page, headers)).json();
+    await owner.query("delete from auth.oauth_consent where client_id = $1", [
+      client,
+    ]);
+    const res = await exchange(
+      client,
+      redirect,
+      new URL(url).searchParams.get("code") as string,
+    );
+    const tokens: Tokens = await res.json();
+    expect(tokens.expires_in).toBe(3600);
+    expect(tokens).not.toHaveProperty("refresh_token");
+    expect(inside(tokens.access_token).claims.azp).toBe(client);
+    expect(await rows("oauth_consent", client)).toEqual([]);
   });
 });
 
@@ -794,7 +939,7 @@ describe("the page", () => {
     const host = new URL(client).host;
     for (const said of [
       "Connect Some App to Shepley",
-      `Some App, from ${host}, wants to read your workspace Tarn & Field.`,
+      `Some App, from ${host}, wants access to your workspace Tarn & Field.`,
       "Read what waits for an answer, the cases, the policy with its limits and the saved answers",
       "Stay connected after you sign out",
       "It can't approve, change or save anything.",
@@ -824,6 +969,18 @@ describe("the page", () => {
     expect(text).toContain(
       "The names and addresses of your customers, and what they wrote, are left out.",
     );
+  });
+
+  test("does not say that it reads the workspace if it did not ask for that", async () => {
+    const { text } = await shown(
+      await member(),
+      {},
+      { scope: "shepley:samples" },
+    );
+    expect(text).toContain(
+      "What it can do Start a sample case, only in a sample shop It can't",
+    );
+    expect(text).not.toContain("Read what waits");
   });
 
   test("a program on this computer is named, with a warning", async () => {
@@ -929,8 +1086,47 @@ describe("the page", () => {
     const press = await decide(page, headers);
     expect([press.status, (await press.json()).code]).toEqual([403, "REVIEW"]);
     expect(await rows("oauth_consent", client)).toEqual([]);
+    // Should there ever be an agreement of theirs, it gives no code.
+    await owner.query(
+      `insert into auth.oauth_consent
+         (id, client_id, user_id, resources, scopes, created_at, updated_at)
+       values ($1, $1, $2, $3, '{shepley:read,offline_access}', now(), now())`,
+      [client, REVIEW, [MCP]],
+    );
+    const again = await open(
+      request(client, page.searchParams.get("redirect_uri") as string),
+      headers,
+    );
+    expect(again.pathname).toBe("/connect");
+    expect(again.searchParams.has("code")).toBe(false);
     await owner.query("delete from auth.organization where id = $1", [REVIEW]);
     await owner.query(`delete from auth."user" where id = $1`, [REVIEW]);
+  });
+
+  test("the document has to be read again and there is no room: the page says so", async () => {
+    const headers = await member();
+    const site = `https://${randomUUID()}.example.com`;
+    const at = (path: string) => {
+      publish(`${site}${path}`, {
+        ...someApp().document,
+        client_id: `${site}${path}`,
+        redirect_uris: [`${site}/back`],
+      });
+      return `${site}${path}`;
+    };
+    const client = at("/app.json");
+    const began = Date.now();
+    await open(request(client, `${site}/back`), headers);
+    // It is good for an hour, and the page for five minutes.
+    vi.useFakeTimers({ toFake: ["Date"], now: began + 58 * 60_000 });
+    const page = await open(request(client, `${site}/back`), headers);
+    expect(page.searchParams.has("sig")).toBe(true);
+    vi.setSystemTime(began + 61 * 60_000);
+    for (let i = 0; i < 30; i++)
+      await open(request(at(`/${i}.json`), `${site}/back`), headers);
+    expect(await read(page, headers)).toBe(
+      "This app is not connected There were too many tries. Wait a minute, then start again from your app.",
+    );
   });
 
   test("a request that is too old, changed or none at all: back to the app, in words", async () => {
@@ -1193,6 +1389,28 @@ describe("the addresses", () => {
       { key: expect.stringContaining("/oauth2/authorize"), count: 30 },
     ]);
   });
+});
+
+test("what the library says of an app is logged without where the app is", () => {
+  const log = auth.options.logger.log as (
+    level: "warn",
+    message: string,
+    ...details: unknown[]
+  ) => void;
+  const keys =
+    "oauth-provider is verifying client https://a.example.com/app.json?x=1 with cached keys from https://b.example.com/jwks because refreshing them failed: JWKS fetch failed: ";
+  log("warn", `${keys}getaddrinfo EAI_AGAIN b.example.com`);
+  log("warn", `${keys}connect ECONNREFUSED 192.0.2.7:443`);
+  log("warn", "it leads to com.example.app://back", new Error("no"));
+  log("warn", "sent back", new Error("to cursor://anysphere/oauth"));
+  const start =
+    "sign-in: oauth-provider is verifying client … with cached keys from … because refreshing them failed: JWKS fetch failed:";
+  expect(errors.mock.calls.flat()).toEqual([
+    `${start} getaddrinfo EAI_AGAIN …`,
+    `${start} connect ECONNREFUSED …`,
+    "sign-in: no",
+    "sign-in: to …",
+  ]);
 });
 
 test("no log line holds a code, a token, an app or a person", async () => {
