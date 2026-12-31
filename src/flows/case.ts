@@ -63,6 +63,7 @@ import {
   type Seen,
   type Sent,
   seenNow,
+  sentElsewhere,
   sentOf,
   unsettled,
 } from "@/shop/sent";
@@ -715,6 +716,15 @@ async function openAskStep(
           const since = await sinceLastAsk(tx, caseId, question.proposalId);
           if (since.changes.length) said.push(orderChanged, ...since.changes);
           restsOn = since.restsOn;
+          const [p] = await tx
+            .select({ action: proposals.action, number: proposals.orderNumber })
+            .from(proposals)
+            .where(eq(proposals.id, question.proposalId));
+          // One that is still open can be settled before this is read, so only
+          // the page says that.
+          if (p?.number && p.action !== "reply_only")
+            for (const other of await sentElsewhere(tx, caseId, [p.number]))
+              if (!other.open) said.push(other.says);
         }
       }
       // Every question about a flagged message says so first, whatever it asks.

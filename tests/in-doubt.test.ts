@@ -609,7 +609,12 @@ describe("the answers", () => {
     p: Proposal = refundHat,
     { about = s.caseId, seconds = 60 } = {},
   ) {
-    const { id: first, proposalId } = await s.yes(await s.ask(p, about));
+    // Of one order two at once are no longer let through, but whatever is there
+    // has to be counted right.
+    const { id: first, proposalId } =
+      about === s.caseId
+        ? await s.yes(await s.ask(p, about))
+        : await s.slipped(p, about);
     await sent(s, seconds, "in_doubt")(proposalId);
     const row = await s.row(proposalId);
     const { id } = await s.in((tx) =>

@@ -108,7 +108,6 @@ export async function AskView({
   stale?: string | null;
 }) {
   const { ask, proposal, decision, order, open, changes } = detail;
-  const { why, found, cited } = askWords(detail);
   const H = level === 1 ? "h2" : "h3";
   const inDoubt = ask.rule === "in_doubt";
   const said = detail.saidDone || inDoubt;
@@ -121,6 +120,10 @@ export async function AskView({
         : hasRole(member.role, "approver")
           ? null
           : "Only approvers can answer.";
+  const words = askWords(detail);
+  // What stands above the button is not said twice.
+  const once = (line: string) => closed || !order?.elsewhere.includes(line);
+  const [why, found] = [words.why.filter(once), words.found.filter(once)];
   const shown: Shown | null = proposal && {
     action: proposal.action,
     orderNumber: proposal.orderNumber,
@@ -256,7 +259,7 @@ export async function AskView({
           before={detail.before}
           beside={detail.beside}
           wouldDo={ask.wouldDo}
-          cited={cited}
+          cited={words.cited}
           cardLast4={order ? order.cardLast4 : "on file"}
           level={level === 1 ? 2 : 3}
           closed={closed}

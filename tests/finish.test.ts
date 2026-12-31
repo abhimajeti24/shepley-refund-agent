@@ -147,6 +147,7 @@ describe("what the form makes of what is typed", () => {
       returnLabels: 0,
     },
     inTheWay: [],
+    elsewhere: [],
     lines: [
       { id: "stove", name: "Stove", quantity: 2, left: 2, paidCents: 3900 },
       { id: "hat", name: "Hat", quantity: 1, left: 1, paidCents: 2400 },

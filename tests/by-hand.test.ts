@@ -1199,6 +1199,7 @@ describe("what speaks against doing it", () => {
       { id: "100702", name: "Wool hat", quantity: 2 },
     ],
     inTheWay: [] as string[],
+    elsewhere: [] as string[],
     facts: {
       status: "delivered",
       refundedCents: 0,

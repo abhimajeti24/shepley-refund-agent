@@ -1486,6 +1486,7 @@ describe.concurrent("the asks screen", () => {
             hidden: false,
           },
           inTheWay: [],
+          elsewhere: [],
           lines: [
             {
               id: "o1-hat",

@@ -264,12 +264,13 @@ describe("a first one in doubt", () => {
     expect(s.order.refunds).toHaveLength(1);
   });
 
-  test("Shopify said no to the first: it holds nobody up", async () => {
+  test("Shopify said no to the first: it holds nobody up, and nobody is warned", async () => {
     const s = await two();
     const [one, other] = [await s.first(), await s.second()];
     await s.yes(one);
     s.it.on.Refund = ["refused"];
     expect(await s.go(one)).toMatchObject({ refused: expect.any(String) });
+    expect((await s.detail(other)).order?.elsewhere).toEqual([]);
     await s.yes(other);
     expect(await s.go(other)).toBe("done");
   });
@@ -331,6 +332,7 @@ test("an order of the same number in another workspace holds nothing up", async 
   await doubted(s);
   const t = await two();
   const asked = await t.first();
+  expect((await t.detail(asked)).order?.elsewhere).toEqual([]);
   await t.yes(asked);
   expect(await t.go(asked)).toBe("done");
 });
@@ -346,6 +348,7 @@ test("nor does another order of the same customer", async () => {
     orderNumber: 1008,
     lines: [{ lineId: "100802", quantity: 1 }],
   });
+  expect((await s.detail(asked)).order?.elsewhere).toEqual([]);
   await s.yes(asked);
   expect(await s.go(asked)).toBe("done");
   expect(next.refunds).toHaveLength(1);
@@ -355,6 +358,7 @@ test("replies are not held, beside each other or beside a refund in doubt", asyn
   const s = await two();
   await doubted(s);
   const other = await s.second(reply);
+  expect((await s.detail(other)).order?.elsewhere).toEqual([OPEN("refund")]);
   await s.yes(other);
   expect(await s.go(other)).toBe("done");
 
@@ -365,4 +369,224 @@ test("replies are not held, beside each other or beside a refund in doubt", asyn
     "done",
     "done",
   ]);
+});
+
+describe("where a person decides", () => {
+  const byHand = (p: Proposal, hash: string): Choice => ({
+    choice: "change",
+    proposal: p,
+    seenHash: hash,
+  });
+
+  test.each<[string, Proposal, Proposal, () => Order]>([
+    ["refund", refundHat, refundHat, orderAtShopify],
+    ["refund", refundHat, cancelIt, packing],
+    ["cancellation", cancelIt, refundHat, packing],
+  ])("a %s of another case is pending or in doubt: the page says so, and a yes is refused", async (noun, p, q, order) => {
+    const s = await two(order());
+    const one = await s.first(p);
+    const other = await s.second(q);
+    await s.yes(one);
+    expect((await s.detail(other)).order?.elsewhere).toEqual([]);
+    s.it.on = { Refund: ["unheard"], Cancel: ["unheard"] };
+    await s.later(one);
+    const no = {
+      ok: false,
+      why: "refused",
+      problem: `${OPEN(noun)} So nothing was decided.`,
+    };
+    const told = async () => {
+      const { order, orders } = await s.detail(other);
+      expect(order?.elsewhere).toEqual([OPEN(noun)]);
+      expect(orders).toEqual([]);
+      expect(await s.approve(other)).toEqual(no);
+      const more = { ...q, reply: "Other words." };
+      expect(await s.answer(other.id, byHand(more, other.hash))).toEqual(no);
+    };
+    expect((await s.row(one.proposalId)).state).toBe("pending");
+    await told();
+    s.it.on = { Refund: ["unheard"], Cancel: ["unheard"] };
+    expect(await s.send(one, true)).toBe("in_doubt");
+    await told();
+    // Nothing was stored, so it still waits for its answer.
+    expect((await s.detail(other)).open).toBe(true);
+  });
+
+  test("the case itself is not another one", async () => {
+    const s = await two();
+    const one = await doubted(s);
+    expect((await s.detail(one)).order?.elsewhere).toEqual([]);
+  });
+
+  test("what staff did by hand is told of it and never refused, and nor is a reply", async () => {
+    const s = await two();
+    const [a, b] = [await s.second(credit), await s.second(refundHat)];
+    await doubted(s);
+    const { order, currency } = await s.detail(a);
+    if (!order) throw new Error("no order");
+    expect(warnings(credit, order, currency)).toContain(OPEN("refund"));
+    expect(await s.answer(b.id, byHand(credit, b.hash))).toEqual({ ok: true });
+
+    const t = await two();
+    const c = await t.second();
+    await doubted(t);
+    expect(await t.answer(c.id, byHand(reply, c.hash))).toEqual({ ok: true });
+  });
+
+  test("where they choose among the orders, each says it of itself", async () => {
+    const s = await two();
+    const { id } = await s.in((tx) =>
+      openAsk(tx, {
+        caseId: s.caseId,
+        proposalId: null,
+        rule: "model_unavailable",
+        question: "Yours.",
+        found: [],
+        wouldDo: "",
+      }),
+    );
+    const one = await s.second();
+    await s.yes(one);
+    s.it.on.Refund = ["unheard"];
+    await s.later(one);
+    const detail = await s.in((tx) => askDetail(tx, id, true));
+    expect(detail?.orders.map((o) => [o.number, o.elsewhere])).toEqual([
+      [1007, [OPEN("refund")]],
+    ]);
+    const facts = detail?.orders[0].facts;
+    expect(
+      await s.answer(id, {
+        choice: "change",
+        proposal: refundHat,
+        seenHash: "",
+        facts,
+      }),
+    ).toEqual({
+      ok: false,
+      why: "refused",
+      problem: `${OPEN("refund")} So nothing was decided.`,
+    });
+  });
+
+  test('after "It didn\'t" the page and the next question warn, and a yes counts', async () => {
+    const s = await two();
+    const other = await s.second();
+    await s.says(await doubted(s), "take_over");
+    expect((await s.detail(other)).order?.elsewhere).toEqual([
+      DENIED("refund"),
+    ]);
+    expect(await s.approve(other)).toEqual({ ok: true });
+  });
+
+  test('the question that is put after "It didn\'t" keeps the warning', async () => {
+    const s = await two();
+    const one = await doubted(s);
+    await s.says(one, "take_over");
+    const third = await s.ticket();
+    await s.in((tx) =>
+      tx
+        .update(cases)
+        .set({ replay: { turns: crew(refundHat) } })
+        .where(eq(cases.id, third)),
+    );
+    const put = Promise.withResolvers<string>();
+    answers.push(async (askId) => {
+      put.resolve(askId);
+      await new Promise(() => {});
+    });
+    void caseFlow(s.workspaceId, third);
+    const askId = await put.promise;
+    const [ask] = await s.in((tx) =>
+      tx.select().from(asks).where(eq(asks.id, askId)),
+    );
+    expect(ask.found).toContain(DENIED("refund"));
+    expect(ask.found.filter((f) => f === DENIED("refund"))).toHaveLength(1);
+  });
+
+  test("the last try asks with the sentence, and a yes to that is refused until the first is settled", async () => {
+    const s = await two();
+    const one = await doubted(s);
+    const third = await s.ticket();
+    await s.in((tx) =>
+      tx
+        .update(cases)
+        .set({ replay: { turns: crew(refundHat) } })
+        .where(eq(cases.id, third)),
+    );
+    const put = Promise.withResolvers<string>();
+    const settled = Promise.withResolvers<void>();
+    let early: unknown;
+    answers.push(
+      async (askId) => {
+        const d = await s.in((tx) => askDetail(tx, askId));
+        const c: Choice = {
+          choice: "approve",
+          proposalHash: d?.proposal?.hash ?? "",
+        };
+        early = await s.answer(askId, c);
+        // As if it had been said just before the first was sent.
+        await s.in((tx) =>
+          tx
+            .update(executions)
+            .set({ state: "refused" })
+            .where(eq(executions.proposalId, one.proposalId)),
+        );
+        await s.answer(askId, c);
+        await s.in((tx) =>
+          tx
+            .update(executions)
+            .set({ state: "in_doubt" })
+            .where(eq(executions.proposalId, one.proposalId)),
+        );
+        step.attempt = 4;
+      },
+      async (askId) => {
+        put.resolve(askId);
+        await settled.promise;
+      },
+    );
+    const run = caseFlow(s.workspaceId, third);
+    const askId = await put.promise;
+    expect(early).toMatchObject({ why: "refused" });
+    const d = await s.in((tx) => askDetail(tx, askId));
+    expect(d?.ask).toMatchObject({ rule: "unable" });
+    expect(d?.ask.found).toContain(LAST);
+    const yes: Choice = {
+      choice: "approve",
+      proposalHash: d?.proposal?.hash ?? "",
+    };
+    expect(await s.answer(askId, yes)).toMatchObject({ why: "refused" });
+    await s.says(one, "take_over");
+    expect(await s.answer(askId, yes)).toEqual({ ok: true });
+    settled.resolve();
+    expect(await run).toBe("closed");
+    expect(s.order.refunds).toHaveLength(1);
+  });
+
+  test("once the refund turns up, nobody says any more that it can", async () => {
+    const s = await two();
+    const other = await s.second();
+    const one = await doubted(s);
+    await s.says(one, "take_over");
+    const { id } = await s.row(one.proposalId);
+    giveBack(s.order, 2333, ["SUCCESS"], refundHat.lines, noteOf(id));
+    await s.copy();
+    const { order, changes } = await s.detail(other);
+    expect(order?.elsewhere).toEqual([]);
+    expect(changes).toContain("$23.33 more was refunded.");
+  });
+
+  test("nor of a cancellation, once the order is cancelled", async () => {
+    const s = await two(packing());
+    const other = await s.second();
+    const one = await doubted(s, cancelIt);
+    await s.says(one, "take_over");
+    expect((await s.detail(other)).order?.elsewhere).toEqual([
+      DENIED("cancellation"),
+    ]);
+    const { id } = await s.row(one.proposalId);
+    cancelAtShopify(s.order, noteOf(id));
+    await s.copy();
+    expect((await s.detail(other)).order?.elsewhere).toEqual([]);
+  });
 });

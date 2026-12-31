@@ -229,8 +229,8 @@ export async function store(
     row,
     approved: async (p: Proposal = refundHat) => yes(await ask(p)),
     /** A yes that `decide` would not take, as if it had got past it. */
-    slipped: async (p: Proposal) => {
-      const asked = await ask(p);
+    slipped: async (p: Proposal, about = caseId) => {
+      const asked = await ask(p, about);
       await within((tx) =>
         tx.insert(decisions).values({
           workspaceId,

@@ -246,9 +246,13 @@ export function Decide({
     byStaff && (about || !finishing)
       ? impossible(shown, about, currency)
       : null;
-  const warned =
-    byStaff && about && !never && !incomplete
+  const warned = byStaff
+    ? about && !never && !incomplete
       ? warnings(shown, about, currency)
+      : []
+    : // A reply changes no order, so nothing there is in its way.
+      shown && shown.action !== "reply_only" && about
+      ? about.elsewhere
       : [];
   /** What is read above "Done in Shopify", before anyone goes and does it. */
   const first =
@@ -520,7 +524,7 @@ export function Decide({
               </div>
             ) : (
               <>
-                {first && (
+                {(first || warned.length > 0) && (
                   <div
                     id={`${ids}-first`}
                     className="mb-4 max-w-prose tabular-nums"
@@ -528,14 +532,16 @@ export function Decide({
                     {warned.length > 0 && (
                       <>
                         <p className="font-semibold">Look at this first:</p>
-                        <ul className="mt-1 mb-3 list-disc pl-5">
+                        <ul
+                          className={`mt-1 list-disc pl-5 ${first ? "mb-3" : ""}`}
+                        >
                           {warned.map((w) => (
                             <li key={w}>{w}</li>
                           ))}
                         </ul>
                       </>
                     )}
-                    <p>{first}</p>
+                    {first && <p>{first}</p>}
                   </div>
                 )}
                 <div className="flex flex-wrap items-center gap-3">
@@ -550,7 +556,12 @@ export function Decide({
                       onClick={(e) => {
                         if (e.detail <= 1) approve();
                       }}
-                      aria-describedby={`${ids}-${byStaff ? "first" : "hint"}`}
+                      aria-describedby={[
+                        (first || warned.length > 0) && `${ids}-first`,
+                        !byStaff && `${ids}-hint`,
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
                       onKeyDown={(e) => {
                         if (e.ctrlKey || e.metaKey) return;
                         // What to do first is read out with it, so a press is

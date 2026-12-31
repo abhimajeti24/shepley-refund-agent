@@ -16,7 +16,7 @@ import { bookOf } from "@/shop/book";
 import { doneByHand } from "@/shop/by-hand";
 import { leftOfLine } from "@/shop/left";
 import { getOrder } from "@/shop/queries";
-import { sentOf } from "@/shop/sent";
+import { sentElsewhere, sentOf } from "@/shop/sent";
 import { currencyIn, storeOf } from "@/shop/store";
 import { SHOWN_DAYS } from "@/shopify/queries";
 import {
@@ -87,6 +87,8 @@ export type OwnOrder = {
   facts: Facts;
   /** What keeps Shepley itself from working on it, in sentences. */
   inTheWay: string[];
+  /** What other cases sent on it that can still turn up, in sentences. */
+  elsewhere: string[];
   lines: {
     id: string;
     name: string;
@@ -105,6 +107,7 @@ export type OwnOrder = {
  */
 async function ownOrders(
   tx: Tx,
+  caseId: string,
   customerId: string,
   text: string,
   chosen: number | null,
@@ -142,6 +145,11 @@ async function ownOrders(
     .where(inArray(shopOrderLines.orderId, ids))
     .orderBy(asc(shopOrderLines.id));
   const all = await factsByOrder(tx, orders);
+  const others = await sentElsewhere(
+    tx,
+    caseId,
+    orders.map((o) => o.number),
+  );
   return orders.flatMap((order) => {
     const facts = all.get(order.id);
     if (!facts) return [];
@@ -154,6 +162,9 @@ async function ownOrders(
       refundedCents: order.refundedCents,
       facts,
       inTheWay: inTheWay(order.number, facts),
+      elsewhere: others
+        .filter((o) => o.number === order.number)
+        .map((o) => o.says),
       lines: lines
         .filter((l) => l.orderId === order.id)
         .map(({ orderId: _, ...l }) => ({
@@ -263,6 +274,10 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
     ...found,
     facts,
     inTheWay: inTheWay(found.number, facts),
+    /** What other cases sent on it that can still turn up, in sentences. */
+    elsewhere: (await sentElsewhere(tx, ask.caseId, [found.number])).map(
+      (o) => o.says,
+    ),
   };
   const cited = proposal
     ? citedWords(proposal.clauses, await bookOf(tx, ask.caseId))
@@ -275,6 +290,7 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
     canFinish && row.customerId
       ? await ownOrders(
           tx,
+          ask.caseId,
           row.customerId,
           `${row.subject} ${row.message}`,
           proposal?.orderNumber ?? null,

@@ -38,6 +38,7 @@ import {
   KEY_LASTS,
   type Seen,
   type Sent,
+  sentElsewhere,
   sentOf,
   settleOn,
   unsettled,
@@ -483,6 +484,8 @@ async function newestAsk(tx: Tx, caseId: string): Promise<string | undefined> {
  * approval passes over the gate's rules but never over checkProposal. Where
  * staff of a store say that they did it in Shopify themselves, that has changed
  * the order, so it is not compared, and only the impossible is refused.
+ * A refund or a cancellation is refused while another case of its order has one of
+ * which nobody knows yet whether it went out.
  * Once something was sent and nobody knows what became of it, the one answer is
  * whether it went out. It sends nothing, so no stop holds it, and it names no
  * proposal, or it would count as an approval of one.
@@ -558,6 +561,12 @@ export async function decide(
     const seen = c.choice === "approve" ? c.proposalHash : c.seenHash;
     if (original && seen !== original.hash)
       return { ok: false, why: "stale", proposalHash: original.hash };
+    // It would only wait, and then be asked again. The executor looks once more.
+    if (store && !byStaff && p && p.action !== "reply_only") {
+      const others = await sentElsewhere(tx, ask.caseId, [p.orderNumber ?? 0]);
+      const open = others.find((o) => o.open);
+      if (open) return refused(`${open.says} So nothing was decided.`);
+    }
     const changes = byStaff
       ? []
       : await changedSince(

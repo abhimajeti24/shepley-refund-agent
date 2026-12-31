@@ -62,12 +62,14 @@ export function warnings(
     facts: Facts;
     /** What keeps Shepley itself away from the order, in sentences. */
     inTheWay: string[];
+    /** What other cases sent on it that can still turn up, in sentences. */
+    elsewhere: string[];
   },
   currency: Currency,
 ): string[] {
   const { status, settled, refundedCents, storeCreditCents, returnLabels } =
     order.facts;
-  const found = [...order.inTheWay];
+  const found = [...order.inTheWay, ...order.elsewhere];
   if (status === "cancelled") found.push("The order was cancelled.");
   else if (p.action === "return_label" && status !== "delivered")
     found.push("The order does not show as delivered.");
