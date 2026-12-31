@@ -477,6 +477,7 @@ test("a store stays in its workspace, and the app reads no token of it", async (
     address,
     state: "new",
     currency: null,
+    name: null,
     policyConfirmedAt: null,
     policyConfirmedBy: null,
   });
@@ -496,6 +497,7 @@ test("a store stays in its workspace, and the app reads no token of it", async (
     "select * from stores",
     "update stores set address = 'other-store.myshopify.com'",
     "update stores set connected_at = now()",
+    "update stores set name = 'Moss Bikes'",
     "update stores set access_token = null",
     `insert into stores (workspace_id, address) values ('${ws}', 'other-store.myshopify.com')`,
     "delete from stores",
@@ -529,6 +531,17 @@ test("a store has one spelling, one workspace, and a currency we know", async ()
   expect(await add(ws, address, "EUR")).toMatch(/stores_currency/);
   expect(await add(ws, address, "INR")).toBe("nothing was refused");
   expect(await add(other, address, "INR")).toMatch(/duplicate key/);
+  const call = (name: string | null) =>
+    reason(
+      owner.query("update stores set name = $2 where workspace_id = $1", [
+        ws,
+        name,
+      ]),
+    );
+  for (const name of [null, "M", "🚲".repeat(100)])
+    expect(await call(name)).toBe("nothing was refused");
+  for (const name of ["", "🚲".repeat(101)])
+    expect(await call(name)).toMatch(/stores_name/);
 });
 
 test("why a case did not fit stays in its workspace, once each, and is not rewritten", async () => {

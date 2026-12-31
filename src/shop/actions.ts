@@ -230,10 +230,17 @@ export async function examine(
 
   if (takesAmount(action) && amountCents !== null) {
     const most = mostCents(order, action);
+    // As the crew's prompts name it.
+    const unit = async () =>
+      (await currencyOf(tx)) === "INR" ? "paise" : "cents";
     if (amountCents < 1 || amountCents > most)
-      return no(`Amount must be between 1 and ${most} cents for ${action}.`);
+      return no(
+        `Amount must be between 1 and ${most} ${await unit()} for ${action}.`,
+      );
     if (action === "cancel_order" && amountCents !== most)
-      return no(`Amount must be ${most} cents: cancelling refunds all of it.`);
+      return no(
+        `Amount must be ${most} ${await unit()}: cancelling refunds all of it.`,
+      );
   }
   return { ok: true, order, lines };
 }
@@ -246,7 +253,7 @@ export async function forPeople(tx: Tx, texts: string[]): Promise<string[]> {
   const line =
     /\bLine (\S+)(?= (?:has \d+ left to settle|is not in order|needs a quantity))/g;
   const amount =
-    /\bAmount must be (between 1 and )?(\d+) cents(?: for \w+\.|(?=: cancelling))/g;
+    /\bAmount must be (between 1 and )?(\d+) (?:cents|paise)(?: for \w+\.|(?=: cancelling))/g;
   const part =
     /\b(Extra|Missing) (amountCents|lines|orderNumber)(:| for) (\w+)/g;
   const ids = texts.flatMap((t) => [...t.matchAll(line)].map((m) => m[1]));

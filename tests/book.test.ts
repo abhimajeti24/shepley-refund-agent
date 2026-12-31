@@ -72,6 +72,7 @@ const stamped = (ws: string, caseId: string) =>
 const saved = {
   policyVersion: 2,
   limitsVersion: 1,
+  shop: "Tarn & Field, an online outdoor shop",
   currency: "USD",
   days,
   policy: writePolicy(days, [clause]),
@@ -156,6 +157,41 @@ describe.concurrent("the book a case runs under", () => {
     expect(await book(ws, "case1")).toEqual(builtIn);
   });
 
+  test("a store is never told of as the sample shop, whatever it sells in and has saved", async () => {
+    const ws = await bareWorkspace();
+    // Never connected, so nobody knows its name or its currency.
+    await owner.query(
+      "insert into stores (workspace_id, address) values ($1, $2)",
+      [ws, `example-store-${ws.slice(3)}.myshopify.com`],
+    );
+    const caseId = await open(ws);
+    const both = async () => [
+      await book(ws, caseId),
+      await withWorkspace(ws, newestBook),
+    ];
+    const none = {
+      ...builtIn,
+      shop: "an online shop that sells in US dollars",
+    };
+    expect(await both()).toEqual([none, none]);
+    const set = (what: string) =>
+      owner.query(`update stores set ${what} where workspace_id = $1`, [ws]);
+    await set("currency = 'USD'");
+    expect(await both()).toEqual([none, none]);
+    await set("name = 'Moss Bikes'");
+    const named = {
+      ...builtIn,
+      shop: "Moss Bikes, an online shop that sells in US dollars",
+    };
+    expect(await both()).toEqual([named, named]);
+    await savePolicy(ws, 2);
+    await saveLimits(ws, 1, 1250);
+    expect(await book(ws, await open(ws))).toEqual({
+      ...saved,
+      shop: named.shop,
+    });
+  });
+
   test("a store of rupees has the numbers of its versions in rupees, from the first case on", async () => {
     const ws = await bareWorkspace();
     await owner.query(
@@ -166,6 +202,7 @@ describe.concurrent("the book a case runs under", () => {
     const first = await open(ws);
     const start = {
       ...builtIn,
+      shop: "an online shop that sells in Indian rupees",
       currency: "INR",
       limits: builtIn.limits.replaceAll("$", "₹"),
     };

@@ -523,6 +523,8 @@ export const stores = pgTable(
     address: text("address").notNull().unique("stores_once"),
     /** Null until it was connected. */
     currency: text("currency", { enum: ["USD", "INR"] }),
+    /** The shop's at Shopify, which the crew reads: see `shopName`. */
+    name: text("name"),
     /** Both encrypted. */
     accessToken: text("access_token"),
     refreshToken: text("refresh_token"),
@@ -549,6 +551,7 @@ export const stores = pgTable(
       sql`${t.address} = lower(${t.address}) and ${t.address} like '%.myshopify.com'`,
     ),
     check("stores_currency", sql`${t.currency} in ('USD', 'INR')`),
+    check("stores_name", sql`char_length(${t.name}) between 1 and 100`),
   ],
 );
 

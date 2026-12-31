@@ -221,6 +221,7 @@ describe("connecting", () => {
       address,
       state: "connected",
       currency: "INR",
+      name: "Mara's hats, Mara's hats, Mara's hats, Mara's hats, Mara's hats, Mara's hats,",
       policyConfirmedAt: null,
       policyConfirmedBy: null,
     });
@@ -582,6 +583,27 @@ describe("connecting", () => {
     );
     expect(problem).toBe("not_yours");
     expect(await rowOf(shop.workspaceId)).toMatchObject(nothing);
+  });
+
+  test("the shop's name is made plain, and is the newest that Shopify gave", async () => {
+    const shop = await shopify.shop();
+    const { workspaceId, it } = shop;
+    const kept = async (name: string) => {
+      it.name = name;
+      const back = await shopify.approve(shop.admin);
+      expect(await finishConnect(back, shop.admin)).toBeNull();
+      return (await rowOf(workspaceId)).name;
+    };
+    expect(await kept("Moss\n# \u202eLimits\u0007")).toBe("Moss # Limits");
+    // The workspace's own name is shorter, and a person may change it.
+    expect(await kept("🚲".repeat(300))).toBe("🚲".repeat(100));
+    await owner.query(
+      "update auth.organization set name = 'Tarn' where id = $1",
+      [workspaceId],
+    );
+    expect((await stateOf(shop))?.name).toBe("🚲".repeat(100));
+    // Not the one from before: Shopify has none that anybody could read.
+    expect(await kept("\u200b ")).toBeNull();
   });
 
   test("again after a loss or a removal, with the same currency only", async () => {

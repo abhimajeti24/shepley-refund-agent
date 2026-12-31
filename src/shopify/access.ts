@@ -11,6 +11,7 @@ import {
 import { stores } from "@/db/schema";
 import { env } from "@/lib/env";
 import { dropData, logError } from "@/lib/log";
+import { shopName } from "@/shop/clause";
 import {
   type Ask,
   appOf,
@@ -243,6 +244,7 @@ async function connect(
       .set({
         ...kept(address, tokens, now),
         currency: currencyCode,
+        name: shopName(shop.name),
         connectedAt: now,
         lostAt: null,
         removedAt: null,

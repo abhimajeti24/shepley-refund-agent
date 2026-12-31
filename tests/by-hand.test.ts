@@ -32,7 +32,7 @@ import { refundAtShopify } from "../e2e/shopify-stand-in";
 import { crew } from "./helpers/crew";
 import { owner } from "./helpers/db";
 import type { Order, Store } from "./helpers/in-store";
-import { amount, plain } from "./helpers/shopify";
+import { amount, inRupees, plain } from "./helpers/shopify";
 
 // Store credit, a replacement and a return label: staff do them in Shopify and
 // then say so with one press.
@@ -964,6 +964,37 @@ describe("once somebody may have done it", () => {
       "Extra items: store credit takes no items.",
       "Missing order for return label.",
       "The customer wrote: Amount must be 5 cents for store_credit",
+    ]);
+  });
+
+  test("a store of rupees is refused in paise, and a person reads rupees", async () => {
+    const s = await store(inRupees(plain()), "INR");
+    const problems: string[] = [];
+    for (const p of [
+      { ...credit, amountCents: 14887 },
+      { ...credit, action: "cancel_order" as const, amountCents: 1 },
+    ]) {
+      const checked = await s.in((tx) => checkProposal(tx, s.caseId, p));
+      if (!checked.ok) problems.push(checked.problem);
+    }
+    expect(problems[0]).toBe(
+      "Amount must be between 1 and 14886 paise for store_credit.",
+    );
+    expect(
+      await s.in((tx) =>
+        forPeople(tx, [
+          problems[0],
+          "Amount must be 12553 paise: cancelling refunds all of it.",
+          "Amount must be between 1 and 0 paise for refund.",
+          // As it was written before.
+          "Amount must be between 1 and 300 cents for store_credit.",
+        ]),
+      ),
+    ).toEqual([
+      "The amount must be above zero and at most ₹148.86.",
+      "The amount must be ₹125.53: cancelling refunds all of it.",
+      "Nothing is left to refund.",
+      "The amount must be above zero and at most ₹3.00.",
     ]);
   });
 

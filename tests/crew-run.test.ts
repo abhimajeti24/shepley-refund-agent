@@ -226,6 +226,41 @@ describe.concurrent("the crew's run", { timeout: 60_000 }, () => {
     });
   });
 
+  test("a store's crew works under its name, and a new name counts for the calls to come", async () => {
+    const ws = await shop();
+    await owner.query(
+      `insert into stores (workspace_id, address, currency, name)
+       values ($1, $2, 'INR', 'Moss Bikes')`,
+      [ws, `example-store-${ws.slice(3)}.myshopify.com`],
+    );
+    const turns = happy();
+    const killed = scripted(...turns.slice(0, 4), fails(new Error("killed")));
+    await expect(run(ws, killed)).rejects.toThrow("killed");
+    await owner.query(
+      "update stores set name = 'Fern Bikes' where workspace_id = $1",
+      [ws],
+    );
+    // One answer for each call that is left: nothing recorded is asked again.
+    const client = scripted(...turns.slice(4));
+    expect(await run(ws, client)).toMatchObject({
+      state: "working",
+      gaveUp: null,
+      agentVersion: crewVersion,
+    });
+    expect(client.requests).toHaveLength(4);
+    const named = (asked: Client, name: string) =>
+      asked.requests.every((r) =>
+        JSON.stringify(r.system).includes(
+          `${name}, an online shop that sells in Indian rupees`,
+        ),
+      );
+    expect(named(killed, "Moss Bikes")).toBe(true);
+    expect(named(client, "Fern Bikes")).toBe(true);
+    expect(JSON.stringify([killed.requests, client.requests])).not.toContain(
+      "Tarn",
+    );
+  });
+
   test("an unreadable message waits for a person: I couldn't read this message", async () => {
     const ws = await shop();
     const client = scripted(says("A torn hat."), says("Still a torn hat."));

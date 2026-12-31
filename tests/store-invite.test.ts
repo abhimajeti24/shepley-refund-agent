@@ -151,6 +151,7 @@ describe("opening the workspace of a store", () => {
         address: store,
         state: "new",
         currency: null,
+        name: null,
         policyConfirmedAt: null,
         policyConfirmedBy: null,
       },

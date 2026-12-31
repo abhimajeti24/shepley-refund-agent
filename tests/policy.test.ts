@@ -70,6 +70,7 @@ const other: Book = {
   limitsVersion: 1,
   days,
   policy: writePolicy(days, own),
+  shop: "Moss Bikes, an online shop that sells in US dollars",
   currency: "USD",
   limits: writeLimits(limits, "USD", days),
 };
@@ -81,6 +82,7 @@ describe("a policy written from numbers", () => {
     expect(builtIn).toEqual({
       policyVersion: 1,
       limitsVersion: 0,
+      shop: "Tarn & Field, an online outdoor shop",
       currency: "USD",
       days: builtInDays,
       policy: read("policy-v1.txt"),

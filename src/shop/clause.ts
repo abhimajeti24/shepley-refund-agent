@@ -1,6 +1,6 @@
 // What a shop may write into its own part of the policy. The models read it, so
 // a clause is one line that a person can see all of. The screen and the server
-// both ask here.
+// both ask here. The shop's name is held to the same.
 export const most = { days: 365, clauses: 10, characters: 300 } as const;
 
 /**
@@ -22,6 +22,20 @@ const hidden =
 const shows = /[^\s\p{C}\p{Default_Ignorable_Code_Point}\u2800]/u;
 /** A number and a dot in any script, whatever stands around them but a currency. */
 const numbered = /^[^\p{L}\p{N}\p{Sc}]*\p{N}+[^\p{L}\p{N}]*\./u;
+
+/**
+ * A shop's name as the models read it, from the one it has at Shopify. Nobody
+ * typed that here, so what a clause is refused for is taken out. The table
+ * holds the length too. Null when nothing is left that shows.
+ */
+export function shopName(given: string): string | null {
+  const plain = given
+    .replace(/\p{Cc}/gu, " ")
+    .replace(new RegExp(hidden, "gu"), "");
+  // By whole characters, so that none is cut in half.
+  const name = [...oneLine(plain)].slice(0, 100).join("").trim();
+  return shows.test(name) ? name : null;
+}
 
 /** Why a clause, made one line, cannot be saved. Null when it can. */
 export function clauseProblem(clause: string): string | null {

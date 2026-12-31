@@ -7,6 +7,8 @@ export type Store = {
   address: string;
   state: StoreState;
   currency: Currency | null;
+  /** The shop's own, from Shopify and made plain. Null until it is connected anew. */
+  name: string | null;
   policyConfirmedAt: Date | null;
   /** The id of who did, by saving a version of it or by saying yes to it. */
   policyConfirmedBy: string | null;
@@ -20,6 +22,7 @@ export async function storeOf(tx: Tx): Promise<Store | null> {
     .select({
       address: stores.address,
       currency: stores.currency,
+      name: stores.name,
       policyConfirmedAt: stores.policyConfirmedAt,
       policyConfirmedBy: stores.policyConfirmedBy,
       connectedAt: stores.connectedAt,

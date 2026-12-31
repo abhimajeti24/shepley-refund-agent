@@ -100,6 +100,11 @@ test("a shop that pays: the crew works its ticket, and at the limit the next one
   expect(first).toMatchObject({ rule: "real_shop" });
   expect(first.proposalId).not.toBeNull();
   expect(model.asked).toHaveLength(crew().length);
+  // The name that Shopify gave when the store was connected.
+  for (const { system } of model.asked)
+    expect(JSON.stringify(system)).toContain(
+      " Example Store, an online shop that sells in US dollars",
+    );
   // What the four turns cost, and not the most they could have.
   const spent = await booked(admin.workspaceId);
   expect(spent).toBeGreaterThan(0);

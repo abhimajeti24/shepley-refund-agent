@@ -1,4 +1,4 @@
-import { actionNouns, plural, shortMoney } from "@/lib/format";
+import { actionNouns, currencyNames, plural, shortMoney } from "@/lib/format";
 import type { Proposal } from "./actions";
 import type { Currency } from "./store";
 
@@ -30,6 +30,8 @@ export type Amounts = Record<keyof typeof limits, number>;
 export type Book = {
   policyVersion: number;
   limitsVersion: number;
+  /** Whom the crew works for, as every prompt says it. */
+  shop: string;
   /** What the shop sells in, and so what every amount of the case is in. */
   currency: Currency;
   days: Days;
@@ -119,10 +121,15 @@ An amount equal to the limit is fine. Only the limit for the action itself count
 7.2 is for credit or compensation that no other clause deals with, such as for a parcel that came late. What another clause refuses, such as a price claim after its ${plural(days.priceClaimDays, "day")}, stays refused and is not a case for 7.2.`;
 }
 
-/** The policy and limits every shop starts with. */
+/** How the crew is told of a store. Not each has a name: see `stores.name`. */
+export const writeShop = (name: string | null, currency: Currency): string =>
+  `${name ? `${name}, ` : ""}an online shop that sells in ${currencyNames[currency]}`;
+
+/** The sample shop's, with the policy and limits every shop starts with. */
 export const builtIn: Book = {
   policyVersion: 1,
   limitsVersion: 0,
+  shop: "Tarn & Field, an online outdoor shop",
   currency: "USD",
   days: builtInDays,
   policy: writePolicy(builtInDays, []),
