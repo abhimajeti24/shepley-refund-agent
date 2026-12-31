@@ -1,7 +1,18 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import { broken } from "./helpers/addresses";
 import {
   caseOf,
@@ -37,17 +48,17 @@ afterAll(async () => {
 });
 
 /** Runs it without a shell, which would read a `%` for itself. */
-const run = (args: string[], url = weak) =>
+const run = (args: string[], url = weak, cwd = ".") =>
   new Promise<{ code: number; out: string; err: string }>((done) =>
     execFile(
       process.execPath,
       [
         "--experimental-strip-types",
         "--no-warnings",
-        "scripts/forget.ts",
+        resolve("scripts/forget.ts"),
         ...args,
       ],
-      { env: { ...process.env, DATABASE_URL_OWNER: url } },
+      { cwd, env: { ...process.env, DATABASE_URL_OWNER: url } },
       (e, out, err) =>
         done({
           code: e ? Number(e.code) : 0,
@@ -74,7 +85,7 @@ const closing = async () =>
     )
   ).rows;
 const NOTHING =
-  "forget: No case and no customer with that address was found in this store. Whoever was deleted before is not found by it any more. Of them stay their number at Shopify, what was done for them, and any answer that was saved. Nothing was changed.";
+  "forget: No case and no customer with that address was found in this store. Whoever was deleted before is not found by it any more. Of them stay their number at Shopify, what was done for them, any answer that was saved, an order that another customer's case rests on, and until the next daily run what the host stored. Nothing was changed.";
 const IN_USE =
   "forget: A row is in use. Try again in a minute. Nothing was changed.";
 const HOST =
@@ -134,7 +145,12 @@ describe("one customer is deleted", () => {
     const others = async () =>
       Object.entries(await rowsIn(db, ws)).map(([table, rows]) => [
         table,
-        rows.filter((r) => /case3|"c2"|p-c2|200[12]/.test(JSON.stringify(r))),
+        // Without the workspace's id: a random one can have 2001 in it.
+        rows.filter((r) =>
+          /case3|"c2"|p-c2|200[12]/.test(
+            JSON.stringify({ ...r, workspace_id: "" }),
+          ),
+        ),
       ]);
     const before = await others();
     await db.query("delete from auth.closing");
@@ -427,6 +443,58 @@ describe("what it says of what it leaves", () => {
     expect(never.err).toBe(again.err);
   });
 
+  /** Blanks one as the daily run does. */
+  async function blank(ws: string, id: string) {
+    const client = await db.connect();
+    await client.query("begin");
+    await client.query("select set_config('app.workspace_id', $1, true)", [ws]);
+    await client.query("select blank_case($1)", [id]);
+    await client.query("commit");
+    client.release();
+  }
+  const NOBODYS =
+    "from a case whose words were deleted before and that has no customer. Nobody can tell from here whether it quotes this customer.";
+
+  test("an answer from a case that was blanked and never had a customer is told of too, as it can be theirs", async () => {
+    // Shopify did not know the address then, and does not know it now.
+    const { ws, who, address } = await shopWith({ customer: null, orders: [] });
+    await saveFrom(ws, "case1");
+    await blank(ws, "case1");
+    await caseOf(db, ws, who, { id: "case2", customer: null, orders: [] });
+    // Of these it is known whose they are: somebody else's.
+    await caseOf(db, ws, someone(), {
+      id: "case3",
+      customer: "c3",
+      orders: [2001],
+    });
+    await saveFrom(ws, "case3");
+    await blank(ws, "case3");
+    const elsewhere = await shopWith({ customer: null, orders: [] });
+    await saveFrom(elsewhere.ws, "case1");
+    await blank(elsewhere.ws, "case1");
+
+    const said = await forget(address, who.email);
+    expect(said.out).toMatch(
+      new RegExp(`daily run\\. 1 saved answer in this store is ${NOBODYS}$`),
+    );
+    expect((await rowsIn(db, ws)).answers).toHaveLength(2);
+  });
+
+  test("both kinds of answers are counted apart, and what is deleted now is of the first", async () => {
+    const { ws, who, address } = await shopWith();
+    for (const id of ["case2", "case3"]) {
+      await caseOf(db, ws, someone(), { id, customer: null, orders: [] });
+      await saveFrom(ws, id);
+      await blank(ws, id);
+    }
+    await caseOf(db, ws, who, { id: "case4", customer: null, orders: [] });
+    await saveFrom(ws, "case4");
+    const said = await forget(address, who.email);
+    expect(said.out).toMatch(
+      / 1 saved answer from cases of this customer can quote them\. No saved answer is ever deleted\. The shop sees them on its Answers page\. 2 saved answers in this store are from cases whose words were deleted before and that have no customer\. Nobody can tell from here whether they quote this customer\.$/,
+    );
+  });
+
   test("nobody is found, but the address is one of the store's people: it says that they stay", async () => {
     const { ws, address } = await shopWith();
     const { email } = someone();
@@ -469,6 +537,50 @@ describe("it stops before anything changes", () => {
       code: 1,
       err: `forget: This customer has ${says}. The shop has to finish them first. Nothing was changed.`,
     });
+  });
+
+  // Without a file of settings there, as the one here has the real address.
+  test("without the address of the database it says that nothing was changed", async () => {
+    const empty = mkdtempSync(join(tmpdir(), "forget-"));
+    onTestFinished(() => rmSync(empty, { recursive: true }));
+    expect(
+      await run(
+        [
+          ...["--store", "example-store.myshopify.com"],
+          ...["--customer", "mara@example.com"],
+        ],
+        "",
+        empty,
+      ),
+    ).toEqual({
+      code: 1,
+      out: "",
+      err: "forget: Set DATABASE_URL_OWNER. See .env.example. Nothing was changed.",
+    });
+  });
+
+  test("no server, or no such database: it says so, and that nothing was changed", async () => {
+    const at = (change: (url: URL) => void) => {
+      const url = new URL(weak);
+      change(url);
+      return url.href;
+    };
+    for (const url of [
+      at((u) => {
+        u.host = "127.0.0.1:9";
+      }),
+      at((u) => {
+        u.pathname = "/shepley_own_none";
+      }),
+    ]) {
+      const said = await forget(
+        "example-store.myshopify.com",
+        "mara@example.com",
+        url,
+      );
+      expect(said).toMatchObject({ code: 1, out: "" });
+      expect(said.err).toMatch(/^forget: .+\r?\nNothing was changed\.$/);
+    }
   });
 
   test("an open case of another customer stops nothing", async () => {
@@ -611,6 +723,43 @@ describe("somebody is at work at that moment", () => {
     );
     expect(said).toMatchObject({ code: 1, err: IN_USE });
   }, 20_000);
+
+  test("the connection is cut before the end: nothing was changed, and it says so", async () => {
+    const { ws, who, address } = await shopWith();
+    const said = await changesNothing(ws, () =>
+      meanwhile(
+        ws,
+        [address, who.email],
+        "select from cases where workspace_id = $1 for update",
+        `select pg_terminate_backend(pid) from pg_stat_activity
+         where pg_backend_pid() = any (pg_blocking_pids(pid)) and $1 <> ''`,
+      ),
+    );
+    expect(said.code).toBe(1);
+    expect(said.err).toMatch(/^forget: .+\r?\nNothing was changed\.$/);
+  });
+
+  test("the connection is cut while it is being stored: it does not say that nothing was changed", async () => {
+    const { ws, who, address } = await shopWith();
+    await db.query(
+      `create function cut() returns trigger language plpgsql security definer
+         as $$ begin perform pg_terminate_backend(pg_backend_pid()); return null; end $$;
+       create constraint trigger cut after update on shop_customers
+         deferrable initially deferred for each row execute function cut()`,
+    );
+    const said = await forget(address, who.email).finally(() =>
+      db.query("drop function cut cascade"),
+    );
+    expect(said.code).toBe(1);
+    expect(said.err).toMatch(
+      /^forget: .+\r?\nNobody can tell from here whether it was done\. Run it again to be sure\.$/,
+    );
+    // Here it was not, and the second time does it.
+    expect((await placesOf(db, who)).length).toBeGreaterThan(15);
+    expect((await forget(address, who.email)).code).toBe(0);
+    expect(await placesOf(db, who)).toEqual([]);
+    expect((await rowsIn(db, ws)).cases[0].blanked_at).not.toBeNull();
+  });
 
   test("a case that is opened again meanwhile stops it", async () => {
     const { ws, who, address } = await shopWith();

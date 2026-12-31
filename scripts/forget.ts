@@ -88,6 +88,9 @@ async function theirs(client: pg.Client, shop: string, email: string) {
   return { ids, cases };
 }
 
+/** Whether what was done was sent to be stored. If the line breaks then, nobody knows. */
+let storing = false;
+
 /** All of it or nothing, as it is one transaction. Prints what it did. */
 async function forget(client: pg.Client, store: string, email: string) {
   await client.query("begin");
@@ -160,7 +163,7 @@ async function forget(client: pg.Client, store: string, email: string) {
     // By hand, as `logKind` cuts a long line.
     console.error(
       [
-        "forget: No case and no customer with that address was found in this store. Whoever was deleted before is not found by it any more. Of them stay their number at Shopify, what was done for them, and any answer that was saved.",
+        "forget: No case and no customer with that address was found in this store. Whoever was deleted before is not found by it any more. Of them stay their number at Shopify, what was done for them, any answer that was saved, an order that another customer's case rests on, and until the next daily run what the host stored.",
         ...stays,
         "Nothing was changed.",
       ].join(" "),
@@ -191,6 +194,20 @@ async function forget(client: pg.Client, store: string, email: string) {
        and (lower(c.from_email) = lower($2) or c.customer_id = any ($3))`,
     [shop, email, ids],
   );
+  // Nothing in these leads to anybody any more, so they can be this customer's.
+  const { rows: nobodys } = await client.query(
+    `select from answers a join cases c
+       on c.workspace_id = a.workspace_id and c.id = a.from_case
+     where a.workspace_id = $1
+       and c.blanked_at is not null and c.customer_id is null`,
+    [shop],
+  );
+  if (nobodys.length) {
+    const one = nobodys.length === 1;
+    stays.unshift(
+      `${count(nobodys.length, "saved answer")} in this store ${one ? "is from a case" : "are from cases"} whose words were deleted before and that ${one ? "has" : "have"} no customer. Nobody can tell from here whether ${one ? "it quotes" : "they quote"} this customer.`,
+    );
+  }
   if (answers.length)
     stays.unshift(
       `${count(answers.length, "saved answer")} from cases of this customer can quote them. No saved answer is ever deleted. The shop sees them on its Answers page.`,
@@ -232,6 +249,7 @@ async function forget(client: pg.Client, store: string, email: string) {
   // it. That can be who had this address before.
   const kept = new Set(await named());
   const others = had.filter((id) => !kept.has(id) && !ids.includes(id)).length;
+  storing = true;
   await client.query("commit");
 
   const said = [
@@ -253,7 +271,9 @@ async function run() {
   if (existsSync(".env.local")) process.loadEnvFile(".env.local");
   const { DATABASE_URL_OWNER } = process.env;
   if (!DATABASE_URL_OWNER)
-    throw new Error("Set DATABASE_URL_OWNER. See .env.example.");
+    throw new Error(
+      "Set DATABASE_URL_OWNER. See .env.example. Nothing was changed.",
+    );
   if (!isWhole(DATABASE_URL_OWNER))
     throw new Error(
       "DATABASE_URL_OWNER is not a whole address. See .env.example. Nothing was changed.",
@@ -268,9 +288,16 @@ async function run() {
   });
 }
 
-// One line that says why, instead of the whole error and where it came from. And
-// without what it quotes: that can be the address.
+// Why, instead of the whole error and where it came from. And without what it
+// quotes: that can be the address. An error that is not ours does not say whether
+// anything was changed.
 await run().catch((e) => {
   logKind("forget", e);
+  if (storing)
+    console.error(
+      "Nobody can tell from here whether it was done. Run it again to be sure.",
+    );
+  else if (!String(e?.message).endsWith("Nothing was changed."))
+    console.error("Nothing was changed.");
   process.exitCode = 1;
 });

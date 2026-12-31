@@ -419,14 +419,15 @@ describe("the Privacy page", () => {
       "This also deletes the workspace, with its orders, cases, answers, keys, settings and plan.",
       "Your sign-in goes at once, with your passkeys, your sign-in records and any sign-in link you never used.",
       "The other people in the workspace keep their accounts.",
-      "Before you delete your account, you can download the workspace\u2019s plan, limits, policy, answers and cases",
+      // src/app/api/export/route.ts gives it to nobody else.
+      "Before an account is deleted, an admin can download the workspace\u2019s plan, limits, policy, answers and cases",
       "If you have no workspace, the button is on the page that asks you to name or open one.",
       // Ruling 5c-7: the app may not change what was decided in another shop.
       "If a workspace you worked in stays, your user id stays there beside what you did and the mails you were sent.",
       "If the workspace was made for a Shopify store, you can also delete only your account, unless you are the last admin.",
       "If the workspace was made for a Shopify store, your name and email address stay with it, also when the store is not connected, so that the shop can see who decided what and who made a key. They are deleted with the workspace. In any other workspace the id leads to nobody once your account is deleted.",
       "Everyone in a workspace that was made for a Shopify store can see the email address of everyone else in it.",
-      "If you cannot sign in, or are not an admin of your workspace, ask for the deletion.",
+      "If you cannot sign in, ask for the deletion. Ask too if your workspace was not made for a Shopify store and you are not an admin of it. Write to",
     ])
       expect(privacy).toContain(said);
     // "What the hosts still keep is at the end of this page", and Resend is one.
@@ -787,7 +788,7 @@ describe("the Privacy page", () => {
         "ask the shop. It decides, and we help it.",
         // scripts/forget.ts. What it does is in tests/forget.test.ts, and what
         // the host does then in tests/flows/daily.flow.test.ts.
-        "To have a customer deleted, the shop writes to the email address on the Contact page and says which store and which customer. We then delete by hand their name, their email address, their messages, the replies to them, the reasons that staff typed, the names of items that are no product of the store, and their copied orders. What stays is listed above, such as an order on which Shepley did something, and so do saved answers. An order that another customer's case rests on goes with that case. Cases that are still open have to be finished first. What the host stored of these cases goes with the next daily run.",
+        "To have a customer deleted, the shop writes to the email address on the Contact page and says which store and which customer. We then delete by hand their name, their email address, their messages, the replies to them, the reasons that staff typed, the names of items that are no product of the store, and their copied orders. What is listed above as staying stays, such as an order on which Shepley did something. Saved answers stay too. An order that another customer's case rests on goes with that case. Cases that are still open have to be finished first. What the host stored of these cases goes with the next daily run.",
         "For a guest shop, and for a shop with a store of its own, that is deleted when the run ends.",
         "The sample shop calls no AI model. What the agent says there was recorded earlier.",
       ]);
@@ -913,6 +914,10 @@ describe("what the files say of AI for a connected shop", () => {
       expect(read(file), file).toContain(command);
     for (const file of ["SECURITY.md", "docs/PLAN.md", "docs/THREAT-MODEL.md"])
       expect(read(file), file).toContain("`pnpm forget`");
+    // What it counts is in tests/forget.test.ts.
+    expect(read("README.md")).toContain(
+      "Saved answers stay. It counts those from cases of this customer. It also counts those from cases whose words were deleted before and that have no customer, as nobody can tell whose they are.",
+    );
   });
 
   test("what stays of a deleted shop is said", () => {

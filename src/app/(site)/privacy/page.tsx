@@ -187,11 +187,12 @@ export default function Privacy() {
           and says which store and which customer. We then delete by hand their
           name, their email address, their messages, the replies to them, the
           reasons that staff typed, the names of items that are no product of
-          the store, and their copied orders. What stays is listed above, such
-          as an order on which {product.name} did something, and so do saved
-          answers. An order that another customer&rsquo;s case rests on goes
-          with that case. Cases that are still open have to be finished first.
-          What the host stored of these cases goes with the next daily run.
+          the store, and their copied orders. What is listed above as staying
+          stays, such as an order on which {product.name} did something. Saved
+          answers stay too. An order that another customer&rsquo;s case rests on
+          goes with that case. Cases that are still open have to be finished
+          first. What the host stored of these cases goes with the next daily
+          run.
         </p>
       </Part>
 
@@ -323,8 +324,8 @@ export default function Privacy() {
           and plan. The other people in the workspace keep their accounts. If
           the workspace was made for a Shopify store, you can also delete only
           your account, unless you are the last admin. An admin there can delete
-          yours, by removing you from the workspace. Before you delete your
-          account, you can{" "}
+          yours, by removing you from the workspace. Before an account is
+          deleted, an admin can{" "}
           <Link href="/docs#leave" prefetch={false} className={link}>
             download the workspace&rsquo;s plan, limits, policy, answers and
             cases
@@ -351,8 +352,9 @@ export default function Privacy() {
           email address of everyone else in it.
         </p>
         <p>
-          If you cannot sign in, or are not an admin of your workspace, ask for
-          the deletion. Write to{" "}
+          If you cannot sign in, ask for the deletion. Ask too if your workspace
+          was not made for a Shopify store and you are not an admin of it. Write
+          to{" "}
           <a href={`mailto:${contact.email}`} className={link}>
             {contact.email}
           </a>
