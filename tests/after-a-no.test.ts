@@ -862,8 +862,12 @@ describe("what was given back after the customer wrote", () => {
   const REFUNDED = later("$23.33 of order 1007 was refunded");
   const AFTER = "$23.33 of order 1007 was refunded after the customer wrote.";
   const THAT = "That refund came after the customer wrote.";
-  /** The last refund on it went out then, by Shopify's clock. */
-  const at = (order: Store["order"], when = new Date()) => {
+  /**
+   * The last refund on it went out then, by Shopify's clock. Without a time it is
+   * after the message: a second ahead, as the clock here can be behind the
+   * database's, which says when the customer wrote.
+   */
+  const at = (order: Store["order"], when = new Date(Date.now() + 1_000)) => {
     const last = order.refunds.at(-1);
     if (!last) throw new Error("nothing was refunded");
     last.processedAt = when.toISOString();
@@ -1288,6 +1292,8 @@ describe("what was given back after the customer wrote", () => {
     const s = await store(plain());
     const other = { ...s, caseId: "" };
     hatNow(s.order);
+    // Right after the first message, so that it is before the second.
+    at(s.order, new Date(+(await wrote(s)) + 1));
     await new Promise((r) => setTimeout(r, 5));
     other.caseId = await s.ticket();
     for (const [going, told] of [
@@ -1331,6 +1337,11 @@ describe("what was given back after the customer wrote", () => {
     const second = await s.ticket();
     const asked2 = await s.yes(await s.ask(p, second));
     expect(await s.send(asked2)).toBe("done");
+    // The stand-in dates the refund by the clock here, which can be behind.
+    await owner.query(
+      "update cases set created_at = created_at - interval '1 second' where workspace_id = $1 and id = $2",
+      [s.workspaceId, s.caseId],
+    );
     const requests = asked(...reads(1007), ...drafts());
     await until(s);
     expect(fromRecords(requests[3])).toEqual([nothing, ours]);
