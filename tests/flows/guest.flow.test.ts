@@ -25,6 +25,7 @@ import { runSampleAction } from "@/app/(app)/asks/actions";
 import { decide } from "@/asks/asks";
 import { type Member, requireMember } from "@/auth/guard";
 import { auth } from "@/auth/server";
+import { closedPaths } from "@/connect/plugins";
 import { authTransaction, withWorkspace } from "@/db/client";
 import { asks, cases, proposals, shopOrders } from "@/db/schema";
 import { startCase, startSampleCase, stopAll } from "@/flows/start";
@@ -911,12 +912,18 @@ const web = (
   const h = new Headers(headers);
   h.set("origin", env.BETTER_AUTH_URL);
   h.set("x-forwarded-for", newAddress());
-  if (method !== "GET") h.set("content-type", "application/json");
+  // These two take a form and refuse anything else, before any rule of ours.
+  const form = ["/oauth2/token", "/oauth2/revoke"].includes(path);
+  if (method !== "GET")
+    h.set(
+      "content-type",
+      form ? "application/x-www-form-urlencoded" : "application/json",
+    );
   return auth.handler(
     new Request(`${env.BETTER_AUTH_URL}/api/auth${path}`, {
       method,
       headers: h,
-      body: method === "GET" ? undefined : JSON.stringify(body),
+      body: method === "GET" ? undefined : form ? "" : JSON.stringify(body),
     }),
   );
 };
@@ -945,6 +952,8 @@ describe("what a guest may not do", () => {
     "/magic-link/verify",
     "/passkey/generate-authenticate-options",
     "/passkey/verify-authentication",
+    // Gives a guest no code, only a page. See tests/mcp-auth.test.ts.
+    "/oauth2/authorize",
   ];
 
   test("a guest is refused every sign-in endpoint that is not on the list", async () => {
@@ -968,9 +977,10 @@ describe("what a guest may not do", () => {
         Number(b.path?.startsWith("/revoke")),
     );
     expect(await auth.api.listPasskeys({ headers: real.headers })).toEqual([]);
-    // These are off for everyone, admins too. See tests/invite.test.ts.
+    // These are off for everyone, admins too. See tests/invite.test.ts, and
+    // tests/mcp-auth.test.ts for those that came with the AI apps.
     const off: string[] = auth.options.disabledPaths;
-    expect(off).toHaveLength(5);
+    expect(off.filter((path) => !closedPaths.includes(path))).toHaveLength(5);
     const refused: string[] = [];
     let revoking = false;
     for (const endpoint of listed) {
