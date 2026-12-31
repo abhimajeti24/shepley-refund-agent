@@ -527,7 +527,7 @@ describe("a run, while the site is stopped", () => {
       await story(tx, s.caseId, who),
     ]);
     expect(detail && askWords(detail).why).toEqual([
-      "I can't work on a case while my AI is stopped.",
+      "My AI was stopped when I needed it for this case.",
     ]);
     expect(askMail({ id, rule }, null, "first").text).toContain(
       "Why: Shepley's AI was stopped when this case needed it.",
