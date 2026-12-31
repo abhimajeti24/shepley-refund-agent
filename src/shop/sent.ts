@@ -1,5 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import type { Tx } from "@/db/client";
 import {
   cases,
@@ -9,6 +19,7 @@ import {
   shopOrders,
   stores,
 } from "@/db/schema";
+import { actionNouns } from "@/lib/format";
 import { logKind } from "@/lib/log";
 import { asking } from "@/shopify/access";
 import { look, type Refunded, sameItems } from "@/shopify/act";
@@ -76,6 +87,57 @@ export const unsettled = (
   sent: Sent | null,
 ): sent is Sent & { state: "pending" | "in_doubt" } =>
   sent !== null && (sent.state === "pending" || sent.state === "in_doubt");
+
+/**
+ * What other cases sent on these orders, for as long as it can still turn up
+ * without anybody here knowing. While one is `open` nobody has said what became of
+ * it, and no other refund or cancellation of its order goes out. Otherwise a
+ * person said that it didn't go out: that only warns, until a copy finds it all the
+ * same. It locks nothing. Whoever sends has the order locked before this, and
+ * compares the order after it: what is settled in between is then in the
+ * comparison.
+ */
+export async function sentElsewhere(
+  tx: Tx,
+  caseId: string,
+  orderNumbers: number[],
+) {
+  const found = await tx
+    .selectDistinct({
+      number: shopOrders.number,
+      action: proposals.action,
+      open: sql<boolean>`${executions.state} <> 'refused'`,
+    })
+    .from(executions)
+    .innerJoin(proposals, eq(proposals.id, executions.proposalId))
+    .innerJoin(shopOrders, eq(shopOrders.number, proposals.orderNumber))
+    .where(
+      and(
+        inArray(shopOrders.number, orderNumbers),
+        ne(proposals.caseId, caseId),
+        isNotNull(executions.sentAt),
+        or(
+          inArray(executions.state, ["pending", "in_doubt"]),
+          and(
+            eq(executions.state, "refused"),
+            // A copy ties a refund to its case, and shows a cancelled order.
+            ne(shopOrders.status, "cancelled"),
+            sql`not exists (select 1 from ${shopActions} where ${shopActions.executionId} = ${executions.id})`,
+          ),
+        ),
+      ),
+    );
+  return found.map(({ number, action, open }) => {
+    const started = `A ${actionNouns[action]} for another case of this order was started, and`;
+    return {
+      number,
+      open,
+      says: open
+        ? `${started} it isn't clear yet whether it went out. Until it is, Shepley sends no other refund or cancellation on this order.`
+        : `${started} a person said that it didn't go out. It can still turn up, so look at order ${number} in Shopify first.`,
+    };
+  });
+}
 
 /** What one look at Shopify finds of it, or why there was none. */
 export type Seen = Awaited<ReturnType<typeof look>> | "away" | "gone";

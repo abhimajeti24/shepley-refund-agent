@@ -19,7 +19,14 @@ import {
 import { copyFor, tryCopy } from "@/shopify/copy";
 import { examine, type StoredProposal } from "./actions";
 import { doneByHand } from "./by-hand";
-import { close, end, KEY_LASTS, noAccess, type State } from "./sent";
+import {
+  close,
+  end,
+  KEY_LASTS,
+  noAccess,
+  type State,
+  sentElsewhere,
+} from "./sent";
 import { siteStopped } from "./site-stop";
 import { stopped } from "./stop";
 
@@ -177,6 +184,9 @@ const later = () =>
  * and the same key, for which Shopify acts once. A cancellation has no key, but
  * Shopify cancels an order only once. No transaction is open while Shopify is
  * asked.
+ * Of one order only one case at a time has something out there that is not
+ * settled: the others wait, and see then what it did. So what is sent again needs
+ * no look at the other cases: since its first request none of them could send.
  * "refused" means that it surely did nothing. What is unclear is tried again, and
  * on the last try it is in doubt. "again" when another attempt has changed the
  * row in the meantime.
@@ -221,15 +231,32 @@ export async function executeInStore(
       if (now.state !== "pending" || now.sentAt) return "again";
       const held = await heldBack(tx, c);
       if (held) return held;
+      // Whoever sends stores its time while it holds the order, so of two cases
+      // the second one finds the first here. Asked before the order is compared:
+      // the first can be done at any moment, and then its row is the change.
+      await tx
+        .select({ id: shopOrders.id })
+        .from(shopOrders)
+        .where(eq(shopOrders.id, orderId))
+        .for("update");
+      const others = await sentElsewhere(tx, p.caseId, [p.orderNumber ?? 0]);
+      if (others.some((o) => o.open)) return "beside";
       const fits = await asApproved(tx, c);
       if (fits === "yes") return null;
       await end(tx, c, fits);
       return outcome(fits);
     };
+    /** Another case may have changed the order, and nobody knows yet. */
+    const beside = () => {
+      if (!lastTry) throw later();
+      return refuse(
+        "Something for another case of this order may have gone out, so nothing was sent for this one.",
+      );
+    };
     // What the last copy saw is told as what changed. Shopify would only say that
     // it no longer fits.
     const known = cancels && (await work(whyNot));
-    if (known) return known;
+    if (known) return known === "beside" ? beside() : known;
     // Read before `sent_at` is stored, so that whatever goes wrong here surely
     // sent nothing.
     let request: Request | string;
@@ -253,6 +280,7 @@ export async function executeInStore(
         .returning({ sentAt: executions.sentAt });
       return sentAt as Date;
     });
+    if (begun === "beside") return beside();
     if (!(begun instanceof Date)) return begun;
     return settle(() => send(begun, request, true));
   }

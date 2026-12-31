@@ -95,18 +95,25 @@ export async function factsByOrder(
     .where(
       and(
         inArray(shopActions.orderId, ids),
-        inArray(shopActions.kind, ["store_credit", "return_label"]),
+        inArray(shopActions.kind, [
+          "store_credit",
+          "return_label",
+          "cancel_order",
+        ]),
       ),
     )
     .groupBy(shopActions.orderId, shopActions.kind);
-  const of = (id: string, kind: "store_credit" | "return_label") =>
-    kept.find((k) => k.orderId === id && k.kind === kind);
+  const of = (
+    id: string,
+    kind: "store_credit" | "return_label" | "cancel_order",
+  ) => kept.find((k) => k.orderId === id && k.kind === kind);
   const settled = await settledByOrder(tx, ids);
   return new Map(
     orders.map(({ id, status, refundedCents, misfit, hidden }) => [
       id,
       {
-        status,
+        // What a case cancelled is, also before Shopify's list of orders shows it.
+        status: of(id, "cancel_order") ? "cancelled" : status,
         refundedCents,
         settled: Object.fromEntries(settled.get(id) ?? []),
         deliveredOn:
