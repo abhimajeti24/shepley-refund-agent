@@ -234,7 +234,9 @@ test("a refund after the message, and the step breaks: the next try sends the sa
   await onTeam(admin.workspaceId);
   const refunds = (id: number, cents: string, total: string) => {
     const made = refundAtShopify(id, cents);
-    made.processedAt = new Date().toISOString();
+    // A second ahead, as the clock here can be behind the database's, which says
+    // when the customer wrote.
+    made.processedAt = new Date(Date.now() + 1_000).toISOString();
     order.refunds.push(made as (typeof order.refunds)[number]);
     order.displayFinancialStatus = "PARTIALLY_REFUNDED";
     order.totalRefundedSet = amount(total);
