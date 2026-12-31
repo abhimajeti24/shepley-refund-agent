@@ -1,10 +1,22 @@
 import { existsSync } from "node:fs";
 import { withDatabase } from "../src/db/url.ts";
 
+/**
+ * Loads the settings. Whether pnpm test:shopify may write is no setting: it holds
+ * for the one run whose shell says so.
+ */
+export function fromShell(load: () => void) {
+  const said = process.env.SHOPIFY_TEST_WRITES ?? "";
+  load();
+  process.env.SHOPIFY_TEST_WRITES = said;
+}
+
 /** Same server and roles as development, separate database and outbox. Runs before any app code loads. */
 export function pointAtTestDatabase(database: string) {
   // CI sets the variables itself.
-  if (existsSync(".env.local")) process.loadEnvFile(".env.local");
+  fromShell(() => {
+    if (existsSync(".env.local")) process.loadEnvFile(".env.local");
+  });
   for (const name of [
     "DATABASE_URL",
     "AUTH_DATABASE_URL",

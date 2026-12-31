@@ -6,7 +6,8 @@ import {
   whyNoStore,
 } from "./tests/test-env.ts";
 
-// The only test that calls Shopify. A person runs it: pnpm test does not. It
+// The only test that calls Shopify. A person runs it: pnpm test does not. It only
+// reads, unless the shell of this one run says SHOPIFY_TEST_WRITES=on. It
 // needs no database, but the settings of one, as the app reads them all.
 pointAtTestDatabase(process.env.TEST_DATABASE ?? "shepley_test");
 delete process.env.ANTHROPIC_API_KEY;
@@ -26,7 +27,8 @@ export default defineConfig({
   test: {
     include: ["tests/shopify/**/*.test.ts"],
     setupFiles: "tests/no-secrets.ts",
-    // Ten customers with 20 orders each make over 200 questions, one by one.
-    testTimeout: 300_000,
+    // Ten customers with 20 orders each make over 200 questions, one by one, and
+    // each of the two steps that write is followed for a minute or two.
+    testTimeout: 600_000,
   },
 });

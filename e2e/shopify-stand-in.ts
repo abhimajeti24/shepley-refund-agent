@@ -395,7 +395,21 @@ export async function standIn(apps: Apps, port = 0) {
       orders: { nodes: it.orders.slice(0, 1) },
       products: { nodes: [] },
     }),
-    Kind: (it) => ({ shop: { plan: { partnerDevelopment: it.development } } }),
+    Kind: (it, address) => ({
+      shop: {
+        ...shopOf(it, address),
+        plan: { partnerDevelopment: it.development },
+      },
+    }),
+    // Every payment here is a test, unless the order says otherwise.
+    Tested: (it, _, { id }) => {
+      const order = shown(it, id) as ShopifyOrder | null;
+      const transactions = order?.transactions.map((t) => ({
+        test: true,
+        ...t,
+      }));
+      return { order: order && { test: true, ...order, transactions } };
+    },
     Still: (it, address) => ({ shop: shopOf(it, address) }),
     Follow: (it, _, { uri }) => {
       const taken = it.follower === uri;

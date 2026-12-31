@@ -11,10 +11,15 @@ import {
   Sender,
 } from "@/shopify/queries";
 import { whyNoStore } from "../test-env";
+import { mayWrite, tryWrites } from "./real-store-writes";
 
-const KIND = "query Kind { shop { plan { partnerDevelopment } } }";
+const KIND =
+  "query Kind { shop { myshopifyDomain plan { partnerDevelopment } } }";
 const Kind = z.object({
-  shop: z.object({ plan: z.object({ partnerDevelopment: z.boolean() }) }),
+  shop: z.object({
+    myshopifyDomain: z.string(),
+    plan: z.object({ partnerDevelopment: z.boolean() }),
+  }),
 });
 const Cost = z.object({
   extensions: z.object({
@@ -91,10 +96,13 @@ async function tokenOf(address: string) {
  * app's own queries, and looks whether the answers have the form that the app
  * expects. `say` gets what each query costs, how many orders there are and the
  * reasons why Shepley could not work on them, and nothing about anyone.
+ * With SHOPIFY_TEST_WRITES=on it then refunds one item of a test order and
+ * cancels another one, and says what it saw.
  */
-export async function tryStore(say: (line: string) => void) {
+export async function tryStore(say: (line: string) => void, wait = 5_000) {
   const why = whyNoStore(process.env);
   if (why) throw new Error(why);
+  const writes = mayWrite(process.env);
   const address = process.env.SHOPIFY_TEST_STORE as string;
   const token = await tokenOf(address);
 
@@ -161,6 +169,10 @@ export async function tryStore(say: (line: string) => void) {
       throw new Error(
         "Shopify does not call this a development store, and nothing else was asked. Make one in Shopify's Dev Dashboard, and put its address in SHOPIFY_TEST_STORE and its app in SHOPIFY_APPS. If it is one, the query Kind in tests/helpers/real-store.ts has to change.",
       );
+    if (kind.fit[0].shop.myshopifyDomain !== address)
+      throw new Error(
+        "The store that answered is not the one in SHOPIFY_TEST_STORE, and nothing else was asked.",
+      );
     kind.report();
 
     const probe = await asked(PROBE, Probe);
@@ -199,14 +211,9 @@ export async function tryStore(say: (line: string) => void) {
       );
 
     const { currencyCode, taxesIncluded } = senders.fit[0].shop;
-    const reasons = orders.fit.flatMap(({ order }) =>
-      order
-        ? [
-            rowsOf(order, { currency: currencyCode as Currency, taxesIncluded })
-              .order.misfit ?? [],
-          ]
-        : [],
-    );
+    const shop = { currency: currencyCode as Currency, taxesIncluded };
+    const found = orders.fit.flatMap(({ order }) => order ?? []);
+    const reasons = found.map((o) => rowsOf(o, shop).order.misfit ?? []);
     const fine = reasons.filter((r) => !r.length).length;
     say(`Orders: ${reasons.length}. Shepley can work on ${fine}.`);
     for (const m of misfits) {
@@ -220,6 +227,15 @@ export async function tryStore(say: (line: string) => void) {
     say(
       "Every question above works with this store. Being told that the app was removed is tried only when a store connects.",
     );
+    if (writes)
+      await tryWrites(
+        (query, variables, shape) =>
+          ask(address, token, query, variables, shape, inTime()),
+        found,
+        shop,
+        say,
+        wait,
+      );
   } finally {
     globalThis.fetch = real;
   }

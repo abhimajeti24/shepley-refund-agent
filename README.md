@@ -211,6 +211,8 @@ pnpm test:razorpay                          # refunds and a subscription on Razo
 pnpm test:shopify                           # asks a development store of yours what Shepley asks; needs its app in the settings
 ```
 
+`pnpm test:shopify` only reads. With `SHOPIFY_TEST_WRITES=on` in the shell of that one run it also refunds one item of a test order and cancels another one, and prints what it took and what is left behind. It needs two orders that were paid at the store's checkout with Shopify's test payment. If one is missing, or the store is no development store, it writes nothing and says why.
+
 The browser tests run in Chromium only. The last of them fail when the front page gets slow on a slowed phone. `pnpm test` and `pnpm test:e2e` use the server in `.env.local` but create their own databases, `shepley_test` and `shepley_e2e`. Your development data is left alone.
 
 ## Find your way around
