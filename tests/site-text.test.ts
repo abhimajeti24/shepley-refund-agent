@@ -47,7 +47,8 @@ const A_TEST = new RegExp(
     /\b(not|never|nothing is|\w+n't) charged\b(?! again)/,
     /\b(nobody|no one|no card) is charged\b(?! for (it|extra cases)\b)/,
     /\bsimulat|\brehears|\b(its|a|the|Razorpay's) sandbox\b/,
-    /\b\d{4}\W{0,3}\d{4}\W{0,3}\d{4}\W{0,3}\d{4}\b/,
+    // Not 8685-335209713592, which a random id can end in.
+    /\b\d{16}\b|\b\d{4}(\W{1,3}\d{4}){3}\b/,
     new RegExp([..."4718609108204366"].join("\\W{0,3}")),
   ]
     .map((part) => part.source)
