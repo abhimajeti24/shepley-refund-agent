@@ -84,12 +84,13 @@ BEGIN
   -- order goes later, with that case.
   --
   -- An item that staff typed by hand has a product of its own, see rowOfLine in
-  -- src/shopify/order.ts, and its words can name a customer. So has one that no
-  -- order holds any more. All of this before the orders go, which take the lines
+  -- src/shopify/order.ts, and its words can name a customer. One whose product was
+  -- deleted at Shopify looks the same here, and so does one that no order holds
+  -- any more. All of this before the orders go, which take the lines
   -- along and leave the product.
-  UPDATE public.shop_products p SET name = 'An item typed by hand', sku = NULL
+  UPDATE public.shop_products p SET name = 'An item whose name was deleted', sku = NULL
     WHERE p.workspace_id = ws AND p.id LIKE 'line-%'
-      AND (p.name <> 'An item typed by hand' OR p.sku IS NOT NULL)
+      AND (p.name <> 'An item whose name was deleted' OR p.sku IS NOT NULL)
       AND NOT EXISTS (
         SELECT FROM public.shop_order_lines l
           JOIN public.shop_orders o ON o.workspace_id = ws AND o.id = l.order_id

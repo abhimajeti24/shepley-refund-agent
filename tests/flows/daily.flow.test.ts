@@ -129,7 +129,7 @@ test("one customer that a shop wants deleted: after the script and one day the h
     [s.workspaceId],
   );
   expect((await forget()).stdout).toContain(
-    "What the host stored of them goes with the next daily run.",
+    "What the host stored of these cases goes with the next daily run.",
   );
   expect(await placesOf(owner, s.who)).toEqual([]);
   expect((await runs.get(runId)).input).toBeDefined();

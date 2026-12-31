@@ -176,7 +176,7 @@ describe.each([
       shop_order_lines: before.shop_order_lines.slice(0, 2),
       shop_products: before.shop_products.map((p) =>
         String(p.id).startsWith("line-")
-          ? { ...p, name: "An item typed by hand", sku: null }
+          ? { ...p, name: "An item whose name was deleted", sku: null }
           : p,
       ),
       shop_shipments: [before.shop_shipments[0]],
@@ -565,7 +565,7 @@ test("of a draft's clauses, what has another form than a clause's number goes", 
   expect(draft.clauses).toEqual(["8.10", "2.1"]);
 });
 
-describe("what staff typed by hand on an order", () => {
+describe("an item without a product at Shopify, as one typed by hand", () => {
   test("another customer keeps theirs, and the name of a product at Shopify is nobody's", async () => {
     const ws = await workspaceWith(owner, connected);
     const elsewhere = await workspaceWith(owner, connected);
@@ -585,8 +585,8 @@ describe("what staff typed by hand on an order", () => {
     expect(theirs).toHaveLength(1);
     expect(await blank(ws)).toBe(true);
     expect(await names(ws)).toEqual([
-      ["line-100702", "An item typed by hand"],
-      ["line-100802", "An item typed by hand"],
+      ["line-100702", "An item whose name was deleted"],
+      ["line-100802", "An item whose name was deleted"],
       ...theirs,
       ["p-c1", "Mug"],
       ["p-c2", "Mug"],

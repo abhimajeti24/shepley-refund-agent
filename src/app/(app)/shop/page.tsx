@@ -9,7 +9,7 @@ import { hasRole } from "@/auth/roles";
 import { Button } from "@/components/button";
 import { TextField } from "@/components/text-field";
 import { withWorkspace } from "@/db/client";
-import { day, dollars, statusWords } from "@/lib/format";
+import { DELETED, day, dollars, statusWords } from "@/lib/format";
 import { listOrders, parseOrderNumber } from "@/shop/queries";
 import { setUp } from "@/shop/ready";
 import { storeOf } from "@/shop/store";
@@ -160,7 +160,9 @@ async function OrderTable({
                   </Link>
                 </td>
                 <td className={cell}>
-                  <span className="break-words">{order.customer.name}</span>
+                  <span className="break-words">
+                    {order.customer.name || DELETED}
+                  </span>
                   <span className="block text-sm text-slate sm:hidden">
                     {statusWords[order.status]}, {day(order.orderedAt)}
                   </span>

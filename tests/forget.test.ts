@@ -71,10 +71,11 @@ const closing = async () =>
     )
   ).rows;
 const NOTHING =
-  "forget: Nothing of that customer is kept in this store. Nothing was changed.";
+  "forget: No case and no customer with that address was found in this store. Whoever was deleted before is not found by it any more. Of them stay their number at Shopify, what was done for them, and any answer that was saved. Nothing was changed.";
 const IN_USE =
   "forget: A row is in use. Try again in a minute. Nothing was changed.";
-const HOST = "What the host stored of them goes with the next daily run.";
+const HOST =
+  "What the host stored of these cases goes with the next daily run.";
 
 /** A store, and a customer of its own with one closed case. */
 async function shopWith(options?: Parameters<typeof caseOf>[3]) {
@@ -153,6 +154,10 @@ describe("one customer is deleted", () => {
     // A second time there is nothing to do.
     const again = await changesNothing(ws, () => forget(address, who.email));
     expect(again).toMatchObject({ code: 1, err: NOTHING });
+    // What stays of them, though no address leads to it.
+    const after = await rowsIn(db, ws);
+    expect(after.shop_customers.map((c) => c.id).sort()).toEqual(["c1", "c2"]);
+    expect(after.shop_orders.map((o) => o.number)).toContain(1007);
   });
 
   test("the same person in another store stays there", async () => {
@@ -196,7 +201,7 @@ describe("one customer is deleted", () => {
   });
 
   // A customer changed their address at Shopify, and somebody else has it now.
-  test("who has the address today is the one: the other's case under it goes, and nothing else of them", async () => {
+  test("who has the address at our last copy is the one: of the other their case under it goes, and the rest stays with their other case", async () => {
     const { ws, who, address } = await shopWith();
     const former = someone();
     await caseOf(
@@ -223,6 +228,28 @@ describe("one customer is deleted", () => {
       "",
       former.email,
     ]);
+  });
+
+  test("where that was the other's only case, their name and orders go too, as with any last case, and it says so", async () => {
+    const { ws, who, address } = await shopWith();
+    const former = someone();
+    await caseOf(
+      db,
+      ws,
+      { ...former, email: who.email },
+      { id: "case2", customer: "c2", orders: [2001, 2002] },
+    );
+    await db.query(
+      "update shop_customers set email = $2 where workspace_id = $1 and id = 'c2'",
+      [ws, former.email],
+    );
+    const said = await forget(address, who.email);
+    expect(said.out).toContain(
+      "Deleted: the words of 2 cases, and the name and address of 1 customer. The name and address of 1 other customer went too, as no case of theirs has words left.",
+    );
+    expect(await placesOf(db, former)).toEqual([]);
+    const { shop_orders } = await rowsIn(db, ws);
+    expect(shop_orders.map((o) => o.number)).toEqual([1007, 2001]);
   });
 
   test("a case that found nobody at Shopify has no customer, and goes", async () => {
@@ -339,27 +366,75 @@ describe("what it says of what it leaves", () => {
     expect(other.out).not.toContain("works or worked");
   });
 
-  test("answers that were saved from these cases stay, and are counted", async () => {
-    const { ws, who, address } = await shopWith();
-    await put(db, "answers", {
+  const saveFrom = (ws: string, id: string) =>
+    put(db, "answers", {
       workspace_id: ws,
-      id: "ans_1",
+      id: `ans_${id}`,
       kind: "late_parcel",
       question: "What if it is late?",
       ruling: "Send another one.",
       actions: JSON.stringify(["refund"]),
       '"when"': JSON.stringify({}),
-      from_ask: "case1-a1",
-      from_case: "case1",
+      from_ask: `${id}-a1`,
+      from_case: id,
       decided_by: "u1",
       policy_version: 1,
       review_on: new Date(),
     });
+
+  test("answers that were saved from their cases stay, and are counted, also from one that was blanked before", async () => {
+    const { ws, who, address } = await shopWith();
+    for (const id of ["case2", "case3"])
+      await caseOf(db, ws, who, { id, at: new Date() });
+    await caseOf(db, ws, someone(), {
+      id: "case4",
+      customer: "c2",
+      orders: [2001],
+    });
+    for (const id of ["case1", "case2", "case4"]) await saveFrom(ws, id);
+    const client = await db.connect();
+    await client.query("begin");
+    await client.query("select set_config('app.workspace_id', $1, true)", [ws]);
+    await client.query("select blank_case('case1')");
+    await client.query("commit");
+    client.release();
+
     const said = await forget(address, who.email);
     expect(said.out).toContain(
-      "1 saved answer from these cases can quote the customer. No saved answer is ever deleted. The shop sees them on its Answers page.",
+      "Deleted: the words of 2 cases, and the name and address of 1 customer.",
     );
-    expect((await rowsIn(db, ws)).answers).toHaveLength(1);
+    expect(said.out).toContain(
+      "2 saved answers from cases of this customer can quote them. No saved answer is ever deleted. The shop sees them on its Answers page.",
+    );
+    expect((await rowsIn(db, ws)).answers).toHaveLength(3);
+
+    // Now no address leads to them. It says how many there are of anybody.
+    const again = await changesNothing(ws, () => forget(address, who.email));
+    expect(again).toMatchObject({
+      code: 1,
+      err: NOTHING.replace(
+        "Nothing was",
+        "2 saved answers in this store are from cases whose words were deleted, and can quote a customer. Nothing was",
+      ),
+    });
+    // The same for an address that never was there.
+    const never = await changesNothing(ws, () =>
+      forget(address, `never.${who.email}`),
+    );
+    expect(never.err).toBe(again.err);
+  });
+
+  test("nobody is found, but the address is one of the store's people: it says that they stay", async () => {
+    const { ws, address } = await shopWith();
+    const { email } = someone();
+    await person(ws, "former", email);
+    const said = await changesNothing(ws, () => forget(address, email));
+    expect(said.err).toBe(
+      NOTHING.replace(
+        "Nothing was",
+        "This is also the address of somebody who works or worked in this store. What is kept of them as that was not touched. Nothing was",
+      ),
+    );
   });
 });
 

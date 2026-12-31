@@ -787,7 +787,7 @@ describe("the Privacy page", () => {
         "ask the shop. It decides, and we help it.",
         // scripts/forget.ts. What it does is in tests/forget.test.ts, and what
         // the host does then in tests/flows/daily.flow.test.ts.
-        "To have a customer deleted, the shop writes to the email address on the Contact page and says which store and which customer. We then delete by hand what is listed above, for this customer alone. Cases of theirs that are still open have to be finished first. What the host stored of these cases goes with the next daily run.",
+        "To have a customer deleted, the shop writes to the email address on the Contact page and says which store and which customer. We then delete by hand their name, their email address, their messages, the replies to them, the reasons that staff typed, the names of items that are no product of the store, and their copied orders. What stays is listed above, such as an order on which Shepley did something, and so do saved answers. An order that another customer's case rests on goes with that case. Cases that are still open have to be finished first. What the host stored of these cases goes with the next daily run.",
         "For a guest shop, and for a shop with a store of its own, that is deleted when the run ends.",
         "The sample shop calls no AI model. What the agent says there was recorded earlier.",
       ]);

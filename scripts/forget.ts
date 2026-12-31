@@ -53,8 +53,9 @@ function typed() {
 
 /**
  * Who has this address, and the cases that are not blanked yet. An address can
- * have passed to somebody else: then it is whoever has it today, and of the one
- * before them only the cases that came from it.
+ * have passed to somebody else. Then it is whoever had it when we last copied
+ * them, and that can be both: nobody can tell from here. Of somebody whom we know
+ * under another address by now it is only the cases that came from this one.
  */
 async function theirs(client: pg.Client, shop: string, email: string) {
   const { rows: today } = await client.query<{ id: string }>(
@@ -87,7 +88,7 @@ async function theirs(client: pg.Client, shop: string, email: string) {
   return { ids, cases };
 }
 
-/** All of it or nothing, as it is one transaction. Says what it did. */
+/** All of it or nothing, as it is one transaction. Prints what it did. */
 async function forget(client: pg.Client, store: string, email: string) {
   await client.query("begin");
   // As long as a booking waits: a server that hangs can hold a row.
@@ -117,6 +118,8 @@ async function forget(client: pg.Client, store: string, email: string) {
     [shop, before.ids],
   );
   const { ids, cases } = await theirs(client, shop, email);
+  /** What the shop has to hear of what stays. */
+  const stays: string[] = [];
   const same = (a: string[], b: string[]) => a.join() === b.join();
   // One that came meanwhile is not locked.
   if (
@@ -128,10 +131,43 @@ async function forget(client: pg.Client, store: string, email: string) {
   )
     throw inUse();
 
-  if (!cases.length && !ids.length)
-    throw new Error(
-      "Nothing of that customer is kept in this store. Nothing was changed.",
+  const { rows: people } = await client.query(
+    `select from auth.member m join auth."user" u on u.id = m.user_id
+       where m.organization_id = $1 and lower(u.email) = lower($2)
+     union all
+     select from auth.former
+       where organization_id = $1 and lower(email) = lower($2)`,
+    [shop, email],
+  );
+  if (people.length)
+    stays.push(
+      "This is also the address of somebody who works or worked in this store. What is kept of them as that was not touched.",
     );
+
+  if (!cases.length && !ids.length) {
+    // Nobody is found by an address that was deleted. So nothing here says whose
+    // answers these are, or whether there ever was such a customer.
+    const { rows: answers } = await client.query(
+      `select from answers a join cases c
+         on c.workspace_id = a.workspace_id and c.id = a.from_case
+       where a.workspace_id = $1 and c.blanked_at is not null`,
+      [shop],
+    );
+    if (answers.length)
+      stays.unshift(
+        `${count(answers.length, "saved answer")} in this store ${answers.length === 1 ? "is" : "are"} from cases whose words were deleted, and can quote a customer.`,
+      );
+    // By hand, as `logKind` cuts a long line.
+    console.error(
+      [
+        "forget: No case and no customer with that address was found in this store. Whoever was deleted before is not found by it any more. Of them stay their number at Shopify, what was done for them, and any answer that was saved.",
+        ...stays,
+        "Nothing was changed.",
+      ].join(" "),
+    );
+    process.exitCode = 1;
+    return;
+  }
   const doubt = cases.filter((c) => c.state === "in_doubt").length;
   // As ENDED in src/daily/due.ts. Whatever is added to the states is open here.
   const open =
@@ -147,18 +183,27 @@ async function forget(client: pg.Client, store: string, email: string) {
     );
   }
 
+  // Also from cases that were blanked before: those keep their customer.
   const { rows: answers } = await client.query(
-    "select from answers where workspace_id = $1 and from_case = any ($2)",
-    [shop, cases.map((c) => c.id)],
+    `select from answers a join cases c
+       on c.workspace_id = a.workspace_id and c.id = a.from_case
+     where a.workspace_id = $1
+       and (lower(c.from_email) = lower($2) or c.customer_id = any ($3))`,
+    [shop, email, ids],
   );
-  const { rows: people } = await client.query(
-    `select from auth.member m join auth."user" u on u.id = m.user_id
-       where m.organization_id = $1 and lower(u.email) = lower($2)
-     union all
-     select from auth.former
-       where organization_id = $1 and lower(email) = lower($2)`,
-    [shop, email],
-  );
+  if (answers.length)
+    stays.unshift(
+      `${count(answers.length, "saved answer")} from cases of this customer can quote them. No saved answer is ever deleted. The shop sees them on its Answers page.`,
+    );
+  const named = async () => {
+    const { rows } = await client.query<{ id: string }>(
+      `select id from shop_customers
+       where workspace_id = $1 and (name <> '' or email <> '')`,
+      [shop],
+    );
+    return rows.map((c) => c.id);
+  };
+  const had = await named();
 
   // First, so that `blank_now` finds them without a name. By itself it leaves the
   // name of whoever has an order that somebody else's open case rests on.
@@ -183,22 +228,24 @@ async function forget(client: pg.Client, store: string, email: string) {
         JSON.stringify(cases.flatMap((c) => c.run ?? [])),
       ],
     );
+  // `blank_now` takes the name of everybody who has no case left with words in
+  // it. That can be who had this address before.
+  const kept = new Set(await named());
+  const others = had.filter((id) => !kept.has(id) && !ids.includes(id)).length;
   await client.query("commit");
 
   const said = [
     `Deleted: the words of ${count(cases.length, "case")}, and the name and address of ${count(ids.length, "customer")}.`,
   ];
+  if (others)
+    said.push(
+      `The name and address of ${count(others, "other customer")} went too, as no case of theirs has words left.`,
+    );
   if (cases.length)
-    said.push("What the host stored of them goes with the next daily run.");
-  if (answers.length)
     said.push(
-      `${count(answers.length, "saved answer")} from these cases can quote the customer. No saved answer is ever deleted. The shop sees them on its Answers page.`,
+      "What the host stored of these cases goes with the next daily run.",
     );
-  if (people.length)
-    said.push(
-      "This is also the address of somebody who works or worked in this store. What is kept of them as that was not touched.",
-    );
-  return said.join(" ");
+  console.log([...said, ...stays].join(" "));
 }
 
 async function run() {
@@ -214,11 +261,10 @@ async function run() {
   await withClient(DATABASE_URL_OWNER, async (client) => {
     // Before anything is changed: is it the real one, or the one for trying things?
     console.log(`Database: ${client.database} on ${client.host}`);
-    const said = await forget(client, store, customer).catch((e) => {
+    await forget(client, store, customer).catch((e) => {
       // Held for too long, or each waited for the other.
       throw ["55P03", "40P01"].includes(e.code) ? inUse() : e;
     });
-    console.log(said);
   });
 }
 

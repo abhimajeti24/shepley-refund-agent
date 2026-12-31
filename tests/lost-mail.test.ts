@@ -256,6 +256,68 @@ describe("a mail that fails", () => {
     ]);
   });
 
+  test("an admin who is removed before the next try gets none, and one who is new gets one", async () => {
+    const shop = await shopify.connected();
+    const second = await person(shop.workspaceId, "admin");
+    vi.mocked(sendMail).mockImplementation(async ({ to }) => {
+      if (to === second.email) throw new Error("mail was not accepted");
+    });
+    await leaves(shop);
+    await givenBack(shop, [shop.admin.userId]);
+    await owner.query("delete from auth.member where user_id = $1", [
+      second.userId,
+    ]);
+    const third = await person(shop.workspaceId, "admin");
+    vi.mocked(sendMail).mockReset().mockResolvedValue();
+    await tellLost(shop.workspaceId);
+    await told(shop);
+    expect(mails(shop).map((mail) => mail.to)).toEqual([third.email]);
+  });
+
+  test("connected again after the first mail: the others get none, and nothing is left to tell", async () => {
+    const shop = await shopify.connected();
+    await person(shop.workspaceId, "admin");
+    await person(shop.workspaceId, "admin");
+    vi.mocked(sendMail).mockImplementation(async () => {
+      const back = await shopify.approve(shop.admin);
+      expect(await finishConnect(back, shop.admin)).toBeNull();
+    });
+    await owner.query(
+      `update stores set lost_at = now(), access_token = null, refresh_token = null
+       where workspace_id = $1`,
+      [shop.workspaceId],
+    );
+    await tellLost(shop.workspaceId);
+    expect(mails(shop)).toHaveLength(1);
+    expect(await rowOf(shop.workspaceId)).toMatchObject({
+      lost_at: null,
+      lost_told_at: null,
+      lost_told_to: null,
+    });
+  });
+
+  test("it is tried for seven days after the loss, and then no more", async () => {
+    const shop = await shopify.connected();
+    for (const [column, other] of [
+      ["lost_at", "removed_at"],
+      ["removed_at", "lost_at"],
+    ]) {
+      const lost = (hours: number) =>
+        owner.query(
+          `update stores set ${column} = now() - $2 * interval '1 hour',
+             ${other} = null, lost_told_at = null where workspace_id = $1`,
+          [shop.workspaceId, hours],
+        );
+      vi.mocked(sendMail).mockClear();
+      await lost(7 * 24 + 1);
+      await tellLost(shop.workspaceId);
+      expect(mails(shop)).toEqual([]);
+      await lost(7 * 24 - 1);
+      await tellLost(shop.workspaceId);
+      expect(mails(shop)).toHaveLength(1);
+    }
+  });
+
   test("the database fails after it was taken: the next try has it at once", async () => {
     const shop = await shopify.connected();
     await owner.query(

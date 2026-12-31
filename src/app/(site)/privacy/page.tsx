@@ -184,10 +184,14 @@ export default function Privacy() {
           <Link href="/contact" prefetch={false} className={link}>
             Contact page
           </Link>{" "}
-          and says which store and which customer. We then delete by hand what
-          is listed above, for this customer alone. Cases of theirs that are
-          still open have to be finished first. What the host stored of these
-          cases goes with the next daily run.
+          and says which store and which customer. We then delete by hand their
+          name, their email address, their messages, the replies to them, the
+          reasons that staff typed, the names of items that are no product of
+          the store, and their copied orders. What stays is listed above, such
+          as an order on which {product.name} did something, and so do saved
+          answers. An order that another customer&rsquo;s case rests on goes
+          with that case. Cases that are still open have to be finished first.
+          What the host stored of these cases goes with the next daily run.
         </p>
       </Part>
 

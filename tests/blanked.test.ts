@@ -10,6 +10,7 @@ import { Desk } from "@/app/(app)/asks/keys";
 import CasePage from "@/app/(app)/cases/[id]/page";
 import CasesPage from "@/app/(app)/cases/page";
 import OrderPage from "@/app/(app)/shop/[number]/page";
+import OrdersPage from "@/app/(app)/shop/page";
 import { withWorkspace } from "@/db/client";
 import { exportOf } from "@/leaving/export";
 import { person, signIn } from "./helpers/auth";
@@ -269,6 +270,17 @@ test("in the lists it is Deleted, without a subject, and the next one is as befo
   expect(order.text).toContain("Customer Deleted");
   expect(order.text).toContain("$24.00");
   nothingOf(gone, order.html);
+});
+
+test("the list of orders says the same as the order's own page", async () => {
+  const ws = await workspaceWith(owner, null);
+  asking = await signIn((await person(ws, "admin")).email);
+  await caseOf(owner, ws, someone());
+  await owner.query(
+    "update shop_customers set name = '', email = '' where workspace_id = $1",
+    [ws],
+  );
+  expect((await read(OrdersPage(of({})))).text).toMatch(/ 1007 Deleted /);
 });
 
 test("a saved answer that was used on it still has a link with words to it", async () => {
