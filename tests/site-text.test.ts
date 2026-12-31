@@ -34,20 +34,43 @@ vi.mock("next/navigation", async (real) => ({
   usePathname: () => "/plan",
 }));
 
-/** What a page may not say once payments are real, in the words we have used and near ones. */
-const A_TEST =
-  /\btest (cards?|modes?|payments?|keys?)\b|\bno (real )?money (moves|moved|is)\b|\bmoves? no real money\b|\b(is|are|was|were|still|only|just) (still )?a test\b|\breal cards?\b|\bnever type a real\b|\b\d{4} \d{4} \d{4} \d{4}\b/gi;
+/**
+ * What a page may not say once payments are real, in the words we have used and
+ * near ones. A card's number counts however it is written.
+ */
+const A_TEST = new RegExp(
+  [
+    /\btest (cards?|modes?|payments?|keys?)\b/,
+    /\bno (real )?money (moves|moved|is)\b|\bmoves? no real money\b/,
+    /\b(is|are|was|were|still|only|just) (still )?a test\b/,
+    /\breal cards?\b|\bnever type a real\b/,
+    /\b(not|never|nothing is|\w+n't) charged\b(?! again)/,
+    /\b(nobody|no one|no card) is charged\b(?! for (it|extra cases)\b)/,
+    /\bsimulat|\brehears|\b(its|a|the|Razorpay's) sandbox\b/,
+    /\b\d{4}\W{0,3}\d{4}\W{0,3}\d{4}\W{0,3}\d{4}\b/,
+    new RegExp([..."4718609108204366"].join("\\W{0,3}")),
+  ]
+    .map((part) => part.source)
+    .join("|"),
+  "gi",
+);
 /**
  * What it may not say once a model works. "No model is connected here" is a
  * sample shop's own answer, and "when no model is connected" holds in both.
  */
 const NO_MODEL =
-  /(?<!when )no (AI )?model is connected(?! here)|calls no AI model on|switched off|nothing is sent to Anthropic/gi;
+  /(?<!when )no (AI )?model is connected(?! here)|calls no AI model on|switched off|nothing is sent to Anthropic|\bno AI (works|reads|answers|runs)\b/gi;
 
 /** Why one case came to a person, on the day it did. */
 const ofCase: Record<string, string[]> = {
   "src/app/(app)/cases/[id]/page.tsx": ["Asked: no model is connected"],
+  "src/app/(app)/cases/[id]/story.ts": [
+    'model_unavailable: "no model is connected"',
+  ],
 };
+/** What ends with the first shop. */
+const NO_SHOP =
+  /(none|no shop) has (been|done|connected)|and none has been|no real shop has/gi;
 
 const site = "src/app/(site)";
 const buttons = "src/app/(app)/(settings)/plan/plan-buttons.tsx";
@@ -66,8 +89,6 @@ const always: Record<string, string[]> = {
   [`${site}/privacy/page.tsx`]: [
     "For each subscription the site keeps Razorpay's id for it, its state, whether it is a test, the end of the paid month and the link to Razorpay's page.",
     "Until that is done, it keeps the subscription's id and whether it is a test.",
-    // Only said once they are real.
-    "One from the time when payments were a test is not cancelled.",
   ],
   // What stops the app or a script, for whoever runs it. On no page.
   "src/lib/env.ts": ["must be off while payments are a test"],
@@ -108,6 +129,28 @@ const inTest: Record<string, string[]> = {
     "The plans are a test. Razorpay runs in test mode, and no money moves.",
     "Never type a real card.",
     "Once payments are real, one that was a test is not cancelled.",
+  ],
+};
+
+/** The other way round: said once payments are real, and not before. By file. */
+const inLive: Record<string, string[]> = {
+  [buttons]: [
+    "for the first month on Razorpay's own page.",
+    "You can end Team on this page at any time.",
+  ],
+  [`${site}/layout.tsx`]: ["The sample shop is made up."],
+  [`${site}/pricing/page.tsx`]: [
+    "You pay for it each month through Razorpay, until you end it.",
+  ],
+  [`${site}/results/page.tsx`]: ["has the prices of the plans."],
+  [`${site}/docs/plans/page.tsx`]: [
+    "Team is paid each month through Razorpay, and Sandbox is free.",
+    "If the store is disconnected later, Team goes on and is charged until you end it.",
+    "You pay for the first month there.",
+  ],
+  [`${site}/privacy/page.tsx`]: [
+    "Team is paid through Razorpay.",
+    "One from the time when payments were a test is not cancelled.",
   ],
 };
 
@@ -225,12 +268,23 @@ const words = (html: string) =>
       .replace(/<(script|style)\b[\s\S]*?<\/\1>/g, " ")
       .replace(/<[^>]*>/g, " "),
   ).replace(/ ([.,])/g, "$1");
-const load = async (file: string) =>
-  (await import(/* @vite-ignore */ pathToFileURL(resolve(file)).href)).default;
+/** The same of a file: without its comments, its tags and the spaces between them. */
+const source = (file: string) =>
+  words(
+    readFileSync(file, "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, " ")
+      .replace(/(^|\s)\/\/.*$/gm, " ")
+      .replace(/\{" "\}/g, " ")
+      .replace(/<\/?[a-z][^<>]*>/gi, " ")
+      // What is left of a sign for smaller or larger is no tag.
+      .replace(/[<>]/g, " "),
+  );
+const load = (file: string) =>
+  import(/* @vite-ignore */ pathToFileURL(resolve(file)).href);
 
 /** What this page says to whoever looks, or null where it sends them elsewhere. */
 async function read(file: string): Promise<string | null> {
-  const Page = await load(file);
+  const { default: Page, metadata, generateMetadata } = await load(file);
   const id = file.match(/(ask|answer|case)s\/\[id\]/)?.[1];
   const props = {
     params: Promise.resolve({
@@ -241,7 +295,10 @@ async function read(file: string): Promise<string | null> {
     searchParams: Promise.resolve({ token: "abc" }),
   };
   try {
-    return words(await markup(await Page(props)));
+    const page = await markup(await Page(props));
+    // Its title and its description are read too, in a search or a shared link.
+    const about = metadata ?? (await generateMetadata?.(props));
+    return words(`${page} ${JSON.stringify(about ?? "")}`);
   } catch (e) {
     if (/^NEXT_(REDIRECT|HTTP_ERROR_FALLBACK);/.test(String(Object(e).digest)))
       return null;
@@ -251,7 +308,10 @@ async function read(file: string): Promise<string | null> {
 const around = async (file: string) =>
   words(
     await markup(
-      await (await load(file))({ children: null, params: Promise.resolve({}) }),
+      await (await load(file)).default({
+        children: null,
+        params: Promise.resolve({}),
+      }),
     ),
   );
 
@@ -320,19 +380,23 @@ describe.each([
           text,
           A_TEST,
           listed(always, file),
-          payments === "test" ? listed(inTest, file) : [],
+          listed(payments === "test" ? inTest : inLive, file),
         ),
         `${file} for ${who}`,
       ).toEqual([]);
     // Each sentence of the list is said, or it does not belong there.
-    for (const [file, sentences] of Object.entries(inTest))
-      for (const said of sentences)
-        expect(
-          of(file === buttons ? "/plan/page.tsx" : file).some((text) =>
-            text.includes(said),
-          ),
-          `${file}: ${said}`,
-        ).toBe(payments === "test");
+    for (const [list, when] of [
+      [inTest, "test"],
+      [inLive, "live"],
+    ] as const)
+      for (const [file, sentences] of Object.entries(list))
+        for (const said of sentences)
+          expect(
+            of(file === buttons ? "/plan/page.tsx" : file).some((text) =>
+              text.includes(said),
+            ),
+            `${file}: ${said}`,
+          ).toBe(payments === when);
   });
 
   test("none says that no model is connected where one is", () => {
@@ -415,24 +479,25 @@ describe.each([
   });
 });
 
-test("what stands in the code and could be shown is in one of the two lists", () => {
-  const files = globSync("src/**/*.{ts,tsx}").map((file) =>
-    file.replaceAll("\\", "/"),
-  );
+// An error, a picture's text or a file under public/ is on no page above.
+const files = globSync([
+  "src/**/*.{ts,tsx,txt}",
+  "public/**/*.{txt,md,json,svg,html,xml,webmanifest}",
+]).map((file) => file.replaceAll("\\", "/"));
+
+test("what stands in the code and could be shown is in one of the lists", () => {
   expect(files.length).toBeGreaterThan(150);
-  const texts = new Map(
-    files.map((file) => [
+  const texts = new Map(files.map((file) => [file, source(file)]));
+  for (const [file, text] of texts) {
+    expect(
+      left(text, A_TEST, always[file], inTest[file], inLive[file]),
       file,
-      flat(
-        readFileSync(file, "utf8")
-          .replace(/\/\*[\s\S]*?\*\//g, " ")
-          .replace(/(^|\s)\/\/.*$/gm, " "),
-      ),
-    ]),
-  );
-  for (const [file, text] of texts)
-    expect(left(text, A_TEST, always[file], inTest[file]), file).toEqual([]);
-  for (const list of [always, inTest])
+    ).toEqual([]);
+    // The pages and the Plan page's part were read above, with a model and without.
+    if (!pages.includes(file) && !file.endsWith("/plan/shown.tsx"))
+      expect(left(text, NO_MODEL, ofCase[file]), file).toEqual([]);
+  }
+  for (const list of [always, inTest, inLive])
     for (const [file, sentences] of Object.entries(list))
       for (const said of sentences)
         expect(texts.get(file), `${file}: ${said}`).toContain(said);
@@ -440,15 +505,12 @@ test("what stands in the code and could be shown is in one of the two lists", ()
 
 test("nothing says that no shop was invited or that none has connected a store: that ends with the first", () => {
   for (const file of [
-    ...globSync("src/{app,site,asks,api,components}/**/*.{ts,tsx}"),
+    ...files.filter((f) =>
+      /^(src\/(app|site|asks|api|components)|public)\//.test(f),
+    ),
     "README.md",
     "SECURITY.md",
     "docs/THREAT-MODEL.md",
   ])
-    expect(
-      flat(readFileSync(file, "utf8")).match(
-        /(none|no shop) has (been|done|connected)|and none has been|no real shop has/gi,
-      ),
-      file,
-    ).toBeNull();
+    expect(source(file).match(NO_SHOP), file).toBeNull();
 });

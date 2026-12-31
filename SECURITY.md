@@ -143,7 +143,7 @@ An admin can move a workspace to the Team plan and back. The payment is made on 
 | With a live key, Team that was paid with a test card counts for nothing, and Razorpay is asked nothing about it | `tests/subscription.test.ts`, `tests/billing-webhook.test.ts`, `tests/who.test.ts` |
 | With a live key, the shop that the payment company's reviewers share cannot start Team | `tests/review.test.ts` |
 | With a live key, only a workspace whose store is connected can start Team or gets the link to pay, and nothing is asked of Razorpay for any other. Who has Team keeps it when the store goes, and can end it | `tests/subscription.test.ts`, `tests/plan.test.ts` |
-| With a live key, no page says that payments are a test or shows a test card. Before each press that leads to paying, the Plan page says the price, that it is charged every month, and how to end it | `tests/site-text.test.ts` |
+| With a live key, no page says that payments are a test or shows a test card. Before each press that leads to paying, the Plan page says the price, that it is charged every month, how to end it, and whether a model works the tickets | `tests/site-text.test.ts` |
 | Only an admin with a sign-in from the last 24 hours can start or end Team, or is shown the link to pay | `tests/plan.test.ts`, `tests/subscription.test.ts` |
 | Pressing twice, or on two servers at once, makes one subscription | `tests/subscription.test.ts` |
 | To start Team, Shepley sends Razorpay the id of the plan, and nothing about the person or the workspace | `tests/billing-calls.test.ts` |
