@@ -57,15 +57,19 @@ export async function daily(now: Date, seconds = 240) {
     did.failed++;
     logKind("daily", e);
   };
-  /** Does this until so much of the time is gone. Then nobody waits for it any more. */
+  /**
+   * Does this until so much of the time is gone. Then nobody waits for it any more,
+   * and the log says by its name what was too slow.
+   */
   const part = async (
+    name: string,
     share: number,
     work: (end: AbortSignal) => Promise<void>,
   ) => {
     const left = began + share * seconds * 1_000 - Date.now();
     const end = AbortSignal.timeout(Math.max(0, left));
     const over = once(end, "abort").then(() => {
-      throw new Error("a part ran out of time");
+      throw new Error(`${name} ran out of time`);
     });
     await Promise.race([work(end), over]).catch(failed);
   };
@@ -81,7 +85,7 @@ export async function daily(now: Date, seconds = 240) {
     }
   };
 
-  await part(0.25, async (end) => {
+  await part("finishing deletions", 0.25, async (end) => {
     const stuck = new Set<string>();
     for (;;) {
       const before = stuck.size;
@@ -96,7 +100,7 @@ export async function daily(now: Date, seconds = 240) {
   // not hold up what is in our own hands. A run that still goes can store nothing
   // in a blanked case, and ends.
   const runs = randomUUID();
-  await part(0.5, async (end) =>
+  await part("blanking", 0.5, async (end) =>
     each(await shops(), end, async (shop) => {
       const due = await withWorkspace(shop, (tx) =>
         tx
@@ -110,12 +114,12 @@ export async function daily(now: Date, seconds = 240) {
       });
     }),
   );
-  await part(0.6, () => finishClosing(runs));
+  await part("deleting runs", 0.6, () => finishClosing(runs));
 
   // After the ones of stores that left, which are nobody's to work on. In another
   // order each day: one that can never be started takes seconds, and must not
   // hold up the others day after day.
-  await part(0.75, async (end) =>
+  await part("starting cases", 0.75, async (end) =>
     each(await shops(undefined, sql`random()`), end, async (shop) => {
       const stuck = await withWorkspace(shop, (tx) =>
         tx
@@ -139,7 +143,7 @@ export async function daily(now: Date, seconds = 240) {
 
   // Whoever sees a loss tells them at once. This is for a mail that failed, and
   // for a server that stopped before it.
-  await part(0.8, async (end) =>
+  await part("telling of lost access", 0.8, async (end) =>
     each(await shops(untold()), end, (shop) => tellLost(shop)),
   );
 
@@ -149,7 +153,7 @@ export async function daily(now: Date, seconds = 240) {
   // and each has 8 seconds. About fifteen that hang use up the time of this part,
   // and are the first again tomorrow. If that happens, write down when each was
   // asked.
-  await part(1, async (end) => {
+  await part("asking the stores", 1, async (end) => {
     const line = (await shops(isNotNull(stores.accessToken))).values();
     const ask = async (shop: string) => {
       await asking(shop, end)(STILL, {}, Still).catch((e) => {

@@ -410,7 +410,9 @@ describe("a store that left", () => {
       failed: 1,
     });
     expect(await placesOf(owner, who)).toEqual([]);
-    expect(errors.mock.calls).toEqual([["daily: a part ran out of time"]]);
+    expect(errors.mock.calls).toEqual([
+      ["daily: deleting runs ran out of time"],
+    ]);
     expect((await owner.query("select from auth.closing")).rowCount).toBe(1);
 
     vi.mocked(deleteRuns).mockClear();
@@ -447,14 +449,21 @@ describe("a store that left", () => {
       return deletes(ids);
     }) as never);
     // The time for blanking has to be over before the wait for a lock is, so the
-    // host has less than a second. On a busy computer that runs out as well, and
-    // so can the short parts after it. Then nobody waits for a part any more, but
-    // it goes on.
+    // whole day has 8 seconds. That leaves the three parts between blanking and
+    // the asking of the stores 0.8, 1.2 and 0.4 seconds, which can run out as well
+    // on a busy computer. Then nobody waits for a part any more, but it goes
+    // on. The first part and the last have 2 and 1.6 seconds, and little to do.
     const { failed } = await aDay(8);
-    expect(failed).toBeGreaterThan(0);
-    expect(errors.mock.calls).toEqual(
-      Array(failed).fill(["daily: a part ran out of time"]),
-    );
+    const slow = errors.mock.calls.map(([line]: string[]) => line);
+    expect(slow).toHaveLength(failed);
+    expect(new Set(slow).size).toBe(failed);
+    expect(slow).toContain("daily: blanking ran out of time");
+    expect([
+      "daily: blanking ran out of time",
+      "daily: deleting runs ran out of time",
+      "daily: starting cases ran out of time",
+      "daily: telling of lost access ran out of time",
+    ]).toEqual(expect.arrayContaining(slow));
     await vi.waitFor(
       () => expect(vi.mocked(deleteRuns)).toHaveResolvedTimes(1),
       10_000,
