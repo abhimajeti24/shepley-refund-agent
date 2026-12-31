@@ -973,9 +973,16 @@ describe.concurrent("a ticket of a real store", () => {
         const token = `resume:${proposalId}`;
         await waitForHook(getRun(runs[i]), { token });
       }
+      // The first one is still at it when the second gets there.
+      s.it.held = ["Refund"];
+      s.it.calls = [];
       await stopAll(s.admin, false);
+      const paid = () => s.it.calls.filter((c) => c === "Payment");
+      await vi.waitFor(() => expect(paid()).toHaveLength(2), most);
+      await vi.waitFor(() => expect(s.it.refunds).toHaveLength(1), most);
+      s.it.held = [];
 
-      // Whoever finds the other one at it comes again after half a minute.
+      // The second comes again after half a minute.
       const states = () =>
         s.in(async (tx) =>
           (await tx.select({ state: cases.state }).from(cases))

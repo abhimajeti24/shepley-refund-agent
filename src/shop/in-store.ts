@@ -233,7 +233,7 @@ export async function executeInStore(
       if (held) return held;
       // Whoever sends stores its time while it holds the order, so of two cases
       // the second one finds the first here. Asked before the order is compared:
-      // the first can be done at any moment, and then its row is the change.
+      // if the first is done by now, its row is the change that is found there.
       await tx
         .select({ id: shopOrders.id })
         .from(shopOrders)
