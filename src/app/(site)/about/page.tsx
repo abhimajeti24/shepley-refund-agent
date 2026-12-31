@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { modelOn } from "@/lib/env";
 import { product } from "@/lib/product";
 import { contact } from "@/site/contact";
+import { whoGetsAi } from "@/site/docs";
 import { link, Part } from "../part";
 
 export const metadata: Metadata = {
@@ -22,8 +24,9 @@ export default function About() {
         asks a person, who can save the answer for the next ticket like it.
       </p>
       <p className="mt-3">
-        No AI model is connected on this site yet, so for now every ticket that
-        a shop sends goes to its own staff.{" "}
+        {modelOn()
+          ? whoGetsAi
+          : "No AI model is connected on this site yet, so for now every ticket that a shop sends goes to its own staff."}{" "}
         <Link href="/docs/recorded" prefetch={false} className={link}>
           What is real and what is recorded
         </Link>

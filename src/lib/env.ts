@@ -193,3 +193,10 @@ export function loadEnv(source: Record<string, string | undefined>): Env {
 }
 
 export const env = loadEnv(process.env);
+
+/**
+ * Whether any shop can be worked by a model here. It takes the switch and a key,
+ * and the public pages say which it is, so both ask this.
+ */
+export const modelOn = () =>
+  env.LIVE_MODEL === "on" && Boolean(process.env.ANTHROPIC_API_KEY);

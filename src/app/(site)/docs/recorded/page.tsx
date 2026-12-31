@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { modelOn } from "@/lib/env";
 import { product } from "@/lib/product";
 import { triedInStore } from "@/site/docs";
 import { DocsPage, link, metadataOf } from "../parts";
@@ -13,8 +14,9 @@ export default function Recorded() {
       href="/docs/recorded"
       lead={
         <p>
-          On this site the models&rsquo; answers are recorded and the shop is
-          made up. The code that decides, asks and carries out is real.
+          In a sample shop the models&rsquo; answers are recorded, and the
+          customers and orders are made up. The code that decides, asks and
+          carries out is real.
         </p>
       }
       parts={[
@@ -27,9 +29,11 @@ export default function Recorded() {
                 <dt className="font-semibold">Recorded</dt>
                 <dd>
                   What the models say in the sample cases and on the front page.
-                  They said it in real runs, and the screen gives the date. No
-                  model is connected, so none reads a ticket that you send. If
-                  you decline in a sample case, the agents do not read your
+                  They said it in real runs, and the screen gives the date.{" "}
+                  {modelOn()
+                    ? "No model reads a ticket that you send to a sample shop."
+                    : "No model is connected, so none reads a ticket that you send."}{" "}
+                  If you decline in a sample case, the agents do not read your
                   reason. What they do next is a recording too, or the recording
                   ends and you finish the case.
                 </dd>
@@ -120,6 +124,15 @@ export default function Recorded() {
                 label there. Staff do that in Shopify.
               </li>
               <li>{triedInStore}</li>
+              {!modelOn() && (
+                <li>
+                  AI for a connected shop. It is built and switched off on this
+                  site, so a person gets every ticket there.{" "}
+                  <Link href="/docs/plans#ai" prefetch={false} className={link}>
+                    Who gets it
+                  </Link>
+                </li>
+              )}
               <li>
                 You cannot sign up by yourself. An account is by invitation for
                 now, and a sign-in link goes only to someone who is invited or

@@ -9,7 +9,7 @@ import {
 } from "@/api/facts";
 import { KEPT } from "@/daily/kept";
 import { guestLimits } from "@/guest/limits";
-import { env } from "@/lib/env";
+import { env, modelOn } from "@/lib/env";
 import { actionNames } from "@/lib/format";
 import { product } from "@/lib/product";
 import {
@@ -20,6 +20,7 @@ import {
   errorAdvice,
   signInHours,
   states,
+  whoGetsAi,
 } from "@/site/docs";
 import { Code, DocsPage, link, metadataOf, Name, Names } from "../parts";
 
@@ -46,8 +47,9 @@ export default function Api() {
             key in a page is a key for everyone.
           </p>
           <p className="rounded-sm border border-slate bg-paper px-4 py-3">
-            On this site no model is connected. A ticket you send goes straight
-            to a person, and says so.
+            {modelOn()
+              ? `${whoGetsAi} Any other goes straight to a person, and says so.`
+              : "On this site no model is connected. A ticket you send goes straight to a person, and says so."}
           </p>
         </>
       }

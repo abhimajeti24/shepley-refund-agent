@@ -326,4 +326,4 @@ pnpm eval --agent solo --gate --set dev --memory none --reps 1 --budget 1 --mode
 
 The two held-out results of 23 December are `--set held_out --memory only --reps 4` and `--set held_out --memory none --reps 2`. The one about attacks is `--set all --reps 4` with `--case` and the names `x1` to `x40`, separated by commas. It cost $2.49.
 
-Every model run this project has made so far, tuning and the recorded sample cases included, cost $12.63. The work on saved answers was $4.58 of it, and the attacks $3.05.
+Every model run this project has made so far, tuning and the recorded sample cases included, cost $12.93. The work on saved answers was $4.58 of it, and the attacks $3.05.

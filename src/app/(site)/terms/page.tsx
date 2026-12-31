@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { plans } from "@/billing/plans";
+import { modelOn } from "@/lib/env";
 import { rupees } from "@/lib/format";
 import { product } from "@/lib/product";
 import { contact } from "@/site/contact";
@@ -41,9 +42,9 @@ export default function Terms() {
           </Link>
         </p>
         <p>
-          When no AI is available, a ticket goes to the shop&rsquo;s own staff.
-          No AI model is connected on this site yet, so for now every ticket you
-          send goes to them.{" "}
+          When no AI is available, a ticket goes to the shop&rsquo;s own staff.{" "}
+          {!modelOn() &&
+            "No AI model is connected on this site yet, so for now every ticket you send goes to them. "}
           <Link href="/docs/recorded" prefetch={false} className={link}>
             What is real and what is recorded
           </Link>

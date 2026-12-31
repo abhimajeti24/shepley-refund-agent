@@ -34,7 +34,7 @@ const code = (file: string) => `${product.repo}/blob/main/${file}`;
 const built = {
   from: "20 December",
   to: "27 December 2026",
-  modelCost: "$12.63",
+  modelCost: "$12.93",
 };
 
 export default function CaseStudy() {
@@ -206,7 +206,8 @@ export default function CaseStudy() {
             has used {product.name}.
           </li>
           <li>
-            The models&rsquo; part on this site is a recording of real runs.{" "}
+            The models&rsquo; part in the sample shop and on the front page is a
+            recording of real runs.{" "}
             <Link href="/docs/recorded" prefetch={false} className={link}>
               What is real and what is recorded
             </Link>{" "}

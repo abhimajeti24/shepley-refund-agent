@@ -3,7 +3,7 @@ import type { Question } from "@/asks/question";
 import { billing } from "@/billing/razorpay";
 import { planNow } from "@/billing/subscription";
 import { withWorkspace } from "@/db/client";
-import { env } from "@/lib/env";
+import { modelOn } from "@/lib/env";
 import { siteStopped } from "@/shop/site-stop";
 import { storeOf } from "@/shop/store";
 import type { Full } from "./allowance";
@@ -52,7 +52,7 @@ export const heldBack: Record<Full, NoModel> = {
 export async function modelFor(
   workspaceId: string,
 ): Promise<ModelClient | NoModel> {
-  if (env.LIVE_MODEL !== "on" || !process.env.ANTHROPIC_API_KEY) return NONE;
+  if (!modelOn()) return NONE;
   const { store, stopped } = await withWorkspace(workspaceId, async (tx) => ({
     store: await storeOf(tx),
     stopped: await siteStopped(tx),

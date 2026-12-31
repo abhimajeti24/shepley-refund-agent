@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { plans } from "@/billing/plans";
 import { guestLimits } from "@/guest/limits";
+import { modelOn } from "@/lib/env";
 import { rupees } from "@/lib/format";
 import { product } from "@/lib/product";
-import { signInHours } from "@/site/docs";
+import { signInHours, whoGetsAi } from "@/site/docs";
 import { DocsPage, link, metadataOf, Name, Numbers } from "../parts";
 
 export const metadata = metadataOf("/docs/plans");
@@ -35,11 +36,38 @@ export default function Plans() {
               />
               <p>
                 Every workspace starts on {plans.sandbox.name}, and a guest shop
-                stays on it. The number of cases is all that differs.
+                stays on it.{" "}
+                {modelOn()
+                  ? "Team covers more cases, and only Team comes with AI, in a shop that has connected its store."
+                  : "The number of cases is all that differs for now, as no AI model is connected on this site yet."}
               </p>
               <p>
                 A guest shop opens {guestLimits.cases} cases in all, sample
                 cases too, so it is full long before its plan is used up.
+              </p>
+            </>
+          ),
+        },
+        {
+          id: "ai",
+          title: "AI for a connected shop",
+          body: (
+            <>
+              <p>
+                {!modelOn() &&
+                  "This is built, and switched off on this site for now. "}
+                {whoGetsAi} In any other shop a person gets it.
+              </p>
+              <p>
+                What the models cost has a limit each month, one for each shop
+                and one for all shops together. Once one of them is reached,
+                tickets go to the shop&rsquo;s staff. From the next month on a
+                model works new ones again. A month begins at midnight UTC.
+              </p>
+              <p>
+                <Link href="/privacy#ai" prefetch={false} className={link}>
+                  What is sent to the company that runs the models
+                </Link>
               </p>
             </>
           ),

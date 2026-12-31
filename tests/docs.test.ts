@@ -53,6 +53,7 @@ import {
   triedInStore,
   undoSeconds,
   volumeDays,
+  whoGetsAi,
 } from "@/site/docs";
 import { gateRules } from "@/site/facts";
 import About from "../src/app/(site)/about/page";
@@ -622,6 +623,19 @@ describe("the plans", () => {
     }
     expect(page).toContain(
       "So one that your staff answer counts, and one that they take over does not.",
+    );
+  });
+
+  test("who gets AI and until when is what the code does", () => {
+    // tests/who.test.ts holds the first, tests/allowance.test.ts the rest.
+    for (const said of [
+      `${whoGetsAi} In any other shop a person gets it.`,
+      "What the models cost has a limit each month, one for each shop and one for all shops together. Once one of them is reached, tickets go to the shop\u2019s staff. From the next month on a model works new ones again. A month begins at midnight UTC.",
+    ])
+      expect(page).toContain(said);
+    expect(html["/docs/plans"]).toContain('href="/privacy#ai"');
+    expect(shown["/docs/decides"]).toContain(
+      "A case can also reach a person without a draft, such as when no model is connected, when the month\u2019s AI is used up or when the models get stuck.",
     );
   });
 

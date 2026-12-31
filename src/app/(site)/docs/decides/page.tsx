@@ -117,7 +117,8 @@ export default function Decides() {
               </p>
               <p>
                 A case can also reach a person without a draft, such as when no
-                model is connected or when the models get stuck.
+                model is connected, when the month&rsquo;s AI is used up or when
+                the models get stuck.
               </p>
               <p>
                 Some of these rules act on what the models report. What the

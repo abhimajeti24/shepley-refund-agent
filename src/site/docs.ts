@@ -71,7 +71,10 @@ export const siteMailsADay = 70;
 export const signInHours = 24;
 /** What was tried of a connected store, and what never was. README.md, SECURITY.md and docs/ say it in the same words. */
 export const triedInStore =
-  "Reading orders, one refund and one cancellation were tested on 1 January 2027 against a development store of Shopify, with orders that were paid with Shopify's test payment. A real payment was never refunded.";
+  "Reading orders was tested on 29 December 2026 against a development store of Shopify, with orders that were marked as paid by hand. A refund or a cancellation was never tried in a real store.";
+/** Who is worked by a model where one can be asked, as src/agent/who.ts decides it. */
+export const whoGetsAi =
+  "A model works a ticket only in a shop that has connected its store and is on the Team plan.";
 /** How many of a customer's orders are copied, and from how many days Shopify shows them. */
 export const copiedOrders = 20;
 export const shownDays = 60;

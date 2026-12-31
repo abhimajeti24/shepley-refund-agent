@@ -16,6 +16,7 @@ import { KEPT } from "@/daily/kept";
 import { closing, invite, subscription } from "@/db/auth-schema";
 import { withWorkspace } from "@/db/client";
 import {
+  aiMonths,
   askMails,
   shopActions,
   shopCustomers,
@@ -361,6 +362,8 @@ describe("the case study", () => {
     expect(readme).toContain(
       `tuning and the recorded sample cases included, cost ${spent}.`,
     );
+    // Those of before, and the check of phase 7d.
+    expect(spent).toBe("$12.93");
   });
 
   test("it says what is not real, and what a fooled crew can still do", () => {
@@ -749,7 +752,35 @@ describe("the Privacy page", () => {
       said([
         "ask the shop. It decides, and we help it.",
         "For a guest shop, and for a shop with a store of its own, that is deleted when the run ends.",
-        "The site calls no AI model.",
+        "The sample shop calls no AI model. What the agent says there was recorded earlier.",
+      ]);
+    });
+
+    // What is sent is in tests/sent-to-model.test.ts, and the words of both
+    // states of the switch in tests/pages.test.ts.
+    test("who gets a customer's words when a model works on them, and what stays of it", () => {
+      said([
+        "The models are run by Anthropic.",
+        // tests/who.test.ts.
+        "This is only for a shop that has connected its store and is on the Team plan. Nothing is sent for any other shop.",
+        // privacy.claude.com, articles 7996866 and 7996868, read on 31 December 2026.
+        "Anthropic says that it deletes what it got, and what its models wrote, within 30 days . It keeps them longer where the law asks for it, and for up to 2 years where they are flagged for breaking its rules. By default it does not train its models on them .",
+        "The deletion described above does not reach what Anthropic keeps.",
+        "The models' own words also stay in the case here, and are deleted with the customer's.",
+      ]);
+      const html = renderToStaticMarkup(createElement(Privacy));
+      expect(html).toContain('id="ai"');
+      expect(html).toContain('href="#ai"');
+      // Every event of a case but who decided what loses its data.
+      expect(sql).toMatch(/WHEN 'undo' THEN data\r?\n\s+ELSE '\{\}'/);
+      // "a shop that left still counts for the site" in tests/allowance.test.ts.
+      expect(Object.keys(getTableColumns(aiMonths)).sort()).toEqual([
+        "bookedMicros",
+        "month",
+        "workspaceId",
+      ]);
+      said([
+        "For each month in which models worked for a shop, the site keeps the most that this can have cost, beside the random id of the workspace. It says nothing about a customer. It stays after the workspace is deleted, because it counts towards the limit for the whole site.",
       ]);
     });
   });

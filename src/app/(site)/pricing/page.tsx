@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { plans } from "@/billing/plans";
+import { modelOn } from "@/lib/env";
 import { rupees } from "@/lib/format";
 import { product } from "@/lib/product";
+import { whoGetsAi } from "@/site/docs";
 import { Numbers } from "../docs/parts";
 import { link, Part } from "../part";
 
@@ -50,9 +52,10 @@ export default function Pricing() {
 
       <Part title="When no AI is available">
         <p>
-          A ticket then goes to the shop&rsquo;s own staff. No AI model is
-          connected on this site yet, so for now every ticket you send goes to
-          them.{" "}
+          A ticket then goes to the shop&rsquo;s own staff.{" "}
+          {modelOn()
+            ? whoGetsAi
+            : "No AI model is connected on this site yet, so for now every ticket you send goes to them."}{" "}
           <Link href="/docs/recorded" prefetch={false} className={link}>
             What is real and what is recorded
           </Link>

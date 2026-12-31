@@ -3,6 +3,7 @@ import Link from "next/link";
 import { keyLimits } from "@/api/facts";
 import { KEPT } from "@/daily/kept";
 import { guestLimits } from "@/guest/limits";
+import { modelOn } from "@/lib/env";
 import { product } from "@/lib/product";
 import { contact } from "@/site/contact";
 import { copiedOrders, shownDays } from "@/site/docs";
@@ -68,6 +69,12 @@ export default function Privacy() {
           orders are copied again while the message is worked on. {product.name}{" "}
           no longer works on an order that Shopify shows no more, but its copy
           stays until the deletion below.
+        </p>
+        <p>
+          AI models can also work on a message.{" "}
+          <a href="#ai" className={link}>
+            What Anthropic gets then
+          </a>
         </p>
         <p>
           Once a person has approved it, {product.name} refunds or cancels an
@@ -164,6 +171,80 @@ export default function Privacy() {
           If you are a customer of a shop and want to know what is kept about
           you, or have it deleted earlier, ask the shop. It decides, and we help
           it.
+        </p>
+      </Part>
+
+      <Part id="ai" title="What goes to Anthropic">
+        <p>
+          AI models can read a customer&rsquo;s message and orders, and draft
+          what to do. The models are run by Anthropic. This is only for a shop
+          that has connected its store and is on the Team plan. Nothing is sent
+          for any other shop.{" "}
+          {modelOn()
+            ? "On this site that is switched on."
+            : "On this site that is switched off, so nothing is sent to Anthropic, and a person at the shop works on each message."}
+        </p>
+        <p>For each message that the models work on, Anthropic gets:</p>
+        <ul className={list}>
+          <li>the message, its subject and the email address it came from</li>
+          <li>
+            the customer&rsquo;s newest orders as copied above: the number, the
+            day and the state of each, its total, what was refunded, and what
+            was in it
+          </li>
+          <li>
+            of the orders that are read in full, also who delivered the parcel,
+            when it was due and when it came, what was given back or sent again
+            for it before, and for each item its numbers, what was paid, what it
+            costs today and whether it was on final sale
+          </li>
+          <li>the shop&rsquo;s name, its policy and its limits</li>
+          <li>
+            the shop&rsquo;s saved answers that may fit, which can quote another
+            customer
+          </li>
+          <li>
+            why a person said no to a draft, in their own words, and what
+            changed on the order since
+          </li>
+          <li>
+            what the models wrote on the case before, such as a draft of the
+            reply
+          </li>
+        </ul>
+        <p>
+          The site does not send the customer&rsquo;s name from Shopify, their
+          number at Shopify or the digits of the card. What the message itself
+          says is sent as it stands.
+        </p>
+        <p>
+          Anthropic says that it deletes what it got, and what its models wrote,{" "}
+          <a
+            href="https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data"
+            className={link}
+          >
+            within 30 days
+          </a>
+          . It keeps them longer where the law asks for it, and for up to 2
+          years where they are flagged for breaking its rules. By default it{" "}
+          <a
+            href="https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training"
+            className={link}
+          >
+            does not train its models on them
+          </a>
+          .
+        </p>
+        <p>
+          The deletion described above does not reach what Anthropic keeps. The
+          models&rsquo; own words also stay in the case here, and are deleted
+          with the customer&rsquo;s.
+        </p>
+        <p>
+          For each month in which models worked for a shop, the site keeps the
+          most that this can have cost, beside the random id of the workspace.
+          It says nothing about a customer. It stays after the workspace is
+          deleted, because it counts towards the limit for the whole site.
         </p>
       </Part>
 
@@ -359,7 +440,7 @@ export default function Privacy() {
 
       <Part id="hosts" title="What the hosts keep">
         <p>
-          The site calls no AI model. What the agent says in the shop was
+          The sample shop calls no AI model. What the agent says there was
           recorded earlier.
         </p>
         <p>

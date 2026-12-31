@@ -1,14 +1,18 @@
 import { readFileSync } from "node:fs";
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { plans } from "@/billing/plans";
+import { env } from "@/lib/env";
 import { rupees } from "@/lib/format";
 import { product } from "@/lib/product";
 import { contact } from "@/site/contact";
 import AuthLayout from "../src/app/(auth)/layout";
 import About from "../src/app/(site)/about/page";
 import Contact from "../src/app/(site)/contact/page";
+import Api from "../src/app/(site)/docs/api/page";
+import Plans from "../src/app/(site)/docs/plans/page";
+import Recorded from "../src/app/(site)/docs/recorded/page";
 import SiteLayout from "../src/app/(site)/layout";
 import Pricing from "../src/app/(site)/pricing/page";
 import Privacy from "../src/app/(site)/privacy/page";
@@ -107,6 +111,67 @@ test("Pricing, Terms and About say that no AI model is connected yet", () => {
     );
     expect(html(page)).toContain('href="/docs/recorded"');
   }
+});
+
+describe("whether a model can be asked here", () => {
+  afterEach(() => {
+    env.LIVE_MODEL = "off";
+    vi.unstubAllEnvs();
+  });
+  const turn = (live: "on" | "off", key: string) => {
+    env.LIVE_MODEL = live;
+    vi.stubEnv("ANTHROPIC_API_KEY", key);
+    vi.stubEnv("ANTHROPIC_BASE_URL", "http://127.0.0.1:9");
+  };
+  const all = { Pricing, Terms, About, Api, Plans, Recorded, Privacy };
+  // "No model is connected here" is a sample shop's own answer, true in both.
+  const none =
+    /no (AI )?model is connected(?! here)|calls no AI model on|switched off|nothing is sent to Anthropic/i;
+  const only =
+    "A model works a ticket only in a shop that has connected its store and is on the Team plan.";
+
+  // As src/agent/who.ts asks it: one of the two is not enough.
+  test.each([
+    ["off", ""],
+    ["off", "made-up"],
+    ["on", ""],
+  ] as const)("with the switch %s and the key %j every page says no", (live, key) => {
+    turn(live, key);
+    for (const [name, page] of Object.entries(all))
+      expect(words(html(page)), name).toMatch(none);
+    expect(words(html(Privacy))).toContain(
+      "On this site that is switched off, so nothing is sent to Anthropic, and a person at the shop works on each message.",
+    );
+    expect(words(html(Plans))).toContain(
+      "The number of cases is all that differs for now, as no AI model is connected on this site yet.",
+    );
+    expect(words(html(Recorded))).toContain(
+      "AI for a connected shop. It is built and switched off on this site, so a person gets every ticket there.",
+    );
+  });
+
+  test("with both, none says so, and who gets one is said", () => {
+    turn("on", "made-up");
+    for (const [name, page] of Object.entries(all))
+      expect(words(html(page)), name).not.toMatch(none);
+    for (const page of [Pricing, About, Api, Plans])
+      expect(words(html(page))).toContain(only);
+    expect(words(html(Privacy))).toContain("On this site that is switched on.");
+    expect(words(html(Recorded))).toContain(
+      "No model reads a ticket that you send to a sample shop.",
+    );
+    expect(words(html(Plans))).toContain(
+      "Team covers more cases, and only Team comes with AI, in a shop that has connected its store.",
+    );
+    for (const page of Object.values(all))
+      expect(words(html(page))).not.toMatch(/[\u2014\u2013!]/);
+  });
+
+  test("the pages and the crew ask the same", () => {
+    expect(readFileSync("src/agent/who.ts", "utf8")).toContain(
+      "if (!modelOn()) return NONE;",
+    );
+  });
 });
 
 test("Terms says that payments are a test for now", () =>
