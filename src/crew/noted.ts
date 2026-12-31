@@ -1,17 +1,28 @@
 import type { WorkerResult } from "./forms";
 
+/** What changed on an order, in sentences of ours. */
+export type Changed = { orderNumber: number; lines: string[] };
+
 export type Note = {
   role?: string;
   name: string;
   content: string;
   isError?: boolean;
+  /** Beside a person's no. */
+  changed?: Changed;
 };
 
 /** The name of the recorded list of saved answers that Policy was shown. */
 export const SAVED_ANSWERS = "saved_answers";
 
 /** A tool result as lines a person can read, for the question they are asked. */
-export function noted({ role, name, content, isError }: Note): string[] {
+export function noted({
+  role,
+  name,
+  content,
+  isError,
+  changed,
+}: Note): string[] {
   // Records' own reads of the orders: its findings cover them. The check of a
   // draft names a function, and a draft it refused has its own row. The saved
   // answers Policy was shown are not what it found.
@@ -31,5 +42,10 @@ export function noted({ role, name, content, isError }: Note): string[] {
     ];
     if (!lines.length) lines = [`${name}: found nothing`];
   }
+  // Lines of their own, or a long reason would cut them off.
+  if (changed)
+    lines.push(
+      ...changed.lines.map((l) => `order ${changed.orderNumber}: ${l}`),
+    );
   return lines.map((line) => line.slice(0, 500));
 }

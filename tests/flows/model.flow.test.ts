@@ -8,10 +8,10 @@ import type { Member } from "@/auth/guard";
 import { withWorkspace } from "@/db/client";
 import { asks, caseEvents, cases } from "@/db/schema";
 import { answerAsk, startCase } from "@/flows/start";
-import { crew } from "../helpers/crew";
+import { crew, drafts } from "../helpers/crew";
 import { bareWorkspace, owner } from "../helpers/db";
 import { book, booked, onTeam } from "../helpers/model-server";
-import { plain } from "../helpers/shopify";
+import { amount, plain } from "../helpers/shopify";
 
 // One limit is for all shops there are, so this gets a database of its own. The
 // steps run in this process and read the same settings, so they ask the
@@ -79,9 +79,10 @@ async function ticket(member: Member) {
 }
 /** A connected store with one order. */
 async function store() {
-  const made = await shopify.ready();
-  made.it.orders = [plain()];
-  return made.admin;
+  const { admin, it } = await shopify.ready();
+  const order = plain();
+  it.orders = [order];
+  return { admin, order };
 }
 const USED_UP = {
   rule: "no_allowance",
@@ -93,7 +94,7 @@ const USED_UP = {
 const quiet = () => new Promise((r) => setTimeout(r, 6_000));
 
 test("a shop that pays: the crew works its ticket, and at the limit the next one goes to a person", async () => {
-  const admin = await store();
+  const { admin } = await store();
   await onTeam(admin.workspaceId);
   model.replies = crew();
   const first = await (await ticket(admin)).asked();
@@ -117,7 +118,7 @@ test("a shop that pays: the crew works its ticket, and at the limit the next one
 });
 
 test("a Sandbox shop's ticket goes to a person, with a store or without one", async () => {
-  const admin = await store();
+  const { admin } = await store();
   expect(await (await ticket(admin)).asked()).toMatchObject({
     rule: "no_allowance",
     question:
@@ -136,7 +137,7 @@ test("a Sandbox shop's ticket goes to a person, with a store or without one", as
 });
 
 test("a limit in the middle of a case is met once, and only a person's no goes on", async () => {
-  const admin = await store();
+  const { admin } = await store();
   await onTeam(admin.workspaceId);
   const [intake, ...rest] = crew();
   model.replies = [
@@ -160,6 +161,51 @@ test("a limit in the middle of a case is met once, and only a person's no goes o
   // Each turn was asked for, and paid, once.
   expect(model.asked).toHaveLength(crew().length);
   expect(await t.turns()).toBe(crew().length);
+});
+
+test("staff refund before a no, and the step breaks: its next try sends the same bytes, whatever changed since", async () => {
+  const { admin, order } = await store();
+  await onTeam(admin.workspaceId);
+  const total = (text: string) => {
+    order.displayFinancialStatus = "PARTIALLY_REFUNDED";
+    order.totalRefundedSet = amount(text);
+  };
+  model.replies = [
+    ...crew(),
+    // Not one to wait for, so the step comes again at once.
+    () => {
+      total("30.00");
+      return 400;
+    },
+    ...drafts(),
+  ];
+  const t = await ticket(admin);
+  const first = await t.asked();
+  total("23.33");
+  expect(await t.no(first.id)).toEqual({ ok: true });
+  const second = await t.asked(first.id);
+  expect(second.proposalId).not.toBeNull();
+  // What came later is on the question.
+  expect(second.facts).toMatchObject({ refundedCents: 3000 });
+  const [broken, again, ...rest] = model.asked.slice(crew().length);
+  expect(rest).toHaveLength(2);
+  expect(JSON.stringify(again)).toBe(JSON.stringify(broken));
+  expect(again.messages.slice(-2)).toEqual([
+    {
+      role: "user",
+      content: [
+        expect.objectContaining({
+          type: "tool_result",
+          content: "A person at the shop answered instead: Try again.",
+        }),
+      ],
+    },
+    {
+      role: "user",
+      content:
+        "Since you read the order, this changed:\n$23.33 more was refunded.",
+    },
+  ]);
 });
 
 /** What the run stored of every try of a step that failed. */
@@ -186,7 +232,7 @@ test(
   "the model is away three times and back: the crew works, and nobody was asked",
   WAITS,
   async () => {
-    const admin = await store();
+    const { admin } = await store();
     await onTeam(admin.workspaceId);
     const at: number[] = [];
     const now = () => at.push(Date.now());
@@ -221,7 +267,7 @@ test(
   "the model is away for good: each try is booked and given back, and a person has the case",
   WAITS,
   async () => {
-    const admin = await store();
+    const { admin } = await store();
     await onTeam(admin.workspaceId);
     const most: number[] = [];
     model.replies = Array.from({ length: 10 }, () => async () => {

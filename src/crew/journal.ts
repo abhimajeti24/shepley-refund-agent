@@ -7,6 +7,13 @@ import {
 import type { ModelId } from "@/agent/cost";
 import type { GaveUp } from "@/agent/run";
 import { type Tx, withWorkspace } from "@/db/client";
+import type { Changed } from "./noted";
+
+/**
+ * A person's no, and what changed on the order of the draft that they said it
+ * to. Two fields, so that neither can pass for the other.
+ */
+export type Heard = { content: string; changed?: Changed };
 
 export type Journal = {
   /**
@@ -27,10 +34,11 @@ export type Journal = {
   spentMicros(): number;
   /**
    * What a person said if they sent the case back right after the last call
-   * handed out, whether the run had ended there or broke. Recorded once, as a
+   * handed out, whether the run had ended there or broke, with what changed on
+   * the order of the draft that the run had ended with. Recorded once, as a
    * tool_result, and handed back on a rerun.
    */
-  heard(): Promise<string | null>;
+  heard(): Promise<Heard | null>;
   /**
    * The latest outcome, when no call and no decline came after it: the run is
    * already over. A person's approval or undo does not reopen it.
@@ -55,8 +63,8 @@ export class RecordMismatch extends Error {}
 
 /** A person sent the case back here, so the round is over and their answer comes next. */
 export class SentBack extends Error {
-  constructor(readonly answer: string) {
-    super(answer);
+  constructor(readonly answer: Heard) {
+    super(answer.content);
   }
 }
 
@@ -81,6 +89,7 @@ const isDecline = (e: Event) =>
 export async function openJournal(
   workspaceId: string,
   caseId: string,
+  sinceAsked?: (proposalId: string) => Promise<Changed | null>,
 ): Promise<Journal> {
   const { events } = await withWorkspace(workspaceId, (tx) =>
     readCase(tx, caseId),
@@ -131,18 +140,25 @@ export async function openJournal(
   const heard = async () => {
     const after = events.filter((e) => e.seq > handed);
     const call = after.findIndex(isCall);
-    const reasons = (call < 0 ? after : after.slice(0, call))
+    const since = call < 0 ? after : after.slice(0, call);
+    const reasons = since
       .filter(isDecline)
       .map((e) => (e.data as Decision).reason);
     if (!reasons.length) return null;
-    const { content } = await take("tool_result", async () => ({
-      data: {
-        role: "supervisor",
-        name: "person",
-        content: `A person at the shop answered instead: ${reasons.join("\n")}`,
-      },
-    }));
-    return content;
+    return take<Heard>("tool_result", async () => {
+      // Of a draft from before the last call, the crew has heard it already.
+      const ended = since.findLast((e) => e.kind === "outcome");
+      const draft = (ended?.data as Outcome | undefined)?.proposalId;
+      const changed = draft && (await sinceAsked?.(draft));
+      return {
+        data: {
+          role: "supervisor",
+          name: "person",
+          content: `A person at the shop answered instead: ${reasons.join("\n")}`,
+          ...(changed && { changed }),
+        },
+      };
+    });
   };
 
   return {

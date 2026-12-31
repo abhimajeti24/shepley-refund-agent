@@ -35,7 +35,7 @@ import {
 } from "@/asks/question";
 import { type CrewTurn, parse } from "@/crew/call";
 import { IntakeForm } from "@/crew/forms";
-import { type Note, noted } from "@/crew/noted";
+import { type Changed, type Note, noted } from "@/crew/noted";
 import { CANNOT_READ, crewSignals, runCrew } from "@/crew/run";
 import { type Tx, withWorkspace } from "@/db/client";
 import {
@@ -52,6 +52,7 @@ import { logError, logKind } from "@/lib/log";
 import { recordUses } from "@/memory/answers";
 import type { CaseState } from "@/shop/actions";
 import { doneByHand } from "@/shop/by-hand";
+import { oneLine } from "@/shop/clause";
 import { execute } from "@/shop/executor";
 import {
   close,
@@ -323,7 +324,10 @@ async function agentStep(workspaceId: string, caseId: string): Promise<Next> {
   try {
     run = found.agentVersion?.startsWith("solo-")
       ? await runCase({ ...opts, model: MODEL, effort: EFFORT })
-      : await runCrew(opts);
+      : await runCrew({
+          ...opts,
+          sinceAsked: (draft) => sinceAsked(workspaceId, draft),
+        });
   } catch (e) {
     // Not a fault to retry, or the case would run against the limit again and
     // again. A person has it, and only their no brings it back.
@@ -632,6 +636,40 @@ async function sinceLastAsk(
     changes: await changedSince(tx, caseId, last.facts, last.number),
     restsOn: number === null ? last.number : behind,
   };
+}
+
+/**
+ * What changed on the order of a draft of the crew since a person was first asked
+ * about it, for the crew to hear with their no. The same draft can have been put
+ * to them again since, and that question holds the order as it was by then. Null
+ * when nothing changed, when no order was known, and in a sample shop.
+ */
+async function sinceAsked(
+  workspaceId: string,
+  proposalId: string,
+): Promise<Changed | null> {
+  return withWorkspace(workspaceId, async (tx) => {
+    if (!(await storeOf(tx))) return null;
+    const [first] = await tx
+      .select({
+        caseId: asks.caseId,
+        facts: asks.facts,
+        number: proposals.orderNumber,
+      })
+      .from(asks)
+      .innerJoin(proposals, eq(proposals.id, asks.proposalId))
+      .where(and(eq(asks.proposalId, proposalId), isNotNull(asks.facts)))
+      .orderBy(asks.createdAt)
+      .limit(1);
+    if (!first) return null;
+    const { caseId, facts, number } = first;
+    const orderNumber = number ?? (facts as Facts).orderNumber;
+    const changes = await changedSince(tx, caseId, facts, number);
+    if (orderNumber === undefined || !changes.length) return null;
+    // Shopify names the products, and a name with a line of its own could pass
+    // for another change.
+    return { orderNumber, lines: changes.map(oneLine) };
+  });
 }
 
 type Look = { seen: Seen; at: Date; copied: boolean };

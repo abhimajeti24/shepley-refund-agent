@@ -20,9 +20,15 @@ import { bookOf } from "@/shop/book";
 import type { Book } from "@/shop/policy";
 import type { CrewTurn } from "./call";
 import type { Finding, IntakeForm, WorkerResult } from "./forms";
-import { type Journal, openJournal, RecordMismatch, SentBack } from "./journal";
+import {
+  type Heard,
+  type Journal,
+  openJournal,
+  RecordMismatch,
+  SentBack,
+} from "./journal";
 import { crewModels, EFFORT, MAX_TOKENS } from "./models";
-import { noted, SAVED_ANSWERS } from "./noted";
+import { type Changed, noted, SAVED_ANSWERS } from "./noted";
 import { promptsFor, supervisorInputs, supervisorTools } from "./prompts";
 import {
   ANSWER,
@@ -58,6 +64,7 @@ const MAX_TOOL_CALLS = 25;
 const MAX_COST_MICROS = 600_000;
 const MAX_MS = 180_000;
 const REMINDER = "Finish with draft or ask_person.";
+const CHANGED = "Since you read the order, this changed:";
 const STUCK = "I couldn't finish this one. What should happen?";
 export const CANNOT_READ = "I couldn't read this message.";
 const CACHE = { type: "ephemeral" } as const;
@@ -122,7 +129,7 @@ type Ended = {
   proposalId: string | null;
 };
 /** A round that ended gives the run's result, or the answer of a person who sent it back. */
-type RoundEnd = RunResult | string;
+type RoundEnd = RunResult | Heard;
 
 /**
  * Works one case with the crew until a draft is saved or a person has it.
@@ -142,6 +149,8 @@ export async function runCrew(opts: {
   now: Date;
   client: ModelClient;
   signal?: AbortSignal;
+  /** What changed on a draft's order since a person was asked about it. */
+  sinceAsked?: (proposalId: string) => Promise<Changed | null>;
 }): Promise<RunResult> {
   const { workspaceId, caseId, now, client } = opts;
   const limit = AbortSignal.timeout(MAX_MS);
@@ -159,7 +168,7 @@ export async function runCrew(opts: {
     // store's name can, when it is connected again: calls to come then say it.
     return { ticket, book: await bookOf(tx, caseId) };
   });
-  const j = await openJournal(workspaceId, caseId);
+  const j = await openJournal(workspaceId, caseId, opts.sinceAsked);
   const result = {
     turns: 0,
     toolCalls: 0,
@@ -282,12 +291,21 @@ export async function runCrew(opts: {
 
   // A person's answer goes to whatever the Supervisor left open, and the
   // round starts afresh.
-  const resume = (text: string) => {
+  const resume = ({ content: text, changed }: Heard) => {
     say(
       pending.length || answers.length
         ? [...answers, ...pending.map((c) => answerTo(c.id, { content: text }))]
         : text,
     );
+    if (changed) {
+      // A message of its own to the Supervisor. The others get it as a finding,
+      // after the older ones that it corrects.
+      const claim = [CHANGED, ...changed.lines].join("\n");
+      const sourceId = String(changed.orderNumber);
+      say(claim);
+      fromRecords.push({ claim, sourceId, quote: null });
+      findings.push({ claim, sourceId, quote: null });
+    }
     pending = [];
     answers = [];
     asked.clear();
@@ -562,7 +580,7 @@ export async function runCrew(opts: {
         ended = answer;
       }
     }
-    if (typeof ended !== "string") return ended;
+    if (!("content" in ended)) return ended;
     resume(ended);
   }
 }

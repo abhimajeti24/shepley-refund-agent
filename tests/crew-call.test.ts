@@ -249,7 +249,7 @@ describe.concurrent("the journal", () => {
     const j = await openJournal(ws, "case1");
     expect(j.finished()).toBeNull();
     expect(await j.next("model_turn", never)).toEqual(turn);
-    expect(await j.heard()).toBe("[]");
+    expect(await j.heard()).toEqual(result);
     const fresh = { role: "intake", content: [{ type: "text", text: "{}" }] };
     expect(
       await j.next("model_turn", async () => ({ data: fresh, costMicros: 7 })),
@@ -294,7 +294,7 @@ describe.concurrent("the journal", () => {
       const j = await openJournal(ws, "case1");
       expect(await j.next("model_turn", never)).toEqual(turn);
       await expect(j.next("model_turn", never)).rejects.toMatchObject({
-        answer: content,
+        answer: { content },
       });
       expect(await j.heard()).toBeNull();
     }
@@ -306,6 +306,46 @@ describe.concurrent("the journal", () => {
         costMicros: 0,
       },
     ]);
+  });
+
+  test("what changed is asked for the draft that the person said no to, and once", async () => {
+    const ws = await shop();
+    const no = { choice: "decline", reason: "No refund." };
+    const ended = (proposalId: string | null) => ({
+      state: "waiting",
+      gaveUp: null,
+      proposalId,
+    });
+    await add(ws, 1, "model_turn", turn);
+    await add(ws, 2, "outcome", ended("prop_1"));
+    await add(ws, 3, "decision", no);
+    const asked: string[] = [];
+    const changed = { orderNumber: 1007, lines: ["It was refunded."] };
+    const open = () =>
+      openJournal(ws, "case1", async (id) => {
+        asked.push(id);
+        return changed;
+      });
+    for (const _ of ["recorded now", "handed back"]) {
+      const j = await open();
+      await j.next("model_turn", never);
+      expect(await j.heard()).toMatchObject({ changed });
+      expect(asked).toEqual(["prop_1"]);
+    }
+    // The round after it broke, or ended without a draft.
+    await add(ws, 5, "decision", no);
+    let j = await open();
+    await j.next("model_turn", never);
+    await j.heard();
+    expect(await j.heard()).not.toHaveProperty("changed");
+    await add(ws, 7, "outcome", ended(null));
+    await add(ws, 8, "decision", no);
+    j = await open();
+    await j.next("model_turn", never);
+    await j.heard();
+    await j.heard();
+    expect(await j.heard()).not.toHaveProperty("changed");
+    expect(asked).toEqual(["prop_1"]);
   });
 
   test("an outcome recorded now finishes the run", async () => {
