@@ -31,6 +31,8 @@ export default defineConfig({
     globalSetup: "tests/global-setup.ts",
     setupFiles: "tests/no-secrets.ts",
     testTimeout: 20_000,
-    hookTimeout: 20_000,
+    // Some files drop a database of their own at the end. Postgres first writes
+    // out all it holds, of every database, which takes 20 seconds on a busy disk.
+    hookTimeout: 60_000,
   },
 });
