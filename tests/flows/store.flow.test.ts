@@ -591,7 +591,13 @@ describe.concurrent("a ticket of a real store", () => {
     expect(ask).toMatchObject({
       rule: "does_not_fit",
       question: "I can't work on order 1007, so this one is yours.",
-      found: [misfitWords[reason](1007)],
+      found: [
+        misfitWords[reason](1007),
+        // The question says itself what went back without a time.
+        ...(reason === "over_refunded"
+          ? ["$148.87 of order 1007 was refunded."]
+          : []),
+      ],
       proposalId: null,
     });
     expect(await s.look()).toMatchObject({ turns: 0, sent: 0 });

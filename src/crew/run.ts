@@ -173,8 +173,10 @@ type Said = {
   isError: boolean;
   /**
    * What code adds to a report of Records, as JSON. The Supervisor reads it among
-   * the findings. It stands apart, as a person has lines of their own for it, and
-   * as text, since the database would sort its keys.
+   * the findings. It stands apart, as it is written for the crew and can be older
+   * than a question: what a person reads of refunds comes from the rows, see
+   * `withRefunds` in src/flows/case.ts. And it is text, since the database would
+   * sort its keys.
    */
   ours?: string;
 };

@@ -1266,9 +1266,11 @@ describe("what was given back after the customer wrote", () => {
     const ask = await until(s);
     expect(ask.proposalId).toBeNull();
     expect(fromRecords(requests[3])).toEqual([nothing, REFUNDED]);
+    // The last line is read from the order.
     expect(ask.found).toEqual([
       "records: Nothing was refunded.",
       "records: As before.",
+      AFTER,
     ]);
   });
 
@@ -1377,6 +1379,249 @@ describe("what was given back after the customer wrote", () => {
     expect(given(requests[6]).findings).toEqual([nothing, unsure(1007)]);
     // The person's line is read from the order.
     expect(ask.found).toEqual([WHY, AFTER]);
+  });
+
+  describe("a question without a draft", () => {
+    const FOUND = "records: Nothing was refunded.";
+    /** Staff refund so much of an order now, and nothing of it before. */
+    const nowOn = (order: Store["order"], text: string, id = 960) => {
+      order.displayFinancialStatus = "PARTIALLY_REFUNDED";
+      order.totalRefundedSet = amount(text);
+      order.refunds.push(refundAtShopify(id, text) as never);
+      at(order);
+    };
+
+    test.each<[string, string, (Anthropic.Message | Turn)[], string[]]>([
+      [
+        "the month's AI is used up after the reading",
+        "no_allowance",
+        [...reads(1007), fails(new NoAllowance("shop_full"))],
+        [FOUND],
+      ],
+      [
+        "and before any reading",
+        "no_allowance",
+        [fails(new NoAllowance("shop_full"))],
+        [],
+      ],
+      [
+        "the crew asks a person",
+        "missing_fact",
+        [...reads(1007), calls("ask_person", ASK)],
+        [],
+      ],
+      ["the run breaks", "broken", [fails(new Error("killed"))], []],
+    ])("%s: it tells what went back after the message", async (_, rule, turns, before) => {
+      const s = await store(plain());
+      hatNow(s.order);
+      asked(...turns);
+      const ask = await until(s);
+      expect(ask).toMatchObject({ proposalId: null, rule });
+      expect(ask.found).toEqual([...before, AFTER]);
+    });
+
+    test.each([
+      "model_unavailable",
+      "ai_stopped",
+      "no_allowance",
+    ])("no model may be asked, by the rule %s: it tells it too", async (rule) => {
+      const s = await store(plain());
+      hatNow(s.order);
+      model.client = { rule, question: "This one is yours." } as never;
+      const ask = await until(s);
+      expect(ask).toMatchObject({ proposalId: null, rule });
+      expect(ask.found).toEqual([AFTER]);
+    });
+
+    test("Shopify is away: what the last copy showed is told, and no more", async () => {
+      const s = await store(plain());
+      hatNow(s.order);
+      await s.copy();
+      secondHat(s);
+      at(s.order);
+      s.it.next = [503];
+      step.attempt = 4;
+      const ask = await until(s);
+      expect(ask).toMatchObject({ proposalId: null, rule: "shopify_down" });
+      expect(ask.found).toEqual([AFTER]);
+    });
+
+    test("in the shop's own money", async () => {
+      const s = await store(inRupees(plain()), "INR");
+      hatNow(s.order);
+      asked(fails(new NoAllowance("shop_full")));
+      expect((await until(s)).found).toEqual([
+        "₹23.33 of order 1007 was refunded after the customer wrote.",
+      ]);
+    });
+
+    test("what was refunded before the message only is left to the form", async () => {
+      const s = await store(plain());
+      once(s, "23.33");
+      asked(...reads(1007), fails(new NoAllowance("shop_full")));
+      expect((await until(s)).found).toEqual([FOUND]);
+    });
+
+    test("money without a time stands for itself, and beside what has one", async () => {
+      // What went back before is not told here, so nothing is "another" to it.
+      for (const [before, all] of [
+        ["0.00", "23.33"],
+        ["10.00", "33.33"],
+      ]) {
+        const s = await store(plain());
+        if (before !== "0.00") once(s, before);
+        total(s, all);
+        asked(fails(new NoAllowance("shop_full")));
+        expect((await until(s)).found).toEqual([
+          "$23.33 of order 1007 was refunded.",
+        ]);
+      }
+      const s = await store(plain());
+      once(s, "10.00");
+      hatNow(s.order);
+      total(s, "40.00");
+      asked(fails(new NoAllowance("shop_full")));
+      expect((await until(s)).found).toEqual([
+        AFTER,
+        "Another $6.67 of order 1007 was refunded.",
+      ]);
+    });
+
+    test("one that is still under way at Shopify is told, and is no order for the crew", async () => {
+      const s = await store(plain());
+      s.order.refunds.push(refundAtShopify(951, "23.33", ["PENDING"]) as never);
+      at(s.order);
+      total(s, "23.33");
+      asked();
+      const ask = await until(s);
+      expect(ask).toMatchObject({ proposalId: null, rule: "does_not_fit" });
+      expect(ask.found).toEqual([
+        "Order 1007 has a refund that gave no money back, or not yet.",
+        "$23.33 of order 1007 was refunded.",
+      ]);
+    });
+
+    test("two orders: each is told, the smallest number first", async () => {
+      const s = await store(plain());
+      const other = plain(1006);
+      s.it.orders.push(other);
+      hatNow(s.order);
+      nowOn(other, "5.00");
+      asked(fails(new NoAllowance("shop_full")));
+      expect((await until(s)).found).toEqual([
+        "$5.00 of order 1006 was refunded after the customer wrote.",
+        AFTER,
+      ]);
+    });
+
+    test("a change that the crew heard of is not told as another refund, of one order or of two", async () => {
+      const s = await store(plain());
+      const other = plain(1008);
+      s.it.orders.push(other);
+      const about8: Proposal = {
+        ...refundHat,
+        orderNumber: 1008,
+        lines: [{ lineId: "100802", quantity: 1 }],
+      };
+      asked(
+        ...crew(refundHat),
+        ...drafts(about8),
+        fails(new NoAllowance("shop_full")),
+      );
+      const last = await until(
+        s,
+        no(s, "One.", () => hatNow(s.order)),
+        no(s, "Two.", () => nowOn(other, "23.33")),
+      );
+      expect(last.proposalId).toBeNull();
+      expect(last.found).toEqual([
+        `person: ${SAID} One.`,
+        "order 1007: $23.33 more was refunded.",
+        THAT,
+        `order 1007: ${ONE_HAT[1]}`,
+        `person: ${SAID} Two.`,
+        "order 1008: $23.33 more was refunded.",
+        "That refund of order 1008 came after the customer wrote.",
+      ]);
+    });
+
+    test("words of the crew that name no order take nothing away, and no line is there twice", async () => {
+      const s = await store(plain());
+      hatNow(s.order);
+      asked(
+        ...reads(1007),
+        calls("ask_person", { ...ASK, found: [ONE_HAT[0], AFTER] }),
+      );
+      expect((await until(s)).found).toEqual([ONE_HAT[0], AFTER]);
+      const t = await store(plain());
+      hatNow(t.order);
+      asked(
+        ...reads(1007),
+        calls("ask_person", { ...ASK, found: [ONE_HAT[0]] }),
+      );
+      expect((await until(t)).found).toEqual([ONE_HAT[0], AFTER]);
+    });
+
+    test("only of orders that the person can choose: none that is hidden, or of another customer", async () => {
+      const s = await store(plain());
+      const [hidden, theirs] = [plain(1008), plain(1009)];
+      s.it.orders.push(hidden, theirs);
+      hatNow(s.order);
+      nowOn(hidden, "5.00", 961);
+      nowOn(theirs, "7.00", 962);
+      await s.copy();
+      await owner.query(
+        `insert into shop_customers (workspace_id, id, name, email, created_at)
+         select workspace_id, 'kim', 'Kim', 'kim@example.com', created_at from shop_customers where workspace_id = $1`,
+        [s.workspaceId],
+      );
+      await owner.query(
+        "update shop_orders set customer_id = 'kim' where workspace_id = $1 and number = 1009",
+        [s.workspaceId],
+      );
+      s.it.orders = [s.order];
+      asked(fails(new NoAllowance("shop_full")));
+      const ask = await until(s);
+      expect(ask.found).toEqual([AFTER]);
+      const detail = await s.in((tx) => askDetail(tx, ask.id, true));
+      expect(detail?.orders.map((o) => [o.number, o.facts.hidden])).toEqual([
+        [1007, false],
+        [1008, true],
+      ]);
+    });
+
+    test("nor of an order beyond those that the form offers", async () => {
+      const s = await store(plain());
+      const older = plain(1001);
+      hatNow(s.order);
+      nowOn(older, "5.00", 961);
+      s.it.orders.push(older);
+      await s.copy();
+      // Twenty newer ones push it out.
+      await owner.query(
+        `insert into shop_orders (workspace_id, id, number, customer_id, status, total_cents, card_last4, ordered_at)
+         select o.workspace_id, 'more' || n, 2000 + n, o.customer_id, 'delivered', 100, '4242', now()
+         from shop_orders o, generate_series(1, 19) n where o.workspace_id = $1 and o.number = 1007`,
+        [s.workspaceId],
+      );
+      s.it.next = [503];
+      step.attempt = 4;
+      expect((await until(s)).found).toEqual([AFTER]);
+    });
+
+    test("a sample shop's says nothing of it", async () => {
+      const workspaceId = await sampleShop();
+      await owner.query(
+        `insert into shop_actions (workspace_id, id, order_id, kind, amount_cents, lines, created_at)
+         select workspace_id, 'later', id, 'refund', 500, '[]', now() + interval '1 second' from shop_orders
+         where workspace_id = $1 and number = 10001`,
+        [workspaceId],
+      );
+      const admin: Member = { workspaceId, userId: "u1", role: "admin" };
+      asked(...reads(10001), calls("ask_person", ASK));
+      const ask = await until({ workspaceId, caseId: "case1", admin });
+      expect(ask).toMatchObject({ proposalId: null, found: [] });
+    });
   });
 
   test("a sample shop is told nothing", async () => {

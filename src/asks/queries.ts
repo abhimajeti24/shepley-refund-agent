@@ -105,15 +105,14 @@ export type OwnOrder = {
  * names, then the newest. Those that Shopify shows no more come last: only what
  * staff do there themselves can be about one.
  */
-async function ownOrders(
+export async function ordersToChoose(
   tx: Tx,
-  caseId: string,
   customerId: string,
   text: string,
   chosen: number | null,
-): Promise<OwnOrder[]> {
+) {
   const named = (text.match(/(?<!\d)\d{4,6}(?!\d)/g) ?? []).map(Number);
-  const orders = await tx
+  return tx
     .select()
     .from(shopOrders)
     .where(eq(shopOrders.customerId, customerId))
@@ -125,6 +124,17 @@ async function ownOrders(
       desc(shopOrders.number),
     )
     .limit(20);
+}
+
+/** Those orders with all that the form shows of them. */
+async function ownOrders(
+  tx: Tx,
+  caseId: string,
+  customerId: string,
+  text: string,
+  chosen: number | null,
+): Promise<OwnOrder[]> {
+  const orders = await ordersToChoose(tx, customerId, text, chosen);
   const ids = orders.map((o) => o.id);
   const lines = await tx
     .select({

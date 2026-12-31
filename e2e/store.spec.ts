@@ -383,6 +383,19 @@ test.describe("the first ticket, on a phone, by keyboard alone", () => {
     await say("Order 1007 came torn.");
     await page.keyboard.press("Enter");
     await say("Can you help?");
+    // Staff refund the shipping while the message is on its way. The case copies
+    // the orders once it is open, and by then it came after the message.
+    const refund = refundAtShopify(900, "5.00");
+    refund.processedAt = new Date(Date.now() + 60_000).toISOString();
+    const order = {
+      ...inRupees(lately()),
+      displayFinancialStatus: "PARTIALLY_REFUNDED",
+      totalRefundedSet: amount("5.00"),
+      refunds: [refund],
+    };
+    await shopify(`told/${store}`, {
+      orders: [order as object] as Told["orders"],
+    });
     await tabTo(page, button(page, "Open a case"));
     await page.keyboard.press("Enter");
     await page.keyboard.press("Enter");
@@ -398,6 +411,10 @@ test.describe("the first ticket, on a phone, by keyboard alone", () => {
     await press(step("Open the question"));
     await expect(page).toHaveURL(/\/asks\/ask_/);
     await expect(main(page)).toContainText("Mara Example");
+    // Without a draft the question itself says what the form can't.
+    await expect(
+      main(page).getByRole("listitem").filter({ hasText: "refunded" }),
+    ).toHaveText("₹5.00 of order 1007 was refunded after the customer wrote.");
     await press(button(page, "Finish it yourself"));
     const reply = field(page, "Reply");
     await expect(reply).toHaveAccessibleDescription(

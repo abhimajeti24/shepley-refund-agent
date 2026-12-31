@@ -4,6 +4,7 @@ import {
   count,
   desc,
   eq,
+  inArray,
   isNotNull,
   isNull,
   notInArray,
@@ -26,6 +27,7 @@ import {
 } from "@/asks/asks";
 import { byHand } from "@/asks/by-hand";
 import { type MailKind, mailAsk, wanting } from "@/asks/mail";
+import { ordersToChoose } from "@/asks/queries";
 import {
   doubt,
   inDoubt,
@@ -741,68 +743,96 @@ const CAME_AFTER = "That refund came after the customer wrote.";
  * one: a refund that is still under way at Shopify is in its total, but has no
  * row. The amounts come to that total, with what a change that is told covers. Only
  * what a person saw and Shopify does not show can be more.
+ * Without a draft it is about every order that the person can choose for
+ * themselves. The form there shows what was refunded, but not that it came after
+ * the message. So what came before is left to the form.
  */
 async function withRefunds(
   tx: Tx,
   caseId: string,
-  orderNumber: number,
+  /** The number of the draft's order, or the ids of all there are to choose. */
+  about: number | string[],
   store: Store,
   found: string[],
 ): Promise<string[]> {
-  const [order] = await tx
-    .select({ id: shopOrders.id, cents: shopOrders.refundedCents })
-    .from(shopOrders)
-    .where(eq(shopOrders.number, orderNumber));
-  if (!order) return found;
-  const refunds = await tx
+  const drafted = typeof about === "number";
+  const cents = (later: boolean) =>
+    sql`coalesce(sum(${shopActions.amountCents}) filter (where (${shopActions.createdAt} > ${cases.createdAt}) = ${later}), 0)`.mapWith(
+      Number,
+    );
+  const orders = await tx
     .select({
-      cents: shopActions.amountCents,
-      later: sql<boolean>`${shopActions.createdAt} > ${cases.createdAt}`,
+      number: shopOrders.number,
+      cents: shopOrders.refundedCents,
+      after: cents(true),
+      before: cents(false),
     })
-    .from(shopActions)
+    .from(shopOrders)
     .innerJoin(cases, eq(cases.id, caseId))
-    .where(
+    .leftJoin(
+      shopActions,
       and(
-        eq(shopActions.orderId, order.id),
+        eq(shopActions.orderId, shopOrders.id),
         eq(shopActions.kind, "refund"),
         countedOnce,
       ),
-    );
-  const sum = (later: boolean) =>
-    refunds.reduce((n, r) => n + (r.later === later ? (r.cents ?? 0) : 0), 0);
-  const [after, before] = [sum(true), sum(false)];
-  const rest = Math.max(0, order.cents - after - before);
+    )
+    .where(
+      drafted ? eq(shopOrders.number, about) : inArray(shopOrders.id, about),
+    )
+    .groupBy(shopOrders.workspaceId, shopOrders.id)
+    .orderBy(shopOrders.number);
   const text = (cents: number) => moneyInText(cents, currencyIn(store));
-  /** The line that tells of a change by so much, if there is one. */
-  const told = (cents: number) => {
-    const change = moreRefunded(text(cents));
-    return found.find(
-      (l) => l === change || l === `order ${orderNumber}: ${change}`,
-    );
-  };
-  const all = told(order.cents);
-  const that = after > 0 ? told(after) : undefined;
-  // The same change is not taken for two refunds.
-  const covered =
-    all ?? (that ? undefined : (told(rest) ?? told(after + rest)));
-  const lines = [
-    ...(after > 0 && !that
-      ? [
-          `${text(after)} of order ${orderNumber} was refunded after the customer wrote.`,
-        ]
-      : []),
-    ...(before > 0 && !all
-      ? [`${text(before)} of order ${orderNumber} was refunded before.`]
-      : []),
-  ];
-  if (rest > 0 && !covered)
-    lines.push(
-      `${after || before ? "Another " : ""}${text(rest)} of order ${orderNumber} was refunded.`,
-    );
-  return [
-    ...found.flatMap((l) => (l === that ? [l, CAME_AFTER] : [l])),
-    ...lines,
-  ];
+  let lines = found;
+  for (const { number, cents, after, before } of orders) {
+    const rest = Math.max(0, cents - after - before);
+    /** The line that tells of a change by so much, if there is one. */
+    const told = (cents: number) => {
+      const change = moreRefunded(text(cents));
+      // Without a draft, a line that names no order can be about any of them.
+      return found.find(
+        (l) => (drafted && l === change) || l === `order ${number}: ${change}`,
+      );
+    };
+    const all = told(cents);
+    const that = after > 0 ? told(after) : undefined;
+    // The same change is not taken for two refunds.
+    const covered =
+      all ?? (that ? undefined : (told(rest) ?? told(after + rest)));
+    if (that) {
+      // Said of one order already, it would not be clear beside another.
+      const cameAfter = lines.includes(CAME_AFTER)
+        ? `That refund of order ${number} came after the customer wrote.`
+        : CAME_AFTER;
+      lines = lines.flatMap((l) => (l === that ? [l, cameAfter] : [l]));
+    }
+    const more = [
+      ...(after > 0 && !that
+        ? [
+            `${text(after)} of order ${number} was refunded after the customer wrote.`,
+          ]
+        : []),
+      ...(drafted && before > 0 && !all
+        ? [`${text(before)} of order ${number} was refunded before.`]
+        : []),
+    ];
+    if (rest > 0 && !covered)
+      more.push(
+        `${after || (drafted && before) ? "Another " : ""}${text(rest)} of order ${number} was refunded.`,
+      );
+    // What the crew found can hold the very same words.
+    lines = [...lines, ...more.filter((l) => drafted || !lines.includes(l))];
+  }
+  return lines;
+}
+
+/** The orders that whoever is asked without a draft can finish the case on. */
+async function toChoose(tx: Tx, caseId: string): Promise<string[]> {
+  const [c] = await tx.select().from(cases).where(eq(cases.id, caseId));
+  if (!c?.customerId) return [];
+  const text = `${c.subject} ${c.message}`;
+  const orders = await ordersToChoose(tx, c.customerId, text, null);
+  return orders.filter((o) => !o.hidden).map((o) => o.id);
 }
 
 /**
@@ -824,7 +854,7 @@ async function openAskStep(
       // The ask that says it could not read the message needs no second word of it.
       if (said[0] === UNREAD && question.question === CANNOT_READ) said = [];
       let restsOn: number | null = null;
-      let gives: number | null = null;
+      let gives: number | string[] | null = null;
       const store = await storeOf(tx);
       if (store) {
         // What Shopify shows is not known while it cannot be asked.
@@ -850,6 +880,7 @@ async function openAskStep(
               if (!other.open) said.push(other.says);
           if (p && movesMoney(p.action)) gives = p.number;
         }
+        if (!question.proposalId) gives = await toChoose(tx, caseId);
       }
       // Every question about a flagged message says so first, whatever it asks.
       // No line is said twice.
