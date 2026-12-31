@@ -27,7 +27,7 @@ beforeEach(() => {
 
 // The part about Anthropic alone: the one about the store says some of the same.
 const part = renderToStaticMarkup(createElement(Privacy)).match(
-  /<section id="ai".*?<\/section>/s,
+  /<section id="ai".*?<\/section>/,
 );
 const privacy = String(part?.[0])
   .replace(/<\/?(a|span)\b[^>]*>/g, "")
