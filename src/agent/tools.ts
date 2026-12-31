@@ -16,6 +16,7 @@ import {
   saveProposal,
   settledLines,
 } from "@/shop/actions";
+import { shopName } from "@/shop/clause";
 import { getOrder, parseOrderNumber } from "@/shop/queries";
 import { storeOf } from "@/shop/store";
 
@@ -138,7 +139,7 @@ export type EarlierAction = {
   daysAgo: number;
   /** It was done after the customer wrote. */
   afterMessage?: true;
-  /** What was sent again then, as in "1 x Wool hat". */
+  /** What was sent again then, as in "1 x Wool hat", for a sentence of ours. */
   items?: string[];
 };
 
@@ -207,7 +208,8 @@ async function orderInFull(
             afterMessage: true,
             ...(action.kind === "replacement" && {
               items: lines.map(
-                (l) => `${l.quantity} x ${nameOf(l.lineId) ?? "an item"}`,
+                (l) =>
+                  `${l.quantity} x ${shopName(nameOf(l.lineId) ?? "") ?? "an item"}`,
               ),
             }),
           }),

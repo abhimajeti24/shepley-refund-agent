@@ -19,7 +19,6 @@ import { candidates, type Shown } from "@/memory/answers";
 import type { Kind } from "@/memory/questions";
 import { checkProposal, saveProposal } from "@/shop/actions";
 import { bookOf } from "@/shop/book";
-import { oneLine } from "@/shop/clause";
 import type { Book } from "@/shop/policy";
 import type { Currency } from "@/shop/store";
 import type { CrewTurn } from "./call";
@@ -105,6 +104,8 @@ const ours = (claim: string, order: number): Finding => ({
 /**
  * What a recorded reading of an order says was given back after the customer
  * wrote. No worker can see that from the days alone, and then asks for it twice.
+ * Credit and what was sent again are known from the word of staff only, and that
+ * can come long after they did it.
  */
 function givenSince(content: string, order: number, currency: Currency) {
   const { earlierActions } = JSON.parse(content) as {
@@ -115,24 +116,28 @@ function givenSince(content: string, order: number, currency: Currency) {
     since.reduce((n, a) => n + (a.kind === kind ? (a.amountCents ?? 0) : 0), 0);
   const refunded = sum("refund");
   const credit = sum("store_credit");
-  return [
-    ...(refunded
-      ? [`${moneyInText(refunded, currency)} of order ${order} was refunded`]
-      : []),
+  const words = [
     ...(credit
       ? [
           `${moneyInText(credit, currency)} of store credit for order ${order} was given`,
         ]
       : []),
-    // Shopify names the items.
     ...since
       .flatMap((a) => a.items ?? [])
-      .map((item) => `${oneLine(item)} of order ${order} was replaced`),
-  ].map((what) =>
-    ours(
-      `${what} after the customer wrote, so it can be what this message asked for.`,
-      order,
+      .map((item) => `${item} of order ${order} was replaced`),
+  ];
+  return [
+    ...(refunded
+      ? [
+          `${moneyInText(refunded, currency)} of order ${order} was refunded after the customer wrote`,
+        ]
+      : []),
+    ...words.map(
+      (what) =>
+        `After the customer wrote, a person at the shop said that ${what}`,
     ),
+  ].map((what) =>
+    ours(`${what}, so it can be what this message asked for.`, order),
   );
 }
 
@@ -163,7 +168,23 @@ const nothing: Pick<Inputs["draft"], "open" | "answers"> = {
   open: null,
   answers: [],
 };
-type Said = { content: string; isError: boolean };
+type Said = {
+  content: string;
+  isError: boolean;
+  /**
+   * What code adds to a report of Records, as JSON. The Supervisor reads it among
+   * the findings. It stands apart, as a person has lines of their own for it, and
+   * as text, since the database would sort its keys.
+   */
+  ours?: string;
+};
+/** A tool's result as the Supervisor reads it. */
+const inFull = ({ content, isError, ours }: Said) => {
+  if (!ours) return { content, isError };
+  const report = JSON.parse(content) as WorkerResult;
+  const findings = [...report.findings, ...JSON.parse(ours)];
+  return { content: JSON.stringify({ ...report, findings }), isError };
+};
 /** One of Records' reads, as recorded. */
 type OrderRead = {
   name: string;
@@ -246,17 +267,17 @@ export async function runCrew(opts: {
     result.toolCalls++;
   };
   const ordersRead = new Set<number>();
-  // Those that nobody compared at a person's no, until Records reads them again.
-  const unsure = new Set<number>();
-  // What was given back after the message, by the latest reading of each order,
-  // and the orders that Records read since it was last asked.
-  const given = new Map<number, Finding[]>();
-  const justRead = new Set<number>();
+  // All that code says of each order, the newest last. It holds until Records
+  // reads the order again: then what that reading shows takes the place of it.
+  const byCode = new Map<number, Finding[]>();
   const withOurs = (list: Finding[]) => [
     ...list,
-    ...[...given.values()].flat(),
-    ...[...unsure].map((n) => ours(mayHaveChanged(n), n)),
+    ...[...byCode.values()].flat(),
   ];
+  const sure = (n: number) =>
+    (byCode.get(n) ?? []).filter((f) => f.claim !== mayHaveChanged(n));
+  // The orders that Records read since it was last asked.
+  const justRead = new Set<number>();
   // The workers' calls pass the caps here, replayed or not, so a rerun stops
   // where the first run stopped. Their only tool calls are Records' reads.
   const w: Journal = {
@@ -270,10 +291,11 @@ export async function runCrew(opts: {
         if (!isError && content) {
           ordersRead.add(n);
           justRead.add(n);
-          given.set(n, givenSince(content, n, book.currency));
+          byCode.set(n, givenSince(content, n, book.currency));
         }
-        // That it is there no more is news as well.
-        unsure.delete(n);
+        // That it is there no more is news as well, and takes nothing back that
+        // was given.
+        else byCode.set(n, sure(n));
       }
       return data;
     },
@@ -367,8 +389,7 @@ export async function runCrew(opts: {
     if (compared !== undefined) {
       const { orderNumber = 0, lines = [] } = compared ?? {};
       const others = [...ordersRead].filter((n) => n !== orderNumber);
-      // A message of its own to the Supervisor. The others get findings, and a
-      // change stands after the older ones that it corrects.
+      // A message of its own to the Supervisor. The others get findings.
       const news = [
         ...(lines.length
           ? [
@@ -378,12 +399,15 @@ export async function runCrew(opts: {
         ...others.map(mayHaveChanged),
       ];
       if (news.length) say(news.join("\n\n"));
-      const changes = lines.map((line) =>
-        ours(`After the reading above: ${line}`, orderNumber),
-      );
-      fromRecords.push(...changes);
-      findings.push(...changes);
-      for (const n of others) unsure.add(n);
+      if (lines.length)
+        byCode.set(orderNumber, [
+          ...(byCode.get(orderNumber) ?? []),
+          ...lines.map((line) =>
+            ours(`After the reading above: ${line}`, orderNumber),
+          ),
+        ]);
+      for (const n of others)
+        byCode.set(n, [...sure(n), ours(mayHaveChanged(n), n)]);
     }
     pending = [];
     answers = [];
@@ -404,11 +428,7 @@ export async function runCrew(opts: {
     if ("gaveUp" in done) throw new Stop(done.gaveUp);
     return done.value;
   };
-  const heard = (
-    r: WorkerResult,
-    from: "records" | "policy",
-    also: Finding[] = [],
-  ): Said => {
+  const heard = (r: WorkerResult, from: "records" | "policy"): Said => {
     if (from === "records") fromRecords.push(...r.findings);
     findings.push(...r.findings);
     // The worker's latest blocking facts replace its earlier ones, even if it
@@ -418,9 +438,7 @@ export async function runCrew(opts: {
       if (u.kind === "fact") {
         if (u.blocking) blocking[from].push(u.what);
       } else if (from === "policy") open.push({ kind: u.kind, what: u.what });
-    // The workers get ours anew each time, as a later reading can replace it.
-    const all = { ...r, findings: [...r.findings, ...also] };
-    return { content: JSON.stringify(all), isError: false };
+    return { content: JSON.stringify(r), isError: false };
   };
 
   const draft = async ({
@@ -516,8 +534,11 @@ export async function runCrew(opts: {
         const a = { workspaceId, caseId, now, ...input };
         justRead.clear();
         const r = await value(records(w, client, a, signal, book));
-        const also = [...justRead].flatMap((n) => given.get(n) ?? []);
-        return heard(r, "records", also);
+        const also = [...justRead].flatMap((n) => byCode.get(n) ?? []);
+        return {
+          ...heard(r, "records"),
+          ...(also.length && { ours: JSON.stringify(also) }),
+        };
       }
       case "policy": {
         const { goal } = parsed.data as Inputs["policy"];
@@ -614,7 +635,7 @@ export async function runCrew(opts: {
         }));
         found.push(...noted({ role: "supervisor", name: call.name, ...said }));
         pending.shift();
-        answers.push(answerTo(call.id, said));
+        answers.push(answerTo(call.id, inFull(said)));
       }
       say(answers);
       answers = [];

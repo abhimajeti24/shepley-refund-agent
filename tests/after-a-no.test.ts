@@ -70,6 +70,16 @@ const total = (s: Store, text: string) => {
   s.order.displayFinancialStatus = "PARTIALLY_REFUNDED";
   s.order.totalRefundedSet = amount(text);
 };
+/** So much of it went back then, on a day before every message here. */
+const once = (s: Store, text: string, all = text) => {
+  total(s, all);
+  s.order.refunds.push(refundAtShopify(950, text) as never);
+};
+/** Staff refund the other hat too. */
+const secondHat = (s: Store) => {
+  byStaff(s.order, "23.33");
+  total(s, "46.66");
+};
 
 type Going = { workspaceId: string; caseId: string; admin: Member };
 type Answer = (askId: string) => Promise<unknown>;
@@ -400,10 +410,11 @@ test("four orders were read and one was compared: its changes are told, and only
       "\n\n",
     ),
   ]);
+  // What code says stands last, order by order.
   const known = [
     finding("Nothing was refunded."),
-    ...news(...ONE_HAT),
     finding("Both are as before.", "1008"),
+    ...news(...ONE_HAT),
   ];
   for (const r of [resolver, checker])
     expect(given(r).findings).toEqual([...known, unsure(1010)]);
@@ -412,10 +423,9 @@ test("four orders were read and one was compared: its changes are told, and only
     toDraft(`${SAID} Two.`),
     [1008, 1009, 1010].map(mayHave).join("\n\n"),
   ]);
-  // Among the workers' findings, the one that was never read again stands first.
   expect(given(last).findings).toEqual([
     ...known,
-    ...[1010, 1008, 1009].map(unsure),
+    ...[1008, 1009, 1010].map(unsure),
   ]);
 });
 
@@ -503,7 +513,7 @@ describe("what was refunded before", () => {
         currency === "INR" ? inRupees(order) : order,
         currency,
       );
-      total(s, "23.33");
+      once(s, "23.33");
       asked(...crew(draft));
       const { found, proposalId } = await until(s);
       expect(proposalId).not.toBeNull();
@@ -514,7 +524,7 @@ describe("what was refunded before", () => {
 
   test("and on one about a cancellation", async () => {
     const s = await store(packing());
-    total(s, "23.33");
+    once(s, "23.33");
     asked(...crew({ ...cancelIt, amountCents: 14886 - 2333 }));
     expect((await until(s)).found).toContain(BEFORE);
   });
@@ -524,7 +534,7 @@ describe("what was refunded before", () => {
     asked(...crew(refundHat));
     expect((await until(s)).found).toEqual([WHY]);
     const t = await store(plain());
-    total(t, "23.33");
+    once(t, "23.33");
     asked(...crew());
     expect((await until(t)).found).toEqual([WHY]);
   });
@@ -540,7 +550,7 @@ describe("what was refunded before", () => {
     const last = await until(
       s,
       no(s, "One.", () => byStaff(s.order, "23.33")),
-      no(s, "Two.", () => byStaff(s.order, "46.66")),
+      no(s, "Two.", () => secondHat(s)),
     );
     const saidNo = "You said no to this before.";
     const [, second] = await questions(s);
@@ -582,7 +592,7 @@ describe("what was refunded before", () => {
       expect(await yes(s, askId)).toMatchObject({ why: "facts_changed" });
     });
     expect(last.found).toContain("$23.33 more was refunded.");
-    expect(last.found).not.toContain(BEFORE);
+    expect(last.found.join()).not.toContain("of order 1007");
   });
 });
 
@@ -608,7 +618,7 @@ test("each no brings what changed since the one before it", async () => {
   ).toEqual(news(...ONE_HAT, "$6.67 more was refunded.").map((f) => f.claim));
 });
 
-test("the change stands between what was read before it and what is read after it, for each worker", async () => {
+test("a new reading takes the place of the change that was told, for each worker", async () => {
   const s = await store(plain());
   const requests = asked(
     ...reads(1007),
@@ -626,7 +636,6 @@ test("the change stands between what was read before it and what is read after i
   const [, , , policy, , resolver, checker] = requests.slice(6);
   const read = [
     finding("Nothing was refunded."),
-    ...news(...ONE_HAT),
     finding("2333 cents were refunded."),
   ];
   expect(given(policy).findings).toEqual(read);
@@ -835,8 +844,14 @@ describe("what was given back after the customer wrote", () => {
       `${what} after the customer wrote, so it can be what this message asked for.`,
       String(order),
     );
+  /** What is known from the word of staff only. */
+  const word = (what: string) =>
+    finding(
+      `After the customer wrote, a person at the shop said that ${what}, so it can be what this message asked for.`,
+    );
   const REFUNDED = later("$23.33 of order 1007 was refunded");
   const AFTER = "$23.33 of order 1007 was refunded after the customer wrote.";
+  const THAT = "That refund came after the customer wrote.";
   /** The last refund on it went out then, by Shopify's clock. */
   const at = (order: Store["order"], when = new Date()) => {
     const last = order.refunds.at(-1);
@@ -953,10 +968,8 @@ describe("what was given back after the customer wrote", () => {
 
   test("one refund before the message and one after it: each is told as what it is", async () => {
     const s = await store(plain());
-    total(s, "10.00");
-    s.order.refunds.push(refundAtShopify(950, "10.00") as never);
-    byStaff(s.order, "23.33");
-    at(s.order);
+    once(s, "10.00");
+    hatNow(s.order);
     total(s, "33.33");
     const requests = asked(...reads(1007), ...drafts(refundHat));
     const ask = await until(s);
@@ -1023,6 +1036,31 @@ describe("what was given back after the customer wrote", () => {
     ]);
   });
 
+  test("an order that Shopify shows no more takes nothing back that was given", async () => {
+    const s = await store(plain());
+    const other = plain(1008);
+    s.it.orders.push(other);
+    hatNow(other);
+    const gone = finding("It is there no more.", "1008");
+    const requests = asked(
+      ...reads(1007, 1008),
+      ...drafts(refundHat),
+      look(again, 1008),
+      found(gone),
+      ...drafts(),
+    );
+    await until(
+      s,
+      no(s, "Go on.", () => {
+        s.it.orders = [s.order];
+      }),
+    );
+    const [, , , resolver, checker] = requests.slice(6);
+    const known = [gone, later("$23.33 of order 1008 was refunded", 1008)];
+    for (const r of [resolver, checker])
+      expect(given(r).findings).toEqual([nothing, ...known]);
+  });
+
   test("beside a change that is told and covers it, the person still reads that it came after the message", async () => {
     const s = await store(plain());
     asked(...crew(refundHat), ...drafts(refundHat));
@@ -1030,11 +1068,207 @@ describe("what was given back after the customer wrote", () => {
       s,
       no(s, "One.", () => hatNow(s.order)),
     );
+    // Right behind the change, or it could be another refund.
     expect(last.found).toEqual([
       orderChanged,
-      ...ONE_HAT,
+      ONE_HAT[0],
+      THAT,
+      ONE_HAT[1],
       "You said no to this before.",
+    ]);
+  });
+
+  test("a second hat is refunded before a no: what was read stands before the change, and a new reading takes the place of both", async () => {
+    const s = await store(plain());
+    hatNow(s.order);
+    const tent: Proposal = {
+      ...refundHat,
+      lines: [{ lineId: "100701", quantity: 1 }],
+      amountCents: 9720,
+    };
+    const requests = asked(
+      ...reads(1007),
+      ...drafts(refundHat),
+      ...drafts(tent),
+    );
+    const second = await until(
+      s,
+      no(s, "One.", () => {
+        secondHat(s);
+        at(s.order);
+      }),
+    );
+    const [next, resolver, checker] = requests.slice(6);
+    expect(told(next)).toEqual([
+      toDraft(`${SAID} One.`),
+      [CHANGED, ...ONE_HAT].join("\n"),
+    ]);
+    for (const r of [resolver, checker])
+      expect(given(r).findings).toEqual([
+        nothing,
+        REFUNDED,
+        ...news(...ONE_HAT),
+      ]);
+    expect(second.found).toContain(
+      "$46.66 of order 1007 was refunded after the customer wrote.",
+    );
+  });
+
+  test("and the round after it reads again: only the new total is told", async () => {
+    const s = await store(plain());
+    hatNow(s.order);
+    const requests = asked(
+      ...reads(1007),
+      ...drafts(refundHat),
+      look(again, 1007),
+      found(finding("Both hats are settled.")),
+      ...refundAgain.slice(0, 2),
+      ...drafts(),
+    );
+    await until(
+      s,
+      no(s, "One.", () => {
+        secondHat(s);
+        at(s.order);
+      }),
+    );
+    const [, , supervisor, policy, , resolver, checker] = requests.slice(6);
+    const both = later("$46.66 of order 1007 was refunded");
+    const settled = finding("Both hats are settled.");
+    expect(fromRecords(supervisor)).toEqual([settled, both]);
+    expect(given(policy).findings).toEqual([nothing, settled, both]);
+    for (const r of [resolver, checker])
+      expect(given(r).findings).toEqual([
+        nothing,
+        settled,
+        finding("Refund it."),
+        both,
+      ]);
+  });
+
+  test("two refunds of one amount before two noes are both told", async () => {
+    const s = await store(plain());
+    const requests = asked(
+      ...reads(1007),
+      ...drafts(),
+      ...drafts(),
+      ...drafts(),
+    );
+    await until(
+      s,
+      no(s, "One.", () => total(s, "5.00")),
+      no(s, "Two.", () => total(s, "10.00")),
+    );
+    expect(given(requests[11]).findings).toEqual([
+      nothing,
+      ...news("$5.00 more was refunded.", "$5.00 more was refunded."),
+    ]);
+  });
+
+  test("one that is still under way at Shopify has no time, and no money is told twice", async () => {
+    const s = await store(plain());
+    once(s, "10.00");
+    asked(...crew(refundHat));
+    const last = await until(s, async (askId) => {
+      s.order.refunds.push(refundAtShopify(951, "23.33", ["PENDING"]) as never);
+      at(s.order);
+      total(s, "33.33");
+      await s.copy();
+      expect(await yes(s, askId)).toMatchObject({ why: "facts_changed" });
+    });
+    // $23.33 and $10.00 are all of the $33.33.
+    expect(last.found).toEqual([
+      orderChanged,
+      "$23.33 more was refunded.",
+      "Order 1007 has a refund that gave no money back, or not yet.",
+      "$10.00 of order 1007 was refunded before.",
+    ]);
+  });
+
+  test("money without a time stands for itself, alone and beside what has one", async () => {
+    const alone = await store(plain());
+    total(alone, "23.33");
+    asked(...crew(refundHat));
+    // The gate has a line of its own on money without an item.
+    const offRecord = expect.stringContaining("was already refunded on this");
+    expect((await until(alone)).found).toEqual([
+      offRecord,
+      "$23.33 of order 1007 was refunded.",
+    ]);
+    const s = await store(plain());
+    once(s, "10.00");
+    hatNow(s.order);
+    total(s, "40.00");
+    asked(...crew(refundHat));
+    expect((await until(s)).found.slice(-3)).toEqual([
       AFTER,
+      "$10.00 of order 1007 was refunded before.",
+      "Another $6.67 of order 1007 was refunded.",
+    ]);
+  });
+
+  test("a change that is told covers what has a time and what has none", async () => {
+    const s = await store(plain());
+    once(s, "10.00");
+    asked(...crew(refundHat));
+    const last = await until(s, async (askId) => {
+      hatNow(s.order);
+      total(s, "40.00");
+      await s.copy();
+      expect(await yes(s, askId)).toMatchObject({ why: "facts_changed" });
+    });
+    expect(last.found).toContain("$30.00 more was refunded.");
+    expect(last.found.slice(-2)).toEqual([
+      AFTER,
+      "$10.00 of order 1007 was refunded before.",
+    ]);
+  });
+
+  test("a change is taken for one refund only, however alike two are", async () => {
+    const s = await store(plain());
+    // Without a time, and known to the first question.
+    total(s, "23.33");
+    asked(...crew(refundHat));
+    const last = await until(s, async (askId) => {
+      hatNow(s.order);
+      total(s, "46.66");
+      await s.copy();
+      expect(await yes(s, askId)).toMatchObject({ why: "facts_changed" });
+    });
+    expect(last.found).toEqual([
+      orderChanged,
+      ONE_HAT[0],
+      THAT,
+      ONE_HAT[1],
+      expect.stringContaining("$46.66 was already refunded on this order"),
+      "Another $23.33 of order 1007 was refunded.",
+    ]);
+  });
+
+  test.each([
+    ["the month's AI was used up", () => [fails(new NoAllowance("shop_full"))]],
+    [
+      "the crew went round in circles",
+      () => [look(again, 1007), found(finding("As before."))],
+    ],
+  ] as [
+    string,
+    () => (Anthropic.Message | Turn)[],
+  ][])("%s: a person reads what Records found, and not the sentences for the crew", async (_, stops) => {
+    const s = await store(plain());
+    hatNow(s.order);
+    const requests = asked(
+      ...reads(1007),
+      look(again, 1007),
+      found(finding("As before.")),
+      ...stops(),
+    );
+    const ask = await until(s);
+    expect(ask.proposalId).toBeNull();
+    expect(fromRecords(requests[3])).toEqual([nothing, REFUNDED]);
+    expect(ask.found).toEqual([
+      "records: Nothing was refunded.",
+      "records: As before.",
     ]);
   });
 
@@ -1052,7 +1286,8 @@ describe("what was given back after the customer wrote", () => {
       await until(going);
       expect(given(requests[5]).findings).toEqual(told);
     }
-    hatNow(s.order, "46.66");
+    secondHat(s);
+    at(s.order);
     await s.copy();
     const full = await s.in((tx) =>
       runTool(tx, other.caseId, "get_order", { orderNumber: 1007 }, new Date()),
@@ -1064,33 +1299,33 @@ describe("what was given back after the customer wrote", () => {
     ).toEqual([undefined, true]);
   });
 
-  test.each<[string, Proposal, string]>([
-    ["a refund", refundHat, "$23.33 of order 1007 was refunded"],
+  test.each<[string, Proposal, object]>([
+    ["a refund", refundHat, REFUNDED],
     [
       "a replacement",
       { ...refundHat, action: "replacement", amountCents: null },
-      "1 x Wool hat of order 1007 was replaced",
+      word("1 x Wool hat of order 1007 was replaced"),
     ],
     [
       "store credit",
       { ...refundHat, action: "store_credit", lines: [], amountCents: 500 },
-      "$5.00 of store credit for order 1007 was given",
+      word("$5.00 of store credit for order 1007 was given"),
     ],
-  ])("%s for another open case of the same customer", async (_, p, what) => {
+  ])("%s for another open case of the same customer", async (_, p, ours) => {
     const s = await store(plain());
-    // A name is Shopify's, and stays within its line.
-    s.order.lineItems.nodes[1].name = "Wool\nhat";
+    // A name is Shopify's. It stays within its line, and shows all of itself.
+    s.order.lineItems.nodes[1].name = "Wool\n\u202ehat";
     await s.copy();
     const second = await s.ticket();
     const asked2 = await s.yes(await s.ask(p, second));
     expect(await s.send(asked2)).toBe("done");
     const requests = asked(...reads(1007), ...drafts());
     await until(s);
-    expect(fromRecords(requests[3])).toEqual([nothing, later(what)]);
-    expect(given(requests[5]).findings).toEqual([nothing, later(what)]);
+    expect(fromRecords(requests[3])).toEqual([nothing, ours]);
+    expect(given(requests[5]).findings).toEqual([nothing, ours]);
   });
 
-  test("a refund that only a person saw in Shopify is told, once, and leaves what was before as it is", async () => {
+  test("a refund that only a person saw in Shopify is told, once, by its time", async () => {
     const s = await store(plain());
     total(s, "10.00");
     s.order.refunds.push(refundAtShopify(950, "10.00") as never);
@@ -1102,6 +1337,11 @@ describe("what was given back after the customer wrote", () => {
         [s.workspaceId, id, kind, sameAs],
       );
     await done("act_seen", "refund", null);
+    await done("act_older", "refund", null);
+    await owner.query(
+      "update shop_actions set created_at = now() - interval '1 day' where workspace_id = $1 and id = 'act_older'",
+      [s.workspaceId],
+    );
     // Shopify has this one too, so its own row counts.
     await done("act_both", "refund", "950");
     // And this is no refund.
@@ -1110,7 +1350,7 @@ describe("what was given back after the customer wrote", () => {
     const ask = await until(s);
     expect(ask.found.slice(-2)).toEqual([
       AFTER,
-      "$10.00 of order 1007 was refunded before.",
+      "$33.33 of order 1007 was refunded before.",
     ]);
   });
 

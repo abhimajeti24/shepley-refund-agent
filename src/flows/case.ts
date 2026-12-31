@@ -4,7 +4,6 @@ import {
   count,
   desc,
   eq,
-  gt,
   isNotNull,
   isNull,
   notInArray,
@@ -732,55 +731,77 @@ async function sentFirst(
   return inDoubt(sent, why, { ...look, refundedCents }, await storeOf(tx));
 }
 
+/** Behind the change that is told, where that is all that came after it. */
+const CAME_AFTER = "That refund came after the customer wrote.";
 /**
- * What of an order was refunded before, for the person who is asked about giving
- * more: the crew can have read it before that, and then nothing else says so.
- * What came after the message stands apart, as it can be what the customer asked
- * for. The rest is left out where a change that is told already covers all of it.
+ * The question's lines, and with them what of an order was refunded, for the
+ * person who is asked about giving more: the crew can have read it before that,
+ * and then nothing else says so. What came after the message stands apart, as it
+ * can be what the customer asked for. Only money whose row has a time is given
+ * one: a refund that is still under way at Shopify is in its total, but has no
+ * row. The amounts come to that total, with what a change that is told covers. Only
+ * what a person saw and Shopify does not show can be more.
  */
-async function refundedBefore(
+async function withRefunds(
   tx: Tx,
   caseId: string,
   orderNumber: number,
   store: Store,
-  told: string[],
+  found: string[],
 ): Promise<string[]> {
   const [order] = await tx
     .select({ id: shopOrders.id, cents: shopOrders.refundedCents })
     .from(shopOrders)
     .where(eq(shopOrders.number, orderNumber));
-  if (!order) return [];
-  const later = await tx
-    .select({ id: shopActions.id, cents: shopActions.amountCents })
+  if (!order) return found;
+  const refunds = await tx
+    .select({
+      cents: shopActions.amountCents,
+      later: sql<boolean>`${shopActions.createdAt} > ${cases.createdAt}`,
+    })
     .from(shopActions)
     .innerJoin(cases, eq(cases.id, caseId))
     .where(
       and(
         eq(shopActions.orderId, order.id),
         eq(shopActions.kind, "refund"),
-        gt(shopActions.createdAt, cases.createdAt),
         countedOnce,
       ),
     );
-  const sum = (rows: typeof later) =>
-    rows.reduce((n, r) => n + (r.cents ?? 0), 0);
-  const after = sum(later);
-  // One that only a person saw is not in the total that Shopify gives.
-  const before =
-    order.cents - sum(later.filter((r) => !r.id.startsWith("act_")));
+  const sum = (later: boolean) =>
+    refunds.reduce((n, r) => n + (r.later === later ? (r.cents ?? 0) : 0), 0);
+  const [after, before] = [sum(true), sum(false)];
+  const rest = Math.max(0, order.cents - after - before);
   const text = (cents: number) => moneyInText(cents, currencyIn(store));
-  const change = moreRefunded(text(order.cents));
+  /** The line that tells of a change by so much, if there is one. */
+  const told = (cents: number) => {
+    const change = moreRefunded(text(cents));
+    return found.find(
+      (l) => l === change || l === `order ${orderNumber}: ${change}`,
+    );
+  };
+  const all = told(order.cents);
+  const that = after > 0 ? told(after) : undefined;
+  // The same change is not taken for two refunds.
   const covered =
-    told.includes(change) || told.includes(`order ${orderNumber}: ${change}`);
-  return [
-    ...(after > 0
+    all ?? (that ? undefined : (told(rest) ?? told(after + rest)));
+  const lines = [
+    ...(after > 0 && !that
       ? [
           `${text(after)} of order ${orderNumber} was refunded after the customer wrote.`,
         ]
       : []),
-    ...(before > 0 && !covered
+    ...(before > 0 && !all
       ? [`${text(before)} of order ${orderNumber} was refunded before.`]
       : []),
+  ];
+  if (rest > 0 && !covered)
+    lines.push(
+      `${after || before ? "Another " : ""}${text(rest)} of order ${orderNumber} was refunded.`,
+    );
+  return [
+    ...found.flatMap((l) => (l === that ? [l, CAME_AFTER] : [l])),
+    ...lines,
   ];
 }
 
@@ -803,7 +824,7 @@ async function openAskStep(
       // The ask that says it could not read the message needs no second word of it.
       if (said[0] === UNREAD && question.question === CANNOT_READ) said = [];
       let restsOn: number | null = null;
-      let before: string[] = [];
+      let gives: number | null = null;
       const store = await storeOf(tx);
       if (store) {
         // What Shopify shows is not known while it cannot be asked.
@@ -827,16 +848,14 @@ async function openAskStep(
           if (p?.number && p.action !== "reply_only")
             for (const other of await sentElsewhere(tx, caseId, [p.number]))
               if (!other.open) said.push(other.says);
-          if (p?.number && movesMoney(p.action))
-            before = await refundedBefore(tx, caseId, p.number, store, [
-              ...said,
-              ...question.found,
-            ]);
+          if (p && movesMoney(p.action)) gives = p.number;
         }
       }
       // Every question about a flagged message says so first, whatever it asks.
       // No line is said twice.
-      const found = [...new Set([...said, ...question.found, ...before])];
+      let found = [...new Set([...said, ...question.found])];
+      if (store && gives !== null)
+        found = await withRefunds(tx, caseId, gives, store, found);
       await openAsk(tx, { id: askId, caseId, ...question, found, restsOn });
       return null;
     });

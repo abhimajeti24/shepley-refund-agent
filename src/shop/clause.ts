@@ -26,7 +26,8 @@ const numbered = /^[^\p{L}\p{N}\p{Sc}]*\p{N}+[^\p{L}\p{N}]*\./u;
 /**
  * A shop's name as the models read it, from the one it has at Shopify. Nobody
  * typed that here, so what a clause is refused for is taken out. The table
- * holds the length too. Null when nothing is left that shows.
+ * holds the length too. Null when nothing is left that shows. A product's name in
+ * a sentence of ours is held to the same.
  */
 export function shopName(given: string): string | null {
   const plain = given
