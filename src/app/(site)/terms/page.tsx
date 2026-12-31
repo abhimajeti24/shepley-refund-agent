@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { plans } from "@/billing/plans";
+import { plans, teamIsFor } from "@/billing/plans";
 import { modelOn, paymentsAre } from "@/lib/env";
 import { rupees } from "@/lib/format";
 import { product } from "@/lib/product";
@@ -80,6 +80,12 @@ export default function Terms() {
           {paymentsAre() === "test" &&
             " For now payments are a test, and no money moves."}
         </p>
+        {paymentsAre() === "live" && (
+          <p>
+            {teamIsFor} If the store is disconnected later, Team goes on and is
+            charged until you end it.
+          </p>
+        )}
         <p>
           <Link href="/refunds" prefetch={false} className={link}>
             Refunds

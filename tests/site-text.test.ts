@@ -149,6 +149,9 @@ const inLive: Record<string, string[]> = {
     "If the store is disconnected later, Team goes on and is charged until you end it.",
     "You pay for the first month there.",
   ],
+  [`${site}/terms/page.tsx`]: [
+    "If the store is disconnected later, Team goes on and is charged until you end it.",
+  ],
   [`${site}/privacy/page.tsx`]: [
     "Team is paid through Razorpay.",
     "One from the time when payments were a test is not cancelled.",
@@ -472,7 +475,7 @@ describe.each([
       expect(plan(who)).toContain(still);
     }
     expect(plan("the admin of a store")).not.toContain(teamIsFor);
-    for (const page of ["pricing", "docs/plans"])
+    for (const page of ["pricing", "docs/plans", "terms"])
       expect(of(`${site}/${page}/page.tsx`)[0].includes(teamIsFor), page).toBe(
         live,
       );
