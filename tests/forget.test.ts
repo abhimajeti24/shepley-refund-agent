@@ -14,6 +14,9 @@ import {
 } from "./helpers/customer";
 import { ownDatabase } from "./helpers/own-database";
 
+// Every run of the script starts a program, and some tests start nine.
+vi.setConfig({ testTimeout: 60_000 });
+
 // The script deletes for good. So it gets a database of its own, and works there
 // as an owner that may not pass over row-level security, as at a host.
 let own: Awaited<ReturnType<typeof ownDatabase>>;
