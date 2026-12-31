@@ -157,6 +157,84 @@ describe("what counts", () => {
       [yes, ["facts_changed", "approve"], ["undone"]],
       counted(1, 0, 0),
     ],
+    // The order changed after the yes, and the gate still had only this.
+    [
+      "a yes, put again, and no",
+      [yes, ["real_shop", "decline"]],
+      counted(1, 1, 1),
+    ],
+    [
+      "a yes, put again, and taken over",
+      [yes, ["real_shop", "take_over"]],
+      counted(1, 1, 1),
+    ],
+    [
+      "a yes, put again, and a change",
+      [yes, ["real_shop", "change"]],
+      counted(1, 1, 1),
+    ],
+    ["a yes, put again, and a yes", [yes, yes], counted(1, 1, 0)],
+    [
+      "a yes, put again, and no answer yet",
+      [yes, ["real_shop"]],
+      counted(1, 1, 0),
+    ],
+    [
+      "a yes, put again twice, and no",
+      [yes, ["real_shop"], ["real_shop", "decline"]],
+      counted(1, 1, 1),
+    ],
+    [
+      "two yeses, the later one taken back",
+      [yes, yes, ["undone"]],
+      counted(1, 1, 1),
+    ],
+    [
+      "a no after two yeses, and then another rule",
+      [yes, yes, ["real_shop", "decline"], ["declined"]],
+      counted(1, 1, 1),
+    ],
+    [
+      "put again, not answered, and then taken back",
+      [yes, ["real_shop"], ["undone"]],
+      counted(1, 0, 0),
+    ],
+    // From another rule on, nobody knows what Shepley would have done.
+    [
+      "a yes, another rule, and no",
+      [yes, ["over_limit", "approve"], ["real_shop", "decline"]],
+      counted(1, 0, 0),
+    ],
+    [
+      "a yes, another rule, and taken over",
+      [yes, ["over_limit", "approve"], ["real_shop", "take_over"]],
+      counted(1, 0, 0),
+    ],
+    [
+      "a yes, another rule, and a change",
+      [yes, ["over_limit", "approve"], ["real_shop", "change"]],
+      counted(1, 0, 0),
+    ],
+    [
+      "a yes, another rule, and a yes",
+      [yes, ["over_limit", "approve"], ["real_shop", "approve"]],
+      counted(1, 0, 0),
+    ],
+    [
+      "a yes, another rule that nobody answered, and no",
+      [yes, ["shopify_down"], ["real_shop", "decline"]],
+      counted(1, 0, 0),
+    ],
+    [
+      "a yes, another rule, and a yes taken back",
+      [yes, ["over_limit", "approve"], yes, ["undone"]],
+      counted(1, 0, 0),
+    ],
+    [
+      "a yes, and no to another rule",
+      [yes, ["over_limit", "decline"]],
+      counted(1, 0, 0),
+    ],
     ["a refund", [["real_shop", "approve", of("refund")]], counted(1, 1, 0)],
     [
       "a cancellation",

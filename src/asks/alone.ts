@@ -25,35 +25,36 @@ const byStaff = sql.join(
 );
 
 /**
- * Counts by the first question of a case that a person answered. Shepley would
- * have acted alone where that question, and every one before it, was asked only
- * because the shop is a real one. Whatever became of a plain yes after that has a
- * question with a rule of its own, and such a case counts as neither. But after a
- * no, or a yes that was taken back, the next question is there because of that, so
- * it does not hide that the person decided otherwise.
+ * Goes through the questions of a case in order, for as long as each was asked
+ * only because the shop is a real one. Shepley would have acted alone where the
+ * first that a person answered is among these. They decided otherwise where any
+ * answer among these is not a plain yes, or is a yes that was taken back: after a
+ * yes the order can change, and then the same is asked again. A question with
+ * another rule ends this. After nothing but yeses, such a case counts as neither.
+ * After another answer it is there because of that, and hides nothing.
  */
 export async function aloneIn(tx: Tx): Promise<Alone> {
   const { rows } = await tx.execute<Alone>(sql`
     with asked as (
       select a.case_id, a.rule, a.created_at as at, d.choice, p.action,
-        min(a.created_at) filter (where d.choice is not null)
-          over (partition by a.case_id) as answered,
-        lag(a.created_at) over (partition by a.case_id order by a.created_at) as before
+        count(*) filter (where a.rule <> 'real_shop') over earlier as others,
+        lag(d.choice) over earlier as before
       from asks a
       left join decisions d on d.ask_id = a.id
       left join proposals p on p.id = a.proposal_id
+      window earlier as (partition by a.case_id order by a.created_at)
     ), judged as (
       select
-        bool_and(rule = 'real_shop') filter (where at <= answered)
-          and bool_and(action not in (${byStaff})) filter (where at = answered) as passed,
-        bool_and(rule = 'real_shop') as nothing_else,
-        bool_or(at = answered and choice <> 'approve'
-          or before = answered and rule = 'undone') as otherwise
-      from asked where answered is not null group by case_id
+        (array_agg(action not in (${byStaff}) order by at)
+          filter (where choice is not null))[1] as possible,
+        max(others) = 0 as nothing_else,
+        bool_or(others = 0 and choice <> 'approve'
+          or others = 1 and rule = 'undone' and before = 'approve') as otherwise
+      from asked group by case_id having count(choice) > 0
     )
     select count(*)::int as cases,
-      (count(*) filter (where passed and (nothing_else or otherwise)))::int as alone,
-      (count(*) filter (where passed and otherwise))::int as otherwise
+      (count(*) filter (where possible and (nothing_else or otherwise)))::int as alone,
+      (count(*) filter (where possible and otherwise))::int as otherwise
     from judged`);
   return rows[0];
 }
