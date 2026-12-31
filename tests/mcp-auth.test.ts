@@ -904,7 +904,7 @@ describe("the page", () => {
       "Apps connect to an account A guest shop has none. Sign in to connect this app to your workspace. Sign in",
     );
     expect((await shown(await signIn(newEmail()))).text).toBe(
-      "Apps connect to a workspace You have none yet. Open one, then connect this app again from there. Open a workspace",
+      "Apps connect to a workspace You have none yet. Open one, then go back to your app and connect it again. Open a workspace",
     );
   });
 

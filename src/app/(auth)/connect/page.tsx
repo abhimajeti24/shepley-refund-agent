@@ -80,7 +80,8 @@ export default async function Connect({ searchParams }: PageProps<"/connect">) {
         title="Apps connect to a workspace"
         link={{ href: "/welcome", text: "Open a workspace" }}
       >
-        You have none yet. Open one, then connect this app again from there.
+        You have none yet. Open one, then go back to your app and connect it
+        again.
       </Instead>
     );
   if (!(await signedInLately())) redirect(signInAgain(path) as "/sign-in");
