@@ -27,6 +27,9 @@ const authPool = pool(env.AUTH_DATABASE_URL);
 // A renewal keeps its connection while Shopify is asked. With those of the
 // sign-in, a Shopify that hangs would soon have all, and nobody could sign in.
 const renewalPool = pool(env.AUTH_DATABASE_URL, 2);
+// The same for what calls to a model cost: a server that hangs with a lock on
+// that keeps the others waiting, and signing in is not to wait with them.
+const allowancePool = pool(env.AUTH_DATABASE_URL, 2);
 
 /** The sign-in tables, and of a shop only `stores`, which holds the tokens of Shopify. */
 export const authDb = drizzle(authPool, { schema: authSchema });
@@ -68,6 +71,8 @@ const transactionOn =
 export const authTransaction = transactionOn(authPool);
 /** The same, and only for renewing the access to a store. */
 export const renewalTransaction = transactionOn(renewalPool);
+/** The same, and only for what calls to a model cost. */
+export const allowanceTransaction = transactionOn(allowancePool);
 
 type ShopDb = NodePgDatabase<typeof schema>;
 export type Tx = Parameters<Parameters<ShopDb["transaction"]>[0]>[0];

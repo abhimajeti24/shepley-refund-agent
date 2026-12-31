@@ -3,6 +3,7 @@ import pg from "pg";
 import { afterAll, afterEach, describe, expect, test, vi } from "vitest";
 import { book, settle } from "@/agent/allowance";
 import { limitsMicros } from "@/agent/cost";
+import { authDb } from "@/db/client";
 import { broken } from "./helpers/addresses";
 import { bareWorkspace, owner } from "./helpers/db";
 import { ownDatabase } from "./helpers/own-database";
@@ -19,11 +20,11 @@ type Around = (go: () => Promise<unknown>) => Promise<unknown>;
 const next = vi.hoisted(() => [] as Around[]);
 vi.mock("@/db/client", async (real) => {
   const client = await real<typeof import("@/db/client")>();
-  const authTransaction: typeof client.authTransaction = (fn) => {
-    const go = () => client.authTransaction(fn);
+  const allowanceTransaction: typeof client.allowanceTransaction = (fn) => {
+    const go = () => client.allowanceTransaction(fn);
     return (next.shift()?.(go) as ReturnType<typeof go>) ?? go();
   };
-  return { ...client, authTransaction };
+  return { ...client, allowanceTransaction };
 });
 
 const JAN = new Date("2027-01-31T23:59:59.999Z");
@@ -50,8 +51,23 @@ const booked = async () => {
  */
 const connect = () =>
   Promise.all(
-    Array.from({ length: 5 }, () => settle("nobody", "2027-01", 0, 0)),
+    Array.from({ length: 2 }, () => settle("nobody", "2027-01", 0, 0)),
   );
+/** Another server that hangs in the middle of its transaction, with these locks. */
+const hung = async (work: () => Promise<unknown>, ...locks: string[]) => {
+  const other = await owner.connect();
+  try {
+    await other.query("begin");
+    for (const lock of locks) await other.query(lock);
+    await work();
+  } finally {
+    await other.query("rollback");
+    other.release();
+  }
+};
+const theLock = "select pg_advisory_xact_lock(hashtext('ai_months'))";
+const theRow =
+  "update ai_months set booked_micros = 5 where workspace_id = 'a'";
 const stop = () =>
   owner.query("insert into site_stop (stopped_at) values (now())");
 
@@ -258,6 +274,66 @@ describe("settling", () => {
   });
 });
 
+describe("while another server hangs", () => {
+  test("a settling ends after two tries, and the booking stays", async () => {
+    await set("a", 1000);
+    const start = Date.now();
+    await hung(
+      () =>
+        expect(settle("a", "2027-01", 300, 0)).rejects.toThrow("lock timeout"),
+      theRow,
+    );
+    const took = Date.now() - start;
+    expect(took).toBeGreaterThan(9_000);
+    expect(took).toBeLessThan(15_000);
+    expect(await booked()).toEqual({ "a 2027-01": 1000 });
+  }, 30_000);
+
+  test("people still sign in, however many calls wait", async () => {
+    await set("a", 1000);
+    let waiting: Promise<unknown> = Promise.resolve();
+    await hung(
+      async () => {
+        waiting = Promise.allSettled(
+          Array.from({ length: 10 }, () => [
+            settle("a", "2027-01", 0, 0),
+            book("a", 1, JAN),
+          ]).flat(),
+        );
+        await vi.waitFor(async () => {
+          const { rowCount } = await owner.query(
+            "select from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'",
+          );
+          expect(rowCount).toBeGreaterThan(1);
+        });
+        const start = Date.now();
+        await authDb.execute("select from auth.session");
+        expect(Date.now() - start).toBeLessThan(1000);
+      },
+      theLock,
+      theRow,
+    );
+    await waiting;
+  }, 40_000);
+});
+
+test("an error says why, and not what was asked of the database", async () => {
+  await set("a", 1000);
+  await owner.query("revoke update on ai_months from shepley_auth");
+  try {
+    for (const work of [
+      () => book("a", 1, JAN),
+      () => settle("a", "2027-01", 5, 0),
+    ]) {
+      const e = await work().catch((e) => e);
+      expect(e.message).toBe("permission denied for table ai_months");
+      expect(e.cause).toBeUndefined();
+    }
+  } finally {
+    await owner.query("grant update on ai_months to shepley_auth");
+  }
+});
+
 describe("who may touch it", () => {
   const refusal = async (url: string | undefined, statement: string) => {
     const client = new pg.Client({ connectionString: url });
@@ -349,6 +425,61 @@ describe("pnpm spend", () => {
     expect(said.join("\n")).not.toContain(password);
   }, 60_000);
 
+  test("--give-back corrects one shop's row of this month, and shows it", async () => {
+    await set("ws_a", 9_900_000, now);
+    await set("ws_a", 4_000_000, before);
+    await set("ws_b", 3_000_000, now);
+    const give = (words: string) => typed(`pnpm spend --give-back ${words}`);
+    expect(await give("ws_a 2.25")).toEqual({
+      code: 0,
+      said: [
+        database,
+        `${now} ws_a before: $9.90 of $10.00`,
+        `${now} ws_a after: $7.65 of $10.00`,
+      ],
+    });
+    const others = {
+      [`ws_a ${before}`]: 4_000_000,
+      [`ws_b ${now}`]: 3_000_000,
+    };
+    expect(await booked()).toEqual({ ...others, [`ws_a ${now}`]: 7_650_000 });
+    // Never below nothing.
+    expect((await give("ws_a 100")).said[2]).toBe(
+      `${now} ws_a after: $0.00 of $10.00`,
+    );
+    const nothing = { ...others, [`ws_a ${now}`]: 0 };
+    expect(await booked()).toEqual(nothing);
+    expect(await give("ws_c 1")).toEqual({
+      code: 1,
+      said: [
+        database,
+        `spend: ws_c has no row for ${now}. Nothing was changed.`,
+      ],
+    });
+    expect(await booked()).toEqual(nothing);
+  }, 60_000);
+
+  test("what it does not know changes nothing", async () => {
+    await set("ws_a", 9_000_000, now);
+    const { scripts } = (await import("../package.json")).default;
+    const amounts = ["0", "0.00", "-1", "1.234", "1e3", "1,5", ".5", "1.", "x"];
+    await Promise.all(
+      [
+        "ws_a 1",
+        "--give-back",
+        "--give-back ws_a",
+        "--give-back ws_a 1 ws_a",
+        ...amounts.map((dollars) => `--give-back ws_a ${dollars}`),
+      ].map(async (words) =>
+        expect(await typed(`${scripts.spend} ${words}`), words).toEqual({
+          code: 1,
+          said: [expect.stringMatching(/^spend: .+/)],
+        }),
+      ),
+    );
+    expect(await booked()).toEqual({ [`ws_a ${now}`]: 9_000_000 });
+  }, 60_000);
+
   test("it takes no words, and says nothing of an address it cannot use", async () => {
     const words = await typed("pnpm spend all");
     expect(words).toEqual({
@@ -361,14 +492,14 @@ describe("pnpm spend", () => {
         expect(await typed(scripts.spend, address)).toEqual({
           code: 1,
           said: [
-            "spend: DATABASE_URL_OWNER is not a whole address. See .env.example.",
+            "spend: DATABASE_URL_OWNER is not a whole address. See .env.example. Nothing was changed.",
           ],
         }),
       ),
     );
   }, 60_000);
 
-  test("an owner of the tables who may not pass over row security still reads it", async () => {
+  test("an owner of the tables who may not pass over row security still reads and corrects it", async () => {
     const weak = await ownDatabase({ weakOwner: true });
     const client = new pg.Client({
       connectionString: weak.urls.DATABASE_URL_OWNER,
@@ -377,7 +508,11 @@ describe("pnpm spend", () => {
       await client.connect();
       await client.query("insert into ai_months values ('a', '2027-01', 1)");
       await client.query(`set role ${weak.role}`);
-      expect((await client.query("select from ai_months")).rowCount).toBe(1);
+      for (const statement of [
+        "select from ai_months for update",
+        "update ai_months set booked_micros = 0",
+      ])
+        expect((await client.query(statement)).rowCount, statement).toBe(1);
     } finally {
       await client.end();
       await weak.drop();

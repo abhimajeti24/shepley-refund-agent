@@ -1,7 +1,7 @@
 -- What the calls to a model can have cost. Written by hand.
 -- Only the sign-in role books and corrects it, across all shops, as one limit is
--- for the whole site. The app role has no right on it: whoever broke into the app
--- could not give a shop more than it may spend. Nobody deletes a month.
+-- for the whole site. The app role has no right on it: whoever got hold of the app
+-- role could not give a shop more than it may spend. Nobody deletes a month.
 GRANT SELECT, INSERT, UPDATE ON ai_months TO shepley_auth;
 --> statement-breakpoint
 ALTER TABLE ai_months ENABLE ROW LEVEL SECURITY;

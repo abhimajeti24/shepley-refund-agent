@@ -614,7 +614,7 @@ describe.concurrent("the database itself", () => {
       select c.relname, c.relrowsecurity rls, c.relforcerowsecurity forced,
         (select coalesce(json_agg(json_build_object('roles', p.roles::text,
             'command', p.cmd, 'using', p.qual, 'check', p.with_check)
-            order by p.roles::text), '[]')
+            order by p.roles::text, p.cmd), '[]')
           from pg_policies p
           where p.schemaname = 'public' and p.tablename = c.relname
             and p.policyname <> 'blanking') policies,
@@ -644,7 +644,8 @@ describe.concurrent("the database itself", () => {
       },
     ]);
     // What calls to a model cost. Its limit is one for all shops, so only the
-    // sign-in role writes it. The app is not let in, and the owner reads it.
+    // sign-in role writes it. The app is not let in. The owner reads it, and
+    // corrects it after an outage.
     const spent = rows.filter((r) => r.relname === "ai_months");
     expect(spent).toEqual([
       {
@@ -654,6 +655,7 @@ describe.concurrent("the database itself", () => {
         tenant: true,
         policies: [
           { roles: `{${me[0].name}}`, command: "SELECT", ...all, check: null },
+          { roles: `{${me[0].name}}`, command: "UPDATE", ...all },
           { roles: "{shepley_auth}", command: "ALL", ...all },
         ].sort((a, b) => (a.roles < b.roles ? -1 : 1)),
       },

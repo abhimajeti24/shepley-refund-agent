@@ -29,12 +29,10 @@ const server = createServer((req, res) => {
   req.resume().on("end", () => reply(res));
 });
 await new Promise<void>((up) => server.listen(0, "127.0.0.1", up));
+const real = (baseURL: string, fetch?: typeof globalThis.fetch) =>
+  new Anthropic({ apiKey: "made-up", baseURL, maxRetries: 0, fetch });
 const client = metered(
-  new Anthropic({
-    apiKey: "made-up",
-    baseURL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    maxRetries: 0,
-  }),
+  real(`http://127.0.0.1:${(server.address() as AddressInfo).port}`),
   "a",
 );
 
@@ -155,13 +153,19 @@ describe("a call that is answered", () => {
     expect(await booked()).toEqual({ "2027-01": 70 });
   });
 
-  test("without usage, or refused by the model, it stays booked", async () => {
-    reply = says(200, answer({ usage: undefined }));
-    await expect(client.messages.create(body())).rejects.toThrow("usage");
-    expect(await booked()).toEqual({ [thisMonth()]: most(body()) });
+  test("without usage it stays booked", async () => {
+    for (const change of [{}, { stop_reason: "refusal" }]) {
+      await owner.query("truncate ai_months");
+      reply = says(200, answer({ ...change, usage: undefined }));
+      await expect(client.messages.create(body())).rejects.toThrow("usage");
+      expect(await booked()).toEqual({ [thisMonth()]: most(body()) });
+    }
+  });
+
+  test("a refusal by the model costs what its usage says", async () => {
     reply = says(200, answer({ stop_reason: "refusal" }));
     expect((await client.messages.create(body())).stop_reason).toBe("refusal");
-    expect(await booked()).toEqual({ [thisMonth()]: 2 * most(body()) });
+    expect(await booked()).toEqual({ [thisMonth()]: 70 });
   });
 
   test("the answer still comes when it cannot be settled", async () => {
@@ -226,6 +230,78 @@ describe("a call that fails", () => {
     reply = broken;
     await expect(client.messages.create(body())).rejects.toThrow();
     expect(await booked()).toEqual({ [thisMonth()]: most(body()) });
+  });
+
+  // It can be an answer that was already written, and nobody says it is free.
+  test.each([
+    [400, "Output blocked by content filtering policy", 1],
+    [400, "output blocked by Content Filtering Policy.", 1],
+    [400, "max_tokens: Field required", 0],
+    [403, "Output blocked by content filtering policy", 0],
+  ])("a %i that says: %s", async (status, words, stays) => {
+    reply = says(
+      status,
+      JSON.stringify({
+        type: "error",
+        error: { type: "invalid_request_error", message: words },
+      }),
+    );
+    await expect(client.messages.create(body())).rejects.toMatchObject({
+      status,
+    });
+    expect(await booked()).toEqual({ [thisMonth()]: stays * most(body()) });
+  });
+
+  test("a server that nobody could reach: all of it is given back", async () => {
+    // A port that was free a moment ago.
+    const gone = createServer();
+    await new Promise<void>((up) => gone.listen(0, "127.0.0.1", up));
+    const { port } = gone.address() as AddressInfo;
+    await new Promise((down) => gone.close(down));
+    const refused = metered(real(`http://127.0.0.1:${port}`), "a");
+    await expect(refused.messages.create(body())).rejects.toBeInstanceOf(
+      Anthropic.APIConnectionError,
+    );
+    expect(await booked()).toEqual({ [thisMonth()]: 0 });
+  });
+
+  // As Node's fetch throws them. With more than one address it tries each, and
+  // the error that holds them all has the code of the first.
+  const failed = (cause?: unknown) => new TypeError("fetch failed", { cause });
+  const coded = (code: string, cause?: unknown) =>
+    Object.assign(new Error("made up", { cause }), { code });
+  const several = (...codes: string[]) =>
+    Object.assign(new AggregateError(codes.map((code) => coded(code))), {
+      code: codes[0],
+    });
+  const REFUSED = "ECONNREFUSED";
+  test.each([
+    ["the name is not found", failed(coded("ENOTFOUND")), 0],
+    ["the name is not found now", failed(coded("EAI_AGAIN")), 0],
+    ["every address refuses", failed(several(REFUSED, REFUSED)), 0],
+    ["one refuses, one times out", failed(several(REFUSED, "ETIMEDOUT")), 1],
+    ["it holds no reason", failed(several()), 1],
+    ["there is no cause", failed(), 1],
+    ["the connection is reset", failed(coded("ECONNRESET")), 1],
+    ["the socket closed", failed(coded("UND_ERR_SOCKET", coded(REFUSED))), 1],
+    ["it takes too long", failed(coded("UND_ERR_HEADERS_TIMEOUT")), 1],
+  ])("%s", async (_, error, stays) => {
+    const fetch = vi.fn(async () => {
+      throw error;
+    });
+    const broken = metered(real("http://127.0.0.1:1", fetch), "a");
+    await expect(broken.messages.create(body())).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(await booked()).toEqual({ [thisMonth()]: stays * most(body()) });
+  });
+
+  test("the time ran out while it was booked: nothing is sent, all is given back", async () => {
+    const reason = new Error("out of time");
+    await expect(
+      client.messages.create(body(), { signal: AbortSignal.abort(reason) }),
+    ).rejects.toBe(reason);
+    expect(asked).toBe(0);
+    expect(await booked()).toEqual({ [thisMonth()]: 0 });
   });
 
   test("an abort stays booked, and is passed on as it came", async () => {

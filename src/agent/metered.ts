@@ -15,6 +15,33 @@ export class NoAllowance extends Error {
   }
 }
 
+const UNREACHED = ["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED"];
+
+/**
+ * Whether a request surely never left: the name was not found, or every address
+ * refused the connection. The library wraps the error of `fetch`, which holds
+ * the reason, or one for each address.
+ */
+function neverLeft(e: unknown): boolean {
+  const { code, cause, errors } = Object(e);
+  const inner = [cause, ...(Array.isArray(errors) ? errors : [])].filter(
+    Boolean,
+  );
+  return (
+    (UNREACHED.includes(code) || (!code && inner.length > 0)) &&
+    inner.every(neverLeft)
+  );
+}
+
+/** Whether a call that failed surely cost nothing. In doubt it did. */
+function costsNothing(e: unknown): boolean {
+  const { status, message } = Object(e);
+  // It can be about an answer that was written, and nobody says that is free.
+  if (status === 400 && /content filtering policy/i.test(message)) return false;
+  // Turned away before a model saw it, or 529: overloaded.
+  return (status >= 400 && status < 500) || status === 529 || neverLeft(e);
+}
+
 /**
  * The same client, but the most a call can cost is booked for this workspace
  * before it is sent, and corrected when the answer comes. A crash in between, or
@@ -40,18 +67,19 @@ export function metered(client: ModelClient, workspaceId: string): ModelClient {
           settle(workspaceId, booked.month, worst, micros).catch((e) =>
             logError("settle", e),
           );
+        // The time ran out while it was booked.
+        if (options?.signal?.aborted) {
+          await cost(0);
+          options.signal.throwIfAborted();
+        }
 
         const answer = await client.messages
           .create(body, options)
           .catch(async (e) => {
-            // Turned away before a model saw it, or 529: overloaded.
-            const status = e?.status;
-            if ((status >= 400 && status < 500) || status === 529)
-              await cost(0);
+            if (costsNothing(e)) await cost(0);
             throw e;
           });
-        if (answer.stop_reason !== "refusal")
-          await cost(costMicros(model, answer.usage));
+        await cost(costMicros(model, answer.usage));
         return answer;
       },
     },

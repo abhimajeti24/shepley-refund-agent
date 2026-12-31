@@ -1,11 +1,19 @@
 import { and, eq, sql } from "drizzle-orm";
-import { authTransaction } from "@/db/client";
+import { type AuthTx, allowanceTransaction } from "@/db/client";
 import { aiMonths } from "@/db/schema";
+import { dropData } from "@/lib/log";
 import { siteStopped } from "@/shop/site-stop";
 import { limitsMicros } from "./cost";
 
 /** Why no call may be made now. */
 export type Full = "shop_full" | "site_full" | "stopped";
+
+/** Waits for a lock, but not for ever: a server that hangs can hold one. */
+const transaction = <T>(work: (tx: AuthTx) => Promise<T>) =>
+  allowanceTransaction(async (tx) => {
+    await tx.execute(sql`select set_config('lock_timeout', '5000', true)`);
+    return work(tx);
+  }).catch(dropData);
 
 /**
  * Books the most a call can cost, before it is sent. Gives the month it was
@@ -20,10 +28,8 @@ export async function book(
   if (!Number.isSafeInteger(micros) || micros < 0)
     throw new Error("Not an amount to book");
   const month = now.toISOString().slice(0, 7);
-  return authTransaction(async (tx) => {
-    // One lock for the whole site, on every server, as one limit is for all
-    // shops. Whoever waits holds a connection of the sign-in, so not for long.
-    await tx.execute(sql`select set_config('lock_timeout', '5000', true)`);
+  return transaction(async (tx) => {
+    // One lock for the whole site, on every server, as one limit is for all shops.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('ai_months'))`);
     if (await siteStopped(tx)) return "stopped";
     const rows = await tx
@@ -60,7 +66,7 @@ export async function settle(
 ): Promise<void> {
   let written = false;
   const write = () =>
-    authTransaction(async (tx) => {
+    transaction(async (tx) => {
       await tx
         .update(aiMonths)
         .set({
