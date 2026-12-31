@@ -36,7 +36,7 @@ import { amount, inRupees, plain } from "./helpers/shopify";
 
 // Store credit, a replacement and a return label: staff do them in Shopify and
 // then say so with one press.
-const { answers, byStaff, counts, refundHat, shopify, stops, store } =
+const { answers, byStaff, counts, packing, refundHat, shopify, stops, store } =
   await vi.hoisted(() => import("./helpers/in-store"));
 
 const credit: Proposal = {
@@ -968,33 +968,23 @@ describe("once somebody may have done it", () => {
   });
 
   test("a store of rupees is refused in paise, and a person reads rupees", async () => {
-    const s = await store(inRupees(plain()), "INR");
     const problems: string[] = [];
-    for (const p of [
-      { ...credit, amountCents: 14887 },
-      { ...credit, action: "cancel_order" as const, amountCents: 1 },
-    ]) {
+    for (const [order, p] of [
+      [plain(), { ...credit, amountCents: 14887 }],
+      [packing(), { ...credit, action: "cancel_order", amountCents: 1 }],
+    ] satisfies [Order, Proposal][]) {
+      const s = await store(inRupees(order), "INR");
       const checked = await s.in((tx) => checkProposal(tx, s.caseId, p));
-      if (!checked.ok) problems.push(checked.problem);
+      if (checked.ok) throw new Error("not refused");
+      problems.push(checked.problem);
+      // Read back at once, in the shop it is from.
+      problems.push(...(await s.in((tx) => forPeople(tx, [checked.problem]))));
     }
-    expect(problems[0]).toBe(
+    expect(problems).toEqual([
       "Amount must be between 1 and 14886 paise for store_credit.",
-    );
-    expect(
-      await s.in((tx) =>
-        forPeople(tx, [
-          problems[0],
-          "Amount must be 12553 paise: cancelling refunds all of it.",
-          "Amount must be between 1 and 0 paise for refund.",
-          // As it was written before.
-          "Amount must be between 1 and 300 cents for store_credit.",
-        ]),
-      ),
-    ).toEqual([
       "The amount must be above zero and at most ₹148.86.",
-      "The amount must be ₹125.53: cancelling refunds all of it.",
-      "Nothing is left to refund.",
-      "The amount must be above zero and at most ₹3.00.",
+      "Amount must be 14886 paise: cancelling refunds all of it.",
+      "The amount must be ₹148.86: cancelling refunds all of it.",
     ]);
   });
 

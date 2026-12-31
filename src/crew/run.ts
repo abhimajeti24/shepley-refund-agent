@@ -155,7 +155,8 @@ export async function runCrew(opts: {
         .update(cases)
         .set({ agentVersion: crewVersion })
         .where(eq(cases.id, caseId));
-    // A case's versions never change, so a rerun gets the same book.
+    // A case's versions never change, so a rerun gets the same book. Only a
+    // store's name can, when it is connected again: calls to come then say it.
     return { ticket, book: await bookOf(tx, caseId) };
   });
   const j = await openJournal(workspaceId, caseId);
