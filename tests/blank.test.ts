@@ -296,6 +296,7 @@ describe("a column added later", () => {
   };
   /** What is about the shop and those who work there. */
   const ofTheShop = [
+    "ai_months",
     "answers",
     "limits",
     "policy_versions",
