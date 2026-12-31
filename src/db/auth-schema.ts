@@ -221,7 +221,7 @@ export const closing = auth.table("closing", {
   runIds: jsonb("run_ids").$type<string[]>().notNull(),
   /** Razorpay's id of it, when one went on. */
   subscriptionId: text("subscription_id"),
-  /** Whether that one was made with live keys. With other keys nobody can cancel it. */
+  /** Whether that one was made with live keys. Only live keys can cancel it then. */
   subscriptionLive: boolean("subscription_live").notNull().default(false),
   /** When it was written down, and from then on when a sweep last took it. */
   triedAt: at("tried_at").notNull().defaultNow(),

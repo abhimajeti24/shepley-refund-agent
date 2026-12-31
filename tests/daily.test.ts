@@ -26,9 +26,12 @@ import {
 } from "vitest";
 import { deleteRuns, start } from "workflow/api";
 import { maxDuration, POST } from "@/app/api/daily/route";
+import { billing } from "@/billing/razorpay";
 import { daily } from "@/daily/daily";
 import { withWorkspace } from "@/db/client";
+import { finishClosing, leave } from "@/leaving/close";
 import { WORDS } from "../e2e/shopify-stand-in";
+import { person } from "./helpers/auth";
 import {
   caseOf,
   daysAgo,
@@ -40,7 +43,8 @@ import {
   someone,
   workspaceWith,
 } from "./helpers/customer";
-import { owner } from "./helpers/db";
+import { bareWorkspace, owner } from "./helpers/db";
+import { liveKeys } from "./helpers/live-keys";
 import { rowOf } from "./helpers/shopify";
 
 // `daily` works on every store there is. So it gets a database of its own, set
@@ -200,6 +204,86 @@ describe("what is left of deletions", () => {
       finished: 12,
       failed: 6,
     });
+  });
+
+  test("a live subscription that is deleted under test keys waits for the live ones, holds up no other, and is then cancelled once", async () => {
+    const cancel = vi
+      .spyOn(billing, "cancel")
+      .mockImplementation(async (id) => ({
+        id,
+        status: "cancelled",
+        currentEnd: null,
+        url: "",
+        paise: null,
+      }));
+    const ws = await bareWorkspace();
+    const { userId } = await person(ws, "admin");
+    await caseOf(owner, ws, anyone(), {
+      id: "case1",
+      state: "closed",
+      at: hoursAgo(1),
+    });
+    await put(owner, "auth.subscription", {
+      id: "sub_Paid",
+      organization_id: ws,
+      status: "active",
+      url: "https://rzp.io/rzp/MadeUp",
+      live: true,
+    });
+    const notes = async () =>
+      (
+        await owner.query(
+          `select id, subscription_id, subscription_live from auth.closing
+           where subscription_id is not null order by subscription_id`,
+        )
+      ).rows;
+
+    // Deleted while test keys are in: all is done but the cancelling.
+    expect(await leave(userId, ws)).toBe("left");
+    const [note, ...others] = await notes();
+    expect(others).toEqual([]);
+    expect(note).toMatchObject({
+      subscription_id: "sub_Paid",
+      subscription_live: true,
+    });
+    expect(
+      (await owner.query("select from auth.organization where id = $1", [ws]))
+        .rowCount,
+    ).toBe(0);
+    const WAITS = "a live subscription waits for the live keys to be cancelled";
+    await expect(finishClosing(note.id)).rejects.toThrow(WAITS);
+    expect(deletedRuns()).toEqual(["wrun_case1"]);
+    expect(await notes()).toEqual([note]);
+
+    // Each day it counts as failed. More than one sweep takes, longer ago than
+    // one that can be finished.
+    for (let n = 0; n < 5; n++)
+      await put(owner, "auth.closing", {
+        id: randomUUID(),
+        hooks: "[]",
+        run_ids: "[]",
+        subscription_id: `sub_Paid${n}`,
+        subscription_live: true,
+        tried_at: hoursAgo(9),
+      });
+    const other = await unfinished("wrun_other");
+    expect(await aDay()).toEqual({ ...nothing, finished: 1, failed: 6 });
+    expect(await isLeft(other)).toBe(0);
+    expect(await aDay()).toEqual({ ...nothing, failed: 6 });
+    expect(await notes()).toHaveLength(6);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(errors.mock.calls).toEqual(
+      Array(12).fill([`finishing a deletion: ${WAITS}`]),
+    );
+
+    // The live keys are back.
+    liveKeys();
+    expect(await aDay()).toEqual({ ...nothing, finished: 6 });
+    expect(await notes()).toEqual([]);
+    expect(await aDay()).toEqual(nothing);
+    expect(cancel.mock.calls.toSorted()).toEqual(
+      ["", 0, 1, 2, 3, 4].map((n) => [`sub_Paid${n}`, "now"]),
+    );
   });
 
   test("late guest shops are closed, also behind six that will not close", async () => {

@@ -741,9 +741,7 @@ describe("the subscription of a deleted workspace, made with the other kind of k
       )
     ).rows;
   const OF_TEST =
-    "finishing a deletion: a subscription of the test was not cancelled, as payments are real now";
-  const LIVE =
-    "finishing a deletion: a live subscription goes on at Razorpay, as payments are a test here. Cancel it there";
+    "finishing a deletion: a subscription of the test was not cancelled, and nobody pays for it";
 
   test("one of each: the live one is cancelled, and the one of the test is left with a line in the log", async () => {
     const it = razorpay();
@@ -817,21 +815,25 @@ describe("the subscription of a deleted workspace, made with the other kind of k
     expect(it.cancel).not.toHaveBeenCalled();
   });
 
-  test("a live one where payments are a test again: Razorpay is not asked, and the log says what to do", async () => {
+  test("one of each where payments are a test again: the live one is written down and kept, and the other is left", async () => {
     const it = razorpay();
     const { member } = await signedUp();
-    await subscribedLive(member.workspaceId);
+    const ofTest = await subscribed(member.workspaceId, "active");
+    const paid = await subscribedLive(member.workspaceId);
     expect(await leave(member.userId, member.workspaceId)).toBe("left");
-    expect(it.logged()).toEqual([LIVE]);
-    const id = await note([], [], subscriptionId());
-    await owner.query(
-      "update auth.closing set subscription_live = true where id = $1",
-      [id],
+    expect(it.logged()).toEqual([OF_TEST]);
+    const { id } = await finishing();
+    const note = [{ subscription_id: paid, subscription_live: true }];
+    expect(await noted(id)).toEqual(note);
+    await expect(finishClosing(id)).rejects.toThrow(
+      /^a live subscription waits for the live keys to be cancelled$/,
     );
-    await finishClosing(id);
-    expect(await noted(id)).toEqual([]);
+    expect(await noted(id)).toEqual(note);
     expect(it.cancel).not.toHaveBeenCalled();
-    expect(it.logged()).toEqual([LIVE, LIVE]);
+    liveKeys();
+    await finishClosing(id);
+    expect(it.cancel.mock.calls).toEqual([[paid, "now"]]);
+    expect(await holding(id, paid, ofTest, member.workspaceId)).toEqual([]);
   });
 });
 

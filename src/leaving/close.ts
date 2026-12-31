@@ -119,9 +119,9 @@ export async function finishClosing(id: string): Promise<void> {
   // One that fails must not keep the others' data: all are tried first. A wake
   // that failed counts too, since a run nobody wrote down has only its hook.
   const failed: unknown[] = [];
-  const ofThisMode = left.subscriptionLive === (paymentsAre() === "live");
+  const live = paymentsAre() === "live";
   // First, as it costs money. One that ended meanwhile is no error.
-  if (left.subscriptionId && ofThisMode)
+  if (left.subscriptionId && left.subscriptionLive === live)
     await billing
       .cancel(left.subscriptionId, "now")
       .then(({ status }) => {
@@ -132,27 +132,31 @@ export async function finishClosing(id: string): Promise<void> {
           );
       })
       .catch((e) => failed.push(e));
+  // Somebody pays for it each month, and these keys cannot cancel it. So it stays
+  // written down, and fails each day, until the live keys are back.
+  else if (left.subscriptionId && left.subscriptionLive)
+    failed.push(
+      new Error("a live subscription waits for the live keys to be cancelled"),
+    );
   await wakeAll(left.hooks).catch((e) => failed.push(e));
   const found = await unwritten(left.hooks, failed);
   await erase([...left.runIds, ...found], failed);
   if (failed.length) throw toThrow(failed);
   await forget(id, left);
   // Last, so that a deletion that is tried again says it once.
-  if (left.subscriptionId && !ofThisMode) notCancelled();
+  if (left.subscriptionId && !left.subscriptionLive && live) testLeft();
 }
 
 /**
- * Razorpay knows a subscription only with the kind of keys that made it. With the
- * others it would say no for ever, so nobody asks, and the deletion goes on. One
- * of the test costs nobody anything.
+ * One of the test goes on at Razorpay, which costs nobody anything. Live keys
+ * would get a no for ever, so nobody asks, and the deletion does not wait. Nor
+ * does it for one beside a live one: only that one is written down.
  */
-const notCancelled = () =>
+const testLeft = () =>
   logError(
     "finishing a deletion",
     new Error(
-      paymentsAre() === "live"
-        ? "a subscription of the test was not cancelled, as payments are real now"
-        : "a live subscription goes on at Razorpay, as payments are a test here. Cancel it there",
+      "a subscription of the test was not cancelled, and nobody pays for it",
     ),
   );
 
@@ -328,9 +332,8 @@ async function deleteAll(
   hooks: string[] = [],
 ): Promise<boolean> {
   const runIds: string[] = [];
-  const subscriptionLive = paymentsAre() === "live";
-  let subscriptionId: string | undefined;
-  let another = false;
+  let toCancel: { id: string; live: boolean } | undefined;
+  let leavesTest = false;
   if (shop) {
     // ponytail: this takes a second connection while it holds the shop's row.
     // Five tickets for that shop at this moment can hold all of that pool and
@@ -341,7 +344,9 @@ async function deleteAll(
     hooks.push(...runs.hooks);
     runIds.push(...runs.runIds);
     // Read under the lock on the shop, which a new one needs to be stored: none
-    // is missed. A guest has none. One of the test and a live one can both go on.
+    // is missed. A guest has none. One of the test and a live one can both go on:
+    // then the live one is written down, whatever the keys are now, as somebody
+    // pays for it. One of the test alone is, where these keys can cancel it.
     const plans = await tx
       .select({ id: subscription.id, live: subscription.live })
       .from(subscription)
@@ -351,8 +356,11 @@ async function deleteAll(
           notInArray(subscription.status, ENDED),
         ),
       );
-    subscriptionId = plans.find((p) => p.live === subscriptionLive)?.id;
-    another = plans.some((p) => p.live !== subscriptionLive);
+    const ofTest = plans.find((p) => !p.live);
+    toCancel =
+      plans.find((p) => p.live) ??
+      (paymentsAre() === "test" ? ofTest : undefined);
+    leavesTest = ofTest !== undefined && toCancel !== ofTest;
     // The sessions of the others stay, and no foreign key clears this.
     await tx
       .update(session)
@@ -373,11 +381,15 @@ async function deleteAll(
     .where(eq(sql`lower(${invitation.email})`, person.email.toLowerCase()));
   await tx.delete(invite).where(eq(invite.email, person.email.toLowerCase()));
   await tx.delete(user).where(eq(user.id, person.id));
-  if (another) notCancelled();
-  if (!hooks.length && !runIds.length && !subscriptionId) return false;
-  await tx
-    .insert(closing)
-    .values({ id, hooks, runIds, subscriptionId, subscriptionLive });
+  if (leavesTest) testLeft();
+  if (!hooks.length && !runIds.length && !toCancel) return false;
+  await tx.insert(closing).values({
+    id,
+    hooks,
+    runIds,
+    subscriptionId: toCancel?.id,
+    subscriptionLive: toCancel?.live,
+  });
   return true;
 }
 
