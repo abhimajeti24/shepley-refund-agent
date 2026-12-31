@@ -957,6 +957,33 @@ describe("what AI apps leave behind", () => {
     expect(await ids("oauth_refresh_token")).toEqual([]);
   });
 
+  test("a server that is not the live site ends no agreement for its address", async () => {
+    onTestFinished(() => {
+      env.VERCEL_ENV = undefined;
+    });
+    const other = "https://live.example.com/mcp";
+    await put(owner, "auth.oauth_resource", {
+      id: other,
+      identifier: other,
+      name: other,
+    });
+    await anApp("app", daysAgo(3));
+    await anApp("asked once", hoursAgo(25));
+    const who = await agreed("app", other);
+    for (const where of ["preview", "development"]) {
+      env.VERCEL_ENV = where;
+      expect(await aDay()).toEqual(nothing);
+      expect(await ids("oauth_resource"), where).toEqual([other]);
+      expect(await ids("oauth_consent"), where).toEqual([`app-${who}`]);
+      // What does not hang on the address goes there too.
+      expect(await ids("oauth_client"), where).toEqual(["app"]);
+    }
+    env.VERCEL_ENV = "production";
+    expect(await aDay()).toEqual(nothing);
+    expect(await ids("oauth_resource")).toEqual([]);
+    expect(await ids("oauth_consent")).toEqual([]);
+  });
+
   test("they cannot be deleted: it counts, and the rest is done", async () => {
     const ws = await workspaceWith(owner, {});
     await caseOf(owner, ws, anyone());

@@ -8,6 +8,7 @@ import {
   oauthResource,
 } from "@/db/auth-schema";
 import { authDb } from "@/db/client";
+import { env } from "@/lib/env";
 import { dropData } from "@/lib/log";
 import { MCP } from "./scopes";
 
@@ -24,15 +25,18 @@ export async function forgetApps(now: Date): Promise<void> {
   ])
     await authDb.delete(table).where(lt(table.expiresAt, now)).catch(dropData);
   // Once the site has another address, a token for the old one opens nothing. An
-  // app has to be connected again, and so its old agreement is no agreement.
-  await authDb
-    .delete(oauthConsent)
-    .where(not(sql`${MCP} = any(${oauthConsent.resources})`))
-    .catch(dropData);
-  await authDb
-    .delete(oauthResource)
-    .where(ne(oauthResource.identifier, MCP))
-    .catch(dropData);
+  // app has to be connected again, and so its old agreement is no agreement. Not
+  // on a preview: with the database of the live site it would end all of them.
+  if (!env.VERCEL_ENV || env.VERCEL_ENV === "production") {
+    await authDb
+      .delete(oauthConsent)
+      .where(not(sql`${MCP} = any(${oauthConsent.resources})`))
+      .catch(dropData);
+    await authDb
+      .delete(oauthResource)
+      .where(ne(oauthResource.identifier, MCP))
+      .catch(dropData);
+  }
   await authDb
     .delete(oauthClient)
     .where(
