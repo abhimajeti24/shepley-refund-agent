@@ -689,18 +689,20 @@ describe.concurrent("the database itself", () => {
             check: sameWorkspace,
           },
           // Shopify's messages name a store and no workspace, and only the
-          // sign-in role handles its tokens. No other table lets it in.
+          // sign-in role handles its tokens. No other table lets it in. The owner
+          // finds a store by its address there, for `pnpm forget`.
           ...(relname === "stores"
             ? [
+                { roles: "{shepley_auth}", command: "ALL", ...all },
                 {
-                  roles: "{shepley_auth}",
-                  command: "ALL",
-                  using: "true",
-                  check: "true",
+                  roles: `{${me[0].name}}`,
+                  command: "SELECT",
+                  ...all,
+                  check: null,
                 },
               ]
             : []),
-        ],
+        ].sort((a, b) => (a.roles < b.roles ? -1 : 1)),
       });
   });
 
@@ -714,7 +716,7 @@ describe.concurrent("the database itself", () => {
       order by tablename collate "C"`);
     const sameWorkspace =
       "(workspace_id = current_setting('app.workspace_id'::text, true))";
-    const reads = ["executions", "stores"];
+    const reads = ["answers", "executions", "shop_order_lines", "stores"];
     const changes = [
       "asks",
       "case_events",
@@ -724,6 +726,7 @@ describe.concurrent("the database itself", () => {
       "shop_actions",
       "shop_customers",
       "shop_orders",
+      "shop_products",
     ];
     expect(rows).toEqual(
       [...changes, ...reads].sort().map((tablename) => ({
