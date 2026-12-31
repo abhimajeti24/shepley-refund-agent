@@ -259,7 +259,7 @@ export async function runCase(opts: {
         record(tx, "model_turn", { content, stopReason, usage }, cost),
       );
       if (answer.model !== model)
-        throw new Error(`Asked ${model}, but ${answer.model} answered`);
+        throw new Error(`Asked ${model}, but another model answered`);
 
       const stop = stopReason && unusable[stopReason];
       if (stop) return giveUp(stop);

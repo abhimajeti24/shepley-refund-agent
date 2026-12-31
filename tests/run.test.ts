@@ -367,7 +367,9 @@ describe.concurrent("a broken run is an error, not an answer", () => {
         model: "claude-haiku-5-5",
       }),
     );
-    await expect(run(ws, model)).rejects.toThrow(/claude-haiku-5-5 answered/);
+    await expect(run(ws, model)).rejects.toThrow(
+      "Asked claude-opus-5-5, but another model answered",
+    );
     const after = await read(ws);
     expect(after).toMatchObject(stillWorking);
     expect(after.events).toHaveLength(1);

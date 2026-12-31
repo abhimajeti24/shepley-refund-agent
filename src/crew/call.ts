@@ -77,8 +77,10 @@ export async function callRole<T>(
     }
     // Recorded for another role: the crew's code changed while the case was open.
     if (turn.role !== c.role) return { gaveUp: "no_decision" };
+    // The run stores this sentence, so the name in the answer is left out. It
+    // stands in the recorded turn. The same in run.ts.
     if (turn.model !== model)
-      throw new Error(`Asked ${model}, but ${turn.model} answered`);
+      throw new Error(`Asked ${model}, but another model answered`);
     const stop = turn.stopReason && unusable[turn.stopReason];
     if (stop) return { gaveUp: stop };
     const parsed = parse(turn.content, c.schema);

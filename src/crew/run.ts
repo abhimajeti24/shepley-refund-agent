@@ -604,7 +604,7 @@ export async function runCrew(opts: {
         // Recorded for another role: the crew's code changed while the case was open.
         if (turn.role !== "supervisor") throw new Stop("no_decision");
         if (turn.model !== model)
-          throw new Error(`Asked ${model}, but ${turn.model} answered`);
+          throw new Error(`Asked ${model}, but another model answered`);
         promptTokens = tokensOf(turn.usage);
         const stop = turn.stopReason && unusable[turn.stopReason];
         if (stop) throw new Stop(stop);

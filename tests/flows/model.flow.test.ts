@@ -368,6 +368,36 @@ test.each([
   expect(rows[0].text).not.toMatch(/Wren|cried/);
 });
 
+test("the name of a model we did not ask is in no store of the run and in no log", async () => {
+  const log = (["error", "warn", "log", "info"] as const).map((name) =>
+    vi.spyOn(console, name).mockImplementation(() => {}),
+  );
+  const { admin } = await store();
+  await onTeam(admin.workspaceId);
+  const [intake] = crew();
+  model.replies = [{ ...intake, model: "Wren cried" }];
+  const t = await ticket(admin);
+  const ask = await t.asked();
+  expect(ask).toMatchObject({ rule: "broken", found: [] });
+  // The answer is paid for and kept with the case, so no try asks again. There
+  // the name stands, for whoever has to find out which model it was.
+  expect(model.asked).toHaveLength(1);
+  expect(await t.turns()).toBe(1);
+  const said = "but another model answered";
+  const stored = await failures(t.runId);
+  expect(stored).toHaveLength(4);
+  for (const error of stored) expect(error).toContain(said);
+  const all = await everything(t.runId);
+  expect(all).toContain(said);
+  const printed = inspect(
+    log.map((spy) => spy.mock.calls),
+    { depth: 9 },
+  );
+  vi.restoreAllMocks();
+  for (const text of [all, printed, JSON.stringify(ask)])
+    expect(text).not.toMatch(/Wren|cried/);
+});
+
 /** Three waits of 30 seconds. */
 const WAITS = { timeout: 170_000 };
 

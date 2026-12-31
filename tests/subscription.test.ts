@@ -562,6 +562,25 @@ describe("once payments are real", () => {
     expect((await rows(who.workspaceId))[0]).toEqual(before);
   });
 
+  test("two presses that reach two servers, beside one of the test: one new one, one link", async () => {
+    const { who, before } = await tester();
+    liveKeys();
+    const there = await anotherServer();
+    // It has read its own settings, of the test, while it was loaded.
+    liveKeys((await import("@/lib/env")).env);
+    // It has its connections, so that only the lock can hold it up.
+    await there.standing(who.workspaceId);
+    razorpay.before = () => pause(1_500);
+    const [a, b] = await Promise.all([subscribe(who), there.subscribe(who)]);
+    expect(razorpay.calls).toEqual(["create"]);
+    const [old, made, ...rest] = await rows(who.workspaceId);
+    expect(rest).toEqual([]);
+    expect(old).toEqual(before);
+    expect(made).toMatchObject({ status: "created", live: true });
+    expect(a).toEqual({ url: `https://rzp.io/rzp/${made.id}` });
+    expect(b).toEqual(a);
+  });
+
   test("one that Razorpay gave up on in the test is not cancelled for the new one", async () => {
     const { who } = await tester("halted");
     liveKeys();

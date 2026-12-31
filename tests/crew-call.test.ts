@@ -218,7 +218,7 @@ describe.concurrent("one call for one role", () => {
       }),
     );
     await expect(ask(await openJournal(ws, "case1"), client)).rejects.toThrow(
-      "Asked claude-haiku-5-5, but claude-opus-5-5 answered",
+      "Asked claude-haiku-5-5, but another model answered",
     );
     expect((await events(ws)).map((e) => e.kind)).toEqual(["model_turn"]);
   });

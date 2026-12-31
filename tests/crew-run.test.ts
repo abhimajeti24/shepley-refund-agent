@@ -1374,7 +1374,7 @@ describe.concurrent(
         model: "claude-other",
       });
       await expect(run(ws, scripted(answers(form), wrong))).rejects.toThrow(
-        "claude-other answered",
+        "Asked claude-sonnet-5-5, but another model answered",
       );
       await declined(ws, null, "Only store credit.");
       const second = scripted(calls("ask_person", ask));
