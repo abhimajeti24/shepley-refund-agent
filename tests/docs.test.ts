@@ -389,6 +389,8 @@ describe("the other pages", () => {
       `When a question has waited ${mailAfterMinutes} minutes, ${product.name} mails the approvers and admins of the shop. If nobody has answered ${remindAfterHours} hours after that, it mails them once more.`,
       `${product.name} never takes silence for a yes.`,
       `One person gets ${mailsADay} of these mails a day at most. The whole site sends at most ${siteMailsADay} of these mails a day.`,
+      // tests/lost-mail.test.ts.
+      `When a store loses its access at Shopify, every admin of it gets one mail about that, also with these turned off. It counts among the same ${siteMailsADay}.`,
       "A guest shop sends none. An account on this site is by invitation for now.",
     ])
       expect(shown["/docs/decides"]).toContain(said);

@@ -170,7 +170,7 @@ describe("the mails of a day", () => {
     vi.stubGlobal("fetch", asked);
     vi.resetModules();
     const { sendMail, MailRefused } = await import("@/lib/mail");
-    const send = (about: "link" | "case", to: string) =>
+    const send = (about: "link" | "case" | "store", to: string) =>
       sendMail({ about, to, subject: "s", text: "t" }).then(
         () => "sent",
         (e) => (e instanceof MailRefused ? "refused" : e),
@@ -180,6 +180,7 @@ describe("the mails of a day", () => {
       asked,
       link: (to: string) => send("link", to),
       aCase: () => send("case", "a@x.example"),
+      aStore: () => send("store", "a@x.example"),
       /** As if this many had gone out already. */
       had: (count: number) =>
         owner.query("update auth.rate_limit set count = $2 where key = $1", [
@@ -199,12 +200,13 @@ describe("the mails of a day", () => {
     };
   }
 
-  test("mails about cases stop at 70, and links go on to 100", async () => {
-    const { asked, aCase, link, had, counts } = await on("2100-02-01");
+  test("mails about cases and stores stop at 70 together, and links go on to 100", async () => {
+    const { asked, aCase, aStore, link, had, counts } = await on("2100-02-01");
     expect(await aCase()).toBe("sent");
     await had(69);
-    expect(await aCase()).toBe("sent");
+    expect(await aStore()).toBe("sent");
     expect(await aCase()).toBe("refused");
+    expect(await aStore()).toBe("refused");
     expect(await link("a@x.example")).toBe("sent");
     await had(99);
     expect(await link("b@x.example")).toBe("sent");
@@ -278,7 +280,7 @@ test("a mail that goes into a file is not counted", async () => {
   expect(counted.takePlaces).not.toHaveBeenCalled();
 });
 
-test("only the sign-in and the asks send mail, so a customer gets none", () => {
+test("only the sign-in, the asks and a lost store send mail, so a customer gets none", () => {
   const naming = (what: RegExp) =>
     globSync("src/**/*.{ts,tsx}")
       .map((file) => file.replaceAll("\\", "/"))
@@ -288,6 +290,7 @@ test("only the sign-in and the asks send mail, so a customer gets none", () => {
     "src/asks/mail.ts",
     "src/auth/link-mail.ts",
     "src/lib/mail.ts",
+    "src/shopify/lost.ts",
   ]);
   expect(naming(/(from|import\()\s*["']resend["']/)).toEqual([
     "src/lib/mail.ts",
@@ -296,12 +299,18 @@ test("only the sign-in and the asks send mail, so a customer gets none", () => {
   const signIn = readFileSync("src/auth/link-mail.ts", "utf8");
   expect(signIn.match(/\bsendMail\(/g)).toHaveLength(1);
   expect(signIn).toContain('about: "link"');
-  // The other writes in one place, and never reads a customer or their address.
-  // That it reaches only members is in tests/ask-mail.test.ts.
-  const asks = readFileSync("src/asks/mail.ts", "utf8");
-  expect(asks.match(/\bsendMail\(/g)).toHaveLength(1);
-  expect(asks).toContain('about: "case"');
-  expect(asks).not.toMatch(/shopCustomers|fromEmail|customerId/);
+  // The others write in one place each, and never read a customer or their
+  // address. That they reach only members is in tests/ask-mail.test.ts and
+  // tests/lost-mail.test.ts.
+  for (const [file, about] of [
+    ["src/asks/mail.ts", "case"],
+    ["src/shopify/lost.ts", "store"],
+  ]) {
+    const text = readFileSync(file, "utf8");
+    expect(text.match(/\bsendMail\(/g)).toHaveLength(1);
+    expect(text).toContain(`about: "${about}"`);
+    expect(text).not.toMatch(/shopCustomers|fromEmail|customerId/);
+  }
 });
 
 test("the sign-in screen says who gets a link", async () => {

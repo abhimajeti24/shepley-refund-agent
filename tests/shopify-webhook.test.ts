@@ -321,7 +321,15 @@ describe("believed only when Shopify refuses our access", () => {
     const shop = await shopify.connected();
     leave(shop);
     expect((await send(shop.address)).status).toBe(200);
-    const before = await rowOf(shop.workspaceId);
+    // Shopify has its answer before the admins have their mail.
+    const before = await vi.waitFor(async () => {
+      const row = await rowOf(shop.workspaceId);
+      expect(row).toMatchObject({
+        lost_told_at: expect.any(Date),
+        lost_told_to: null,
+      });
+      return row;
+    });
     shop.it.calls = [];
     expect((await send(shop.address)).status).toBe(200);
     expect(await rowOf(shop.workspaceId)).toEqual(before);

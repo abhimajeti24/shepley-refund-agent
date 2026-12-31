@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeEach, expect, test, vi } from "vitest";
 import { getRun } from "workflow/api";
@@ -28,7 +30,14 @@ beforeEach(() => owner.query("delete from auth.rate_limit"));
 
 const until = <T>(check: () => Promise<T>) =>
   vi.waitFor(check, { timeout: 40_000, interval: 100 });
-const nothing = { finished: 0, blanked: 0, started: 0, asked: 0, failed: 0 };
+const nothing = {
+  finished: 0,
+  blanked: 0,
+  started: 0,
+  asked: 0,
+  frozen: 0,
+  failed: 0,
+};
 
 /** A connected store, and a ticket of a customer of its own, not started. */
 async function store() {
@@ -84,6 +93,53 @@ test("the run of a store that left is ended and deleted, and its case blanked", 
   expect(await placesOf(owner, s.who)).toEqual([]);
   expect((await runs.get(runId)).input).toBeUndefined();
   expect((await owner.query("select from auth.closing")).rowCount).toBe(0);
+});
+
+// The script writes the run down, and cannot ask the host itself.
+test("one customer that a shop wants deleted: after the script and one day the host has nothing of them either", async () => {
+  const [s, other] = [await store(), await store()];
+  const { runId } = await startCase(s.workspaceId, s.caseId, true);
+  const theirs = await startCase(other.workspaceId, other.caseId, true);
+  await Promise.all([s.waits(), other.waits()]);
+  const { runs } = await getWorld();
+  const { rows } = await owner.query(
+    "select address from stores where workspace_id = $1",
+    [s.workspaceId],
+  );
+  const forget = () =>
+    promisify(execFile)(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "--no-warnings",
+        "scripts/forget.ts",
+        "--store",
+        rows[0].address,
+        "--customer",
+        s.who.email,
+      ],
+      { env: process.env },
+    );
+  await expect(forget()).rejects.toThrow("This customer has 1 open case.");
+  expect((await s.look()).message).toContain(s.who.name);
+
+  // As if a person had ended it. The run still waits, and holds the words.
+  await owner.query(
+    "update cases set state = 'taken_over' where workspace_id = $1",
+    [s.workspaceId],
+  );
+  expect((await forget()).stdout).toContain(
+    "What the host stored of them goes with the next daily run.",
+  );
+  expect(await placesOf(owner, s.who)).toEqual([]);
+  expect((await runs.get(runId)).input).toBeDefined();
+  expect(await daily(new Date())).toMatchObject({ finished: 1, failed: 0 });
+  expect((await runs.get(runId)).input).toBeUndefined();
+  expect(await placesOf(owner, s.who)).toEqual([]);
+  expect((await owner.query("select from auth.closing")).rowCount).toBe(0);
+
+  expect((await runs.get(theirs.runId)).input).toBeDefined();
+  expect((await other.look()).message).toContain(other.who.name);
 });
 
 // It takes Shopify for away, and tries again three times, 30 seconds apart.

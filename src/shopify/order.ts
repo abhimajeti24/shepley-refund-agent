@@ -93,6 +93,8 @@ function rowOfLine(
       ? Math.round((centsOf(line.variant.price) * paid) / net)
       : Number.NaN;
   const id = idOf(line.id);
+  // Typed by hand, or its product is gone. It gets one that no other order has,
+  // as its words can name a customer: `blank_now` finds it by this id.
   const productId = line.variant ? idOf(line.variant.id) : `line-${id}`;
   return {
     odd: !(Number.isInteger(one) && one > 0),

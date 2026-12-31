@@ -78,6 +78,8 @@ const places = [
   "proposals.reply",
   "shop_customers.email",
   "shop_customers.name",
+  "shop_products.name",
+  "shop_products.sku",
 ];
 
 describe.each([
@@ -171,7 +173,12 @@ describe.each([
       ],
       // Something was done on the first one.
       shop_orders: [before.shop_orders[0]],
-      shop_order_lines: [before.shop_order_lines[0]],
+      shop_order_lines: before.shop_order_lines.slice(0, 2),
+      shop_products: before.shop_products.map((p) =>
+        String(p.id).startsWith("line-")
+          ? { ...p, name: "An item typed by hand", sku: null }
+          : p,
+      ),
       shop_shipments: [before.shop_shipments[0]],
       shop_actions: before.shop_actions.filter((a) => a.case_id),
     });
@@ -292,6 +299,8 @@ describe("a column added later", () => {
       "payment_ref",
       "status",
     ],
+    // The type of a product at Shopify. A line typed by hand has none.
+    shop_products: ["category", "id"],
     shop_shipments: ["carrier", "id", "order_id"],
   };
   /** What is about the shop and those who work there. */
@@ -300,7 +309,6 @@ describe("a column added later", () => {
     "answers",
     "limits",
     "policy_versions",
-    "shop_products",
     "stores",
     "workspace_settings",
   ];
@@ -557,6 +565,36 @@ test("of a draft's clauses, what has another form than a clause's number goes", 
   expect(draft.clauses).toEqual(["8.10", "2.1"]);
 });
 
+describe("what staff typed by hand on an order", () => {
+  test("another customer keeps theirs, and the name of a product at Shopify is nobody's", async () => {
+    const ws = await workspaceWith(owner, connected);
+    const elsewhere = await workspaceWith(owner, connected);
+    const [who, other] = [someone(), someone()];
+    await caseOf(owner, ws, who);
+    await caseOf(owner, ws, other, {
+      id: "case2",
+      customer: "c2",
+      orders: [2001],
+      at: daysAgo(10),
+    });
+    await caseOf(owner, elsewhere, who);
+    const names = async (shop: string) =>
+      (await rowsIn(owner, shop)).shop_products.map((p) => [p.id, p.name]);
+    const there = await names(elsewhere);
+    const theirs = (await names(ws)).filter(([id]) => id === "line-200102");
+    expect(theirs).toHaveLength(1);
+    expect(await blank(ws)).toBe(true);
+    expect(await names(ws)).toEqual([
+      ["line-100702", "An item typed by hand"],
+      ["line-100802", "An item typed by hand"],
+      ...theirs,
+      ["p-c1", "Mug"],
+      ["p-c2", "Mug"],
+    ]);
+    expect(await names(elsewhere)).toEqual(there);
+  });
+});
+
 describe("the wall around it", () => {
   test("only the app may call it, and it is written to be safe with the owner's rights", async () => {
     const { rows } = await owner.query(
@@ -584,6 +622,47 @@ describe("the wall around it", () => {
     } finally {
       await auth.end();
     }
+  });
+
+  test("nobody but the owner of the tables may call the one that asks nothing", async () => {
+    const { rows } = await owner.query(
+      `select p.prosecdef definer, p.proconfig config, p.proowner = t.relowner owns,
+         p.proacl::text rights, r.rolname who
+       from pg_proc p join pg_class t on t.oid = 'public.cases'::regclass
+       join pg_roles r on r.oid = p.proowner where p.proname = 'blank_now'`,
+    );
+    // Its list of rights has one entry: the owner's own.
+    expect(rows).toEqual([
+      {
+        definer: true,
+        config: ['search_path=""'],
+        owns: true,
+        who: expect.any(String),
+        rights: `{${rows[0]?.who}=X/${rows[0]?.who}}`,
+      },
+    ]);
+    const ws = await workspaceWith(owner, { removed_at: daysAgo(9) });
+    await caseOf(owner, ws, someone());
+    const before = await rowsIn(owner, ws);
+    for (const connectionString of [
+      process.env.DATABASE_URL,
+      process.env.AUTH_DATABASE_URL,
+    ]) {
+      const role = new pg.Client({ connectionString });
+      await role.connect();
+      try {
+        await role.query("select set_config('app.workspace_id', $1, false)", [
+          ws,
+        ]);
+        for (const which of ["'case1'", "null"])
+          expect(await refusal(role.query(`select blank_now(${which})`))).toBe(
+            "permission denied for function blank_now",
+          );
+      } finally {
+        await role.end();
+      }
+    }
+    expect(await rowsIn(owner, ws)).toEqual(before);
   });
 
   test("the app itself still changes and deletes no event, also of a case that is due", async () => {
@@ -804,6 +883,43 @@ describe("whoever is at work on a case at that moment", () => {
       { ...before.shop_customers[0], name: "Mara Again" },
     ]);
     expect(after.shop_orders).toEqual(before.shop_orders);
+  });
+
+  test("a copy for somebody who was blanked before, and still has an order: that stays too", async () => {
+    const ws = await workspaceWith(owner, connected);
+    await caseOf(owner, ws, someone());
+    await caseOf(owner, ws, someone(), {
+      id: "case2",
+      customer: "c2",
+      orders: [2001],
+    });
+    await caseOf(owner, ws, someone(), {
+      id: "case3",
+      state: "working",
+      customer: null,
+      orders: [],
+    });
+    // As `pnpm forget` leaves them while somebody else's case rests on 1008.
+    await owner.query(
+      "update shop_customers set name = '', email = '' where workspace_id = $1 and id = 'c1'",
+      [ws],
+    );
+    await owner.query(
+      "update proposals set order_number = 1008 where workspace_id = $1 and case_id = 'case2'",
+      [ws],
+    );
+    expect(await blank(ws)).toBe(true);
+    const done = during(
+      ws,
+      async (tx) => {
+        await copied(tx, "Mara Again");
+        await nowOf(tx, "case3");
+      },
+      () => blank(ws, "case2"),
+    );
+    expect(await done).toBe(true);
+    const { shop_orders } = await rowsIn(owner, ws);
+    expect(shop_orders.map((o) => o.number)).toEqual([1007, 1008, 2001]);
   });
 
   // A copy takes the customer and then the case, this the other way round.

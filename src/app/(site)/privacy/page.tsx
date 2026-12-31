@@ -116,8 +116,10 @@ export default function Privacy() {
           deleted once the site learns that Shopify has ended it.
         </p>
         <p>
-          Customers&rsquo; names, addresses and messages, the replies to them
-          and the reasons that staff typed are deleted without anybody asking:
+          Customers&rsquo; names, addresses and messages, the replies to them,
+          the reasons that staff typed, and the names of items in an order that
+          are no product of the store, such as one typed by hand, are deleted
+          without anybody asking:
         </p>
         <ul className={list}>
           <li>
@@ -175,6 +177,17 @@ export default function Privacy() {
           If you are a customer of a shop and want to know what is kept about
           you, or have it deleted earlier, ask the shop. It decides, and we help
           it.
+        </p>
+        <p>
+          To have a customer deleted, the shop writes to the email address on
+          the{" "}
+          <Link href="/contact" prefetch={false} className={link}>
+            Contact page
+          </Link>{" "}
+          and says which store and which customer. We then delete by hand what
+          is listed above, for this customer alone. Cases of theirs that are
+          still open have to be finished first. What the host stored of these
+          cases goes with the next daily run.
         </p>
       </Part>
 
@@ -362,6 +375,13 @@ export default function Privacy() {
           whom it was for, which question it was about, whether it was the first
           or the reminder, and when the site set out to send it. This is deleted
           with the workspace.
+        </p>
+        <p>
+          When Shopify ends the site&rsquo;s access to a store, or the shop
+          removes the app there, the site mails every admin of its workspace
+          once, also those who turned the other mails off. That mail names the
+          store, and no customer and no order. The site keeps when it was sent
+          and, until all of them have gone out, who got one.
         </p>
         <p>
           Resend sends these mails and the sign-in links. It gets your address

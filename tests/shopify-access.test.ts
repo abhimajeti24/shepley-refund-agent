@@ -20,7 +20,12 @@ import * as client from "@/db/client";
 import { env } from "@/lib/env";
 import { storeOf } from "@/shop/store";
 import { asking, beginConnect, finishConnect, removed } from "@/shopify/access";
-import { ShopifyDenied, ShopifyDown, ShopifyGone } from "@/shopify/calls";
+import {
+  ShopifyDenied,
+  ShopifyDown,
+  ShopifyFrozen,
+  ShopifyGone,
+} from "@/shopify/calls";
 import { PROBE, Probe } from "@/shopify/queries";
 import { seal, unseal } from "@/shopify/seal";
 import { isShopifysBody, isShopifysWayBack } from "@/shopify/signed";
@@ -933,6 +938,9 @@ describe("asking", () => {
     shop.it.next = [status];
     const error = await errorOf(ask(shop));
     expect(error).toBeInstanceOf(ShopifyDown);
+    expect(error instanceof ShopifyFrozen).toBe(
+      [402, 403, 423].includes(status),
+    );
     expect(error.message).toBe(`Shopify answered ${status}`);
     expect(renewals(shop)).toBe(0);
   });

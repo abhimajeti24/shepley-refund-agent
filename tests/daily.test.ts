@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { inspect } from "node:util";
 import {
   CLOUD_EVENT_ID_HEADER,
@@ -30,6 +31,7 @@ import { billing } from "@/billing/razorpay";
 import { daily } from "@/daily/daily";
 import { withWorkspace } from "@/db/client";
 import { finishClosing, leave } from "@/leaving/close";
+import { env } from "@/lib/env";
 import { WORDS } from "../e2e/shopify-stand-in";
 import { person } from "./helpers/auth";
 import {
@@ -124,7 +126,14 @@ async function aDay(seconds?: number) {
   );
   return daily(new Date(), seconds);
 }
-const nothing = { finished: 0, blanked: 0, started: 0, asked: 0, failed: 0 };
+const nothing = {
+  finished: 0,
+  blanked: 0,
+  started: 0,
+  asked: 0,
+  frozen: 0,
+  failed: 0,
+};
 const caseIn = async (ws: string, id = "case1") =>
   (
     await owner.query(
@@ -161,7 +170,7 @@ const refuses = (what: string, table: string, where: string) =>
 test("a day on which there is nothing to do: one line says so", async () => {
   expect(await aDay()).toEqual(nothing);
   expect(lines.mock.calls).toEqual([
-    ["daily: 0 finished, 0 blanked, 0 started, 0 asked, 0 failed"],
+    ["daily: 0 finished, 0 blanked, 0 started, 0 asked, 0 frozen, 0 failed"],
   ]);
   expect(errors).not.toHaveBeenCalled();
 });
@@ -712,6 +721,35 @@ describe("the question to each store", () => {
     expect(await placesOf(owner, who)).toEqual([]);
   });
 
+  test("one that is frozen has answered: it is counted beside the asked, and nothing failed", async () => {
+    const shops = [];
+    for (const status of [402, 403, 423, 404, 500, 200]) {
+      const shop = await shopify.connected();
+      if (status !== 200) shop.it.next = [status];
+      shops.push(shop);
+    }
+    // And one that is only frozen when its access is renewed.
+    const old = await shopify.connected();
+    await owner.query(
+      "update stores set access_until = now() where workspace_id = $1",
+      [old.workspaceId],
+    );
+    old.it.next = [423];
+    expect(await aDay()).toEqual({
+      ...nothing,
+      asked: 5,
+      frozen: 4,
+      failed: 2,
+    });
+    expect(lines).toHaveBeenLastCalledWith(
+      "daily: 0 finished, 0 blanked, 0 started, 5 asked, 4 frozen, 2 failed",
+    );
+    const { rowCount } = await owner.query(
+      "select from stores where lost_at is null and access_token is not null",
+    );
+    expect(rowCount).toBe(7);
+  });
+
   test("one that hangs takes eight seconds, and the others are asked", async () => {
     const [slow, ...rest] = [
       await shopify.connected(),
@@ -748,6 +786,62 @@ describe("the question to each store", () => {
   });
 });
 
+describe("a store that lost its access", () => {
+  const mails = async () => {
+    const all = await readFile(env.MAIL_FILE as string, "utf8").catch(() => "");
+    return all.split("\n").filter((line) => line.includes("lost its access"));
+  };
+  const lost = async (set: string) => {
+    const shop = await shopify.connected();
+    await owner.query(
+      `update stores set access_token = null, refresh_token = null, ${set}
+       where workspace_id = $1`,
+      [shop.workspaceId],
+    );
+    return shop;
+  };
+
+  test("whose admins were not told is told once, and one that is new or was told is not", async () => {
+    const untold = [
+      await lost("lost_at = now()"),
+      await lost("removed_at = now()"),
+      await lost("lost_at = now(), lost_told_to = '{}'"),
+    ];
+    const others = [
+      await lost("lost_at = now(), lost_told_at = now() - interval '1 day'"),
+      await shopify.shop(),
+      await shopify.connected(),
+    ];
+    const before = (await mails()).length;
+    expect(await aDay()).toEqual({ ...nothing, asked: 1 });
+    expect(await aDay()).toEqual({ ...nothing, asked: 1 });
+    const sent = (await mails()).slice(before).join();
+    expect((await mails()).length - before).toBe(3);
+    for (const { address } of untold) expect(sent).toContain(address);
+    for (const { address } of others) expect(sent).not.toContain(address);
+  });
+
+  test("a mail that fails is counted, stops no other, and is tried the next day", async () => {
+    const [shop, next] = [
+      await lost("lost_at = now()"),
+      await lost("lost_at = now()"),
+    ];
+    await refuses(
+      "update",
+      "stores",
+      `new.lost_told_to is not null and new.workspace_id = '${shop.workspaceId}'`,
+    );
+    const before = (await mails()).length;
+    expect(await aDay()).toEqual({ ...nothing, failed: 1 });
+    await owner.query("drop function refuse cascade");
+    const sent = (await mails()).slice(before).join();
+    expect(sent).toContain(next.address);
+    expect(sent).not.toContain(shop.address);
+    expect(await aDay()).toEqual(nothing);
+    expect((await mails()).length - before).toBe(2);
+  });
+});
+
 describe("one part fails", () => {
   test("the stores cannot be listed: what needs none of them is done", async () => {
     await put(owner, "auth.closing", {
@@ -760,7 +854,7 @@ describe("one part fails", () => {
       "revoke select on stores from shepley_auth",
       "grant select on stores to shepley_auth",
     );
-    expect(await aDay()).toEqual({ ...nothing, finished: 1, failed: 3 });
+    expect(await aDay()).toEqual({ ...nothing, finished: 1, failed: 4 });
   });
 
   test("what is left of deletions cannot be read: the rest is done", async () => {

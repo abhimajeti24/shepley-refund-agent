@@ -52,6 +52,8 @@ export async function workspaceWith(
       address: `example-store-${randomUUID()}.myshopify.com`,
       currency: "USD",
       connected_at: daysAgo(300),
+      // Its admins were told of the loss then.
+      lost_told_at: store.removed_at ?? store.lost_at ?? null,
       ...store,
     });
   return id;
@@ -118,6 +120,20 @@ export async function caseOf(
         product_id: `p-${customer}`,
         quantity: 1,
         unit_cents: 2400,
+      });
+      // One that staff typed by hand, as rowOfLine stores it.
+      await add("shop_products", {
+        id: `line-${number}02`,
+        sku: who.sentence,
+        name: `Gift wrap, ${all}`,
+        category: "",
+      });
+      await add("shop_order_lines", {
+        ...order,
+        id: `${number}02`,
+        product_id: `line-${number}02`,
+        quantity: 1,
+        unit_cents: 0,
       });
       await add("shop_shipments", {
         ...order,

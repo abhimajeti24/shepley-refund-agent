@@ -216,6 +216,11 @@ export default function Decides() {
                 arrives, the case waits in the app.
               </p>
               <p>
+                When a store loses its access at Shopify, every admin of it gets
+                one mail about that, also with these turned off. It counts among
+                the same {siteMailsADay}.
+              </p>
+              <p>
                 A guest shop sends none. An account on this site is by
                 invitation for now.{" "}
                 <Link

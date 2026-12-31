@@ -11,6 +11,8 @@ import { env } from "@/lib/env";
  * address Shopify does not allow. Trying later may help.
  */
 export class ShopifyDown extends Error {}
+/** Shopify has frozen or locked this store. Only its owner can change that. */
+export class ShopifyFrozen extends ShopifyDown {}
 /** The access is gone for good. Only connecting again helps. */
 export class ShopifyGone extends Error {}
 /** A permission is missing. */
@@ -51,6 +53,10 @@ export async function within<T>(signal: AbortSignal, work: Promise<T>) {
   ]);
 }
 const answered = (status: number) => `Shopify answered ${status}`;
+const down = (status: number) =>
+  new ([402, 403, 423].includes(status) ? ShopifyFrozen : ShopifyDown)(
+    answered(status),
+  );
 const otherForm = () =>
   new ShopifyDown("Shopify sent an answer of another form");
 
@@ -122,7 +128,7 @@ export async function tokensFor(
     const { data } = z.object({ error: z.string() }).safeParse(said);
     return { no: data?.error ?? "", status };
   }
-  if (status !== 200) throw new ShopifyDown(answered(status));
+  if (status !== 200) throw down(status);
   const { data } = Tokens.safeParse(said);
   if (!data) throw otherForm();
   return data;
@@ -169,7 +175,7 @@ export async function ask<T>(
       signal,
     );
     if (status === 401) throw new BadToken(answered(status));
-    if (status !== 200) throw new ShopifyDown(answered(status));
+    if (status !== 200) throw down(status);
     const { data: answer } = Answer.safeParse(said);
     if (!answer) throw otherForm();
     const codes = answer.errors.map(({ extensions }) => extensions?.code);

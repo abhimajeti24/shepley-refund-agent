@@ -6,8 +6,11 @@ import { takePlaces } from "./counted";
 import { env } from "./env";
 
 type Mail = {
-  /** A sign-in link, or a case that waits. Links may use the whole day's mails. */
-  about: "link" | "case";
+  /**
+   * A sign-in link, a case that waits, or a store that lost its access. Links may
+   * use the whole day's mails, and the other two share what cases may have.
+   */
+  about: "link" | "case" | "store";
   to: string;
   subject: string;
   text: string;

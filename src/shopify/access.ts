@@ -26,6 +26,7 @@ import {
   tokensFor,
   within,
 } from "./calls";
+import { tellSoon } from "./lost";
 import { FOLLOW, Follow, PROBE, Probe, STILL, Still } from "./queries";
 import { seal, unseal } from "./seal";
 import { isShopifysWayBack } from "./signed";
@@ -248,6 +249,8 @@ async function connect(
         connectedAt: now,
         lostAt: null,
         removedAt: null,
+        lostToldAt: null,
+        lostToldTo: null,
       })
       .where(ofShop(member.workspaceId));
   }).catch(dropData);
@@ -275,11 +278,15 @@ function goodIn(row: Row | undefined, refused?: string): string | null {
   return left >= 2 * MINUTE && token !== refused ? token : null;
 }
 
-/** A token that is good for two more minutes, and not the one that Shopify refused. */
+/**
+ * A token that is good for two more minutes, and not the one that Shopify
+ * refused. `lost` is called by the one who writes down that the access is gone.
+ */
 async function tokenOf(
   workspaceId: string,
   signal: AbortSignal,
   refused?: string,
+  lost = tellSoon,
 ): Promise<{ address: string; token: string }> {
   const [row] = await tokensIn(authDb, workspaceId).catch(dropData);
   const good = goodIn(row, refused);
@@ -332,6 +339,11 @@ async function tokenOf(
     e.cause?.code === "55P03"
       ? Promise.reject(new ShopifyDown("Another renewal took too long"))
       : dropData(e),
+  );
+  // Also when nobody waits for the renewal any more.
+  renewal.then(
+    (token) => token ?? lost(workspaceId),
+    () => {},
   );
   const token = await within(signal, renewal);
   // Not in there, where it would undo what was written down.
@@ -392,7 +404,7 @@ export async function removed(address: string, at: Date): Promise<void> {
   const token = readable(store);
   if (token && !(await refuses(store, token, signal)))
     throw new ShopifyDown("The access still works");
-  await authTransaction(async (tx) => {
+  const isNew = await authTransaction(async (tx) => {
     // With the 3 seconds above it stays below Shopify's 5.
     await tx.execute(sql`select set_config('lock_timeout', '1000', true)`);
     const [now] = await tx
@@ -407,7 +419,7 @@ export async function removed(address: string, at: Date): Promise<void> {
     // Sent again, it does not move the time. Nor does it end a connection that
     // was made while Shopify was asked.
     if (!now?.connectedAt || now.removedAt || +now.connectedAt !== connectedAt)
-      return;
+      return false;
     // Another question renewed the pair in the meantime, so it works.
     if (now.accessToken && now.accessToken !== store.accessToken)
       throw new ShopifyDown("The access still works");
@@ -415,7 +427,9 @@ export async function removed(address: string, at: Date): Promise<void> {
       .update(stores)
       .set({ ...deleted, removedAt: new Date() })
       .where(ofShop(store.workspaceId));
+    return true;
   }).catch(dropData);
+  if (isNew) tellSoon(store.workspaceId);
 }
 
 /**
@@ -435,7 +449,8 @@ async function refuses(
     if (!(e instanceof BadToken)) throw e;
   }
   try {
-    await tokenOf(workspaceId, signal, token);
+    // No mail yet: `removed` sends the one that says why.
+    await tokenOf(workspaceId, signal, token, () => {});
     return false;
   } catch (e) {
     if (e instanceof ShopifyGone || e instanceof BadToken) return true;

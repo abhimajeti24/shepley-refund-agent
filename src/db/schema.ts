@@ -229,8 +229,9 @@ export const cases = pgTable(
     runId: text("run_id"),
     /**
      * When everything the customer wrote, and who they are, was deleted from it.
-     * Only `blank_case` in drizzle/0032_blank_case.sql sets this, and from then
-     * on the database refuses every change and every addition to the case.
+     * Only `blank_now` in drizzle/0049_blank_now.sql sets this, for `blank_case`
+     * or for `pnpm forget`, and from then on the database refuses every change
+     * and every addition to the case.
      */
     blankedAt: at("blanked_at"),
   },
@@ -535,6 +536,13 @@ export const stores = pgTable(
     lostAt: at("lost_at"),
     /** When we heard that the app was removed, and Shopify refused our access. */
     removedAt: at("removed_at"),
+    /**
+     * When the admins were told of that, once for each loss. Until `lostToldTo`
+     * is null again it only says when somebody set out to: see `tellLost`.
+     */
+    lostToldAt: at("lost_told_at"),
+    /** The ids of who has been told already, while not all have been. */
+    lostToldTo: text("lost_told_to").array(),
     /** The connection that was begun last: its hash, who began it, and its end. */
     stateHash: text("state_hash"),
     stateBy: text("state_by"),

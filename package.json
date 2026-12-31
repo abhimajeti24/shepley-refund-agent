@@ -18,7 +18,8 @@
     "db:migrate": "node --experimental-strip-types --no-warnings scripts/db-migrate.ts",
     "invite": "node --experimental-strip-types --no-warnings scripts/invite.ts",
     "stop": "node --experimental-strip-types --no-warnings scripts/stop.ts",
-    "spend": "node --experimental-strip-types --no-warnings scripts/spend.ts"
+    "spend": "node --experimental-strip-types --no-warnings scripts/spend.ts",
+    "forget": "node --experimental-strip-types --no-warnings scripts/forget.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.23.0",

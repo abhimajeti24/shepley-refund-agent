@@ -66,6 +66,7 @@ Nobody can sign up by themselves. The site's owner invites an address, and that 
 |---|---|
 | The whole site sends 100 at most, sign-in links and mails about cases together | `tests/mail.test.ts` |
 | Mails about cases stop at 70, so the last 30 are kept for sign-in links | `tests/mail.test.ts` |
+| Mails about a store that lost its access count among the 70 too. One that is refused for this is tried again the next day | `tests/mail.test.ts`, `tests/lost-mail.test.ts`, `tests/daily.test.ts` |
 | One address gets 10 links. They are counted under a code made from the address, not under the address itself | `tests/mail.test.ts` |
 | Asking for an address that gets no link takes no place among the 100 | `tests/invite.test.ts` |
 | When several mails want the last place at the same moment, one gets it | `tests/counted.test.ts` |
@@ -210,6 +211,8 @@ A shop can be invited to connect its Shopify store. Reading orders was tested on
 | A workspace is never left without an admin, also when two take out each other or leave at the same moment | `tests/people.test.ts` |
 | Whoever was taken out or left stays in the workspace with their name and address, to show who decided what and who made a key, until it is deleted. That holds from the moment the workspace is opened, also when its store is not connected. Only the sign-in role can read them, and no other workspace is shown them | `tests/people.test.ts`, `tests/tenancy.test.ts` |
 | A customer's name, address and messages are deleted 90 days after the last thing that happened in a case that has ended, 48 hours after Shopify said that the app was removed and refused the access, or 30 days after Shopify said only that the access has ended, as when that message never arrives. The deletion runs once a day, so it can be some days more | `tests/blank.test.ts`, `tests/daily.test.ts` |
+| The site's owner can delete one customer sooner with `pnpm forget`, when the shop asks. It takes every case of that customer and nobody else's, or nothing at all while one of them is open or in doubt. It prints no address. What the host stored goes with the next daily run | `tests/forget.test.ts`, `tests/flows/daily.flow.test.ts` |
+| When a store loses its access, each of its admins gets one mail, also when many tickets fail at once. It names the store, no customer and no order. One that fails is tried again every day | `tests/lost-mail.test.ts`, `tests/daily.test.ts` |
 | Once Shepley knows that Shopify has ended the access, the store takes no new ticket until an admin connects it again. One that came in before goes to a person | `tests/ready.test.ts` |
 | A model works the cases of a connected store only on the Team plan, and it is switched off on the live site. The most that a call can cost is booked before it is made, with a limit of $10 a month for a shop and $50 for all shops together. The site's owner reads the sums with `pnpm spend` | `tests/who.test.ts`, `tests/allowance.test.ts`, `tests/metered.test.ts` |
 | Anthropic, which runs the models, gets of a ticket what the privacy page says and nothing more | `tests/sent-to-model.test.ts` |
@@ -224,7 +227,7 @@ A shop can be invited to connect its Shopify store. Reading orders was tested on
 | A mail scanner that opens the link does not use it up or sign in | `e2e/first-run.spec.ts` |
 | Errors in the logs say why, without session tokens, emails or customer details | `tests/failures.test.ts` |
 | Requests that change something are refused when they come from another site | `tests/auth.test.ts` |
-| Shepley sends a customer nothing. It mails only sign-in links, and the people of a shop about their waiting cases. The reply to a customer stays in the case, where the shop's own system can read it | `tests/mail.test.ts`, `tests/ask-mail.test.ts`, `tests/flows/tickets.flow.test.ts` |
+| Shepley sends a customer nothing. It mails only sign-in links, and the people of a shop about their waiting cases and a store that lost its access. The reply to a customer stays in the case, where the shop's own system can read it | `tests/mail.test.ts`, `tests/ask-mail.test.ts`, `tests/lost-mail.test.ts`, `tests/flows/tickets.flow.test.ts` |
 | Scripts without the page's nonce do not run | `tests/proxy.test.ts`, `e2e/first-run.spec.ts` |
 | A customer's message cannot save an answer, change one or pass for one, and no answer is offered for saving on a message flagged as trying to steer | `tests/poisoning.test.ts` |
 | Only an approver or an admin can save, edit, confirm or stop an answer | `tests/save-answer.test.ts`, `e2e/answers.spec.ts` |

@@ -18,7 +18,8 @@ import { finishClosing, runLeft, sweep } from "@/leaving/close";
 import { notSince } from "@/lib/counted";
 import { dropData, logKind } from "@/lib/log";
 import { asking } from "@/shopify/access";
-import { ShopifyGone } from "@/shopify/calls";
+import { ShopifyFrozen, ShopifyGone } from "@/shopify/calls";
+import { tellLost, untold } from "@/shopify/lost";
 import { STILL, Still } from "@/shopify/queries";
 import { ENDED, hoursAgo, isDue } from "./due";
 
@@ -27,8 +28,9 @@ const HOUR = 3_600_000;
 /**
  * What has to be done every day, whether anybody opens the app or not: finish
  * the deletions that were begun, delete the words of customers that are no longer
- * needed, start the cases whose run never started, and ask each store whether it
- * still lets Shepley in.
+ * needed, start the cases whose run never started, tell the admins of a store that
+ * lost its access and were not told, and ask each store whether it still lets
+ * Shepley in.
  *
  * It takes no more than `seconds`. Each part has its own end, so one that hangs
  * leaves the others their time, and what fails is counted and stops nothing else.
@@ -37,7 +39,15 @@ const HOUR = 3_600_000;
  * only guard of its address is that it is not known to the web.
  */
 export async function daily(now: Date, seconds = 240) {
-  const did = { finished: 0, blanked: 0, started: 0, asked: 0, failed: 0 };
+  const did = {
+    finished: 0,
+    blanked: 0,
+    started: 0,
+    asked: 0,
+    /** Of those that were asked: they answered that Shopify has frozen them. */
+    frozen: 0,
+    failed: 0,
+  };
   if (!(await notSince("daily", HOUR, now))) {
     console.log("daily: ran in the last hour");
     return did;
@@ -127,6 +137,12 @@ export async function daily(now: Date, seconds = 240) {
     }),
   );
 
+  // Whoever sees a loss tells them at once. This is for a mail that failed, and
+  // for a server that stopped before it.
+  await part(0.8, async (end) =>
+    each(await shops(untold()), end, (shop) => tellLost(shop)),
+  );
+
   // Last, as it waits for Shopify. Nothing is asked for but an answer: `asking`
   // writes down when the access is gone.
   // ponytail: two at once, as many as may renew their access at the same time,
@@ -138,7 +154,8 @@ export async function daily(now: Date, seconds = 240) {
     const ask = async (shop: string) => {
       await asking(shop, end)(STILL, {}, Still).catch((e) => {
         // A no is an answer too.
-        if (!(e instanceof ShopifyGone)) throw e;
+        if (e instanceof ShopifyFrozen) did.frozen++;
+        else if (!(e instanceof ShopifyGone)) throw e;
       });
       did.asked++;
     };

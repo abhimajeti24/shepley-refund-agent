@@ -588,7 +588,9 @@ describe("the Privacy page", () => {
       for (const one of all) expect(page).toContain(one);
     };
     const source = (file: string) => readFileSync(file, "utf8");
-    const sql = source("drizzle/0032_blank_case.sql");
+    // The newest of both functions: one asks whether a case is due, and the
+    // other deletes.
+    const sql = source("drizzle/0049_blank_now.sql");
 
     test("what is copied is named, and what is not", () => {
       // Whatever a query asks more, the page has to say first.
@@ -707,6 +709,27 @@ describe("the Privacy page", () => {
       expect(privacy).not.toMatch(/at the latest/i);
     });
 
+    test("the names of items without a product go too", () => {
+      said([
+        "Customers' names, addresses and messages, the replies to them, the reasons that staff typed, and the names of items in an order that are no product of the store, such as one typed by hand, are deleted without anybody asking:",
+      ]);
+      expect(sql).toContain("p.id LIKE 'line-%'");
+      const order = orderAtShopify();
+      Object.assign(order.lineItems.nodes[0], { variant: null, product: null });
+      const { products } = rowsOf(order, {
+        currency: "USD",
+        taxesIncluded: false,
+      });
+      expect(products.map((p) => p.id)).toEqual(["line-100701", "502"]);
+    });
+
+    test("the mail about a lost access is named, and what is kept of it", () => {
+      said([
+        "When Shopify ends the site's access to a store, or the shop removes the app there, the site mails every admin of its workspace once, also those who turned the other mails off. That mail names the store, and no customer and no order.",
+        "The site keeps when it was sent and, until all of them have gone out, who got one.",
+      ]);
+    });
+
     test("what stays is named", () => {
       said([
         "This stays until the shop deletes its workspace:",
@@ -759,9 +782,12 @@ describe("the Privacy page", () => {
       expect(html).toContain('id="hosts"');
     });
 
-    test("whom to ask, and who gets none of it", () => {
+    test("whom to ask, how that goes on, and who gets none of it", () => {
       said([
         "ask the shop. It decides, and we help it.",
+        // scripts/forget.ts. What it does is in tests/forget.test.ts, and what
+        // the host does then in tests/flows/daily.flow.test.ts.
+        "To have a customer deleted, the shop writes to the email address on the Contact page and says which store and which customer. We then delete by hand what is listed above, for this customer alone. Cases of theirs that are still open have to be finished first. What the host stored of these cases goes with the next daily run.",
         "For a guest shop, and for a shop with a store of its own, that is deleted when the run ends.",
         "The sample shop calls no AI model. What the agent says there was recorded earlier.",
       ]);
@@ -876,8 +902,17 @@ describe("what the files say of AI for a connected shop", () => {
     for (const file of ["README.md", "docs/THREAT-MODEL.md", "docs/PLAN.md"])
       expect(read(file), file).toContain("when no case is being worked on");
     expect(read(".env.example")).toContain(
-      "for migrations, pnpm stop, pnpm spend and tests only",
+      "for migrations, pnpm stop, pnpm spend, pnpm forget and tests only",
     );
+  });
+
+  test("and so is the one that deletes a customer", () => {
+    const command =
+      "pnpm forget --store example-store.myshopify.com --customer mara@example.com";
+    for (const file of ["README.md", "scripts/forget.ts"])
+      expect(read(file), file).toContain(command);
+    for (const file of ["SECURITY.md", "docs/PLAN.md", "docs/THREAT-MODEL.md"])
+      expect(read(file), file).toContain("`pnpm forget`");
   });
 
   test("what stays of a deleted shop is said", () => {
@@ -900,6 +935,7 @@ test("the files have the mails of a day as the code has them", () => {
       `One address gets ${linksToOne} links.`,
       `The whole site sends ${forCases} of them a day at most.`,
       `counts among the ${MOST_A_DAY} and among the ${forCases}.`,
+      `Mails about a store that lost its access count among the ${forCases} too`,
     ],
     "docs/PLAN.md": [
       `The whole site sends ${aDay} mails a day at most. Those about cases stop at ${forCases}, and one address gets ${linksToOne} sign-in links`,
