@@ -741,8 +741,10 @@ const CAME_AFTER = "That refund came after the customer wrote.";
  * and then nothing else says so. What came after the message stands apart, as it
  * can be what the customer asked for. Only money whose row has a time is given
  * one: a refund that is still under way at Shopify is in its total, but has no
- * row. The amounts come to that total, with what a change that is told covers. Only
- * what a person saw and Shopify does not show can be more.
+ * row. The amounts come to that total, with what a change that is told covers, but
+ * not where a person saw a refund that Shopify does not show. That one is told by
+ * its row and taken off the total all the same. So the lines can say more than
+ * the total, and as much of other money without a row can go untold.
  * Without a draft it is about every order that the person can choose for
  * themselves. The form there shows what was refunded, but not that it came after
  * the message. So what came before is left to the form.

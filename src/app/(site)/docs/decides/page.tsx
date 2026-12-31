@@ -123,9 +123,10 @@ export default function Decides() {
                 the models get stuck.
               </p>
               <p>
-                Where the month&rsquo;s AI is used up, the plan has none or the
-                AI is stopped, a person can still press Answer or Decline. If
-                there is AI again by then, the agents go on. If not, the case
+                In a connected store, while AI is switched on, a person can
+                still press Answer or Decline where the month&rsquo;s AI is used
+                up, the plan has none or the AI is stopped for a time. If there
+                is AI again when they do, the agents go on. If not, the case
                 comes back to a person.
               </p>
               <p>

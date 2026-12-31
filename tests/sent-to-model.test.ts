@@ -17,9 +17,14 @@ import { calls, message, scripted } from "./helpers/model";
 import { amount, orderAtShopify } from "./helpers/shopify";
 
 // What the provider of the models gets of a connected shop's ticket, held to
-// what the privacy page says that it gets. Every request of every role is
-// compared, by our words in it and the names of its fields. When one is added
-// here, look whether the page names it, and say it there first.
+// what the privacy page says that it gets. Every request that the one case below
+// makes is compared, by our words in it and the names of its fields. When one is
+// added here, look whether the page names it, and say it there first.
+// It does not see: a field that is only there in a state this case never
+// reaches, more data inside a value that is there already, the text of a read
+// that found nothing, and what `metered` or `modelFor` would add, as the
+// scripted model stands in for both. Look at the page yourself when one of these
+// changes.
 
 const model = vi.hoisted(() => ({ client: null as ModelClient | null }));
 vi.mock("@/agent/who", async (real) => ({

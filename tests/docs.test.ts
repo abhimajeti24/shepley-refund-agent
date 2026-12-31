@@ -804,7 +804,7 @@ test("what is said of a no, of credit and of who may answer", () => {
   );
   // `nobodyReads` in src/asks/asks.ts leaves these three out.
   expect(shown["/docs/decides"]).toContain(
-    "Where the month\u2019s AI is used up, the plan has none or the AI is stopped, a person can still press Answer or Decline. If there is AI again by then, the agents go on. If not, the case comes back to a person.",
+    "In a connected store, while AI is switched on, a person can still press Answer or Decline where the month\u2019s AI is used up, the plan has none or the AI is stopped for a time. If there is AI again when they do, the agents go on. If not, the case comes back to a person.",
   );
   // src/agent/who.ts and src/billing/razorpay.ts.
   expect(shown["/docs/recorded"]).toContain(
