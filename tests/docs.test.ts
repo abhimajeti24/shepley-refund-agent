@@ -682,7 +682,7 @@ describe("the plans", () => {
       );
     expect(using).toEqual(["src/shop/razorpay.ts"]);
     const real = shown["/docs/recorded"];
-    expect(real).toContain("On this site no refund goes to Razorpay.");
+    expect(real).toContain("On this site Shepley sends no refund to Razorpay.");
     expect(real).toContain("The payment for the Team plan.");
     expect(real).not.toContain("no payment provider");
   });
@@ -709,12 +709,15 @@ describe("a shop with a store of its own", () => {
     );
   });
 
-  test("none is said to be here, on any page that speaks of one", () => {
-    for (const path of ["/docs/decides", "/docs/api", "/docs/recorded"])
-      expect(page(path), path).toMatch(
-        /None has been invited yet|no shop has been invited yet/i,
+  test("who can have one is said on every page that speaks of one, and what the others have", () => {
+    for (const path of ["/docs/decides", "/docs/api", "/docs/security"])
+      expect(page(path), path).toContain(
+        "A shop can be invited to connect its Shopify store.",
       );
-    expect(page("/docs/security")).toContain("No shop has done so yet.");
+    for (const path of ["/docs/api", "/docs/security", "/docs/recorded"])
+      expect(page(path), path).toContain(
+        "Every other shop has the sample customers and orders.",
+      );
     for (const text of Object.values(shown)) {
       expect(text).not.toContain("You cannot connect your own shop");
       expect(text).not.toContain("only the customers and orders of the sample");

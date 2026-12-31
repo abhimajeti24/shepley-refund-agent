@@ -372,8 +372,9 @@ describe("the case study", () => {
 
   test("it says what is not real, and what a fooled crew can still do", () => {
     for (const said of [
-      "No real shop has used Shepley.",
-      "Payments run in test mode, and no money moves.",
+      // With their date, as neither stays so.
+      "Up to 31 December 2026 no real shop had used Shepley.",
+      "Up to that day payments ran in test mode, and no money moved.",
       "Nobody outside the project has audited it.",
       "so a fooled crew can still promise too much",
     ])

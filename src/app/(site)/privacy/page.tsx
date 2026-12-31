@@ -3,7 +3,7 @@ import Link from "next/link";
 import { keyLimits } from "@/api/facts";
 import { KEPT } from "@/daily/kept";
 import { guestLimits } from "@/guest/limits";
-import { modelOn } from "@/lib/env";
+import { modelOn, paymentsAre } from "@/lib/env";
 import { product } from "@/lib/product";
 import { contact } from "@/site/contact";
 import { copiedOrders, shownDays } from "@/site/docs";
@@ -41,9 +41,9 @@ export default function Privacy() {
 
       <Part id="store" title="When a shop connects its store">
         <p>
-          No shop has been invited yet, so the site gets no orders or customers
-          from one. Once a shop connects its Shopify store, this holds, also for
-          its customers, who never signed up here.
+          A shop can be invited to connect its Shopify store. This holds once it
+          has, also for its customers, who never signed up here. From any other
+          shop the site copies no orders and no customers.
         </p>
         <p>
           When the shop brings a customer&rsquo;s message here, the site keeps
@@ -384,7 +384,9 @@ export default function Privacy() {
 
       <Part id="plans" title="Plans and payment">
         <p>
-          The plans are a test. Razorpay runs in test mode, and no money moves.
+          {paymentsAre() === "live"
+            ? "Team is paid through Razorpay."
+            : "The plans are a test. Razorpay runs in test mode, and no money moves."}{" "}
           A guest shop cannot change its plan, so Razorpay is told nothing about
           it.
         </p>
@@ -398,8 +400,8 @@ export default function Privacy() {
           IP address, as with any site. Whatever you type there goes to
           Razorpay, and this site keeps none of it. What Razorpay sends to the
           site can hold your email address, your phone number and the last
-          digits of the card. The site does not store or log any of it. Never
-          type a real card.
+          digits of the card. The site does not store or log any of it.
+          {paymentsAre() === "test" && " Never type a real card."}
         </p>
         <p>
           For each subscription the site keeps Razorpay&rsquo;s id for it, its
@@ -414,9 +416,11 @@ export default function Privacy() {
           Razorpay, about a minute later. If Razorpay does not answer, the site
           tries again a few times, and after that every day, and when a visitor
           opens a guest shop an hour or more later. Until that is done, it keeps
-          the subscription&rsquo;s id and whether it is a test. Once payments
-          are real, one that was a test is not cancelled. Nobody is charged for
-          it.
+          the subscription&rsquo;s id and whether it is a test.{" "}
+          {paymentsAre() === "live"
+            ? "One from the time when payments were a test is not cancelled."
+            : "Once payments are real, one that was a test is not cancelled."}{" "}
+          Nobody is charged for it.
         </p>
         <p>
           The site cannot delete what Razorpay itself keeps.{" "}

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { plans } from "@/billing/plans";
-import { modelOn } from "@/lib/env";
+import { modelOn, paymentsAre } from "@/lib/env";
 import { rupees } from "@/lib/format";
 import { product } from "@/lib/product";
 import { contact } from "@/site/contact";
@@ -75,8 +75,9 @@ export default function Terms() {
       <Part title="Paying">
         <p>
           {name} costs {rupees(paise)} a month. You pay each month in rupees,
-          through Razorpay. It is renewed every month until it is ended. For now
-          payments are a test, and no money moves.
+          through Razorpay. It is renewed every month until it is ended.
+          {paymentsAre() === "test" &&
+            " For now payments are a test, and no money moves."}
         </p>
         <p>
           <Link href="/refunds" prefetch={false} className={link}>

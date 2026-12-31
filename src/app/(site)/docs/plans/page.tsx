@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { plans } from "@/billing/plans";
 import { guestLimits } from "@/guest/limits";
-import { modelOn } from "@/lib/env";
+import { modelOn, paymentsAre } from "@/lib/env";
 import { rupees } from "@/lib/format";
 import { product } from "@/lib/product";
 import { signInHours, whoGetsAi } from "@/site/docs";
@@ -16,8 +16,10 @@ export default function Plans() {
       lead={
         <p>
           A plan says how many cases a workspace can have in a month.{" "}
-          {product.name} is in a pilot, by invitation, and its plans are still a
-          test: Razorpay runs in test mode, and no money moves.
+          {product.name} is in a pilot, by invitation
+          {paymentsAre() === "live"
+            ? ". Team is paid each month through Razorpay, and Sandbox is free."
+            : ", and its plans are still a test: Razorpay runs in test mode, and no money moves."}
         </p>
       }
       parts={[
@@ -145,8 +147,10 @@ export default function Plans() {
                 </li>
                 <li>
                   Press <strong>Pay at Razorpay</strong>. Razorpay&rsquo;s own
-                  page opens in a new tab. Pay with the test card that the Plan
-                  page shows. Never type a real one.
+                  page opens in a new tab.{" "}
+                  {paymentsAre() === "live"
+                    ? "You pay for the first month there."
+                    : "Pay with the test card that the Plan page shows. Never type a real one."}
                 </li>
                 <li>
                   Come back to the Plan page. Team begins once Razorpay says
@@ -157,7 +161,10 @@ export default function Plans() {
                 Razorpay then charges for it again each month.{" "}
                 <strong>End Team</strong> stops that. Team stays to the end of
                 the paid month, and after that the plan is {plans.sandbox.name}.
-                Team can be started again.
+                Team can be started again.{" "}
+                <Link href="/refunds" prefetch={false} className={link}>
+                  When you get money back
+                </Link>
               </p>
               <p>
                 If Razorpay cannot take a month&rsquo;s payment, Team stays on

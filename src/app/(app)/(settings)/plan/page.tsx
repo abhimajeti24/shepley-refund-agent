@@ -7,6 +7,7 @@ import { billing } from "@/billing/razorpay";
 import { standing, staysOnSandbox, syncHere } from "@/billing/subscription";
 import { usage } from "@/billing/usage";
 import { withWorkspace } from "@/db/client";
+import { paymentsAre } from "@/lib/env";
 import { storeOf } from "@/shop/store";
 import { Shown } from "./shown";
 
@@ -18,9 +19,12 @@ export default async function PlanPage() {
   return (
     <div className="max-w-2xl">
       <h1 className="text-2xl font-semibold">Plan</h1>
-      <p className="mt-2">
-        This is a test. Razorpay runs in test mode, and no money moves.
-      </p>
+      {/* With real payments, what they are stands before each press. */}
+      {paymentsAre() === "test" && (
+        <p className="mt-2">
+          This is a test. Razorpay runs in test mode, and no money moves.
+        </p>
+      )}
       <Suspense
         // Nothing of one workspace is carried into another.
         key={member.workspaceId}
@@ -62,6 +66,7 @@ async function look(member: Member) {
     used,
     samples,
     now,
+    payments: paymentsAre(),
   } as const;
 }
 

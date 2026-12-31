@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import type { ReactNode } from "react";
 import type { Role } from "@/crew/models";
+import { paymentsAre } from "@/lib/env";
 import { dollars } from "@/lib/format";
 import { product } from "@/lib/product";
 import { demo } from "@/site/demo";
@@ -302,8 +304,17 @@ export default function Results() {
           This counts what the models read and what they wrote, at their public
           prices, and nothing else, such as hosting or your own time. After a
           yes there is nothing to add, because code sends the refund. It is a
-          cost and not a price. The plans have prices, but they are a test and
-          no money moves.
+          cost and not a price.{" "}
+          {paymentsAre() === "live" ? (
+            <>
+              <Link href="/pricing" prefetch={false} className={link}>
+                Pricing
+              </Link>{" "}
+              has the prices of the plans.
+            </>
+          ) : (
+            "The plans have prices, but they are a test and no money moves."
+          )}
         </p>
       </Part>
 

@@ -337,9 +337,8 @@ export default function Api() {
           body: (
             <>
               <p>
-                A shop can be invited to connect its Shopify store. None has
-                been invited yet, and every other shop has the sample customers
-                and orders.{" "}
+                A shop can be invited to connect its Shopify store. Every other
+                shop has the sample customers and orders.{" "}
                 <Link
                   href="/docs/recorded#missing"
                   prefetch={false}

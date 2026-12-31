@@ -203,10 +203,12 @@ export default function CaseStudy() {
 
       <Part title="What is not real">
         <ul className="list-disc space-y-2 pl-5">
+          {/* Not the day of the bill above, which moves with each run. */}
           <li>
-            The shop, its customers and its tickets are made up. No real shop
-            has used {product.name}.
+            The shop, its customers and its tickets are made up. Up to 31
+            December 2026 no real shop had used {product.name}.
           </li>
+          <li>Up to that day payments ran in test mode, and no money moved.</li>
           <li>
             The models&rsquo; part in the sample shop and on the front page is a
             recording of real runs.{" "}
@@ -215,7 +217,6 @@ export default function CaseStudy() {
             </Link>{" "}
             has the whole list.
           </li>
-          <li>Payments run in test mode, and no money moves.</li>
           <li>
             One hand wrote the cases, the policy and the prompts. Nobody outside
             the project has audited it.

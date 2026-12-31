@@ -1,4 +1,5 @@
 import { Wordmark } from "@/components/wordmark";
+import { paymentsAre } from "@/lib/env";
 import { product } from "@/lib/product";
 
 export default function AuthLayout({ children }: LayoutProps<"/">) {
@@ -16,8 +17,8 @@ export default function AuthLayout({ children }: LayoutProps<"/">) {
           </p>
         </div>
         <p className="hidden max-w-md text-sm text-slate lg:block">
-          {product.name} is in a pilot, by invitation. Payments for its plans
-          are a test.
+          {product.name} is in a pilot, by invitation.
+          {paymentsAre() === "test" && " Payments for its plans are a test."}
         </p>
       </div>
       <main className="flex-1 border-t border-line bg-paper px-5 py-10 sm:px-10 lg:flex lg:items-center lg:border-t-0 lg:border-l lg:p-14">

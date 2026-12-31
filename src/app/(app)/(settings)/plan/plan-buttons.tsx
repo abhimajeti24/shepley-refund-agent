@@ -10,7 +10,9 @@ import {
   useState,
   useTransition,
 } from "react";
+import { plans } from "@/billing/plans";
 import { Button, buttonLook } from "@/components/button";
+import { rupees } from "@/lib/format";
 import { NewTab } from "../../answers/answer-form";
 import { ifLost, noReply } from "../../answers/buttons";
 import { AskOnceMore } from "../account/ask-once-more";
@@ -22,6 +24,35 @@ type Came = Awaited<ReturnType<typeof startAction | typeof endAction>>;
 /** A link in a sentence. As high as its row, which makes 44 px. */
 const inLine =
   "-my-2.5 inline-block py-2.5 text-carbon underline underline-offset-4 hover:no-underline";
+/** What whoever pays with real money reads before each press that leads there. */
+function RealPayment() {
+  const price = rupees(plans.team.paise);
+  return (
+    <>
+      <p className="mt-4">
+        {`You pay ${price} for the first month on Razorpay's own page. After that Razorpay charges ${price} again every month, until you end Team.`}
+      </p>
+      <p className="mt-2">
+        You can end Team on this page at any time. It stays to the end of the
+        paid month and is not charged again.
+      </p>
+    </>
+  );
+}
+/** What starting Team agrees to. */
+const Agreed = () => (
+  <p className="mt-2">
+    By starting Team you agree to the{" "}
+    <Link href="/terms" prefetch={false} className={inLine}>
+      Terms
+    </Link>
+    .{" "}
+    <Link href="/refunds" prefetch={false} className={inLine}>
+      Refunds
+    </Link>{" "}
+    says when you get money back.
+  </p>
+);
 /** Why a press changed nothing. For the others the page shows what holds now. */
 const cannot: Partial<Record<Came, ReactNode>> = {
   stale: <SignInAgain what="plan" />,
@@ -50,6 +81,7 @@ export function PlanButtons({
   state,
   change,
   payAt,
+  payments,
   goesOn,
   ending,
   same,
@@ -63,6 +95,8 @@ export function PlanButtons({
   change: Change | null;
   /** Razorpay's page, while it waits for a payment. */
   payAt: string | null;
+  /** The settings say which, and the browser has none of them. */
+  payments: "test" | "live";
   /** Whether Razorpay may have news. */
   goesOn: boolean;
   /** What ending Team does. */
@@ -156,14 +190,21 @@ export function PlanButtons({
     <>
       {payAt && (
         <>
-          <p className="mt-4">
-            Pay with this test card:{" "}
-            <strong className="font-semibold whitespace-nowrap tabular-nums">
-              4718 6091 0820 4366
-            </strong>
-            , any later date and any CVV. Choose Skip OTP, then type any six
-            digits.
-          </p>
+          {payments === "live" ? (
+            <>
+              <RealPayment />
+              <Agreed />
+            </>
+          ) : (
+            <p className="mt-4">
+              Pay with this test card:{" "}
+              <strong className="font-semibold whitespace-nowrap tabular-nums">
+                4718 6091 0820 4366
+              </strong>
+              , any later date and any CVV. Choose Skip OTP, then type any six
+              digits.
+            </p>
+          )}
           <a
             href={payAt}
             target="_blank"
@@ -181,18 +222,12 @@ export function PlanButtons({
       )}
       {change === "start" && (
         <>
-          <p className="mt-4">You pay at Razorpay, with a test card.</p>
-          <p className="mt-2">
-            By starting Team you agree to the{" "}
-            <Link href="/terms" prefetch={false} className={inLine}>
-              Terms
-            </Link>
-            .{" "}
-            <Link href="/refunds" prefetch={false} className={inLine}>
-              Refunds
-            </Link>{" "}
-            says when you get money back.
-          </p>
+          {payments === "live" ? (
+            <RealPayment />
+          ) : (
+            <p className="mt-4">You pay at Razorpay, with a test card.</p>
+          )}
+          <Agreed />
         </>
       )}
       {(canAsk || change === "start" || change === "drop") && (

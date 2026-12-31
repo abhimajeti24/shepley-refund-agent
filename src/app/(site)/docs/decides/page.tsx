@@ -280,12 +280,11 @@ export default function Decides() {
           body: (
             <>
               <p>
-                A shop can be invited to connect its Shopify store. None has
-                been invited yet. Every draft goes to a person there, a plain
-                reply too. Once a person has approved a refund or a
-                cancellation, {product.name} makes it in Shopify. The money goes
-                back to the payment that the order was paid with, and Shopify is
-                told not to write to the customer.
+                A shop can be invited to connect its Shopify store. Every draft
+                goes to a person there, a plain reply too. Once a person has
+                approved a refund or a cancellation, {product.name} makes it in
+                Shopify. The money goes back to the payment that the order was
+                paid with, and Shopify is told not to write to the customer.
               </p>
               <p>
                 Store credit, a replacement and a return label are done by your

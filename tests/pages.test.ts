@@ -58,12 +58,12 @@ test("Pricing says that a case the staff answer counts, and one they take over d
   );
 });
 
-test("Pricing and About say who can connect a store, and that nobody has yet", () => {
+test("Pricing and About say who can connect a store, and what everybody else has", () => {
   expect(pricing).toContain(
-    "A shop can be invited to connect its Shopify store, and none has been yet. Any other workspace comes with a sample shop.",
+    "A shop can be invited to connect its Shopify store. Any other workspace comes with a sample shop.",
   );
   expect(about).toContain(
-    "A shop can be invited to connect its Shopify store. None has been invited yet, and every other workspace has a sample shop with made-up orders.",
+    "A shop can be invited to connect its Shopify store. Every other workspace has a sample shop with made-up orders.",
   );
 });
 
@@ -237,11 +237,13 @@ test("a private question goes by mail, and a security problem to GitHub", () => 
   expect(html(Contact)).toContain(`href="${product.repo}/security"`);
 });
 
-test("Privacy says who runs the site, and that no shop has been invited", () => {
+test("Privacy says who runs the site, and in which shops orders are copied", () => {
   expect(privacy).toContain("Who is behind this");
   expect(privacy).toContain(contact.name);
   expect(html(Privacy)).toContain('href="/contact"');
-  expect(privacy).toContain("No shop has been invited yet");
+  expect(privacy).toContain(
+    "A shop can be invited to connect its Shopify store. This holds once it has, also for its customers, who never signed up here. From any other shop the site copies no orders and no customers.",
+  );
 });
 
 test("the sign-in screens say what is true of a sample shop and of a store", () => {

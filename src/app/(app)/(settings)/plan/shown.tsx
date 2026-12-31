@@ -30,6 +30,7 @@ export function Shown({
   used,
   samples,
   now,
+  payments,
   asked,
 }: {
   /** Whose plan it is. */
@@ -40,6 +41,8 @@ export function Shown({
   /** Whether this workspace has a sample shop. One of a store has none. */
   samples: boolean;
   now: Date;
+  /** Whether whoever pays does so with real money. */
+  payments: "test" | "live";
   /** What came of asking Razorpay. */
   asked: "asking" | "answered" | "silent";
 }) {
@@ -118,6 +121,7 @@ export function Shown({
             state={`${status} ${holds} ${ending}`}
             change={admin ? change : null}
             payAt={admin && status === "created" ? url : null}
+            payments={payments}
             goesOn={url !== null}
             ending={
               change === "end now"

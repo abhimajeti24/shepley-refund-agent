@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { plans } from "@/billing/plans";
-import { modelOn } from "@/lib/env";
+import { modelOn, paymentsAre } from "@/lib/env";
 import { rupees } from "@/lib/format";
 import { product } from "@/lib/product";
 import { whoGetsAi } from "@/site/docs";
@@ -18,10 +18,11 @@ export default function Pricing() {
     <div className="max-w-prose tabular-nums">
       <h1 className="text-3xl font-semibold">Pricing</h1>
       <p className="mt-3 mb-6">
-        {product.name} is in a pilot, by invitation. For now payments are a
-        test, and no money moves. A shop can be invited to connect its Shopify
-        store, and none has been yet. Any other workspace comes with a sample
-        shop.
+        {product.name} is in a pilot, by invitation.{" "}
+        {paymentsAre() === "test" &&
+          "For now payments are a test, and no money moves. "}
+        A shop can be invited to connect its Shopify store. Any other workspace
+        comes with a sample shop.
       </p>
       <Numbers
         head={["Plan", "Price a month", "Cases a month"]}
@@ -34,6 +35,15 @@ export default function Pricing() {
       <p className="mt-3">
         The price is the whole amount. No tax is added to it.
       </p>
+      {paymentsAre() === "live" && (
+        <p className="mt-3">
+          You pay for {plans.team.name} each month through Razorpay, until you
+          end it.{" "}
+          <Link href="/refunds" prefetch={false} className={link}>
+            How to end it, and when you get money back
+          </Link>
+        </p>
+      )}
 
       <Part title="What counts as a case">
         <p>

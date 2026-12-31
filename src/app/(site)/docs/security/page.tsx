@@ -47,8 +47,9 @@ export default function Security() {
           body: (
             <>
               <p>
-                A shop can be invited to connect its Shopify store. No shop has
-                done so yet. These promises hold there too:
+                A shop can be invited to connect its Shopify store. Every other
+                shop has the sample customers and orders. These promises hold in
+                a connected store too:
               </p>
               <List of={storePromises} />
               <p>This is left open:</p>

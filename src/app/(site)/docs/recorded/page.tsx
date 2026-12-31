@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { modelOn } from "@/lib/env";
+import { modelOn, paymentsAre } from "@/lib/env";
 import { product } from "@/lib/product";
 import { triedInStore } from "@/site/docs";
 import { DocsPage, link, metadataOf } from "../parts";
@@ -45,16 +45,19 @@ export default function Recorded() {
                   in the sample shop, and no real money moves.
                 </dd>
               </div>
-              <div>
-                <dt className="font-semibold">In test mode</dt>
-                <dd>
-                  The payment for the Team plan. It is made on Razorpay&rsquo;s
-                  own page with a test card, and no money moves.{" "}
-                  <Link href="/docs/plans" prefetch={false} className={link}>
-                    Plans
-                  </Link>
-                </dd>
-              </div>
+              {paymentsAre() === "test" && (
+                <div>
+                  <dt className="font-semibold">In test mode</dt>
+                  <dd>
+                    The payment for the Team plan. It is made on
+                    Razorpay&rsquo;s own page with a test card, and no money
+                    moves.{" "}
+                    <Link href="/docs/plans" prefetch={false} className={link}>
+                      Plans
+                    </Link>
+                  </dd>
+                </div>
+              )}
               <div>
                 <dt className="font-semibold">Real</dt>
                 <dd>
@@ -64,6 +67,15 @@ export default function Recorded() {
                   open, and after a crash it goes on from where it was. The
                   cases on the front page were worked beforehand.
                 </dd>
+                {paymentsAre() === "live" && (
+                  <dd className="mt-2">
+                    The payment for the Team plan. It is made on
+                    Razorpay&rsquo;s own page.{" "}
+                    <Link href="/docs/plans" prefetch={false} className={link}>
+                      Plans
+                    </Link>
+                  </dd>
+                )}
               </div>
             </dl>
           ),
@@ -82,8 +94,8 @@ export default function Recorded() {
                 >
                   Those tests
                 </a>{" "}
-                are in the repository only. On this site no refund goes to
-                Razorpay.
+                are in the repository only. On this site {product.name} sends no
+                refund to Razorpay.
               </p>
               <p>
                 The{" "}
@@ -117,8 +129,8 @@ export default function Recorded() {
             <ul className="list-disc space-y-3 pl-6 marker:text-slate">
               <li>
                 You cannot connect your own store by yourself. A shop can be
-                invited to connect its Shopify store. None has been invited yet,
-                and every other shop has the sample customers and orders.
+                invited to connect its Shopify store. Every other shop has the
+                sample customers and orders.
               </li>
               <li>
                 {product.name} does nothing alone in a connected store. It

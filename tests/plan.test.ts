@@ -246,6 +246,7 @@ describe("what the page says", () => {
         used,
         samples,
         now: new Date("2026-12-26T12:00:00Z"),
+        payments: "test",
         asked,
       }),
     );

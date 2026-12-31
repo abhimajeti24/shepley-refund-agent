@@ -134,11 +134,15 @@ Not covered: whoever can read the mailbox learns that a case waits, the action a
 
 ## Plans and payment
 
-An admin can move a workspace to the Team plan and back. The payment is made on Razorpay's own page, in its test mode, and no money moves.
+An admin can move a workspace to the Team plan and back. The payment is made on Razorpay's own page. Which key the settings hold decides what it is: with a test key no money moves, and with a live key it is real. Every page that speaks of payments asks the same setting.
 
 | What holds | Where it is checked |
 |---|---|
-| Only test keys are taken. A key that does not begin with `rzp_test_` stops the app when it reads its settings, and is refused once more before Razorpay is asked for anything | `tests/env.test.ts`, `tests/billing-calls.test.ts` |
+| A live key, one that begins with `rzp_live_`, is taken only on the live site, which is a production deployment at Vercel, and only with all four settings of Razorpay. Everywhere else only a key that begins with `rzp_test_` is taken. Any other stops the app when it reads its settings, and is refused once more before Razorpay is asked for anything | `tests/env.test.ts`, `tests/billing-calls.test.ts` |
+| A live key is for the plans alone. The code that refunds at Razorpay, and both scripts that ask it, refuse one | `tests/razorpay-offline.test.ts`, `tests/billing-calls.test.ts` |
+| With a live key, Team that was paid with a test card counts for nothing, and Razorpay is asked nothing about it | `tests/subscription.test.ts`, `tests/billing-webhook.test.ts`, `tests/who.test.ts` |
+| With a live key, the shop that the payment company's reviewers share cannot start Team | `tests/review.test.ts` |
+| With a live key, no page says that payments are a test or shows a test card. Before each press that leads to paying, the Plan page says the price, that it is charged every month, and how to end it | `tests/site-text.test.ts` |
 | Only an admin with a sign-in from the last 24 hours can start or end Team, or is shown the link to pay | `tests/plan.test.ts`, `tests/subscription.test.ts` |
 | Pressing twice, or on two servers at once, makes one subscription | `tests/subscription.test.ts` |
 | To start Team, Shepley sends Razorpay the id of the plan, and nothing about the person or the workspace | `tests/billing-calls.test.ts` |
@@ -184,11 +188,11 @@ Not covered: an event with a wrong signature is neither counted nor logged, so a
 | The runs are ended, and a minute later what they stored at the host is deleted. This too is written down in the transaction, and tried again later if it fails | `tests/flows/leaving.flow.test.ts`, `tests/flows/guest.flow.test.ts` |
 | A subscription that has not ended is cancelled at Razorpay, about a minute later. Its id is written down in that same transaction, and kept until Razorpay says that it has ended | `tests/flows/leaving.flow.test.ts`, `e2e/leaving.spec.ts` |
 
-Not covered: the download needs no recent sign-in, so an admin's stolen session is enough for it. If Razorpay does not answer the first few tries after a deletion, the next one comes with the daily run, or when someone opens a guest shop an hour or more later. Until then the subscription goes on at Razorpay, in test mode. The other people in a workspace are not asked before an admin deletes it, or told. The host keeps ids, names of steps, states and times of runs for up to a year. Runs that began on 25 December 2026 or before are ended, but what they stored goes only with the host's own time, within 66 days. If a workspace stays, the user id of whoever worked in it stays there too when their account is deleted, beside what they did and the mails they were sent. The site's owner can restore the database for up to 6 hours.
+Not covered: the download needs no recent sign-in, so an admin's stolen session is enough for it. If Razorpay does not answer the first few tries after a deletion, the next one comes with the daily run, or when someone opens a guest shop an hour or more later. Until then the subscription goes on at Razorpay, and with a live key it can be charged for another month. The refund page says that such a payment is given back. A live subscription is cancelled only with a live key, so it waits if the settings hold a test key by then. The other people in a workspace are not asked before an admin deletes it, or told. The host keeps ids, names of steps, states and times of runs for up to a year. Runs that began on 25 December 2026 or before are ended, but what they stored goes only with the host's own time, within 66 days. If a workspace stays, the user id of whoever worked in it stays there too when their account is deleted, beside what they did and the mails they were sent. The site's owner can restore the database for up to 6 hours.
 
 ## A connected store
 
-A shop can be invited to connect its Shopify store. None has been invited yet. Reading orders, one refund and one cancellation were tested on 1 January 2027 against a development store of Shopify, with orders that were paid with Shopify's test payment. A real payment was never refunded. What could go wrong there, what stops it and what is left open is in the [threat model](docs/THREAT-MODEL.md).
+A shop can be invited to connect its Shopify store. Reading orders was tested on 29 December 2026 against a development store of Shopify, with orders that were marked as paid by hand. A refund or a cancellation was never tried in a real store. What could go wrong there, what stops it and what is left open is in the [threat model](docs/THREAT-MODEL.md).
 
 | What holds | Where it is checked |
 |---|---|

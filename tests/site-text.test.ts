@@ -1,0 +1,406 @@
+import { globSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { createElement, type ReactNode } from "react";
+import { renderToReadableStream } from "react-dom/server";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import { Desk } from "@/app/(app)/asks/keys";
+import { openAsk } from "@/asks/asks";
+import { plans } from "@/billing/plans";
+import { billing } from "@/billing/razorpay";
+import { withWorkspace } from "@/db/client";
+import { env } from "@/lib/env";
+import { rupees } from "@/lib/format";
+import { seedAnswer } from "../evals/fixture";
+import { lateYes } from "./helpers/answers";
+import { newEmail, person, signIn } from "./helpers/auth";
+import { bareWorkspace, owner } from "./helpers/db";
+import { LIVE_KEY } from "./helpers/live-keys";
+import { shop } from "./helpers/shop";
+
+// Holds every page to the settings. A live key may only go in while this passes:
+// with one, no page says that payments are a test or shows a test card.
+
+const shopify = await vi.hoisted(async () =>
+  (await import("./helpers/shopify")).startShopify(),
+);
+// What Next.js gives a page.
+let asking = new Headers();
+vi.mock("next/headers", () => ({ headers: async () => asking }));
+vi.mock("next/navigation", async (real) => ({
+  ...(await real<object>()),
+  useRouter: () => ({}),
+  usePathname: () => "/plan",
+}));
+
+/** What a page may not say once payments are real, in the words we have used and near ones. */
+const A_TEST =
+  /\btest (cards?|modes?|payments?|keys?)\b|\bno (real )?money (moves|moved|is)\b|\bmoves? no real money\b|\b(is|are|was|were|still|only|just) (still )?a test\b|\breal cards?\b|\bnever type a real\b|\b\d{4} \d{4} \d{4} \d{4}\b/gi;
+/**
+ * What it may not say once a model works. "No model is connected here" is a
+ * sample shop's own answer, and "when no model is connected" holds in both.
+ */
+const NO_MODEL =
+  /(?<!when )no (AI )?model is connected(?! here)|calls no AI model on|switched off|nothing is sent to Anthropic/gi;
+
+/** Why one case came to a person, on the day it did. */
+const ofCase: Record<string, string[]> = {
+  "src/app/(app)/cases/[id]/page.tsx": ["Asked: no model is connected"],
+};
+
+const site = "src/app/(site)";
+const buttons = "src/app/(app)/(settings)/plan/plan-buttons.tsx";
+/** True in both, so they stay: what was tried, and what is never real. By file. */
+const always: Record<string, string[]> = {
+  [`${site}/docs/recorded/page.tsx`]: [
+    "A refund is an entry in the sample shop, and no real money moves.",
+    "The executor is also tested with refunds in Razorpay's test mode.",
+    // On a computer of your own no other key is taken.
+    "a connected Shopify store, and a Team plan paid at Razorpay in test mode.",
+  ],
+  [`${site}/case-study/page.tsx`]: [
+    "and the refunds were tried against Razorpay's test mode too.",
+    "Up to that day payments ran in test mode, and no money moved.",
+  ],
+  [`${site}/privacy/page.tsx`]: [
+    "For each subscription the site keeps Razorpay's id for it, its state, whether it is a test, the end of the paid month and the link to Razorpay's page.",
+    "Until that is done, it keeps the subscription's id and whether it is a test.",
+    // Only said once they are real.
+    "One from the time when payments were a test is not cancelled.",
+  ],
+  // What stops the app or a script, for whoever runs it. On no page.
+  "src/lib/env.ts": ["must be off while payments are a test"],
+  "src/shop/razorpay.ts": ["RAZORPAY_KEY_ID is not a test key"],
+};
+/** Said while payments are a test, and gone once they are real. By file. */
+const inTest: Record<string, string[]> = {
+  "src/app/(app)/(settings)/plan/page.tsx": [
+    "This is a test. Razorpay runs in test mode, and no money moves.",
+  ],
+  [buttons]: [
+    "Pay with this test card:",
+    "4718 6091 0820 4366",
+    "You pay at Razorpay, with a test card.",
+  ],
+  "src/app/(auth)/layout.tsx": ["Payments for its plans are a test."],
+  [`${site}/layout.tsx`]: [
+    "Payments for its plans are a test, and the sample shop is made up.",
+  ],
+  [`${site}/pricing/page.tsx`]: [
+    "For now payments are a test, and no money moves.",
+  ],
+  [`${site}/terms/page.tsx`]: [
+    "For now payments are a test, and no money moves.",
+  ],
+  [`${site}/results/page.tsx`]: [
+    "The plans have prices, but they are a test and no money moves.",
+  ],
+  [`${site}/docs/plans/page.tsx`]: [
+    "and its plans are still a test: Razorpay runs in test mode, and no money moves.",
+    "Pay with the test card that the Plan page shows. Never type a real one.",
+  ],
+  [`${site}/docs/recorded/page.tsx`]: [
+    "In test mode",
+    "It is made on Razorpay's own page with a test card, and no money moves.",
+  ],
+  [`${site}/privacy/page.tsx`]: [
+    "The plans are a test. Razorpay runs in test mode, and no money moves.",
+    "Never type a real card.",
+    "Once payments are real, one that was a test is not cancelled.",
+  ],
+};
+
+const flat = (text: string) =>
+  text
+    .replace(/&#x27;|&rsquo;|\u2019/g, "'")
+    .replaceAll("&amp;", "&")
+    .replace(/\s+/g, " ");
+/** What is left of a text of this file, and may not stand there. */
+const left = (
+  text: string,
+  words: RegExp,
+  ...lists: (string[] | undefined)[]
+) =>
+  lists
+    .flatMap((list) => list ?? [])
+    .reduce((rest, said) => rest.replaceAll(said, ""), text)
+    .match(words) ?? [];
+
+/** Every page there is, and what stands around them. A new one is found by itself. */
+const pages = globSync("src/app/**/page.tsx")
+  .map((file) => file.replaceAll("\\", "/"))
+  .sort();
+const layouts = ["src/app/(auth)/layout.tsx", `${site}/layout.tsx`];
+/** What stands in the address of a page about one thing. */
+const params: Record<string, string> = { number: "10001" };
+
+/** Who looks. Between them they see every page, and the Plan page in its states. */
+const viewers: Record<string, Headers> = {};
+beforeAll(async () => {
+  vi.spyOn(billing, "ready", "get").mockReturnValue(true);
+  const states = new Map<string, string>();
+  vi.spyOn(billing, "read").mockImplementation(async (id) => ({
+    id,
+    status: states.get(id) ?? "",
+    currentEnd: new Date(Date.now() + 20 * 24 * 3_600_000),
+    url: "https://rzp.io/rzp/MadeUp",
+    paise: null,
+  }));
+  /** An admin whose workspace has this subscription, once of the test and once live. */
+  const onPlan = async (status: string) => {
+    const ws = await bareWorkspace();
+    for (const live of [false, true]) {
+      const id = `sub_${crypto.randomUUID().replaceAll("-", "")}`;
+      states.set(id, status);
+      await owner.query(
+        `insert into auth.subscription (id, organization_id, status, current_end, url, live)
+         values ($1, $2, $3, now() + interval '20 days', 'https://rzp.io/rzp/MadeUp', $4)`,
+        [id, ws, status, live],
+      );
+    }
+    return signIn((await person(ws, "admin")).email);
+  };
+
+  const sample = await shop({ state: "waiting" });
+  await withWorkspace(sample, async (tx) => {
+    params.answer = await seedAnswer(tx, lateYes, new Date());
+    params.ask = (
+      await openAsk(tx, {
+        caseId: "case1",
+        proposalId: null,
+        rule: "model_unavailable",
+        question: "No model is connected here, so this one is yours.",
+        found: [],
+        wouldDo: "",
+      })
+    ).id;
+  });
+  const store = await shopify.ready();
+  viewers.nobody = new Headers();
+  viewers["someone without a workspace"] = await signIn(newEmail());
+  viewers["the admin of a sample shop"] = await signIn(
+    (await person(sample, "admin")).email,
+  );
+  viewers["the admin of a store"] = await signIn(
+    (await person(store.workspaceId, "admin")).email,
+  );
+  viewers["a viewer"] = await signIn((await person(sample, "viewer")).email);
+  for (const status of [
+    "created",
+    "authenticated",
+    "active",
+    "pending",
+    "halted",
+  ])
+    viewers[`an admin whose Team is ${status}`] = await onPlan(status);
+  env.REVIEW_LOGIN = "0".repeat(64);
+});
+afterAll(() => {
+  env.REVIEW_LOGIN = undefined;
+  vi.restoreAllMocks();
+  shopify.close();
+});
+
+async function markup(node: ReactNode) {
+  const stream = await renderToReadableStream(
+    createElement(Desk, {} as { children: ReactNode }, node),
+  );
+  await stream.allReady;
+  return (await new Response(stream).text()).replace(/<!--.*?-->/g, "");
+}
+/** As a person reads it. */
+const words = (html: string) =>
+  flat(
+    html
+      .replace(/<(script|style)\b[\s\S]*?<\/\1>/g, " ")
+      .replace(/<[^>]*>/g, " "),
+  ).replace(/ ([.,])/g, "$1");
+const load = async (file: string) =>
+  (await import(/* @vite-ignore */ pathToFileURL(resolve(file)).href)).default;
+
+/** What this page says to whoever looks, or null where it sends them elsewhere. */
+async function read(file: string): Promise<string | null> {
+  const Page = await load(file);
+  const id = file.match(/(ask|answer|case)s\/\[id\]/)?.[1];
+  const props = {
+    params: Promise.resolve({
+      number: params.number,
+      id: id === "case" ? "case1" : params[id ?? ""],
+    }),
+    // The page that a mailed link leads to is only there with a token.
+    searchParams: Promise.resolve({ token: "abc" }),
+  };
+  try {
+    return words(await markup(await Page(props)));
+  } catch (e) {
+    if (/^NEXT_(REDIRECT|HTTP_ERROR_FALLBACK);/.test(String(Object(e).digest)))
+      return null;
+    throw e;
+  }
+}
+const around = async (file: string) =>
+  words(
+    await markup(
+      await (await load(file))({ children: null, params: Promise.resolve({}) }),
+    ),
+  );
+
+type Seen = { file: string; who: string; text: string };
+/** All of the site with these settings, as everybody sees it. */
+async function all(payments: "test" | "live", ai: "off" | "on") {
+  const before = env.RAZORPAY_KEY_ID;
+  env.RAZORPAY_KEY_ID = payments === "live" ? LIVE_KEY : "rzp_test_MadeUp";
+  env.LIVE_MODEL = ai;
+  vi.stubEnv("ANTHROPIC_API_KEY", ai === "on" ? "made-up" : "");
+  vi.stubEnv("ANTHROPIC_BASE_URL", "http://127.0.0.1:9");
+  try {
+    const seen: Seen[] = [];
+    for (const file of layouts)
+      seen.push({ file, who: "all", text: await around(file) });
+    for (const [who, headers] of Object.entries(viewers)) {
+      asking = headers;
+      for (const file of pages) {
+        // The public pages are the same for everybody.
+        if (file.startsWith(site) && who !== "nobody") continue;
+        const text = await read(file);
+        if (text !== null) seen.push({ file, who, text });
+      }
+    }
+    return seen;
+  } finally {
+    env.RAZORPAY_KEY_ID = before;
+    env.LIVE_MODEL = "off";
+    vi.unstubAllEnvs();
+  }
+}
+/** The buttons are a part of the Plan page. */
+const listed = (list: Record<string, string[]>, file: string) =>
+  file.endsWith("/plan/page.tsx")
+    ? [...(list[file] ?? []), ...(list[buttons] ?? [])]
+    : list[file];
+
+describe.each([
+  ["test", "off"],
+  ["test", "on"],
+  ["live", "off"],
+  ["live", "on"],
+] as const)("payments %s, AI %s", (payments, ai) => {
+  let seen: Seen[];
+  beforeAll(async () => {
+    seen = await all(payments, ai);
+  });
+  const of = (path: string) =>
+    seen.filter((s) => s.file.endsWith(path)).map((s) => s.text);
+
+  test("somebody sees every page there is", () => {
+    expect(pages.length).toBeGreaterThan(30);
+    // A new page that nobody here sees needs a viewer or something to be about.
+    expect(pages.filter((file) => !seen.some((s) => s.file === file))).toEqual(
+      [],
+    );
+    for (const { file, who, text } of seen)
+      if (!layouts.includes(file))
+        expect(text.length, `${file} for ${who}`).toBeGreaterThan(40);
+  });
+
+  test("each says what payments are", () => {
+    for (const { file, who, text } of seen)
+      expect(
+        left(
+          text,
+          A_TEST,
+          listed(always, file),
+          payments === "test" ? listed(inTest, file) : [],
+        ),
+        `${file} for ${who}`,
+      ).toEqual([]);
+    // Each sentence of the list is said, or it does not belong there.
+    for (const [file, sentences] of Object.entries(inTest))
+      for (const said of sentences)
+        expect(
+          of(file === buttons ? "/plan/page.tsx" : file).some((text) =>
+            text.includes(said),
+          ),
+          `${file}: ${said}`,
+        ).toBe(payments === "test");
+  });
+
+  test("none says that no model is connected where one is", () => {
+    for (const { file, who, text } of seen)
+      if (ai === "on")
+        expect(
+          left(text, NO_MODEL, ofCase[file]),
+          `${file} for ${who}`,
+        ).toEqual([]);
+    for (const page of ["pricing", "terms", "about", "privacy", "docs/plans"])
+      expect(left(of(`${site}/${page}/page.tsx`)[0], NO_MODEL).length > 0).toBe(
+        ai === "off",
+      );
+  });
+
+  test("before the press the Plan page says what is so", () => {
+    const real = [
+      `You pay ${rupees(plans.team.paise)} for the first month on Razorpay's own page.`,
+      `After that Razorpay charges ${rupees(plans.team.paise)} again every month, until you end Team.`,
+      "You can end Team on this page at any time. It stays to the end of the paid month and is not charged again.",
+      "By starting Team you agree to the Terms. Refunds says when you get money back.",
+    ];
+    const plan = (who: string) =>
+      seen.find((s) => s.file.endsWith("/plan/page.tsx") && s.who === who)
+        ?.text ?? "";
+    // Before Team is started, and again before the link that leads to paying.
+    for (const [who, press] of [
+      ["the admin of a sample shop", "Start Team"],
+      ["an admin whose Team is halted", "Start Team"],
+      ["an admin whose Team is created", "Pay at Razorpay"],
+    ]) {
+      const [before] = plan(who).split(` ${press} `);
+      expect(before).not.toBe(plan(who));
+      for (const said of real)
+        expect(before.includes(said), `${who}: ${said}`).toBe(
+          payments === "live" || (press === "Start Team" && said === real[3]),
+        );
+    }
+    // Nobody else is told how to pay.
+    for (const who of ["a viewer", "an admin whose Team is active"])
+      for (const said of real) expect(plan(who)).not.toContain(said);
+  });
+});
+
+test("what stands in the code and could be shown is in one of the two lists", () => {
+  const files = globSync("src/**/*.{ts,tsx}").map((file) =>
+    file.replaceAll("\\", "/"),
+  );
+  expect(files.length).toBeGreaterThan(150);
+  const texts = new Map(
+    files.map((file) => [
+      file,
+      flat(
+        readFileSync(file, "utf8")
+          .replace(/\/\*[\s\S]*?\*\//g, " ")
+          .replace(/(^|\s)\/\/.*$/gm, " "),
+      ),
+    ]),
+  );
+  for (const [file, text] of texts)
+    expect(left(text, A_TEST, always[file], inTest[file]), file).toEqual([]);
+  for (const list of [always, inTest])
+    for (const [file, sentences] of Object.entries(list))
+      for (const said of sentences)
+        expect(texts.get(file), `${file}: ${said}`).toContain(said);
+});
+
+test("nothing says that no shop was invited or that none has connected a store: that ends with the first", () => {
+  for (const file of [
+    ...globSync("src/{app,site,asks,api,components}/**/*.{ts,tsx}"),
+    "README.md",
+    "SECURITY.md",
+    "docs/THREAT-MODEL.md",
+  ])
+    expect(
+      flat(readFileSync(file, "utf8")).match(
+        /(none|no shop) has (been|done|connected)|and none has been|no real shop has/gi,
+      ),
+      file,
+    ).toBeNull();
+});

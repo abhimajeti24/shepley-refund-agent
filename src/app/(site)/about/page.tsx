@@ -51,9 +51,8 @@ export default function About() {
           .
         </p>
         <p>
-          A shop can be invited to connect its Shopify store. None has been
-          invited yet, and every other workspace has a sample shop with made-up
-          orders.
+          A shop can be invited to connect its Shopify store. Every other
+          workspace has a sample shop with made-up orders.
         </p>
       </Part>
 
