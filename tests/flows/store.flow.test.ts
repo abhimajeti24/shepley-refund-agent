@@ -1004,6 +1004,7 @@ describe.concurrent("a ticket of a real store", () => {
           "$23.33 more was refunded.",
           "1 more of Wool hat was refunded or replaced.",
           WHY,
+          "$23.33 of order 1007 was refunded after the customer wrote.",
         ],
       });
     },

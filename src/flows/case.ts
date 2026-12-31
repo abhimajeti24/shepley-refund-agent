@@ -4,6 +4,7 @@ import {
   count,
   desc,
   eq,
+  gt,
   isNotNull,
   isNull,
   notInArray,
@@ -46,13 +47,14 @@ import {
   decisions,
   executions,
   proposals,
+  shopActions,
   shopOrders,
 } from "@/db/schema";
 import { gate, movesMoney, UNREAD, warning } from "@/gate/gate";
 import { moneyInText } from "@/lib/format";
 import { logError, logKind } from "@/lib/log";
 import { recordUses } from "@/memory/answers";
-import type { CaseState } from "@/shop/actions";
+import { type CaseState, countedOnce } from "@/shop/actions";
 import { doneByHand } from "@/shop/by-hand";
 import { oneLine } from "@/shop/clause";
 import { execute } from "@/shop/executor";
@@ -733,25 +735,53 @@ async function sentFirst(
 /**
  * What of an order was refunded before, for the person who is asked about giving
  * more: the crew can have read it before that, and then nothing else says so.
- * Nothing where a change that is told already covers all of it.
+ * What came after the message stands apart, as it can be what the customer asked
+ * for. The rest is left out where a change that is told already covers all of it.
  */
 async function refundedBefore(
   tx: Tx,
+  caseId: string,
   orderNumber: number,
   store: Store,
   told: string[],
 ): Promise<string[]> {
   const [order] = await tx
-    .select({ cents: shopOrders.refundedCents })
+    .select({ id: shopOrders.id, cents: shopOrders.refundedCents })
     .from(shopOrders)
     .where(eq(shopOrders.number, orderNumber));
-  if (!order?.cents) return [];
-  const amount = moneyInText(order.cents, currencyIn(store));
-  const change = moreRefunded(amount);
-  return told.includes(change) ||
-    told.includes(`order ${orderNumber}: ${change}`)
-    ? []
-    : [`${amount} of order ${orderNumber} was refunded before.`];
+  if (!order) return [];
+  const later = await tx
+    .select({ id: shopActions.id, cents: shopActions.amountCents })
+    .from(shopActions)
+    .innerJoin(cases, eq(cases.id, caseId))
+    .where(
+      and(
+        eq(shopActions.orderId, order.id),
+        eq(shopActions.kind, "refund"),
+        gt(shopActions.createdAt, cases.createdAt),
+        countedOnce,
+      ),
+    );
+  const sum = (rows: typeof later) =>
+    rows.reduce((n, r) => n + (r.cents ?? 0), 0);
+  const after = sum(later);
+  // One that only a person saw is not in the total that Shopify gives.
+  const before =
+    order.cents - sum(later.filter((r) => !r.id.startsWith("act_")));
+  const text = (cents: number) => moneyInText(cents, currencyIn(store));
+  const change = moreRefunded(text(order.cents));
+  const covered =
+    told.includes(change) || told.includes(`order ${orderNumber}: ${change}`);
+  return [
+    ...(after > 0
+      ? [
+          `${text(after)} of order ${orderNumber} was refunded after the customer wrote.`,
+        ]
+      : []),
+    ...(before > 0 && !covered
+      ? [`${text(before)} of order ${orderNumber} was refunded before.`]
+      : []),
+  ];
 }
 
 /**
@@ -798,7 +828,7 @@ async function openAskStep(
             for (const other of await sentElsewhere(tx, caseId, [p.number]))
               if (!other.open) said.push(other.says);
           if (p?.number && movesMoney(p.action))
-            before = await refundedBefore(tx, p.number, store, [
+            before = await refundedBefore(tx, caseId, p.number, store, [
               ...said,
               ...question.found,
             ]);

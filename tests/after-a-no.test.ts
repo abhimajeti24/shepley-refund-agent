@@ -23,7 +23,8 @@ import { shop as sampleShop } from "./helpers/shop";
 import { amount, inRupees, orderAtShopify, plain } from "./helpers/shopify";
 
 // What the crew hears after a person's no, when staff changed the order in
-// Shopify while the person thought.
+// Shopify while the person thought. And what it and the person are told of what
+// was given back after the customer wrote.
 
 const model = vi.hoisted(() => ({ client: null as ModelClient | null }));
 vi.mock("@/agent/who", async (real) => ({
@@ -824,4 +825,58 @@ test("a person reads what changed in lines of its own, however long the reason w
     `person: ${content}`.slice(0, 500),
     ...ONE_HAT.map((line) => `order 1007: ${line}`),
   ]);
+});
+
+describe("what was given back after the customer wrote", () => {
+  const AFTER = "$23.33 of order 1007 was refunded after the customer wrote.";
+  /** The last refund on it went out then, by Shopify's clock. */
+  const at = (order: Store["order"], when = new Date()) => {
+    const last = order.refunds.at(-1);
+    if (!last) throw new Error("nothing was refunded");
+    last.processedAt = when.toISOString();
+  };
+  /** Staff refund a hat now, which is after the message. */
+  const hatNow = (order: Store["order"], total = "23.33") => {
+    byStaff(order, total);
+    at(order);
+  };
+
+  test("beside a change that is told and covers it, the person still reads that it came after the message", async () => {
+    const s = await store(plain());
+    asked(...crew(refundHat), ...drafts(refundHat));
+    const last = await until(
+      s,
+      no(s, "One.", () => hatNow(s.order)),
+    );
+    expect(last.found).toEqual([
+      orderChanged,
+      ...ONE_HAT,
+      "You said no to this before.",
+      AFTER,
+    ]);
+  });
+
+  test("a refund that only a person saw in Shopify is told, once, and leaves what was before as it is", async () => {
+    const s = await store(plain());
+    total(s, "10.00");
+    s.order.refunds.push(refundAtShopify(950, "10.00") as never);
+    await s.copy();
+    const done = (id: string, kind: string, sameAs: string | null) =>
+      owner.query(
+        `insert into shop_actions (workspace_id, id, order_id, kind, amount_cents, lines, same_as)
+         select workspace_id, $2, id, $3, 2333, '[]', $4 from shop_orders where workspace_id = $1`,
+        [s.workspaceId, id, kind, sameAs],
+      );
+    await done("act_seen", "refund", null);
+    // Shopify has this one too, so its own row counts.
+    await done("act_both", "refund", "950");
+    // And this is no refund.
+    await done("act_credit", "store_credit", null);
+    asked(...crew(refundHat));
+    const ask = await until(s);
+    expect(ask.found.slice(-2)).toEqual([
+      AFTER,
+      "$10.00 of order 1007 was refunded before.",
+    ]);
+  });
 });
