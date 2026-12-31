@@ -23,6 +23,7 @@ import { saveProposal } from "@/shop/actions";
 import { execute } from "@/shop/executor";
 import { past } from "./helpers/cases";
 import { owner } from "./helpers/db";
+import { liveKeys } from "./helpers/live-keys";
 import { shop } from "./helpers/shop";
 
 // No workflow runs here: a start gives a run id and nothing else happens.
@@ -552,6 +553,14 @@ describe("the cases of a plan", () => {
     expect(await failed(await post(key))).toEqual(planFull(50, ""));
     vi.spyOn(billing, "ready", "get").mockReturnValue(true);
     await past(ws, 1, { done: now });
+    expect(await failed(await post(key))).toEqual(planFull(50, ""));
+  });
+
+  test("once payments are real no sample shop is sent to a larger plan", async () => {
+    const { ws, key } = await keyed();
+    await past(ws, 50, { done: now });
+    expect(await failed(await post(key))).toEqual(planFull(50));
+    liveKeys();
     expect(await failed(await post(key))).toEqual(planFull(50, ""));
   });
 

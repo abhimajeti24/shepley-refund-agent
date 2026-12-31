@@ -1,10 +1,10 @@
 import Link from "next/link";
-import { plans } from "@/billing/plans";
+import { plans, teamIsFor } from "@/billing/plans";
 import { guestLimits } from "@/guest/limits";
 import { modelOn, paymentsAre } from "@/lib/env";
 import { rupees } from "@/lib/format";
 import { product } from "@/lib/product";
-import { signInHours, whoGetsAi } from "@/site/docs";
+import { aiLimit, signInHours, whoGetsAi } from "@/site/docs";
 import { DocsPage, link, metadataOf, Name, Numbers } from "../parts";
 
 export const metadata = metadataOf("/docs/plans");
@@ -61,10 +61,8 @@ export default function Plans() {
                 {whoGetsAi} In any other shop a person gets it.
               </p>
               <p>
-                What the models cost has a limit each month, one for each shop
-                and one for all shops together. Once one of them is reached,
-                tickets go to the shop&rsquo;s staff. From the next month on a
-                model works new ones again. A month begins at midnight UTC.
+                {aiLimit} From the next month on a model works new ones again. A
+                month begins at midnight UTC.
               </p>
               <p>
                 <Link href="/privacy#ai" prefetch={false} className={link}>
@@ -136,6 +134,12 @@ export default function Plans() {
           title: "Start or end Team",
           body: (
             <>
+              {paymentsAre() === "live" && (
+                <p>
+                  {teamIsFor} If the store is disconnected later, Team goes on
+                  and is charged until you end it.
+                </p>
+              )}
               <p>
                 Only an admin can change the plan, with a sign-in from the last{" "}
                 {signInHours} hours. A guest cannot, and an account on this site

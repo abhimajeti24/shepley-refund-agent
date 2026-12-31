@@ -1,7 +1,8 @@
-import { plans } from "@/billing/plans";
+import { plans, teamIsFor } from "@/billing/plans";
 import type { Standing } from "@/billing/subscription";
 import { month, type usage, whenFull } from "@/billing/usage";
 import { day, moment, rupees } from "@/lib/format";
+import { aiLimit, whoGetsAi } from "@/site/docs";
 import { sheet } from "../../asks/screen";
 import { note } from "../setting";
 import { SignInAgain } from "../sign-in-again";
@@ -29,8 +30,10 @@ export function Shown({
   standing,
   used,
   samples,
+  noStore,
   now,
   payments,
+  model,
   asked,
 }: {
   /** Whose plan it is. */
@@ -40,18 +43,24 @@ export function Shown({
   used: Awaited<ReturnType<typeof usage>>;
   /** Whether this workspace has a sample shop. One of a store has none. */
   samples: boolean;
+  /** Whether Team is not for this shop, as its store is not connected. */
+  noStore: boolean;
   now: Date;
   /** Whether whoever pays does so with real money. */
   payments: "test" | "live";
+  /** Whether a model works tickets on this copy, for whom it may. */
+  model: boolean;
   /** What came of asking Razorpay. */
   asked: "asking" | "answered" | "silent";
 }) {
   const { plan, holds, status, url, ending } = standing;
   const { name, cases } = plans[holds];
   const total = used.closed + used.open;
-  const change = asked === "asking" ? null : toChange(standing);
+  const change = asked === "asking" ? null : toChange(standing, noStore);
   const admin = who === "admin";
   const silent = asked === "silent";
+  /** Whoever could have Team here, and has no other sentence that says why not. */
+  const could = ["admin", "stale", "member"].includes(who);
   /** The paid month has ended, and Razorpay has not said what came after. */
   const over =
     status === "active" && standing.until !== null && standing.until < now;
@@ -73,7 +82,9 @@ export function Shown({
           value={Math.min(total, cases)}
           className="gauge mt-2 block h-3 w-full"
         />
-        {total >= cases && <p className="mt-3">{whenFull(holds, now, used)}</p>}
+        {total >= cases && (
+          <p className="mt-3">{whenFull(holds, now, used, !noStore)}</p>
+        )}
         <p className="mt-3 text-slate">
           A case counts when it closes without a person taking it over.{" "}
           {samples && "Samples don't count. "}Cases open now count too, whenever
@@ -104,24 +115,32 @@ export function Shown({
                 </p>
               )}
               {inWords(standing, over, silent)}
+              {noStore && could && <p className="mt-2">{teamIsFor}</p>}
             </>
           )}
         </output>
-        {who !== "admin" && who !== "stale" && (
-          <p className={`mt-4 py-3 ${note}`}>{barred[who]}</p>
+        {who in barred && (
+          <p className={`mt-4 py-3 ${note}`}>
+            {barred[who as keyof typeof barred]}
+          </p>
         )}
         {who === "stale" && change && (
           <div className={`mt-4 py-1 ${note}`}>
             <SignInAgain what="plan" />
           </div>
         )}
-        {asked !== "asking" && ["admin", "stale", "member"].includes(who) && (
+        {asked !== "asking" && could && (
           <PlanButtons
             workspace={workspace}
             state={`${status} ${holds} ${ending}`}
             change={admin ? change : null}
-            payAt={admin && status === "created" ? url : null}
+            payAt={admin && status === "created" && !noStore ? url : null}
             payments={payments}
+            ai={
+              model
+                ? `${whoGetsAi} ${aiLimit}`
+                : "No AI model is connected on this site yet, so for now a person of your shop works on every ticket."
+            }
             goesOn={url !== null}
             ending={
               change === "end now"
@@ -154,10 +173,10 @@ export type Change =
   /** No month is paid. */
   | "end now";
 
-function toChange(s: Standing): Change | null {
+function toChange(s: Standing, noStore: boolean): Change | null {
   // Nobody knows what there is to end, and nothing starts beside it.
   if (s.plan !== s.holds) return null;
-  if (!s.url) return "start";
+  if (!s.url) return noStore ? null : "start";
   switch (s.status) {
     case "active":
       return s.endingKnown ? null : s.ending ? "end again" : "end";
@@ -165,7 +184,8 @@ function toChange(s: Standing): Change | null {
       return "end now";
     case "halted":
     case "paused":
-      return "start";
+      // A new start would have ended it at Razorpay.
+      return noStore ? "drop" : "start";
     default:
       return "drop";
   }

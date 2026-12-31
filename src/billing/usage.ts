@@ -83,17 +83,21 @@ export async function usage(
  * What to say when nothing more fits this plan in the month of `now`. Open cases
  * take their places into the next month, so where they fill the plan alone its
  * first day promises nothing. Closing them frees none before that. A larger plan
- * is named only where it takes one more now, and can be had on this copy.
+ * is named only where it takes one more now, and this shop can have it.
  */
 export function whenFull(
   plan: PlanName,
   now: Date,
   { closed, open }: { closed: number; open: number },
+  /** Whether Team is for this shop. */
+  teamToHave: boolean,
 ): string {
   const { cases: most } = plans[plan];
   const { to, name } = month(now);
   const larger =
-    billing.ready && Object.values(plans).some((p) => p.cases > closed + open);
+    teamToHave &&
+    billing.ready &&
+    Object.values(plans).some((p) => p.cases > closed + open);
   const day = `from 1 ${nameOf.format(to)} (UTC)`;
   return open < most
     ? `This workspace has used the ${most} cases of its plan for ${name}. New tickets are taken again ${day}${larger ? ", or on a larger plan" : ""}.`

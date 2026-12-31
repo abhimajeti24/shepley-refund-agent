@@ -16,3 +16,23 @@ export async function bareWorkspace(): Promise<string> {
   );
   return id;
 }
+
+/** Gives the workspace the row of a store in this state, or puts it into it. */
+export async function storeIn(
+  workspaceId: string,
+  state: "new" | "connected" | "lost" | "removed" = "connected",
+) {
+  await owner.query(
+    `insert into stores (workspace_id, address, connected_at, lost_at, removed_at)
+     values ($1, $2, $3, $4, $5)
+     on conflict (workspace_id) do update set connected_at = excluded.connected_at,
+       lost_at = excluded.lost_at, removed_at = excluded.removed_at`,
+    [
+      workspaceId,
+      `example-store-${randomUUID()}.myshopify.com`,
+      state === "new" ? null : new Date(),
+      state === "lost" ? new Date() : null,
+      state === "removed" ? new Date() : null,
+    ],
+  );
+}

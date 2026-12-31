@@ -75,6 +75,9 @@ export const triedInStore =
 /** Who is worked by a model where one can be asked, as src/agent/who.ts decides it. */
 export const whoGetsAi =
   "A model works a ticket only in a shop that has connected its store and is on the Team plan.";
+/** What holds the models back, as src/agent/cost.ts has it. */
+export const aiLimit =
+  "What the models cost has a limit each month, one for each shop and one for all shops together. Once one of them is reached, tickets go to the shop’s staff.";
 /** How many of a customer's orders are copied, and from how many days Shopify shows them. */
 export const copiedOrders = 20;
 export const shownDays = 60;

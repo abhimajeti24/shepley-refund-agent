@@ -4,10 +4,15 @@ import type { Member } from "@/auth/guard";
 import { pageMember, signedInLately } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { billing } from "@/billing/razorpay";
-import { standing, staysOnSandbox, syncHere } from "@/billing/subscription";
+import {
+  noStoreForTeam,
+  standing,
+  staysOnSandbox,
+  syncHere,
+} from "@/billing/subscription";
 import { usage } from "@/billing/usage";
 import { withWorkspace } from "@/db/client";
-import { paymentsAre } from "@/lib/env";
+import { modelOn, paymentsAre } from "@/lib/env";
 import { storeOf } from "@/shop/store";
 import { Shown } from "./shown";
 
@@ -40,11 +45,11 @@ export default async function PlanPage() {
 async function look(member: Member) {
   const now = new Date();
   const { workspaceId } = member;
-  const [plan, { used, samples }, fresh] = await Promise.all([
+  const [plan, { used, store }, fresh] = await Promise.all([
     standing(workspaceId, now),
     withWorkspace(workspaceId, async (tx) => ({
       used: await usage(tx, now),
-      samples: (await storeOf(tx)) === null,
+      store: await storeOf(tx),
     })),
     signedInLately(),
   ]);
@@ -64,9 +69,11 @@ async function look(member: Member) {
     who,
     standing: plan,
     used,
-    samples,
+    samples: store === null,
+    noStore: noStoreForTeam(store),
     now,
     payments: paymentsAre(),
+    model: modelOn(),
   } as const;
 }
 

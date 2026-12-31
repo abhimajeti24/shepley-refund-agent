@@ -2,10 +2,11 @@ import { and, desc, eq, notInArray, sql } from "drizzle-orm";
 import type { Member } from "@/auth/guard";
 import { hasRole } from "@/auth/roles";
 import { subscription } from "@/db/auth-schema";
-import { authDb, authTransaction } from "@/db/client";
+import { authDb, authTransaction, withWorkspace } from "@/db/client";
 import { paymentsAre } from "@/lib/env";
 import { dropData, logError } from "@/lib/log";
 import { REVIEW } from "@/review/id";
+import { type Store, storeOf } from "@/shop/store";
 import { type PlanName, plans } from "./plans";
 import { BillingDown, billing, ENDED, Refused, type Remote } from "./razorpay";
 
@@ -275,15 +276,26 @@ function alone<T>(
 export const staysOnSandbox = (workspaceId: string) =>
   workspaceId === REVIEW && paymentsAre() === "live";
 
+/**
+ * Whether Team is not for this shop: once payments are real it is only for one
+ * whose store is connected. What it has it keeps, and can end.
+ */
+export const noStoreForTeam = (store: Store | null) =>
+  paymentsAre() === "live" && store?.state !== "connected";
+
 /** Gives the link to pay at. One that is not paid yet gives its own again. */
 export async function subscribe(
   member: Member,
-): Promise<{ url: string } | "forbidden" | "guest" | "already" | "down"> {
+): Promise<
+  { url: string } | "forbidden" | "guest" | "no_store" | "already" | "down"
+> {
   if (!hasRole(member.role, "admin")) return "forbidden";
   if (member.guest) return "guest";
   const { workspaceId } = member;
   if (staysOnSandbox(workspaceId)) return "forbidden";
   return alone("starting a plan", workspaceId, async () => {
+    if (noStoreForTeam(await withWorkspace(workspaceId, storeOf)))
+      return "no_store";
     const row = await current(workspaceId);
     if (row?.status === "created") return { url: row.url };
     if (row) {

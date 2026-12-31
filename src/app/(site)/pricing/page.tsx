@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { plans } from "@/billing/plans";
+import { plans, teamIsFor } from "@/billing/plans";
 import { modelOn, paymentsAre } from "@/lib/env";
 import { rupees } from "@/lib/format";
 import { product } from "@/lib/product";
-import { whoGetsAi } from "@/site/docs";
+import { aiLimit, whoGetsAi } from "@/site/docs";
 import { Numbers } from "../docs/parts";
 import { link, Part } from "../part";
 
@@ -37,8 +37,8 @@ export default function Pricing() {
       </p>
       {paymentsAre() === "live" && (
         <p className="mt-3">
-          You pay for {plans.team.name} each month through Razorpay, until you
-          end it.{" "}
+          {teamIsFor} You pay for it each month through Razorpay, until you end
+          it.{" "}
           <Link href="/refunds" prefetch={false} className={link}>
             How to end it, and when you get money back
           </Link>
@@ -64,8 +64,16 @@ export default function Pricing() {
         <p>
           A ticket then goes to the shop&rsquo;s own staff.{" "}
           {modelOn()
-            ? whoGetsAi
-            : "No AI model is connected on this site yet, so for now every ticket you send goes to them."}{" "}
+            ? `${whoGetsAi} ${aiLimit} `
+            : "No AI model is connected on this site yet, so for now every ticket you send goes to them. "}
+          {modelOn() && (
+            <>
+              <Link href="/docs/plans#ai" prefetch={false} className={link}>
+                AI for a connected shop
+              </Link>
+              .{" "}
+            </>
+          )}
           <Link href="/docs/recorded" prefetch={false} className={link}>
             What is real and what is recorded
           </Link>

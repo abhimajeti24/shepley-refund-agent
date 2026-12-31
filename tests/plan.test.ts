@@ -8,8 +8,9 @@ import { Shown, type Who } from "@/app/(app)/(settings)/plan/shown";
 import type { Role } from "@/auth/roles";
 import { BillingDown, billing } from "@/billing/razorpay";
 import type { Standing } from "@/billing/subscription";
+import { aiLimit, whoGetsAi } from "@/site/docs";
 import { person, signIn } from "./helpers/auth";
-import { bareWorkspace, owner } from "./helpers/db";
+import { bareWorkspace, owner, storeIn } from "./helpers/db";
 import { liveKeys } from "./helpers/live-keys";
 
 // What Next.js gives a page and an action.
@@ -144,6 +145,7 @@ describe("the page", () => {
     return (await new Response(stream).text()).replaceAll("<!-- -->", "");
   };
   const START = "Start Team";
+  const NO_STORE = "Team is for a shop with a connected Shopify store.";
 
   test("asks only about one that goes on", async () => {
     const calls = razorpay("active");
@@ -160,6 +162,7 @@ describe("the page", () => {
   test("once payments are real, Team from a test card is Sandbox, and it can be started", async () => {
     const calls = razorpay("active");
     const { ws } = await signedIn();
+    await storeIn(ws);
     await has(ws, "active");
     expect(await open()).toContain("Current plan: Team");
     expect(calls.splice(0)).toEqual(["read"]);
@@ -170,6 +173,35 @@ describe("the page", () => {
     expect(html).toContain(START);
     expect(html).not.toContain(link);
     expect(calls).toEqual([]);
+  });
+
+  test("once payments are real, only a connected store starts Team or gets the link to pay", async () => {
+    const calls = razorpay();
+    const { ws } = await signedIn();
+    expect(await open()).not.toContain(NO_STORE);
+    liveKeys();
+    // A sample shop, then a store in each of its states.
+    for (const state of [null, "new", "lost", "removed"] as const) {
+      if (state) await storeIn(ws, state);
+      const html = await open();
+      expect(html).toContain(NO_STORE);
+      expect(html).not.toContain("<button");
+      expect(await startAction(ws)).toBe("no_store");
+    }
+    expect(calls).toEqual([]);
+    await storeIn(ws);
+    expect(await open()).toContain(START);
+    expect(await startAction(ws)).toBe("ok");
+    const paying = await open();
+    expect(paying).toContain(link);
+    expect(paying).not.toContain(NO_STORE);
+    // Its page lost the store meanwhile.
+    await storeIn(ws, "lost");
+    const lost = await open();
+    expect(lost).toContain(NO_STORE);
+    expect(lost).not.toContain(link);
+    expect(lost).toContain("Stay on Sandbox");
+    expect(await endAction(ws)).toBe("ok");
   });
 
   test("on a copy that has no keys, nothing is asked and nothing can be pressed", async () => {
@@ -236,6 +268,9 @@ describe("what the page says", () => {
       asked = "answered" as "asking" | "answered" | "silent",
       used = { closed: 9, open: 3 },
       samples = true,
+      noStore = false,
+      payments = "test" as "test" | "live",
+      model = false,
     } = {},
   ) => {
     const html = renderToStaticMarkup(
@@ -245,8 +280,10 @@ describe("what the page says", () => {
         standing,
         used,
         samples,
+        noStore,
         now: new Date("2026-12-26T12:00:00Z"),
-        payments: "test",
+        payments,
+        model,
         asked,
       }),
     );
@@ -381,6 +418,70 @@ describe("what the page says", () => {
     // Nobody pays for one that is not waiting for it.
     expect(render(other("halted")).html).not.toContain(link);
     expect(render(other("authenticated")).html).not.toContain(link);
+  });
+
+  const teamIsFor = "Team is for a shop with a connected Shopify store.";
+  test.each([
+    ["none", none, []],
+    ["not paid", other("created"), ["Ask again", "Stay on Sandbox"]],
+    // Start Team would have put an end to it, and is not there now.
+    ["given up", other("halted"), ["Ask again", "Stay on Sandbox"]],
+    ["on", team(), ["End Team"]],
+    ["not paid this month", team({ status: "pending" }), ["End Team"]],
+    [
+      "ending, not confirmed",
+      team({ ending: true }),
+      ["Ask again to end Team"],
+    ],
+    ["ending", team({ ending: true, endingKnown: true }), []],
+  ])("a shop that Team is not for: %s", (_, standing, buttons) => {
+    const page = render(standing, { payments: "live", noStore: true });
+    expect(page.said).toContain(teamIsFor);
+    expect(page.buttons).toEqual(buttons);
+    expect(page.html).not.toContain(link);
+    expect(page.text).not.toContain("on Razorpay's own page");
+    for (const who of ["stale", "member"] as const) {
+      const theirs = render(standing, { payments: "live", noStore: true, who });
+      expect(theirs.said).toContain(teamIsFor);
+      // Signing in again would give them nothing to press.
+      expect(theirs.text.includes("To change the plan, sign in again.")).toBe(
+        who === "stale" && buttons.length > 0,
+      );
+    }
+    // These have a sentence of their own.
+    for (const who of ["guest", "reviewer", "off"] as const)
+      expect(
+        render(standing, { payments: "live", noStore: true, who }).text,
+      ).not.toContain(teamIsFor);
+  });
+
+  test("whom Team is not for is not sent to a larger plan", () => {
+    const used = { closed: 50, open: 0 };
+    expect(render(none, { used }).text).toContain("or on a larger plan");
+    expect(render(none, { used, noStore: true }).text).not.toContain(
+      "larger plan",
+    );
+  });
+
+  test.each([
+    ["Start Team", none],
+    ["Pay at Razorpay", other("created")],
+  ])("before %s with real money: who works the tickets", (press, standing) => {
+    const before = (model: boolean, payments: "test" | "live") => {
+      const { text } = render(standing, { payments, model });
+      expect(text).toContain(` ${press}`);
+      return text.split(` ${press}`)[0];
+    };
+    const off =
+      "No AI model is connected on this site yet, so for now a person of your shop works on every ticket.";
+    const on = `${whoGetsAi} ${aiLimit}`;
+    expect(before(false, "live")).toContain(off);
+    expect(before(false, "live")).not.toContain(on);
+    expect(before(true, "live")).toContain(on);
+    expect(before(true, "live")).not.toContain(off);
+    for (const model of [true, false])
+      for (const said of [off, on])
+        expect(before(model, "test")).not.toContain(said);
   });
 
   test("what ending does", () => {

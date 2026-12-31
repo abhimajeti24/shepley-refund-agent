@@ -24,8 +24,11 @@ type Came = Awaited<ReturnType<typeof startAction | typeof endAction>>;
 /** A link in a sentence. As high as its row, which makes 44 px. */
 const inLine =
   "-my-2.5 inline-block py-2.5 text-carbon underline underline-offset-4 hover:no-underline";
-/** What whoever pays with real money reads before each press that leads there. */
-function RealPayment() {
+/**
+ * What whoever pays with real money reads before each press that leads there.
+ * `ai` is who works the tickets that are paid for.
+ */
+function RealPayment({ ai }: { ai: string }) {
   const price = rupees(plans.team.paise);
   return (
     <>
@@ -36,6 +39,7 @@ function RealPayment() {
         You can end Team on this page at any time. It stays to the end of the
         paid month and is not charged again.
       </p>
+      <p className="mt-2">{ai}</p>
     </>
   );
 }
@@ -82,6 +86,7 @@ export function PlanButtons({
   change,
   payAt,
   payments,
+  ai,
   goesOn,
   ending,
   same,
@@ -97,6 +102,8 @@ export function PlanButtons({
   payAt: string | null;
   /** The settings say which, and the browser has none of them. */
   payments: "test" | "live";
+  /** Whether a model works the tickets, in words. */
+  ai: string;
   /** Whether Razorpay may have news. */
   goesOn: boolean;
   /** What ending Team does. */
@@ -175,7 +182,7 @@ export function PlanButtons({
         const came = await action(workspace).catch(ifLost("lost" as const));
         // Told together with the state it left.
         start(() => {
-          if (["ok", "already", "none", "down"].includes(came)) {
+          if (["ok", "already", "no_store", "none", "down"].includes(came)) {
             last.current = Date.now();
             router.refresh();
           }
@@ -192,7 +199,7 @@ export function PlanButtons({
         <>
           {payments === "live" ? (
             <>
-              <RealPayment />
+              <RealPayment ai={ai} />
               <Agreed />
             </>
           ) : (
@@ -223,7 +230,7 @@ export function PlanButtons({
       {change === "start" && (
         <>
           {payments === "live" ? (
-            <RealPayment />
+            <RealPayment ai={ai} />
           ) : (
             <p className="mt-4">You pay at Razorpay, with a test card.</p>
           )}

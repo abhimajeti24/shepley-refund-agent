@@ -43,8 +43,9 @@ export default function Terms() {
         </p>
         <p>
           When no AI is available, a ticket goes to the shop&rsquo;s own staff.{" "}
-          {!modelOn() &&
-            "No AI model is connected on this site yet, so for now every ticket you send goes to them. "}
+          {modelOn()
+            ? "What the models cost has a limit each month, for each shop and for all shops together, and once one of them is reached, tickets go to that staff too. "
+            : "No AI model is connected on this site yet, so for now every ticket you send goes to them. "}
           <Link href="/docs/recorded" prefetch={false} className={link}>
             What is real and what is recorded
           </Link>

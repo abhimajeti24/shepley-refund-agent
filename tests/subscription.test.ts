@@ -17,7 +17,7 @@ import {
 import { authDb } from "@/db/client";
 import { leave } from "@/leaving/close";
 import { person } from "./helpers/auth";
-import { bareWorkspace, owner } from "./helpers/db";
+import { bareWorkspace, owner, storeIn } from "./helpers/db";
 import { liveKeys } from "./helpers/live-keys";
 
 const HOUR = 3_600_000;
@@ -498,12 +498,13 @@ describe("starting Team", () => {
 });
 
 describe("once payments are real", () => {
-  /** An admin whose workspace got Team with a test card. */
+  /** An admin of a connected store whose workspace got Team with a test card. */
   const tester = async (
     status = "active",
     more: Parameters<typeof has>[2] = { end: nextMonth() },
   ) => {
     const who = await someone();
+    await storeIn(who.workspaceId);
     const id = await has(who.workspaceId, status, more);
     const [before] = await rows(who.workspaceId);
     return { who, id, before };
@@ -586,6 +587,77 @@ describe("once payments are real", () => {
     liveKeys();
     expect(await subscribe(who)).toEqual({ url: expect.any(String) });
     expect(razorpay.calls).toEqual(["create"]);
+  });
+
+  const NO_STORE = [
+    ["a sample shop", null],
+    ["a store that was never connected", "new"],
+    ["a store whose access was lost", "lost"],
+    ["a store that was removed", "removed"],
+  ] as const;
+  const live = async (ws: string, status: string) => {
+    const id = await has(ws, status, {
+      end: status === "active" ? nextMonth() : null,
+    });
+    await owner.query(
+      "update auth.subscription set live = true where id = $1",
+      [id],
+    );
+    return id;
+  };
+
+  test.each(
+    NO_STORE,
+  )("%s starts none, takes up none, and Razorpay is asked nothing", async (_, state) => {
+    for (const status of [null, "created", "halted", "paused"]) {
+      const who = await someone();
+      if (state) await storeIn(who.workspaceId, state);
+      if (status) await live(who.workspaceId, status);
+      const before = await rows(who.workspaceId);
+      liveKeys();
+      expect(await subscribe(who), `${status}`).toBe("no_store");
+      expect(await rows(who.workspaceId)).toEqual(before);
+    }
+    expect(razorpay.calls).toEqual([]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  test.each(NO_STORE)("%s ends what it has", async (_, state) => {
+    liveKeys();
+    for (const [status, how] of [
+      ["active", "cancel at_end"],
+      ["pending", "cancel now"],
+      ["created", "cancel now"],
+      ["halted", "cancel now"],
+    ]) {
+      const who = await someone();
+      if (state) await storeIn(who.workspaceId, state);
+      await live(who.workspaceId, status);
+      expect(await cancelPlan(who)).toBe("ok");
+      expect(razorpay.calls.splice(0)).toEqual(["read", how]);
+    }
+  });
+
+  test("the store is removed between the start and the payment: Team is paid and holds, and ends as ever", async () => {
+    const who = await someone();
+    const ws = who.workspaceId;
+    await storeIn(ws);
+    liveKeys();
+    expect(await subscribe(who)).toEqual({ url: expect.any(String) });
+    await storeIn(ws, "removed");
+    // The link is not given again, but Razorpay's page may still be open.
+    expect(await subscribe(who)).toBe("no_store");
+    const [made] = await rows(ws);
+    razorpay.has.set(made.id, { status: "active", currentEnd: nextMonth() });
+    await sync(made.id);
+    expect(await planNow(ws, new Date())).toBe("team");
+    expect(await cancelPlan(who)).toBe("ok");
+    expect(await standing(ws)).toMatchObject({
+      plan: "team",
+      ending: true,
+      endingKnown: true,
+    });
+    expect(razorpay.calls).toEqual(["create", "read", "read", "cancel at_end"]);
   });
 
   test("a live one counts for nothing where payments are a test", async () => {

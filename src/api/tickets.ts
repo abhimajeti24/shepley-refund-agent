@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { openCase } from "@/agent/cases";
 import { type PlanName, plans } from "@/billing/plans";
-import { planNow } from "@/billing/subscription";
+import { noStoreForTeam, planNow } from "@/billing/subscription";
 import { usage, whenFull } from "@/billing/usage";
 import { withWorkspace } from "@/db/client";
 import { cases } from "@/db/schema";
@@ -95,7 +95,10 @@ const findOrStore = (
     const now = new Date();
     const used = await usage(tx, now);
     if (used.closed + used.open >= plans[plan].cases)
-      return { refused: "plan_full", message: whenFull(plan, now, used) };
+      return {
+        refused: "plan_full",
+        message: whenFull(plan, now, used, !noStoreForTeam(await storeOf(tx))),
+      };
     const caseId = await openCase(tx, { fromEmail, subject, message });
     await tx.update(cases).set({ idempotencyKey }).where(eq(cases.id, caseId));
     return { caseId, repeated: false, needsRun: true };

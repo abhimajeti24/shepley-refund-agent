@@ -6,15 +6,16 @@ import { renderToReadableStream } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { Desk } from "@/app/(app)/asks/keys";
 import { openAsk } from "@/asks/asks";
-import { plans } from "@/billing/plans";
+import { plans, teamIsFor } from "@/billing/plans";
 import { billing } from "@/billing/razorpay";
 import { withWorkspace } from "@/db/client";
 import { env } from "@/lib/env";
 import { rupees } from "@/lib/format";
+import { aiLimit, whoGetsAi } from "@/site/docs";
 import { seedAnswer } from "../evals/fixture";
 import { lateYes } from "./helpers/answers";
 import { newEmail, person, signIn } from "./helpers/auth";
-import { bareWorkspace, owner } from "./helpers/db";
+import { bareWorkspace, owner, storeIn } from "./helpers/db";
 import { LIVE_KEY } from "./helpers/live-keys";
 import { shop } from "./helpers/shop";
 
@@ -147,8 +148,9 @@ beforeAll(async () => {
     paise: null,
   }));
   /** An admin whose workspace has this subscription, once of the test and once live. */
-  const onPlan = async (status: string) => {
+  const onPlan = async (status: string, store?: "lost" | "removed") => {
     const ws = await bareWorkspace();
+    await storeIn(ws, store);
     for (const live of [false, true]) {
       const id = `sub_${crypto.randomUUID().replaceAll("-", "")}`;
       states.set(id, status);
@@ -193,6 +195,14 @@ beforeAll(async () => {
     "halted",
   ])
     viewers[`an admin whose Team is ${status}`] = await onPlan(status);
+  viewers["an admin who lost the store before paying"] = await onPlan(
+    "created",
+    "lost",
+  );
+  viewers["an admin on Team who removed the store"] = await onPlan(
+    "active",
+    "removed",
+  );
   env.REVIEW_LOGIN = "0".repeat(64);
 });
 afterAll(() => {
@@ -344,13 +354,16 @@ describe.each([
       `After that Razorpay charges ${rupees(plans.team.paise)} again every month, until you end Team.`,
       "You can end Team on this page at any time. It stays to the end of the paid month and is not charged again.",
       "By starting Team you agree to the Terms. Refunds says when you get money back.",
+      ai === "on"
+        ? flat(`${whoGetsAi} ${aiLimit}`)
+        : "No AI model is connected on this site yet, so for now a person of your shop works on every ticket.",
     ];
     const plan = (who: string) =>
       seen.find((s) => s.file.endsWith("/plan/page.tsx") && s.who === who)
         ?.text ?? "";
     // Before Team is started, and again before the link that leads to paying.
     for (const [who, press] of [
-      ["the admin of a sample shop", "Start Team"],
+      ["the admin of a store", "Start Team"],
       ["an admin whose Team is halted", "Start Team"],
       ["an admin whose Team is created", "Pay at Razorpay"],
     ]) {
@@ -364,6 +377,41 @@ describe.each([
     // Nobody else is told how to pay.
     for (const who of ["a viewer", "an admin whose Team is active"])
       for (const said of real) expect(plan(who)).not.toContain(said);
+  });
+
+  test("with real money Team is only for a connected store, and every page says so", () => {
+    const plan = (who: string) =>
+      seen.find((s) => s.file.endsWith("/plan/page.tsx") && s.who === who)
+        ?.text ?? "";
+    const live = payments === "live";
+    for (const [who, press, still] of [
+      ["the admin of a sample shop", "Start Team", ""],
+      [
+        "an admin who lost the store before paying",
+        "Pay at Razorpay",
+        "Stay on Sandbox",
+      ],
+      ["an admin on Team who removed the store", "Start Team", "End Team"],
+    ]) {
+      expect(plan(who).includes(teamIsFor), who).toBe(live);
+      if (live) expect(plan(who)).not.toContain(press);
+      expect(plan(who)).toContain(still);
+    }
+    expect(plan("the admin of a store")).not.toContain(teamIsFor);
+    for (const page of ["pricing", "docs/plans"])
+      expect(of(`${site}/${page}/page.tsx`)[0].includes(teamIsFor), page).toBe(
+        live,
+      );
+  });
+
+  test("where a model works, whoever reads what Team costs reads of its limit", () => {
+    for (const [page, said] of [
+      ["pricing", flat(aiLimit)],
+      ["terms", "What the models cost has a limit each month"],
+    ])
+      expect(of(`${site}/${page}/page.tsx`)[0].includes(said), page).toBe(
+        ai === "on",
+      );
   });
 });
 

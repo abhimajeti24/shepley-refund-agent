@@ -194,7 +194,8 @@ describe("the words when it is used up", () => {
     closed: number,
     open: number,
     now = inDecember,
-  ) => whenFull(plan, now, { closed, open });
+    teamToHave = true,
+  ) => whenFull(plan, now, { closed, open }, teamToHave);
 
   test("name the number, the month and the first day of the next", () => {
     for (const [closed, open] of [
@@ -231,6 +232,11 @@ describe("the words when it is used up", () => {
     expect(say("sandbox", 210, 40)).toBe(used);
     expect(say("sandbox", 189, 60)).toContain("larger plan");
     expect(say("sandbox", 190, 60)).toBe(openToo);
+  });
+
+  test("promise none to a shop that Team is not for", () => {
+    expect(say("sandbox", 50, 0, inDecember, false)).toBe(used);
+    expect(say("sandbox", 0, 60, inDecember, false)).toBe(openToo);
   });
 
   test("promise none on the largest", () => {
