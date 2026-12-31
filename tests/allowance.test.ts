@@ -1,0 +1,376 @@
+import { exec } from "node:child_process";
+import pg from "pg";
+import { afterAll, afterEach, describe, expect, test, vi } from "vitest";
+import { book, settle } from "@/agent/allowance";
+import { limitsMicros } from "@/agent/cost";
+import { broken } from "./helpers/addresses";
+import { bareWorkspace, owner } from "./helpers/db";
+import { ownDatabase } from "./helpers/own-database";
+
+// One limit is for all shops there are, so this file has a database of its own,
+// set before the app reads where its database is.
+const own = await vi.hoisted(async () => {
+  const own = await (await import("./helpers/own-database")).ownDatabase();
+  Object.assign(process.env, own.urls);
+  return own;
+});
+// The real transactions, but for what a test puts around the next ones.
+type Around = (go: () => Promise<unknown>) => Promise<unknown>;
+const next = vi.hoisted(() => [] as Around[]);
+vi.mock("@/db/client", async (real) => {
+  const client = await real<typeof import("@/db/client")>();
+  const authTransaction: typeof client.authTransaction = (fn) => {
+    const go = () => client.authTransaction(fn);
+    return (next.shift()?.(go) as ReturnType<typeof go>) ?? go();
+  };
+  return { ...client, authTransaction };
+});
+
+const JAN = new Date("2027-01-31T23:59:59.999Z");
+const FEB = new Date("2027-02-01T00:00:00Z");
+const january = { month: "2027-01" };
+const { shop, site } = limitsMicros;
+
+const set = (workspaceId: string, micros: number, month = "2027-01") =>
+  owner.query("insert into ai_months values ($1, $2, $3)", [
+    workspaceId,
+    month,
+    micros,
+  ]);
+/** Everything that is booked, as "shop month": micros. */
+const booked = async () => {
+  const { rows } = await owner.query<{ k: string; v: number }>(
+    "select workspace_id || ' ' || month k, booked_micros::float8 v from ai_months",
+  );
+  return Object.fromEntries(rows.map(({ k, v }) => [k, v]));
+};
+const stop = () =>
+  owner.query("insert into site_stop (stopped_at) values (now())");
+
+afterEach(async () => {
+  next.length = 0;
+  await owner.query("truncate ai_months, site_stop");
+});
+afterAll(async () => {
+  await owner.end();
+  await own.drop();
+});
+
+describe("booking", () => {
+  test("the limits are $10 for a shop and $50 for the site", () =>
+    expect(limitsMicros).toEqual({ shop: 10_000_000, site: 50_000_000 }));
+
+  test("a shop gets its limit to the micro, and nothing over it", async () => {
+    await set("a", shop - 300_000);
+    expect(await book("a", 300_001, JAN)).toBe("shop_full");
+    expect(await booked()).toEqual({ "a 2027-01": shop - 300_000 });
+    expect(await book("a", 300_000, JAN)).toEqual(january);
+    expect(await booked()).toEqual({ "a 2027-01": shop });
+    expect(await book("a", 1, JAN)).toBe("shop_full");
+    // Another shop is not held by it.
+    expect(await book("b", 1, JAN)).toEqual(january);
+  });
+
+  test("a first call that costs more than the limit is refused too", async () => {
+    expect(await book("a", shop + 1, JAN)).toBe("shop_full");
+    expect(await booked()).toEqual({});
+  });
+
+  test("the site gets its limit to the micro, across all shops", async () => {
+    for (const other of ["b", "c", "d", "e"]) await set(other, shop);
+    await set("f", shop - 5);
+    // Last month's does not count.
+    await set("g", shop, "2026-12");
+    expect(await book("a", 6, JAN)).toBe("site_full");
+    expect(await book("a", 5, JAN)).toEqual(january);
+    expect(await book("a", 1, JAN)).toBe("site_full");
+    expect((await booked())["a 2027-01"]).toBe(5);
+  });
+
+  test("a new month begins at nothing, in UTC", async () => {
+    await set("a", shop);
+    expect(await book("a", 7, JAN)).toBe("shop_full");
+    expect(await book("a", 7, FEB)).toEqual({ month: "2027-02" });
+    expect(await booked()).toEqual({ "a 2027-01": shop, "a 2027-02": 7 });
+  });
+
+  test("twenty at the same moment, and room for one of the shop", async () => {
+    await set("a", shop - 100);
+    const all = await Promise.all(
+      Array.from({ length: 20 }, () => book("a", 100, JAN)),
+    );
+    expect(all.filter((b) => b === "shop_full")).toHaveLength(19);
+    expect(await booked()).toEqual({ "a 2027-01": shop });
+  });
+
+  test("twenty shops at the same moment, and room for one on the site", async () => {
+    await set("full", site - 100);
+    const all = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => book(`s${i}`, 100, JAN)),
+    );
+    expect(all.filter((b) => b === "site_full")).toHaveLength(19);
+    const sum = Object.values(await booked()).reduce((n, v) => n + v, 0);
+    expect(sum).toBe(site);
+  });
+
+  test("it waits for another server that is booking, and not for ever", async () => {
+    const other = await owner.connect();
+    try {
+      await other.query("begin");
+      await other.query("select pg_advisory_xact_lock(hashtext('ai_months'))");
+      // What the other one books is not to be seen before it ends.
+      await other.query("insert into ai_months values ('b', '2027-01', $1)", [
+        site,
+      ]);
+      const waiting = book("a", 1, JAN);
+      await vi.waitFor(async () => {
+        const { rows } = await owner.query(
+          "select from pg_locks where locktype = 'advisory' and not granted and database = (select oid from pg_database where datname = current_database())",
+        );
+        expect(rows).toHaveLength(1);
+      });
+      await other.query("commit");
+      expect(await waiting).toBe("site_full");
+
+      await other.query("begin");
+      await other.query("select pg_advisory_xact_lock(hashtext('ai_months'))");
+      await expect(book("a", 1, FEB)).rejects.toThrow();
+    } finally {
+      await other.query("rollback");
+      other.release();
+    }
+    expect(await booked()).toEqual({ "b 2027-01": site });
+  }, 20_000);
+
+  test("nothing is booked while the site is stopped, whoever asks", async () => {
+    await stop();
+    await set("full", shop);
+    expect(await book("a", 1, JAN)).toBe("stopped");
+    expect(await book("full", 1, JAN)).toBe("stopped");
+    expect(await booked()).toEqual({ "full 2027-01": shop });
+    await owner.query("delete from site_stop");
+    expect(await book("a", 1, JAN)).toEqual(january);
+  });
+
+  test.each([
+    -1,
+    0.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    2 ** 53,
+  ])("%s is no amount", async (micros) => {
+    await set("a", 100);
+    await expect(book("a", micros, JAN)).rejects.toThrow("amount");
+    expect(await booked()).toEqual({ "a 2027-01": 100 });
+  });
+
+  test("a shop that left still counts for the site", async () => {
+    const left = await bareWorkspace();
+    await set("others", site - shop);
+    expect(await book(left, shop, JAN)).toEqual(january);
+    await owner.query("delete from auth.organization where id = $1", [left]);
+    expect((await booked())[`${left} 2027-01`]).toBe(shop);
+    expect(await book("a", 1, JAN)).toBe("site_full");
+  });
+});
+
+describe("settling", () => {
+  test("a cheaper answer gives back the rest, of this shop and month alone", async () => {
+    await set("a", 1000);
+    await set("a", 1000, "2027-02");
+    await set("b", 1000);
+    await settle("a", "2027-01", 300, 20);
+    expect(await booked()).toEqual({
+      "a 2027-01": 720,
+      "a 2027-02": 1000,
+      "b 2027-01": 1000,
+    });
+  });
+
+  test("a dearer one is added, above a limit too", async () => {
+    await set("a", shop);
+    await settle("a", "2027-01", 300, 350);
+    expect(await booked()).toEqual({ "a 2027-01": shop + 50 });
+    expect(await book("a", 0, JAN)).toBe("shop_full");
+  });
+
+  test("it never goes below nothing, whatever it is given", async () => {
+    await set("a", 100);
+    await settle("a", "2027-01", 300, 0);
+    expect(await booked()).toEqual({ "a 2027-01": 0 });
+    await settle("a", "2027-01", 0, -5);
+    expect(await booked()).toEqual({ "a 2027-01": 0 });
+    for (const odd of [Number.NaN, Number.POSITIVE_INFINITY, 0.5])
+      await expect(settle("a", "2027-01", 0, odd)).rejects.toThrow();
+    expect(await booked()).toEqual({ "a 2027-01": 0 });
+    // Nothing is made up for a shop that never booked.
+    await settle("b", "2027-01", 0, 5);
+    expect(await booked()).toEqual({ "a 2027-01": 0 });
+  });
+
+  test("beside bookings of the same shop, nothing is lost", async () => {
+    await set("a", 10_000);
+    await Promise.all(
+      Array.from({ length: 10 }, () => [
+        book("a", 100, JAN),
+        settle("a", "2027-01", 300, 0),
+      ]).flat(),
+    );
+    expect(await booked()).toEqual({ "a 2027-01": 8000 });
+  });
+
+  const away: Around = async () => {
+    throw new Error("the database is away");
+  };
+
+  test("it is tried once more while the database is away", async () => {
+    await set("a", 1000);
+    next.push(away);
+    await settle("a", "2027-01", 300, 0);
+    expect(await booked()).toEqual({ "a 2027-01": 700 });
+  });
+
+  test("away twice, and the booking stays", async () => {
+    await set("a", 1000);
+    next.push(away, away);
+    await expect(settle("a", "2027-01", 300, 0)).rejects.toThrow("away");
+    expect(await booked()).toEqual({ "a 2027-01": 1000 });
+  });
+
+  test("it never gives back twice when the word of the first was lost", async () => {
+    await set("a", 1000);
+    next.push(async (go) => {
+      await go();
+      throw new Error("lost after the commit");
+    });
+    await expect(settle("a", "2027-01", 300, 0)).rejects.toThrow("lost");
+    expect(await booked()).toEqual({ "a 2027-01": 700 });
+  });
+});
+
+describe("who may touch it", () => {
+  const refusal = async (url: string | undefined, statement: string) => {
+    const client = new pg.Client({ connectionString: url });
+    await client.connect();
+    try {
+      await client.query(statement);
+      return "nothing was refused";
+    } catch (e) {
+      return (e as Error).message;
+    } finally {
+      await client.end();
+    }
+  };
+  const denied = "permission denied for table ai_months";
+
+  test("the app role has no right on it", async () => {
+    for (const statement of [
+      "select from ai_months",
+      "insert into ai_months values ('a', '2027-01', 0)",
+      "update ai_months set booked_micros = 0",
+      "delete from ai_months",
+      "truncate ai_months",
+    ])
+      expect(
+        await refusal(process.env.DATABASE_URL, statement),
+        statement,
+      ).toBe(denied);
+  });
+
+  test("the sign-in role deletes nothing, and nobody books less than nothing", async () => {
+    const url = process.env.AUTH_DATABASE_URL;
+    expect(await refusal(url, "delete from ai_months")).toBe(denied);
+    expect(await refusal(url, "truncate ai_months")).toBe(denied);
+    expect(
+      await refusal(url, "insert into ai_months values ('a', '2027-01', -1)"),
+    ).toMatch(/ai_months_booked/);
+  });
+});
+
+/** Types this in a terminal, with this database. */
+const typed = (command: string, address = own.urls.DATABASE_URL_OWNER) =>
+  new Promise<{ code: number; said: string[] }>((done) => {
+    exec(
+      command,
+      { env: { ...process.env, DATABASE_URL_OWNER: address } },
+      (e, out, err) => {
+        // pnpm says first what it runs.
+        const lines = (out + err).split(/\r?\n/);
+        const said = lines.filter((l) => l && !/^>|ELIFECYCLE/.test(l));
+        done({ code: e?.code ?? 0, said });
+      },
+    );
+  });
+
+describe("pnpm spend", () => {
+  const { hostname, pathname, password } = new URL(own.urls.DATABASE_URL_OWNER);
+  const database = `Database: ${pathname.slice(1)} on ${hostname}`;
+  const [now, before, older] = [0, 1, 2].map((back) => {
+    const day = new Date();
+    return new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth() - back))
+      .toISOString()
+      .slice(0, 7);
+  });
+
+  test("this month and the one before, a line for each shop and a sum", async () => {
+    expect(await typed("pnpm spend")).toEqual({
+      code: 0,
+      said: [
+        database,
+        `${now} all shops: $0.00 of $50.00`,
+        `${before} all shops: $0.00 of $50.00`,
+      ],
+    });
+    await set("ws_a", 1_230_000, now);
+    // Part of a cent is a cent.
+    await set("ws_b", 9_990_001, now);
+    await set("ws_a", 4_000_000, before);
+    await set("ws_a", 5_000_000, older);
+    const { code, said } = await typed("pnpm spend");
+    expect(code).toBe(0);
+    expect(said).toEqual([
+      database,
+      `${now} ws_b: $10.00 of $10.00`,
+      `${now} ws_a: $1.23 of $10.00`,
+      `${now} all shops: $11.23 of $50.00`,
+      `${before} ws_a: $4.00 of $10.00`,
+      `${before} all shops: $4.00 of $50.00`,
+    ]);
+    expect(said.join("\n")).not.toContain(password);
+  }, 60_000);
+
+  test("it takes no words, and says nothing of an address it cannot use", async () => {
+    const words = await typed("pnpm spend all");
+    expect(words).toEqual({
+      code: 1,
+      said: [expect.stringMatching(/^spend: .+/)],
+    });
+    const { scripts } = (await import("../package.json")).default;
+    await Promise.all(
+      broken.map(async (address) =>
+        expect(await typed(scripts.spend, address)).toEqual({
+          code: 1,
+          said: [
+            "spend: DATABASE_URL_OWNER is not a whole address. See .env.example.",
+          ],
+        }),
+      ),
+    );
+  }, 60_000);
+
+  test("an owner of the tables who may not pass over row security still reads it", async () => {
+    const weak = await ownDatabase({ weakOwner: true });
+    const client = new pg.Client({
+      connectionString: weak.urls.DATABASE_URL_OWNER,
+    });
+    try {
+      await client.connect();
+      await client.query("insert into ai_months values ('a', '2027-01', 1)");
+      await client.query(`set role ${weak.role}`);
+      expect((await client.query("select from ai_months")).rowCount).toBe(1);
+    } finally {
+      await client.end();
+      await weak.drop();
+    }
+  });
+});

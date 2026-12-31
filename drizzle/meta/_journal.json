@@ -274,6 +274,20 @@
       "when": 1798670841588,
       "tag": "0038_same_as",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798683391312,
+      "tag": "0039_ai_months",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1798683405607,
+      "tag": "0040_ai_months_security",
+      "breakpoints": true
     }
   ]
 }

@@ -10,6 +10,12 @@ const prices = {
 };
 export type ModelId = keyof typeof prices;
 
+/**
+ * The most that calls to a model may cost in a month, in millionths of a dollar:
+ * for one shop, and for all of them together. `pnpm spend` reads them here too.
+ */
+export const limitsMicros = { shop: 10_000_000, site: 50_000_000 };
+
 /** Above this many prompt tokens Haiku costs more than the price above. */
 const HAIKU_PROMPT = 100_000;
 

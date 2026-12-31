@@ -246,12 +246,19 @@ describe("who may touch the switch", () => {
     ).toBe("nothing was refused");
   });
 
-  test("the sign-in role does not even read it", async () => {
-    for (const statement of ["select from site_stop", ...writes])
-      expect(
-        await refusal(process.env.AUTH_DATABASE_URL, statement),
-        statement,
-      ).toBe(denied);
+  // Until 7d it had no right at all. Now it books every call to a model, and
+  // looks at the stop in the same transaction.
+  test("the sign-in role reads it, and cannot write it", async () => {
+    const { AUTH_DATABASE_URL } = process.env;
+    await stop();
+    for (const statement of writes)
+      expect(await refusal(AUTH_DATABASE_URL, statement), statement).toBe(
+        denied,
+      );
+    // It would divide by nothing if the row were hidden.
+    expect(
+      await refusal(AUTH_DATABASE_URL, "select 1 / count(*) from site_stop"),
+    ).toBe("nothing was refused");
   });
 
   test("there is one row at most", async () => {

@@ -625,8 +625,8 @@ describe.concurrent("the database itself", () => {
     expect(rows.length).toBeGreaterThanOrEqual(8);
     const sameWorkspace =
       "(workspace_id = current_setting('app.workspace_id'::text, true))";
-    // The one table that is about no shop. The app reads it and no more, and
-    // only the owner of the tables writes it.
+    // The one table that is about no shop. The app and the sign-in role read it
+    // and no more, and only the owner of the tables writes it.
     const switches = rows.filter((r) => r.relname === "site_stop");
     const { rows: me } = await owner.query("select current_user::text name");
     const all = { using: "true", check: "true" };
@@ -639,11 +639,27 @@ describe.concurrent("the database itself", () => {
         policies: [
           { roles: `{${me[0].name}}`, command: "ALL", ...all },
           { roles: "{shepley_app}", command: "SELECT", ...all, check: null },
+          { roles: "{shepley_auth}", command: "SELECT", ...all, check: null },
+        ].sort((a, b) => (a.roles < b.roles ? -1 : 1)),
+      },
+    ]);
+    // What calls to a model cost. Its limit is one for all shops, so only the
+    // sign-in role writes it. The app is not let in, and the owner reads it.
+    const spent = rows.filter((r) => r.relname === "ai_months");
+    expect(spent).toEqual([
+      {
+        relname: "ai_months",
+        rls: true,
+        forced: true,
+        tenant: true,
+        policies: [
+          { roles: `{${me[0].name}}`, command: "SELECT", ...all, check: null },
+          { roles: "{shepley_auth}", command: "ALL", ...all },
         ].sort((a, b) => (a.roles < b.roles ? -1 : 1)),
       },
     ]);
     for (const { relname, ...found } of rows.filter(
-      (r) => !switches.includes(r),
+      (r) => ![...switches, ...spent].includes(r),
     ))
       expect({ relname, ...found }).toEqual({
         relname,
