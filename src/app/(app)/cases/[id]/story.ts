@@ -402,7 +402,8 @@ export async function toKnow(
       )),
     );
   }
-  return { over: sent?.state === "refused", first };
+  // Two other cases can come to the same sentence, or this one and the last copy.
+  return { over: sent?.state === "refused", first: [...new Set(first)] };
 }
 
 type Turn = {

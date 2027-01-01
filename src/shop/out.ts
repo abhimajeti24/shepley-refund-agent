@@ -28,6 +28,8 @@ type Out = { order: number } & (
       action: Gave;
       /** In cents, and how many of a replacement. */
       much: number;
+      /** Whether nobody can tell it from the money that Shopify shows. */
+      maybeSame?: boolean;
     }
   | {
       /** Staff's word, which Shepley has not written down as done. */
@@ -36,6 +38,8 @@ type Out = { order: number } & (
       cents: number | null;
       own: boolean;
     }
+  /** Cancelled in the last copy, which does not show all of its money back. */
+  | { how: "not all back" }
   /** Money on its way in the last copy, whoever sent it. */
   | { how: "on its way" }
   /** Sent for another case, and nobody knows, or a person said that it didn't. */
@@ -83,44 +87,63 @@ async function outOn(
     if (!drafted && !byCase) continue;
     const mine = sent?.p.orderNumber === number ? sent : null;
     const cancelled = order.status === "cancelled";
-    // Its own line says that the order is cancelled, and that gave all of it back.
+    const notAll = order.misfit?.includes("cancelled_unrefunded") ?? false;
+    // Its own line says that the order is cancelled.
     const byMe = cancelled && mine?.p.action === "cancel_order";
+    // Where the copy shows all of its money back, nobody has to hear more of it.
+    const allByMe = byMe && !notAll;
     const others = all.filter((r) => r.caseId !== caseId);
-    const cancels = others.filter((r) => r.kind === "cancel_order");
-    const saidOnly = (r: (typeof all)[number]) =>
-      r.said && !(r.kind === "cancel_order" && cancelled);
+    // A cancelled order in the copy proves nothing of its money, but the same copy
+    // has what came back. So a row of a cancellation counts only until then.
+    const cancels = cancelled
+      ? []
+      : others.filter((r) => r.kind === "cancel_order");
     const refunds = others.filter(
       (r) =>
         r.counted &&
-        (r.kind === "refund" || r.kind === "cancel_order") &&
-        !(byMe && !r.caseId),
+        (r.kind === "refund" || cancels.includes(r)) &&
+        !(allByMe && !r.caseId),
     );
-    // More than all of the order is some of it twice.
-    const upTo = (some: typeof refunds) =>
-      Math.min(order.totalCents, sumOf(some));
+    // The refunds that Shopify has shown, so the copied total holds them too.
+    const shown = all.filter((r) => r.kind === "refund" && !r.said);
+    const own = shown.filter((r) => r.caseId === caseId);
     // The same money stands in the copied total and in the rows, so the larger of
-    // the two counts.
-    const own = all.filter((r) => r.caseId === caseId && r.kind === "refund");
+    // the two counts. More than all of the order is some of it twice.
     const known = Math.max(
-      byMe ? 0 : order.refundedCents - sumOf(own),
-      upTo(refunds.filter((r) => !saidOnly(r))),
+      allByMe ? 0 : order.refundedCents - sumOf(own),
+      Math.min(order.totalCents, sumOf(refunds.filter((r) => !r.said))),
     );
+    // A word keeps the amount that was said, and adds nothing once all of the order
+    // came back. Money that no row explains can be the same, and so can what would
+    // be more than the order cost.
+    const back = known + sumOf(own);
+    const word =
+      back < order.totalCents ? sumOf(refunds.filter((r) => r.said)) : 0;
+    const maybeSame =
+      known > 0 &&
+      (order.refundedCents > sumOf(shown) || back + word > order.totalCents);
     const add = (
       action: Gave,
       much: number,
       how: "known" | "a person said so" = "known",
-    ) => much > 0 && found.push({ order: number, how, action, much });
-    if (!byMe)
+      maybeSame = false,
+    ) =>
+      much > 0 && found.push({ order: number, how, action, much, maybeSame });
+    if (!byMe && (cancelled || cancels.length))
       add(
         "cancel_order",
-        cancelled ? 1 : cancels.length,
-        cancels.every(saidOnly) && !cancelled ? "a person said so" : "known",
+        1,
+        !cancelled && cancels.every((r) => r.said)
+          ? "a person said so"
+          : "known",
       );
     add("refund", known);
-    add("refund", upTo(refunds) - known, "a person said so");
+    add("refund", word, "a person said so", maybeSame);
     add("store_credit", sumOf(others.filter((r) => r.kind === "store_credit")));
     add("replacement", others.filter((r) => r.kind === "replacement").length);
-    if (!mine && order.misfit?.includes("refund_open"))
+    if (notAll) found.push({ order: number, how: "not all back" });
+    // Also where its own line says the same: `toKnow` tells each sentence once.
+    if (order.misfit?.includes("refund_open"))
       found.push({ order: number, how: "on its way" });
   }
   const words = await tx
@@ -192,6 +215,10 @@ export async function outInWords(
           ? o.says
           : o.says.replaceAll("this order", `order ${o.order}`),
       );
+    else if (o.how === "not all back")
+      rest.push(
+        `The last copy from Shopify shows order ${o.order} as cancelled, and not all of the money went back. Look there before you refund anything or say no.`,
+      );
     else if (o.how === "on its way")
       rest.push(
         `${onItsWay(o.order)} Look at it there before you refund anything.`,
@@ -214,7 +241,9 @@ export async function outInWords(
           refund: `${money(o.much, currency)} refunded`,
           store_credit: `${money(o.much, currency)} given in store credit`,
           replacement: `${plural(o.much, "replacement")} sent`,
-        }[o.action] + (o.how === "a person said so" ? " as a person said" : "");
+        }[o.action] +
+        (o.how === "a person said so" ? " as a person said" : "") +
+        (o.maybeSame ? ", perhaps partly the same money" : "");
       had.set(o.order, [...(had.get(o.order) ?? []), what]);
     }
   }

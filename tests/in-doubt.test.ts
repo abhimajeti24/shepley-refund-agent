@@ -1791,6 +1791,11 @@ describe("the answers", () => {
             : lookFirst,
           OPEN,
           ENDED,
+          ...(p === cancelIt
+            ? [
+                "The last copy from Shopify shows order 1007 as cancelled, and not all of the money went back. Look there before you refund anything or say no.",
+              ]
+            : []),
         ];
         expect(await page(s)).toEqual(first);
         expect((await toApp(s)).read_first).toEqual(first);

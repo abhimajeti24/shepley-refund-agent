@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { story } from "@/app/(app)/cases/[id]/story";
 import { openAsk } from "@/asks/asks";
 import { cases, executions, shopActions, shopOrders } from "@/db/schema";
@@ -94,6 +94,61 @@ const had = (p: Proposal, how = "") =>
       : `$23.33 refunded${how}`,
   );
 
+/** In doubt, and a person says that it went out. What Shopify shows by then is there. */
+const said: Does = async (s, a) => {
+  await row(s, a, "in_doubt");
+  return itWentOut(s, a);
+};
+const itWentOut = async (s: Store, a: Asked) => {
+  const { id } = await s.in((tx) =>
+    openAsk(tx, {
+      caseId: s.caseId,
+      proposalId: a.proposalId,
+      rule: "in_doubt",
+      question: "Did it?",
+      found: [],
+      wouldDo: "",
+    }),
+  );
+  expect(await s.answer(id, { choice: "went_out" })).toEqual({ ok: true });
+  await s.copy();
+};
+const OPEN =
+  "The last copy from Shopify shows a refund on order 1007 that gave no money back, or not yet. Look at it there before you refund anything.";
+const SHORT =
+  "The last copy from Shopify shows order 1007 as cancelled, and not all of the money went back. Look there before you refund anything or say no.";
+/** What can be there of the money of a cancelled order, and what that comes to. */
+const moneyOfIt: [string, (s: Store, note: string) => void, string[]][] = [
+  [
+    "no refund",
+    (s, note) => cancelAtShopify(s.order, note, []),
+    [already("cancelled"), SHORT],
+  ],
+  [
+    "a refund that failed",
+    (s, note) => cancelAtShopify(s.order, note, ["FAILURE"]),
+    [already("cancelled"), SHORT, OPEN],
+  ],
+  [
+    "a refund on its way",
+    (s, note) => cancelAtShopify(s.order, note, ["PENDING"]),
+    [already("cancelled"), SHORT, OPEN],
+  ],
+  [
+    "a part that staff gave",
+    (s, note) => {
+      cancelAtShopify(s.order, note, []);
+      giveBack(s.order, 2333, ["SUCCESS"], refundHat.lines);
+    },
+    [already("cancelled, $23.33 refunded"), SHORT],
+  ],
+  [
+    "all of it back",
+    (s, note) => cancelAtShopify(s.order, note),
+    [already("cancelled, $148.86 refunded")],
+  ],
+];
+
 /** Every state that the code knows of something sent, and what it comes to. */
 const sent: [string, Does, (noun: string, p: Proposal) => string[]][] = [
   ["sent, and not heard of", (s, a) => row(s, a, "pending"), (n) => [open(n)]],
@@ -153,19 +208,7 @@ const sent: [string, Does, (noun: string, p: Proposal) => string[]][] = [
     "done on a person's word, and Shopify does not show it",
     async (s, a) => {
       await s.yes(a);
-      await row(s, a, "in_doubt");
-      const { id } = await s.in((tx) =>
-        openAsk(tx, {
-          caseId: s.caseId,
-          proposalId: a.proposalId,
-          rule: "in_doubt",
-          question: "Did it?",
-          found: [],
-          wouldDo: "",
-        }),
-      );
-      expect(await s.answer(id, { choice: "went_out" })).toEqual({ ok: true });
-      await s.copy();
+      await said(s, a, refundHat);
     },
     (_, p) => [had(p, " as a person said")],
   ],
@@ -195,6 +238,32 @@ const cancelledSince: (typeof sent)[number] = [
     `${started(n)} a person said that it didn't go out. It can still turn up, so look at order 1007 in Shopify first.`,
   ],
 ];
+/** Only of a cancellation: Shopify cancelled the order, with this of its money. */
+const cancelled: typeof sent = moneyOfIt.flatMap(([money, does, lines]) => {
+  const shown: Does = async (s, a) => {
+    await s.yes(a);
+    await row(s, a, "in_doubt");
+    does(s, noteOf((await s.row(a.proposalId)).id));
+  };
+  return [
+    [
+      `said to have gone out, with ${money}`,
+      async (s, a, p) => {
+        await shown(s, a, p);
+        await itWentOut(s, a);
+      },
+      () => lines,
+    ],
+    [
+      `in doubt, with ${money}`,
+      async (s, a, p) => {
+        await shown(s, a, p);
+        await s.copy();
+      },
+      (n) => [...lines, open(n)],
+    ],
+  ] satisfies typeof sent;
+});
 /** The same of what staff do in Shopify themselves. */
 const byHand: typeof sent = [
   [
@@ -238,6 +307,13 @@ test.each([
     does: cancelledSince[1],
     says: cancelledSince[2],
   },
+  ...cancelled.map(([how, does, says]) => ({
+    noun: "cancellation",
+    how,
+    p: cancelIt,
+    does,
+    says,
+  })),
   ...byHand.flatMap(([how, does, says]) => [
     { noun: "store credit of $5.00", how, p: credit, does, says },
     { noun: "replacement", how, p: again, does, says },
@@ -327,6 +403,77 @@ test("no money is told twice: what Shopify shows, what staff gave there and a pe
   expect(await first(s, other, id)).toEqual([already("$33.33 refunded")]);
 });
 
+test("a person's word keeps its amount beside money that may be the same", async () => {
+  const s = await store();
+  const a = await s.ask(refundHat);
+  await s.yes(a);
+  await said(s, a, refundHat);
+  const other = await s.ticket();
+  const { id } = await s.ask(tent, other);
+  // One of its two payments failed, so nobody can tell what it was for.
+  giveBack(s.order, 1000, ["SUCCESS", "FAILURE"], []);
+  await copyFor(s.workspaceId, other);
+  expect(await first(s, other, id)).toEqual([
+    already(
+      "$10.00 refunded, $23.33 refunded as a person said, perhaps partly the same money",
+    ),
+    OPEN,
+  ]);
+  // Once Shopify shows the one that the person meant, it is told once.
+  giveBack(s.order, 2333, ["SUCCESS"], refundHat.lines);
+  await copyFor(s.workspaceId, other);
+  expect(await first(s, other, id)).toEqual([already("$33.33 refunded"), OPEN]);
+});
+
+test("so does the word on a cancellation, beside what staff gave back", async () => {
+  const s = await store(packing());
+  const a = await s.ask(cancelIt);
+  await s.yes(a);
+  await said(s, a, cancelIt);
+  const other = await s.ticket();
+  const { id } = await s.ask(tent, other);
+  giveBack(s.order, 2333, ["SUCCESS"], refundHat.lines);
+  await copyFor(s.workspaceId, other);
+  expect(await first(s, other, id)).toEqual([
+    already(
+      "cancelled as a person said, $23.33 refunded, $148.86 refunded as a person said, perhaps partly the same money",
+    ),
+  ]);
+});
+
+test("once all of an order came back a word on a part of it adds nothing", async () => {
+  const s = await store(packing());
+  const a = await s.ask(refundHat);
+  await s.yes(a);
+  await said(s, a, refundHat);
+  const other = await s.ticket();
+  const { id } = await s.ask(tent, other);
+  cancelAtShopify(s.order, "They called");
+  await copyFor(s.workspaceId, other);
+  expect(await first(s, other, id)).toEqual([had(cancelIt)]);
+});
+
+test("nor where a part of that is the case's own", async () => {
+  const s = await store();
+  const a = await s.ask(refundHat);
+  await s.yes(a);
+  await said(s, a, refundHat);
+  const other = await s.ticket();
+  const mine = await s.ask(refundHat, other);
+  await row(s, mine, "done");
+  await s.in((tx) =>
+    tx.update(cases).set({ state: "taken_over" }).where(eq(cases.id, other)),
+  );
+  const note = noteOf((await s.row(mine.proposalId)).id);
+  giveBack(s.order, 2333, ["SUCCESS"], refundHat.lines, note);
+  giveBack(s.order, 12553, ["SUCCESS"], []);
+  await copyFor(s.workspaceId, other);
+  expect(await first(s, other, mine.id)).toEqual([
+    "Refunded $23.33. Shepley released no reply.",
+    already("$125.53 refunded"),
+  ]);
+});
+
 test("nor more than the order cost, where a cancellation counts what was given back before", async () => {
   const s = await store(packing());
   const other = await s.ticket();
@@ -372,5 +519,75 @@ test("a case's own refund and another's credit: both, and its own once", async (
     "Shopify shows the refund of $23.33 on order 1007 after all. Look there before you refund anything.",
     "Shepley sends nothing more for this case, and released no reply.",
     already("$5.00 given in store credit"),
+  ]);
+});
+
+describe.each(
+  moneyOfIt,
+)("a case's own cancellation, and %s", (money, does, lines) => {
+  // Its own line says that the order is cancelled.
+  const rest = {
+    "a part that staff gave": [already("$23.33 refunded"), SHORT],
+    "all of it back": [],
+  }[money] ?? [SHORT];
+  const open = lines.includes(OPEN) ? [OPEN] : [];
+  const shows =
+    "Shopify shows order 1007 as cancelled now. Look there before you refund anything.";
+  test.each([
+    ["nobody knows", "in_doubt", [shows, ...open, ...rest]],
+    [
+      "a person said that it didn't go out",
+      "refused",
+      [
+        shows,
+        ...open,
+        "Shepley sends nothing more for this case, and released no reply.",
+        ...rest,
+      ],
+    ],
+  ] as const)("%s", async (_, state, expected) => {
+    const s = await store(packing());
+    const a = await s.ask(cancelIt);
+    await row(s, a, state);
+    does(s, noteOf((await s.row(a.proposalId)).id));
+    await s.copy();
+    expect(await first(s, s.caseId, a.id)).toEqual(expected);
+    await s.in((tx) => tx.update(cases).set({ state: "taken_over" }));
+    expect(await first(s, s.caseId, a.id)).toEqual(expected);
+  });
+});
+
+test("two other cases of which staff said the same: that once", async () => {
+  const s = await store();
+  await s.yes(await s.ask(again));
+  await s.yes(await s.ask(again, await s.ticket()));
+  const other = await s.ticket();
+  const { id } = await s.ask(tent, other);
+  expect(await first(s, other, id)).toEqual([
+    "Staff said for another case that the replacement for order 1007 is done in Shopify. Shepley has not closed that case with it. Look there before you do it again.",
+  ]);
+});
+
+test("staff's refund on its way, beside the case's own: told where its own line does not say it", async () => {
+  const s = await store();
+  const a = await s.ask(refundHat);
+  await goes(s, a, refundHat);
+  await s.in((tx) => tx.update(cases).set({ state: "taken_over" }));
+  giveBack(s.order, 1000, ["PENDING"], [{ lineId: "100701", quantity: 1 }]);
+  await s.copy();
+  const own = "Refunded $23.33. Shepley released no reply.";
+  expect(await first(s, s.caseId, a.id)).toEqual([own, OPEN]);
+});
+
+test("a case's own refund on its way is told once", async () => {
+  const s = await store();
+  const a = await s.ask(refundHat);
+  await row(s, a, "in_doubt");
+  const note = noteOf((await s.row(a.proposalId)).id);
+  giveBack(s.order, 2333, ["PENDING"], refundHat.lines, note);
+  await s.copy();
+  expect(await first(s, s.caseId, a.id)).toEqual([
+    "Nobody knows whether this refund went out. Look at order 1007 in Shopify before you refund anything.",
+    OPEN,
   ]);
 });
