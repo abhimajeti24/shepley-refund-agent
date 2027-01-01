@@ -12,7 +12,7 @@ import {
 import { actionNouns, money, plural } from "@/lib/format";
 import { countedOnce, type Proposal } from "./actions";
 import { doneByHand } from "./by-hand";
-import { type Sent, sentElsewhere } from "./sent";
+import { copyIsNewer, type Sent, sentElsewhere } from "./sent";
 import type { Currency } from "./store";
 
 // What may have gone out on an order already, whoever sent it. Somebody is about to
@@ -38,8 +38,8 @@ type Out = { order: number } & (
       cents: number | null;
       own: boolean;
     }
-  /** Cancelled in the last copy, which does not show all of its money back. */
-  | { how: "not all back" }
+  /** Cancelled in a copy, which does not show all of its money back. */
+  | { how: "not all back"; hidden: boolean }
   /** Money on its way in the last copy, whoever sent it. */
   | { how: "on its way" }
   /** Sent for another case, and nobody knows, or a person said that it didn't. */
@@ -72,12 +72,19 @@ async function outOn(
       cents: shopActions.amountCents,
       caseId: shopActions.caseId,
       counted: sql<boolean | null>`${countedOnce}`,
-      /** Written down on a person's word. Shopify's own rows have its ids. */
-      said: sql<boolean>`(starts_with(${shopActions.id}, 'act_') and exists (select 1 from ${decisions} join ${asks} on ${asks.id} = ${decisions.askId} where ${asks.caseId} = ${shopActions.caseId} and ${decisions.choice} = 'went_out'))`,
+      /** Null too for what no execution did, which only a copy writes down. */
+      copyIsNewer,
+      executionId: shopActions.executionId,
+      /**
+       * Written down on a person's word alone. Shopify's own rows have its ids, and
+       * a cancellation can have been shown as done when they said it.
+       */
+      said: sql<boolean>`(starts_with(${shopActions.id}, 'act_') and exists (select 1 from ${decisions} join ${asks} on ${asks.id} = ${decisions.askId} where ${asks.caseId} = ${shopActions.caseId} and ${decisions.choice} = 'went_out' and not exists (select 1 from ${caseEvents} where ${caseEvents.caseId} = ${asks.caseId} and ${caseEvents.kind} = 'decision' and ${caseEvents.data}->>'askId' = ${asks.id} and ${caseEvents.data}->>'shown' = 'done')))`,
       byCase: sql<boolean>`exists (select 1 from ${executions} join ${proposals} on ${proposals.id} = ${executions.proposalId} where ${proposals.orderNumber} = ${shopOrders.number} and ${proposals.caseId} <> ${caseId} and (${executions.sentAt} is not null or ${executions.state} = 'done'))`,
     })
     .from(shopOrders)
     .leftJoin(shopActions, eq(shopActions.orderId, shopOrders.id))
+    .leftJoin(executions, eq(executions.id, shopActions.executionId))
     .where(inArray(shopOrders.number, orders))
     .orderBy(asc(shopOrders.number));
   const found: Out[] = [];
@@ -87,17 +94,30 @@ async function outOn(
     if (!drafted && !byCase) continue;
     const mine = sent?.p.orderNumber === number ? sent : null;
     const cancelled = order.status === "cancelled";
-    const notAll = order.misfit?.includes("cancelled_unrefunded") ?? false;
+    // What Shopify confirmed counts until a newer copy. Of a cancellation that is
+    // all of its money.
+    const confirmed = all.filter(
+      (r) =>
+        (r.kind === "refund" || r.kind === "cancel_order") &&
+        r.executionId &&
+        !r.said &&
+        !r.copyIsNewer,
+    );
+    const notAll =
+      !!order.misfit?.includes("cancelled_unrefunded") &&
+      !confirmed.some(
+        (r) => r.kind === "cancel_order" && r.copyIsNewer === false,
+      );
     // Its own line says that the order is cancelled.
     const byMe = cancelled && mine?.p.action === "cancel_order";
-    // Where the copy shows all of its money back, nobody has to hear more of it.
+    // Where all of its money is back, nobody has to hear more of it.
     const allByMe = byMe && !notAll;
     const others = all.filter((r) => r.caseId !== caseId);
-    // A cancelled order in the copy proves nothing of its money, but the same copy
-    // has what came back. So a row of a cancellation counts only until then.
-    const cancels = cancelled
-      ? []
-      : others.filter((r) => r.kind === "cancel_order");
+    // A copy that shows the order as cancelled has what came back too. So a person's
+    // word on a cancellation counts only until then.
+    const cancels = others.filter(
+      (r) => r.kind === "cancel_order" && (!cancelled || confirmed.includes(r)),
+    );
     const refunds = others.filter(
       (r) =>
         r.counted &&
@@ -107,11 +127,14 @@ async function outOn(
     // The refunds that Shopify has shown, so the copied total holds them too.
     const shown = all.filter((r) => r.kind === "refund" && !r.said);
     const own = shown.filter((r) => r.caseId === caseId);
-    // The same money stands in the copied total and in the rows, so the larger of
-    // the two counts. More than all of the order is some of it twice.
+    // While the copy can lack something, the same money stands in its total and in
+    // the rows, so the larger of the two counts. More than all of the order is some
+    // of it twice.
     const known = Math.max(
       allByMe ? 0 : order.refundedCents - sumOf(own),
-      Math.min(order.totalCents, sumOf(refunds.filter((r) => !r.said))),
+      confirmed.length
+        ? Math.min(order.totalCents, sumOf(refunds.filter((r) => !r.said)))
+        : 0,
     );
     // A word keeps the amount that was said, and adds nothing once all of the order
     // came back. Money that no row explains can be the same, and so can what would
@@ -120,8 +143,7 @@ async function outOn(
     const word =
       back < order.totalCents ? sumOf(refunds.filter((r) => r.said)) : 0;
     const maybeSame =
-      known > 0 &&
-      (order.refundedCents > sumOf(shown) || back + word > order.totalCents);
+      order.refundedCents > sumOf(shown) || back + word > order.totalCents;
     const add = (
       action: Gave,
       much: number,
@@ -141,7 +163,8 @@ async function outOn(
     add("refund", word, "a person said so", maybeSame);
     add("store_credit", sumOf(others.filter((r) => r.kind === "store_credit")));
     add("replacement", others.filter((r) => r.kind === "replacement").length);
-    if (notAll) found.push({ order: number, how: "not all back" });
+    if (notAll)
+      found.push({ order: number, how: "not all back", hidden: order.hidden });
     // Also where its own line says the same: `toKnow` tells each sentence once.
     if (order.misfit?.includes("refund_open"))
       found.push({ order: number, how: "on its way" });
@@ -217,7 +240,7 @@ export async function outInWords(
       );
     else if (o.how === "not all back")
       rest.push(
-        `The last copy from Shopify shows order ${o.order} as cancelled, and not all of the money went back. Look there before you refund anything or say no.`,
+        `${o.hidden ? "An earlier copy from Shopify showed" : "The last copy from Shopify shows"} order ${o.order} as cancelled, and not all of the money went back. Look there before you refund anything or say no.`,
       );
     else if (o.how === "on its way")
       rest.push(

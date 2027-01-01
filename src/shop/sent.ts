@@ -17,6 +17,7 @@ import {
   executions,
   proposals,
   shopActions,
+  shopCustomers,
   shopOrders,
   stores,
 } from "@/db/schema";
@@ -43,6 +44,18 @@ export const noAccess = (e: unknown) =>
   e instanceof ShopifyGone || e instanceof ShopifyDenied;
 
 /**
+ * Whether the last copy of the order is newer than the end of this execution, null
+ * when nobody knows. What Shopify showed then counts until a newer copy, and from
+ * there on the copy. A copy has the time at which it began, and an execution the
+ * time after the look that ended it, both by the clock of the database. So at the
+ * very same time the copy is newer. One that did not show the order left it as it
+ * was, of a time that is not stored, and `blank_now` takes the time away.
+ */
+export const copyIsNewer = sql<
+  boolean | null
+>`(select case when ${shopCustomers.copiedAt} < ${executions.updatedAt} then false when ${shopCustomers.copiedAt} >= ${executions.updatedAt} and not ${shopOrders.hidden} then true end from ${shopCustomers} where ${shopCustomers.id} = ${shopOrders.customerId})`;
+
+/**
  * What was sent for a case of a store, or is done on it. While there is one,
  * nothing else of the case ever goes out: `pending` and `in_doubt` are not settled,
  * and `refused` is a person's word that it did not go out. What surely sent nothing
@@ -63,6 +76,7 @@ export async function sentOf(tx: Tx, caseId: string) {
       orderStatus: shopOrders.status,
       orderMisfit: shopOrders.misfit,
       orderHidden: shopOrders.hidden,
+      copyIsNewer,
       /** Whose copy the order is from. */
       customerId: shopOrders.customerId,
       /** Until it is settled only a copy writes one, of what Shopify shows. */

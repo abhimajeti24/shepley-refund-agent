@@ -3,16 +3,17 @@ import { eq, sql } from "drizzle-orm";
 import { describe, expect, test, vi } from "vitest";
 import { story } from "@/app/(app)/cases/[id]/story";
 import { openAsk } from "@/asks/asks";
-import { cases, executions, shopActions, shopOrders } from "@/db/schema";
+import { cases, executions, shopOrders } from "@/db/schema";
 import { undo } from "@/flows/start";
 import { tools } from "@/mcp/tools";
 import type { Proposal } from "@/shop/actions";
 import { noteOf } from "@/shopify/act";
 import { copyFor } from "@/shopify/copy";
+import { amountOf } from "@/shopify/order";
 import { cancelAtShopify, giveBack } from "../e2e/shopify-stand-in";
 import { owner } from "./helpers/db";
 import type { Store } from "./helpers/in-store";
-import { plain } from "./helpers/shopify";
+import { amount, plain } from "./helpers/shopify";
 
 // Whoever has a case may pay by hand. Whatever another case did on the order of
 // theirs, or may have done, and however sure that is, they have to read it: on the
@@ -80,6 +81,24 @@ const goes: Does = async (s, a) => {
   await s.yes(a);
   expect(await s.send(a)).toBe("done");
 };
+/** Shopify does not answer a copy, so each order stays as the last one wrote it. */
+const noCopies = (s: Store) => {
+  s.it.on.Sender = Array<number>(60).fill(503);
+};
+const copies = async (s: Store) => {
+  s.it.on = {};
+  await s.copy();
+};
+/** What becomes of the money of the last refund on it, and what that comes to. */
+function moneyIs(s: Store, status: "SUCCESS" | "FAILURE") {
+  const last = s.order.refunds.at(-1);
+  if (!last) throw new Error("No refund");
+  for (const t of last.transactions.nodes) t.status = status;
+  const back = s.order.refunds
+    .filter((r) => r.transactions.nodes.every((t) => t.status === "SUCCESS"))
+    .reduce((sum, r) => sum + Number(r.totalRefundedSet.shopMoney.amount), 0);
+  s.order.totalRefundedSet = amount(amountOf(Math.round(back * 100)));
+}
 
 const started = (noun: string) =>
   `A ${noun} for another case of this order was started, and`;
@@ -100,9 +119,13 @@ const said: Does = async (s, a) => {
   return itWentOut(s, a);
 };
 const itWentOut = async (s: Store, a: Asked) => {
+  await answerWentOut(s, a);
+  await s.copy();
+};
+const answerWentOut = async (s: Store, a: Asked, about = s.caseId) => {
   const { id } = await s.in((tx) =>
     openAsk(tx, {
-      caseId: s.caseId,
+      caseId: about,
       proposalId: a.proposalId,
       rule: "in_doubt",
       question: "Did it?",
@@ -111,7 +134,6 @@ const itWentOut = async (s: Store, a: Asked) => {
     }),
   );
   expect(await s.answer(id, { choice: "went_out" })).toEqual({ ok: true });
-  await s.copy();
 };
 const OPEN =
   "The last copy from Shopify shows a refund on order 1007 that gave no money back, or not yet. Look at it there before you refund anything.";
@@ -193,14 +215,10 @@ const sent: [string, Does, (noun: string, p: Proposal) => string[]][] = [
   ["done", goes, (_, p) => [had(p)]],
   [
     "done, and the copy after it failed",
-    async (s, a, p) => {
-      await goes(s, a, p);
-      await s.in((tx) =>
-        tx
-          .update(shopOrders)
-          .set({ refundedCents: 0, status: "processing" })
-          .where(eq(shopOrders.number, 1007)),
-      );
+    async (s, a) => {
+      await s.yes(a);
+      noCopies(s);
+      expect(await s.send(a)).toBe("done");
     },
     (_, p) => [had(p)],
   ],
@@ -264,6 +282,97 @@ const cancelled: typeof sent = moneyOfIt.flatMap(([money, does, lines]) => {
     ],
   ] satisfies typeof sent;
 });
+/**
+ * Only of a cancellation: a copy is made while its money is on its way, and then
+ * Shopify shows all of it back. What counts is which of the two is newer.
+ */
+const EARLIER =
+  "An earlier copy from Shopify showed order 1007 as cancelled, and not all of the money went back. Look there before you refund anything or say no.";
+const onTheWay = async (s: Store, a: Asked) => {
+  await row(s, a, "in_doubt");
+  cancelAtShopify(s.order, noteOf((await s.row(a.proposalId)).id), ["PENDING"]);
+  await s.copy();
+  moneyIs(s, "SUCCESS");
+  noCopies(s);
+};
+const confirmed: [string, Does][] = [
+  [
+    "done",
+    async (s, a) => {
+      await s.yes(a);
+      await onTheWay(s, a);
+      await s.in((tx) => tx.update(executions).set({ state: "pending" }));
+      expect(await s.send(a)).toBe("done");
+    },
+  ],
+  [
+    "said to have gone out, and shown as done at that moment",
+    async (s, a) => {
+      await s.yes(a);
+      await onTheWay(s, a);
+      await answerWentOut(s, a);
+    },
+  ],
+];
+const since: [string, (s: Store) => Promise<unknown>, string[]][] = [
+  ["no copy", async () => {}, [had(cancelIt), OPEN]],
+  ["a copy with all of it", copies, [had(cancelIt)]],
+  [
+    "a copy without the money",
+    async (s) => {
+      moneyIs(s, "FAILURE");
+      await copies(s);
+    },
+    [already("cancelled"), SHORT, OPEN],
+  ],
+  [
+    "a copy with all of it, and one without the money",
+    async (s) => {
+      await copies(s);
+      moneyIs(s, "FAILURE");
+      await copies(s);
+    },
+    [already("cancelled"), SHORT, OPEN],
+  ],
+  [
+    // Nobody knows by then how old what is stored of the order is.
+    "a copy that did not show the order",
+    async (s) => {
+      s.it.orders = [plain(1009)];
+      await copies(s);
+    },
+    [had(cancelIt), EARLIER, OPEN],
+  ],
+  [
+    "a copy of the very same moment",
+    (s) =>
+      owner.query(
+        "update shop_customers c set copied_at = x.updated_at from executions x where x.workspace_id = c.workspace_id and c.workspace_id = $1",
+        [s.workspaceId],
+      ),
+    [already("cancelled"), SHORT, OPEN],
+  ],
+  [
+    // `blank_now` takes the time away with the name.
+    "no time of the copy",
+    (s) =>
+      owner.query(
+        "update shop_customers set copied_at = null where workspace_id = $1",
+        [s.workspaceId],
+      ),
+    [had(cancelIt), SHORT, OPEN],
+  ],
+];
+const byAge: typeof sent = confirmed.flatMap(([how, does]) =>
+  since.map(([then, copied, lines]): (typeof sent)[number] => [
+    `${how}, and since then ${then}`,
+    async (s, a, p) => {
+      await does(s, a, p);
+      await copied(s);
+    },
+    () => lines,
+  ]),
+);
 /** The same of what staff do in Shopify themselves. */
 const byHand: typeof sent = [
   [
@@ -307,7 +416,7 @@ test.each([
     does: cancelledSince[1],
     says: cancelledSince[2],
   },
-  ...cancelled.map(([how, does, says]) => ({
+  ...[...cancelled, ...byAge].map(([how, does, says]) => ({
     noun: "cancellation",
     how,
     p: cancelIt,
@@ -321,12 +430,13 @@ test.each([
 ])("a $noun for another case, $how", async ({ noun, p, does, says }) => {
   const s = await store(p === cancelIt ? packing() : undefined);
   s.it.orders.push(plain(1009));
-  await s.copy();
+  // Each has its copy before, or it would be a newer one than `does` leaves.
+  const ids = [await s.ticket(), await s.ticket(), await s.ticket()];
+  for (const id of ids) await copyFor(s.workspaceId, id);
   await does(s, await s.ask(p), p);
   const expected = says(noun, p);
   const other = async (q?: Proposal) => {
-    const id = await s.ticket();
-    await copyOf(s, id);
+    const id = ids.pop() ?? "";
     return { id, ask: q && (await s.ask(q, id)) };
   };
   const same = await other(tent);
@@ -345,18 +455,6 @@ test.each([
     expected.map((text) => text.replaceAll("this order", "order 1007")),
   );
 });
-/** Where the last copy must stay as it is, no new one is made. */
-async function copyOf(s: Store, caseId: string) {
-  const before = await s.in((tx) => tx.select().from(shopOrders));
-  await copyFor(s.workspaceId, caseId);
-  for (const { id, refundedCents, status } of before)
-    await s.in((tx) =>
-      tx
-        .update(shopOrders)
-        .set({ refundedCents, status })
-        .where(eq(shopOrders.id, id)),
-    );
-}
 
 const ALREADY_NOT =
   "Shepley did not close the case with it, so no reply was released. Look there before you do it again.";
@@ -477,21 +575,98 @@ test("nor where a part of that is the case's own", async () => {
 test("nor more than the order cost, where a cancellation counts what was given back before", async () => {
   const s = await store(packing());
   const other = await s.ticket();
-  const { id } = await s.ask(tent, other);
+  const a = await s.ask(cancelIt);
+  await s.yes(a);
+  await row(s, a, "pending");
+  // Staff were faster with a part of it.
   giveBack(s.order, 2333, ["SUCCESS"], refundHat.lines);
   await s.copy();
-  await s.in((tx) =>
-    tx.insert(shopActions).values({
-      workspaceId: s.workspaceId,
-      id: "act_cancelled",
-      caseId: s.caseId,
-      orderId: "100700",
-      kind: "cancel_order",
-      amountCents: 14886,
-      lines: [],
-    }),
-  );
+  cancelAtShopify(s.order, noteOf((await s.row(a.proposalId)).id));
+  noCopies(s);
+  expect(await s.send(a)).toBe("done");
+  const { id } = await s.ask(tent, other);
   expect(await first(s, other, id)).toEqual([had(cancelIt)]);
+});
+
+test("two words that are more than the order cost: perhaps partly the same money", async () => {
+  const s = await store(packing());
+  const a = await s.ask(refundHat);
+  const [second, other] = [await s.ticket(), await s.ticket()];
+  const b = await s.ask(cancelIt, second);
+  for (const [asked, about] of [
+    [a, s.caseId],
+    [b, second],
+  ] as const) {
+    await row(s, asked, "in_doubt");
+    await answerWentOut(s, asked, about);
+  }
+  const { id } = await s.ask(tent, other);
+  expect(await first(s, other, id)).toEqual([
+    already(
+      "cancelled as a person said, $172.19 refunded as a person said, perhaps partly the same money",
+    ),
+  ]);
+});
+
+test("a refund that Shopify took back again: the newer copy tells", async () => {
+  const s = await store();
+  const other = await s.ticket();
+  await goes(s, await s.ask(refundHat), refundHat);
+  const { id } = await s.ask(tent, other);
+  expect(await first(s, other, id)).toEqual([had(refundHat)]);
+  moneyIs(s, "FAILURE");
+  await s.copy();
+  expect(await first(s, other, id)).toEqual([OPEN]);
+  // What staff gave since then says nothing of it.
+  const third = await s.ticket();
+  await s.send(await s.yes(await s.ask(credit, third)));
+  expect(await first(s, other, id)).toEqual([
+    already("$5.00 given in store credit"),
+    OPEN,
+  ]);
+});
+
+test("a refund that Shopify confirmed after a copy of an order cancelled without its money", async () => {
+  const s = await store(packing());
+  const other = await s.ticket();
+  const a = await s.ask(refundHat);
+  await s.yes(a);
+  await row(s, a, "pending");
+  cancelAtShopify(s.order, null, []);
+  await s.copy();
+  const note = noteOf((await s.row(a.proposalId)).id);
+  giveBack(s.order, 2333, ["SUCCESS"], refundHat.lines, note);
+  noCopies(s);
+  expect(await s.send(a)).toBe("done");
+  const { id } = await s.ask(tent, other);
+  expect(await first(s, other, id)).toEqual([
+    already("cancelled, $23.33 refunded"),
+    SHORT,
+  ]);
+  // The next copy has it too, and it is told once.
+  await copies(s);
+  expect(await first(s, other, id)).toEqual([
+    already("cancelled, $23.33 refunded"),
+    SHORT,
+  ]);
+});
+
+test("staff's refund is told beside the case's own, where the copy after that failed", async () => {
+  const s = await store();
+  giveBack(s.order, 1000, ["SUCCESS"], [{ lineId: "100701", quantity: 1 }]);
+  await s.copy();
+  const a = await s.ask(refundHat);
+  await s.yes(a);
+  await s.in((tx) => tx.update(cases).set({ state: "taken_over" }));
+  noCopies(s);
+  await row(s, a, "pending");
+  const note = noteOf((await s.row(a.proposalId)).id);
+  giveBack(s.order, 2333, ["SUCCESS"], refundHat.lines, note);
+  expect(await s.send(a)).toBe("done");
+  expect(await first(s, s.caseId, a.id)).toEqual([
+    "Refunded $23.33. Shepley released no reply.",
+    already("$10.00 refunded"),
+  ]);
 });
 
 test("money of staff's that has not arrived is said as well", async () => {
@@ -555,6 +730,46 @@ describe.each(
     await s.in((tx) => tx.update(cases).set({ state: "taken_over" }));
     expect(await first(s, s.caseId, a.id)).toEqual(expected);
   });
+});
+
+describe("a case's own cancellation that Shopify showed as done, taken over meanwhile", () => {
+  const all =
+    "Cancelled order 1007 and refunded all that was left of it. Shepley released no reply.";
+  const only = "Cancelled order 1007. Shepley released no reply.";
+  test.each(since)("and since then %s", async (_, copied, [told, ...lines]) => {
+    const s = await store(packing());
+    const a = await s.ask(cancelIt);
+    await s.yes(a);
+    await onTheWay(s, a);
+    await s.in(async (tx) => {
+      await tx.update(executions).set({ state: "pending" });
+      await tx.update(cases).set({ state: "taken_over" });
+    });
+    expect(await s.send(a)).toBe("done");
+    await copied(s);
+    expect(await first(s, s.caseId, a.id)).toEqual([
+      told === had(cancelIt) ? all : only,
+      ...lines,
+    ]);
+  });
+});
+
+test("a case's own refund, and an order that the last copy did not show", async () => {
+  const s = await store(packing());
+  const a = await s.ask(refundHat);
+  await row(s, a, "refused");
+  await s.in((tx) => tx.update(cases).set({ state: "taken_over" }));
+  cancelAtShopify(s.order, null, []);
+  await s.copy();
+  s.it.orders = [plain(1009)];
+  await s.copy();
+  expect(await first(s, s.caseId, a.id)).toEqual([
+    "Look at order 1007 in Shopify first. This refund can still turn up there.",
+    "The last copy from Shopify did not show order 1007 for this customer, so Shepley does not know what stands there.",
+    "Shepley sends nothing more for this case, and released no reply. If it isn't there, do in Shopify what is still to do.",
+    already("cancelled"),
+    EARLIER,
+  ]);
 });
 
 test("two other cases of which staff said the same: that once", async () => {

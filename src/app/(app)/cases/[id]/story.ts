@@ -368,7 +368,13 @@ export async function toKnow(
       first.push(...notKnown(sent));
   } else if (theirs && sent && !doneByHand(sent.p.action)) {
     // It went out while somebody took the case over.
-    const came = cameOfIt(sent, wordOf(decided, events), currency, true);
+    // What Shopify showed of its money then, a newer copy can take back.
+    const short =
+      sent.copyIsNewer && sent.orderMisfit?.includes("cancelled_unrefunded");
+    const came =
+      short && sent.p.action === "cancel_order"
+        ? `Cancelled order ${sent.p.orderNumber}`
+        : cameOfIt(sent, wordOf(decided, events), currency, true);
     first.push(
       `${came.endsWith(".") ? came : `${came}.`} Shepley released no reply.`,
     );
