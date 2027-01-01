@@ -913,7 +913,10 @@ describe("what is no call", () => {
         app.abort();
         return real(tx);
       });
-      expect((await start(app.signal)).status).toBeLessThan(500);
+      const res = await start(app.signal);
+      expect(res.status).toBeLessThan(500);
+      // Nobody is there to read a refusal.
+      expect(await res.text()).not.toContain('"error"');
     }
     expect(logs[3]).not.toHaveBeenCalled();
   });
