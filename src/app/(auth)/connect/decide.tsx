@@ -7,7 +7,14 @@ import { Button } from "@/components/button";
 import { useBeforeScripts } from "@/components/use-before-scripts";
 
 /** Sends the answer, and then the browser back to the app, which waits for it. */
-export function Decide({ query }: { query: string }) {
+export function Decide({
+  query,
+  shown,
+}: {
+  query: string;
+  /** Who reads this page, and the workspace it names. A yes counts for no other. */
+  shown: { userId: string; workspaceId: string };
+}) {
   const [state, setState] = useState<"ready" | "yes" | "no" | "sent">("ready");
   const [problem, setProblem] = useState("");
   const off = useBeforeScripts();
@@ -19,7 +26,7 @@ export function Decide({ query }: { query: string }) {
     const failure = await attempt(async () => {
       const { data, error } = await authClient.$fetch<{ url: string }>(
         "/oauth2/consent",
-        { method: "POST", body: { accept, oauth_query: query } },
+        { method: "POST", body: { accept, oauth_query: query, ...shown } },
       );
       back = data?.url ?? "";
       return { error };
@@ -28,7 +35,8 @@ export function Decide({ query }: { query: string }) {
       setState("sent");
       return window.location.assign(back);
     }
-    // Signed out, taken out of the workspace, or too late: the page says which.
+    // Signed out, signed in as somebody else, in another workspace or in none, or
+    // too late: the page says what is so now.
     if (failure && [400, 401, 403].includes(failure.status ?? 0))
       return window.location.reload();
     setState("ready");

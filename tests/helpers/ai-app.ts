@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { POST } from "@/app/api/auth/[...all]/route";
 import { GET as authorize } from "@/app/api/auth/oauth2/authorize/route";
+import { membershipOf, openSession } from "@/auth/guard";
 import { env } from "@/lib/env";
 import { newAddress, post } from "./auth";
 
@@ -89,11 +90,28 @@ export async function open(query: URLSearchParams, headers = new Headers()) {
   return new URL(to, env.BETTER_AUTH_URL);
 }
 
+/** Who and which workspace the page shows to whoever is signed in there. */
+export async function shownTo(headers: Headers) {
+  // Without renewing the sign-in: the press is what a test wants to look at.
+  const userId = (await openSession(headers, false))?.user.id;
+  if (!userId) return {};
+  return { userId, workspaceId: (await membershipOf(userId))?.workspaceId };
+}
+
 /** Presses Connect or Cancel on the page that `open` led to. */
-export const decide = (page: URL, headers: Headers, accept = true) =>
+export const decide = async (
+  page: URL,
+  headers: Headers,
+  accept = true,
+  shown: Record<string, unknown> | null = null,
+) =>
   post(
     "/oauth2/consent",
-    { accept, oauth_query: page.search.slice(1) },
+    {
+      accept,
+      oauth_query: page.search.slice(1),
+      ...(shown ?? (await shownTo(headers))),
+    },
     headers,
   );
 

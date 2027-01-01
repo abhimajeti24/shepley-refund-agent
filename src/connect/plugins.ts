@@ -92,6 +92,9 @@ const documents = cimd({
   },
 });
 
+const pressFailed = (status: 401 | 403, code: string) =>
+  new APIError(status === 401 ? "UNAUTHORIZED" : "FORBIDDEN", { code });
+
 /**
  * What the page at /connect checks, checked again where the press arrives. The
  * guest plugin refuses guests and reviewers there. A no needs none of it.
@@ -104,17 +107,20 @@ const members = {
         matcher: ({ path, body }) =>
           path === "/oauth2/consent" && body?.accept !== false,
         handler: createAuthMiddleware(async (ctx) => {
-          await requireMember(ctx.headers ?? new Headers(), "viewer", {
-            fresh: true,
-          }).catch((e) => {
+          const now = await requireMember(
+            ctx.headers ?? new Headers(),
+            "viewer",
+            { fresh: true },
+          ).catch((e) => {
             if (!(e instanceof AuthError)) throw e;
-            throw new APIError(
-              e.status === 401 ? "UNAUTHORIZED" : "FORBIDDEN",
-              {
-                code: e.code,
-              },
-            );
+            throw pressFailed(e.status, e.code);
           });
+          // The yes of whoever read the page, for the workspace that it named.
+          // By now another tab can have signed in somebody else, or they can be
+          // in another workspace. The page's ids are only held against these.
+          const { userId, workspaceId } = ctx.body ?? {};
+          if (userId !== now.userId || workspaceId !== now.workspaceId)
+            throw pressFailed(403, "not_as_shown");
         }),
       },
     ],

@@ -126,6 +126,7 @@ Somebody with a workspace can let an AI app of their own read it. The app calls 
 | An app says who it is by the address of a document that it publishes. The person reads that address whole, the name, what the app can do and where they go after it. A name that hides its letters is shown as it is | `tests/mcp-auth.test.ts`, `e2e/connect.spec.ts` |
 | Every app is asked about at each new sign-in, also one that was connected before, and a request that wants no question gets no code. A program on the person's own computer can give the address of another app, and some sites hand what they get on to such a program | `tests/mcp-auth.test.ts` |
 | The way back leads only to an address that the app published, and another site cannot press for the person | `tests/mcp-auth.test.ts` |
+| **Connect** counts only for the person and the workspace that the page named. If somebody else signed in there meanwhile, nothing is connected, and the page shows who it is now | `tests/mcp-auth.test.ts`, `e2e/connect.spec.ts` |
 
 | What an app can do | Where it is checked |
 |---|---|

@@ -235,6 +235,44 @@ test("a sign-in from a day ago is asked for again, and another account can be us
   await expect(page.getByLabel("Email")).toBeVisible();
 });
 
+test("somebody else signed in in another tab: the press in the first one connects nothing, and shows who it is now", async ({
+  page,
+  context,
+}) => {
+  const app = await anApp();
+  const first = await signInAsNewPerson(page);
+  await nameWorkspace(page);
+  await page.goto(app.way);
+  const main = page.getByRole("main");
+  await expect(main).toContainText(`Signed in as ${first}`);
+
+  const tab = await context.newPage();
+  await tab.goto(app.way);
+  await button(tab, "Use another account").click();
+  await expect(tab).toHaveURL(/\/sign-in\?next=/);
+  const second = newEmail();
+  await askForLink(tab, second);
+  await tab.goto(await linkFor(second));
+  await button(tab, "Sign in to Shepley").click();
+  await tab.getByRole("link", { name: "Open a workspace" }).click();
+  await nameWorkspace(tab, "Another Shop");
+
+  await expect(main).toContainText(`Signed in as ${first}`);
+  await waitsAt(page, app.back);
+  await button(page, "Connect").click();
+  await expect(main).toContainText(`Signed in as ${second}`);
+  await expect(main).toContainText("your workspace Another Shop.");
+  await tab.goto("/account");
+  const apps = tab.getByRole("region", { name: "Connected apps" });
+  await expect(apps).toContainText("No AI app is connected.");
+
+  // Now they have read whose workspace it is.
+  await button(page, "Connect").click();
+  expect(await cameBack(page)).toMatchObject({ code: expect.any(String) });
+  await tab.reload();
+  await expect(apps).toContainText(`Some App from ${app.host}`);
+});
+
 test("a request that is wrong ends in words, and not in JSON", async ({
   page,
 }) => {

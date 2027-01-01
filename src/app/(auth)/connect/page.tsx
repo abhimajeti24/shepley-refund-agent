@@ -135,7 +135,10 @@ export default async function Connect({ searchParams }: PageProps<"/connect">) {
           </>
         )}
       </p>
-      <Decide query={asked.toString()} />
+      <Decide
+        query={asked.toString()}
+        shown={{ userId: member.userId, workspaceId: member.workspaceId }}
+      />
       <div className="mt-8 border-t border-line pt-6">
         <p className="text-sm break-words text-slate">
           Signed in as {user.email}

@@ -32,6 +32,7 @@ import {
   renew,
   request,
   send,
+  shownTo,
   someApp,
   type Tokens,
 } from "./helpers/ai-app";
@@ -905,6 +906,86 @@ describe("who may agree", () => {
     ]);
   });
 
+  // Two tabs are enough for it, or a page that stood open.
+  describe("nobody but the person, and for the workspace, that the page showed", () => {
+    const pressed = async (
+      headers: Headers,
+      shown: Record<string, unknown>,
+      accept = true,
+    ) => {
+      const { client, redirect } = app();
+      const page = await open(request(client, redirect), headers);
+      const res = await decide(page, headers, accept, shown);
+      const said = await res.json();
+      return {
+        was: [res.status, said.code],
+        agreed: (await rows("oauth_consent", client)).map((r) => r.user_id),
+        codes: (
+          await owner.query(
+            "select from auth.verification where position($1 in value) > 0",
+            [client],
+          )
+        ).rowCount,
+      };
+    };
+    const no = { was: [403, "not_as_shown"], agreed: [], codes: 0 };
+    const someoneIn = async (ws: string) => {
+      const { userId, email } = await person(ws, "admin");
+      return { userId, workspaceId: ws, headers: await signIn(email) };
+    };
+
+    test("somebody else signed in since, here or in another workspace", async () => {
+      const ws = await bareWorkspace();
+      const { headers, ...shown } = await someoneIn(ws);
+      for (const other of [
+        await someoneIn(ws),
+        await someoneIn(await bareWorkspace()),
+      ])
+        expect(await pressed(other.headers, shown)).toEqual(no);
+      expect(await pressed(headers, shown)).toEqual({
+        was: [200, undefined],
+        agreed: [shown.userId],
+        codes: 1,
+      });
+    });
+
+    test("the same person, who is in another workspace by then", async () => {
+      const [before, now] = [await bareWorkspace(), await bareWorkspace()];
+      const { headers, ...shown } = await someoneIn(before);
+      await owner.query(
+        "update auth.member set organization_id = $2 where user_id = $1",
+        [shown.userId, now],
+      );
+      expect(await pressed(headers, shown)).toEqual(no);
+      expect(
+        (await pressed(headers, { ...shown, workspaceId: now })).agreed,
+      ).toEqual([shown.userId]);
+    });
+
+    test("a press that does not say it, or not as the page does", async () => {
+      const { headers, userId, workspaceId } = await someoneIn(
+        await bareWorkspace(),
+      );
+      for (const shown of [
+        {},
+        { userId },
+        { workspaceId },
+        { userId: null, workspaceId: null },
+        { userId: [userId], workspaceId: [workspaceId] },
+        { userId: workspaceId, workspaceId: userId },
+      ])
+        expect(await pressed(headers, shown), JSON.stringify(shown)).toEqual(
+          no,
+        );
+    });
+
+    test("anybody may say no, whatever the page showed", async () => {
+      const { headers } = await someoneIn(await bareWorkspace());
+      const { was, agreed, codes } = await pressed(headers, {}, false);
+      expect([was[0], agreed, codes]).toEqual([200, [], 0]);
+    });
+  });
+
   test("nobody who signed in more than a day ago, though they may say no", async () => {
     const { email, userId } = await person(await bareWorkspace(), "viewer");
     const headers = await signIn(email);
@@ -961,9 +1042,8 @@ describe("who may agree", () => {
     const bare = new URL(page);
     bare.searchParams.delete("sig");
     expect((await decide(bare, headers)).status).toBe(400);
-    expect(
-      (await post("/oauth2/consent", { accept: true }, headers)).status,
-    ).toBe(400);
+    const bareYes = { accept: true, ...(await shownTo(headers)) };
+    expect((await post("/oauth2/consent", bareYes, headers)).status).toBe(400);
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 5.5 * 60_000 });
     expect((await decide(page, headers)).status).toBe(400);
     expect(await rows("oauth_consent", client)).toEqual([]);
@@ -985,6 +1065,7 @@ describe("who may agree", () => {
         body: JSON.stringify({
           accept: true,
           oauth_query: page.search.slice(1),
+          ...(await shownTo(headers)),
         }),
       }),
     );
