@@ -36,9 +36,9 @@ export default function Mcp() {
               <p>
                 The app opens a page of {product.name} in your browser. It says
                 which app asks, what it can do there and where you go after it.
-                Any app can choose any name, so check its address. Then press{" "}
-                <strong>Connect</strong>. That takes a sign-in from the last{" "}
-                {signInHours} hours.
+                Any app can choose any name, so check its whole address. Then
+                press <strong>Connect</strong>. That takes a sign-in from the
+                last {signInHours} hours.
               </p>
               <p>
                 This is what the apps&rsquo; own pages said on {appsReadOn}.{" "}
@@ -109,9 +109,9 @@ export default function Mcp() {
                 </div>
               </dl>
               <p>
-                An app that runs on your own computer asks you at each new
-                sign-in, not only at the first. Any program there could say that
-                it is that app.
+                {product.name} asks you at each new sign-in of an app, also of
+                one that you connected before. A program on your own computer
+                can give the address of another app.
               </p>
               <p>
                 Any other app has to publish a document about itself, a Client
@@ -167,10 +167,12 @@ export default function Mcp() {
               </p>
               <p>
                 The app still gets the number of the order, what would be done
-                or was done, the amount, the state, the dates and why a person
-                was asked, in fixed words. Somebody who can also open the
-                shop&rsquo;s orders can find the customer by them. The policy is
-                given whole, with the clauses that you wrote yourselves.
+                or was done, the amount, the state, the dates, why a person was
+                asked and what they answered, in fixed words. Somebody who can
+                also open the shop&rsquo;s orders can find the customer by them.
+                Of a saved answer it gets when it was saved and is due for
+                review, whether it counts and how often it was used. The policy
+                is given whole, with the clauses that you wrote yourselves.
               </p>
               <p>
                 In any other workspace, which has the sample customers and

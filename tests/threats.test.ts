@@ -78,7 +78,7 @@ describe("docs/THREAT-MODEL.md", () => {
     for (const row of rows) expect(row).toMatch(/`(tests|\.github)/);
   });
 
-  test("names the one address of a stranger that the server asks", () => {
+  test("names the two addresses of a stranger that the server asks", () => {
     const row = model
       .split("\n")
       .find((l) =>
@@ -86,6 +86,9 @@ describe("docs/THREAT-MODEL.md", () => {
       );
     expect(row).not.toContain("is ever called");
     expect(row).toContain("An AI app names the address of a document");
+    expect(row).toContain(
+      "An app that signs can also name where its keys are, which has to be on its own host or on this site. They are asked for in the same way, and may have 64 KB",
+    );
     expect(row).toContain("`tests/mcp-auth.test.ts`");
   });
 

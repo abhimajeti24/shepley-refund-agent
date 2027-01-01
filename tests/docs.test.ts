@@ -415,8 +415,12 @@ describe("the page about AI apps", () => {
   test("says what an app gets, what it does not, and how it is ended", () => {
     for (const said of [
       "It takes an account with a workspace. A guest shop cannot connect an app.",
-      // tests/mcp-auth.test.ts: "a program on this computer is asked about every time".
-      "An app that runs on your own computer asks you at each new sign-in, not only at the first.",
+      // tests/mcp-auth.test.ts: "who agreed is asked again at each new sign-in, ...".
+      "Shepley asks you at each new sign-in of an app, also of one that you connected before. A program on your own computer can give the address of another app.",
+      "Any app can choose any name, so check its whole address.",
+      // tests/mcp-tools.test.ts.
+      "the dates, why a person was asked and what they answered, in fixed words.",
+      "Of a saved answer it gets when it was saved and is due for review, whether it counts and how often it was used.",
       "One that can only register itself cannot connect.",
       // The words of the page of agreement, src/app/(auth)/connect/page.tsx.
       "It can't approve, change or save anything.",
@@ -442,12 +446,30 @@ test("what an AI app leaves open is said where its promises are", () => {
   const page = shown["/docs/security"].replaceAll("\u2019", "'");
   for (const said of [
     "What an app has read cannot be taken back.",
-    "Any app can choose any name.",
+    "Any app can choose any name. Check the whole address before you connect one. A program on your own computer can also give the address of another app, so you are asked at each new sign-in, also of an app that you connected before.",
     "In a workspace without a store of its own, an app reads what customers wrote.",
     "Whoever takes over a session can connect an app of theirs for 24 hours after its sign-in, and the app goes on after the session has ended. The Account page lists it.",
     "Shepley was tried with the official client for MCP. It was not tried with any AI app yet.",
   ])
     expect(page).toContain(said);
+  // tests/mcp-auth.test.ts and tests/connected.test.ts hold the code to these.
+  const security = readFileSync("SECURITY.md", "utf8");
+  for (const said of [
+    "Every app is asked about at each new sign-in, also one that was connected before, and a request that wants no question gets no code.",
+    "Nobody can renew any more once it was used a second time, later than ten seconds after the first. An access that was given before still opens `/mcp` until its hour ends, or until **Disconnect**, which ends it at once",
+    "The question, what was found, the reply and a saved answer can quote a customer outside that field",
+  ])
+    expect(security).toContain(said);
+  // None of them makes an exception for some apps.
+  for (const text of [
+    page,
+    security,
+    shown["/docs/mcp"],
+    readFileSync("docs/THREAT-MODEL.md", "utf8"),
+  ])
+    expect(text).not.toMatch(
+      /program on [^.|]*computer (is asked|[^.|]*asked (every|each) time)|there they are asked|asked about it each time|not only at the first/,
+    );
   // A model of Shepley's reads none there, but the one of an app can.
   expect(shown["/docs/recorded"]).toContain(
     "An AI app that you connect yourself can read it.",

@@ -504,7 +504,9 @@ describe("the Privacy page", () => {
       "A deletion here does not reach what that company keeps.",
       // tests/mcp-tools.test.ts holds the code to the next three.
       "In a workspace that was made for a Shopify store, the names and addresses of customers, and what they wrote, are left out, and so is every text that can quote them.",
-      "What does leave is the number of an order, what was done or would be done, the amount, the state and the dates of a case, why a person was asked, and the shop's policy and limits. Somebody who can also open the shop's orders can find the customer by them.",
+      "What does leave is the number of an order, what was done or would be done, the amount, the state and the dates of a case, why a person was asked, what they answered and when, and the shop's policy and limits. Of a saved answer it is when it was saved and is due for review, whether it counts and how often it was used. Each comes with the link to its page here. Somebody who can also open the shop's orders can find the customer by the number of an order.",
+      // tests/mcp-auth.test.ts: "Nothing about the person but two ids".
+      "From every workspace the app also gets two random ids, of whoever connected it and of their sign-in, and no name or address of theirs.",
       "That includes the name or address of each customer and what they wrote, also in a ticket that somebody sent there.",
       "the address and the name of the app, and what else it publishes about itself",
       "what you let it do, when you connected it and the day it was last used",

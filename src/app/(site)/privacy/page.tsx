@@ -304,14 +304,21 @@ export default function Privacy() {
           addresses of customers, and what they wrote, are left out, and so is
           every text that can quote them. What does leave is the number of an
           order, what was done or would be done, the amount, the state and the
-          dates of a case, why a person was asked, and the shop&rsquo;s policy
-          and limits. Somebody who can also open the shop&rsquo;s orders can
-          find the customer by them.
+          dates of a case, why a person was asked, what they answered and when,
+          and the shop&rsquo;s policy and limits. Of a saved answer it is when
+          it was saved and is due for review, whether it counts and how often it
+          was used. Each comes with the link to its page here. Somebody who can
+          also open the shop&rsquo;s orders can find the customer by the number
+          of an order.
         </p>
         <p>
           From any other workspace the app gets everything whole. That includes
           the name or address of each customer and what they wrote, also in a
           ticket that somebody sent there.
+        </p>
+        <p>
+          From every workspace the app also gets two random ids, of whoever
+          connected it and of their sign-in, and no name or address of theirs.
         </p>
         <p>Of the apps that you connect the site keeps:</p>
         <ul className={list}>

@@ -116,9 +116,10 @@ export default function Security() {
                   company behind the app.
                 </li>
                 <li>
-                  Any app can choose any name. Check the address before you
-                  connect one. A program on your own computer can also give the
-                  address of another app, so you are asked about it each time.
+                  Any app can choose any name. Check the whole address before
+                  you connect one. A program on your own computer can also give
+                  the address of another app, so you are asked at each new
+                  sign-in, also of an app that you connected before.
                 </li>
                 <li>
                   In a workspace without a store of its own, an app reads what
