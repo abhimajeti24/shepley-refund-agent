@@ -37,7 +37,13 @@ import { crew } from "./helpers/crew";
 import { caseOf, someone, workspaceWith } from "./helpers/customer";
 import { owner } from "./helpers/db";
 import type { Store } from "./helpers/in-store";
-import { amount, inRupees, orderAtShopify, plain } from "./helpers/shopify";
+import {
+  amount,
+  inRupees,
+  lately,
+  orderAtShopify,
+  plain,
+} from "./helpers/shopify";
 
 // A refund or a cancellation was sent, and nobody can say what became of it. A
 // person is asked, and neither of their answers may pay twice or say too much.
@@ -844,7 +850,7 @@ describe("the answers", () => {
       ["with our note", true],
       ["without it", false],
     ])("a copy finds the refund later, %s: its money counts once", async (_, ours) => {
-      const s = await store();
+      const s = await store(lately());
       const { id, note } = await asking(s);
       await s.answer(id, { choice: "went_out" });
       refundShown(s, ours ? note : null);
