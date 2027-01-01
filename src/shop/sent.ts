@@ -84,21 +84,28 @@ export async function sentOf(tx: Tx, caseId: string) {
 }
 export type Sent = NonNullable<Awaited<ReturnType<typeof sentOf>>>;
 
+/** Whether a person has the case, or is asked: then it may be done by hand. */
+export const inHands = (state: (typeof cases.$inferSelect)["state"]) =>
+  state === "waiting" || state === "taken_over";
+
 /**
- * Those of these cases for which money or goods may have gone out: something was
- * sent, or staff said that it is done. For a list, in one query. What came of it
+ * Those of these cases for which money or goods may have gone out, and a person has
+ * to know: something was sent, or staff said that it is done. While Shepley is
+ * still on it, only what nobody knows of. For a list, in one query. What came of it
  * tells `sentOf`.
  */
 export async function mayBeOut(tx: Tx, caseIds: string[]) {
   const made = await tx
     .select({
       caseId: proposals.caseId,
+      itsState: cases.state,
       action: proposals.action,
       state: executions.state,
       sentAt: executions.sentAt,
       answered: decisions.askId,
     })
     .from(proposals)
+    .innerJoin(cases, eq(cases.id, proposals.caseId))
     .leftJoin(executions, eq(executions.proposalId, proposals.id))
     .leftJoin(decisions, eq(decisions.proposalId, proposals.id))
     .where(inArray(proposals.caseId, caseIds));
@@ -106,9 +113,11 @@ export async function mayBeOut(tx: Tx, caseIds: string[]) {
     made
       .filter(
         (p) =>
-          p.sentAt ||
-          p.state === "done" ||
-          (p.answered && doneByHand(p.action)),
+          p.state === "in_doubt" ||
+          (inHands(p.itsState) &&
+            (p.sentAt ||
+              p.state === "done" ||
+              (p.answered && doneByHand(p.action)))),
       )
       .map((p) => p.caseId),
   );
@@ -167,7 +176,11 @@ export async function sentElsewhere(
         inArray(executions.state, ["pending", "in_doubt", "refused"]),
         sql`not exists (select 1 from ${shopActions} where ${shopActions.executionId} = ${executions.id})`,
         // A copy ties no cancellation to its case, but shows a cancelled order.
-        or(open, ne(shopOrders.status, "cancelled")),
+        or(
+          open,
+          ne(proposals.action, "cancel_order"),
+          ne(shopOrders.status, "cancelled"),
+        ),
       ),
     );
   return found.map(({ number, action, open, denied, unread }) => {

@@ -1,7 +1,5 @@
 import { and, asc, desc, eq, ne } from "drizzle-orm";
-import { wasUndone } from "@/agent/cases";
 import { arrival } from "@/api/arrival";
-import { type Facts, factsOf } from "@/asks/asks";
 import { orderChanged } from "@/asks/question";
 import type { Member } from "@/auth/guard";
 import { nameOf } from "@/auth/names";
@@ -13,7 +11,6 @@ import {
   decisions,
   executions,
   proposals,
-  shopActions,
   shopCustomers,
   shopOrders,
 } from "@/db/schema";
@@ -23,7 +20,6 @@ import {
   didWhat,
   leftAsIs,
   money,
-  plural,
   shownNow,
   underReply,
   verbs,
@@ -32,7 +28,8 @@ import { latestVersion, usedOn } from "@/memory/queries";
 import { forPeople } from "@/shop/actions";
 import { bookOf } from "@/shop/book";
 import { doneByHand } from "@/shop/by-hand";
-import { type Sent, sentElsewhere, sentOf, unsettled } from "@/shop/sent";
+import { onItsWay, outInWords } from "@/shop/out";
+import { inHands, type Sent, sentOf, unsettled } from "@/shop/sent";
 import { type Currency, currencyIn, storeOf } from "@/shop/store";
 import { cost } from "../state";
 import { crewRows, proposed, type Row } from "./crew";
@@ -235,9 +232,7 @@ export const foundSince = (sent: Sent | null): string | null =>
 
 /** That money may be on its way there: a copy writes down only what arrived. */
 export const stillOpen = ({ p, orderMisfit }: Sent) =>
-  orderMisfit?.includes("refund_open")
-    ? `The last copy from Shopify shows a refund on order ${p.orderNumber} that gave no money back, or not yet.`
-    : null;
+  orderMisfit?.includes("refund_open") ? onItsWay(p.orderNumber) : null;
 const LOOK_THERE = "Look there before you refund anything.";
 const openFirst = (sent: Sent) => {
   const open = stillOpen(sent);
@@ -311,88 +306,6 @@ function notKnown(sent: Sent): string[] {
 }
 
 /**
- * What the order of a draft has had already, whoever gave it. By numbers alone:
- * connected apps hear it too.
- */
-function hadAlready(
-  number: number,
-  { status, refundedCents, storeCreditCents, returnLabels }: Facts,
-  replacements: number,
-  currency: Currency,
-): string | null {
-  const had = [
-    status === "cancelled" && "cancelled",
-    refundedCents && `${money(refundedCents, currency)} refunded`,
-    storeCreditCents &&
-      `${money(storeCreditCents, currency)} given in store credit`,
-    replacements && `${plural(replacements, "replacement")} sent`,
-    returnLabels && `${plural(returnLabels, "return label")} made`,
-  ].filter(Boolean);
-  return had.length
-    ? `Already on order ${number}: ${had.join(", ")}. Look whether that covers this before you give more.`
-    : null;
-}
-
-/** What other cases did on the order of the last draft, or still may have. */
-async function byOthers(
-  tx: Tx,
-  caseId: string,
-  customerId: string | null,
-  currency: Currency,
-  /** Whether nothing was sent for this case itself, which tells enough. */
-  alone: boolean,
-): Promise<string[]> {
-  // The number in a reply was never looked up.
-  const [draft] = await tx
-    .select({ id: shopOrders.id, number: shopOrders.number })
-    .from(proposals)
-    .innerJoin(shopOrders, eq(shopOrders.number, proposals.orderNumber))
-    .where(
-      and(eq(proposals.caseId, caseId), ne(proposals.action, "reply_only")),
-    )
-    .orderBy(desc(proposals.createdAt))
-    .limit(1);
-  const had =
-    draft && alone
-      ? hadAlready(
-          draft.number,
-          await factsOf(tx, caseId, draft.number),
-          await tx.$count(
-            shopActions,
-            and(
-              eq(shopActions.orderId, draft.id),
-              eq(shopActions.kind, "replacement"),
-            ),
-          ),
-          currency,
-        )
-      : null;
-  // Without a draft it can be about any of theirs. What was given is to be seen in
-  // Shopify then, but what nobody knows of is not.
-  const orders = draft
-    ? [draft]
-    : customerId
-      ? await tx
-          .select({ number: shopOrders.number })
-          .from(shopOrders)
-          .where(eq(shopOrders.customerId, customerId))
-      : [];
-  const others = await sentElsewhere(
-    tx,
-    caseId,
-    orders.map((o) => o.number),
-  );
-  return [
-    ...(had ? [had] : []),
-    ...others.map(({ says, open, number }) =>
-      open
-        ? `${says} Look at order ${number} in Shopify before you refund anything.`
-        : says,
-    ),
-  ];
-}
-
-/**
  * What has to be known before anybody does something for the case by hand. Its page
  * and the connected apps both ask here, so that neither sends somebody to pay for
  * what went out. Nothing in a sample shop.
@@ -418,17 +331,14 @@ export async function toKnow(
     .where(eq(cases.id, caseId));
   if (!store || !found) return { over: false, first: [] };
   const currency = currencyIn(store);
-  /** Whether a person has it, or is asked: then it may be done by hand. */
-  const theirs = found.state === "waiting" || found.state === "taken_over";
+  const theirs = inHands(found.state);
   const decided = await tx
     .select({
       askId: decisions.askId,
       choice: decisions.choice,
-      action: proposals.action,
     })
     .from(decisions)
     .innerJoin(asks, eq(asks.id, decisions.askId))
-    .leftJoin(proposals, eq(proposals.id, decisions.proposalId))
     .where(eq(asks.caseId, caseId))
     .orderBy(asc(asks.createdAt));
   const sent = await sentOf(tx, caseId);
@@ -462,25 +372,36 @@ export async function toKnow(
     first.push(
       `${came.endsWith(".") ? came : `${came}.`} Shepley released no reply.`,
     );
-  } else if (theirs) {
-    // Staff said so, and the case did not close on it.
-    const undone: boolean[] = [];
-    for (const { askId, action } of decided)
-      if (action && doneByHand(action))
-        undone.push(await wasUndone(tx, caseId, askId));
-    if (undone.includes(false))
-      first.push(
-        "Staff said that this is done in Shopify. Shepley did not close the case with it, so no reply was released.",
-      );
-    else if (undone.length)
-      first.push(
-        "Staff said that this is done in Shopify, and then stopped it here. Look there before you do it again.",
-      );
   }
-  if (theirs)
+  if (theirs) {
+    // The number in a reply was never looked up.
+    const [draft] = await tx
+      .select({ number: proposals.orderNumber })
+      .from(proposals)
+      .where(
+        and(eq(proposals.caseId, caseId), ne(proposals.action, "reply_only")),
+      )
+      .orderBy(desc(proposals.createdAt))
+      .limit(1);
+    const orders = draft
+      ? [draft]
+      : await tx
+          .select({ number: shopOrders.number })
+          .from(shopOrders)
+          .where(eq(shopOrders.customerId, found.customerId ?? ""));
     first.push(
-      ...(await byOthers(tx, caseId, found.customerId, currency, !sent)),
+      ...(await outInWords(
+        tx,
+        {
+          caseId,
+          sent,
+          orders: orders.flatMap(({ number }) => number ?? []),
+          drafted: draft !== undefined,
+        },
+        currency,
+      )),
     );
+  }
   return { over: sent?.state === "refused", first };
 }
 

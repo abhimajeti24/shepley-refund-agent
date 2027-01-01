@@ -973,10 +973,11 @@ describe("whoever has the other case, and may pay by hand", () => {
       );
     await gave("store_credit");
     await gave("replacement");
+    // A label gives nobody anything.
     await gave("return_label");
     await s.in((tx) => tx.update(shopOrders).set({ status: "cancelled" }));
     expect(await first(s, other.about, other.id)).toEqual([
-      "Already on order 1007: cancelled, $5.00 given in store credit, 1 replacement sent, 1 return label made. Look whether that covers this before you give more.",
+      "Already on order 1007: cancelled, $5.00 given in store credit, 1 replacement sent. Look whether that covers this before you give more.",
     ]);
   });
 
@@ -986,7 +987,9 @@ describe("whoever has the other case, and may pay by hand", () => {
     const about = await s.ticket();
     await copyFor(s.workspaceId, about);
     await now(s, about, "taken_over");
-    expect(await first(s, about)).toEqual([`${OPEN("refund")}${LOOK}`]);
+    expect(await first(s, about)).toEqual([
+      `${OPEN("refund")}${LOOK}`.replaceAll("this order", "order 1007"),
+    ]);
   });
 
   test("hears nothing where the other case has settled and done nothing, nor while Shepley is on it", async () => {

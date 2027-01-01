@@ -782,15 +782,16 @@ describe("one question", () => {
       `${started} a person said that it didn't go out. It can still turn up, so look at order 1007 in Shopify first.`,
       `${started} it isn't clear yet whether it went out. Until it is, Shepley sends no other refund or cancellation on this order. Look at order 1007 in Shopify before you refund anything.`,
     ];
-    for (const [name, id, before] of [
+    for (const [name, id, before, which = "this order"] of [
       ["get_question", "ask_case_one", [HAD]],
       ["get_case", "case_one", [HAD]],
       // The number of a reply was never looked up. Its customer's orders were.
-      ["get_question", "ask_case_reply", []],
-      ["get_case", "case_reply", []],
+      ["get_question", "ask_case_reply", [HAD], "order 1007"],
+      ["get_case", "case_reply", [HAD], "order 1007"],
     ] as const) {
       const { read_first } = await read(token, name, { id });
-      expect(read_first.sort(), id).toEqual([...others, ...before].sort());
+      const all = others.map((text) => text.replaceAll("this order", which));
+      expect(read_first.sort(), id).toEqual([...all, ...before].sort());
     }
     // A closed case is nobody's to pay for.
     expect(
@@ -1221,9 +1222,13 @@ describe("the id of something else", () => {
 test("what staff did in Shopify, on a case that did not close with it, is said first", async () => {
   const { token } = await someone((await marked(true, true)).ws);
   const { read_first } = await read(token, "get_case", { id: "case_staff" });
-  expect(read_first[0]).toBe(
-    "Staff said that this is done in Shopify. Shepley did not close the case with it, so no reply was released.",
-  );
+  const started = "A refund for another case of this order was started, and";
+  expect(read_first.sort()).toEqual([
+    `${started} a person said that it didn't go out. It can still turn up, so look at order 1007 in Shopify first.`,
+    `${started} it isn't clear yet whether it went out. Until it is, Shepley sends no other refund or cancellation on this order. Look at order 1007 in Shopify before you refund anything.`,
+    HAD,
+    "Staff said that the return label for order 1007 is done in Shopify. Shepley did not close the case with it, so no reply was released. Look there before you do it again.",
+  ]);
 });
 
 describe("starting a sample case", () => {

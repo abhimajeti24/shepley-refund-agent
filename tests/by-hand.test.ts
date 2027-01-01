@@ -328,7 +328,7 @@ describe("taking it back", () => {
     expect(texts.join("\n")).not.toMatch(/went out|carry|sent/i);
     // It may be taken back in Shopify too, or not yet: whoever has it looks.
     expect(told?.left).toEqual([
-      "Staff said that this is done in Shopify, and then stopped it here. Look there before you do it again.",
+      "Staff said that the replacement for order 1007 is done in Shopify, and then stopped it here. Look there before you do it again.",
     ]);
   });
 

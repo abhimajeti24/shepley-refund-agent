@@ -1636,6 +1636,17 @@ describe("the answers", () => {
     expect(questions.find((q) => q.id === id)?.before_paying).toBe(MAY);
     await s.answer(id, { choice: "take_over" });
     expect(await listed(s, "taken_over")).toEqual({ [s.caseId]: MAY });
+    // Nobody is asked yet, and nobody knows.
+    const states = (state: "working", its: "pending" | "in_doubt") =>
+      s.in(async (tx) => {
+        await tx.update(cases).set({ state }).where(eq(cases.id, s.caseId));
+        await tx.update(executions).set({ state: its });
+      });
+    await states("working", "in_doubt");
+    expect(await listed(s, "working")).toEqual({ [s.caseId]: MAY });
+    // While it is being carried out there is nothing to do.
+    await states("working", "pending");
+    expect(await listed(s, "working")).toEqual({ [s.caseId]: undefined });
   });
 
   test("one that went out after all needs no such word once it is closed", async () => {
@@ -2052,6 +2063,8 @@ describe("what the history says", () => {
   });
 
   const SAID = "Staff said that this is done in Shopify.";
+  const LEFT =
+    "Staff said that the store credit of $5.00 for order 1007 is done in Shopify. Shepley did not close the case with it, so no reply was released. Look there before you do it again.";
   test("of what staff did, in a run that broke: that they said so", async () => {
     const s = await store(plain());
     // Its case has a row already, so the one of this word cannot be written.
@@ -2071,10 +2084,7 @@ describe("what the history says", () => {
     expect(ask.rule).toBe("broken");
     expect(ask.found).toContain(`${SAID} The case was not closed with it.`);
     // While it waits too, or an app would tell them to give it.
-    const first = [
-      `${SAID} Shepley did not close the case with it, so no reply was released.`,
-      "Already on order 1007: 1 return label made. Look whether that covers this before you give more.",
-    ];
+    const first = [LEFT];
     expect((await told(s)).left).toEqual(first);
     expect((await toApp(s, found.askId)).read_first).toEqual(first);
     expect(await found.say("take_over")).toBe("taken_over");
@@ -2084,9 +2094,7 @@ describe("what the history says", () => {
   test("of what staff did, after ten waits for the pause: the same", async () => {
     const s = await store(plain());
     expect(await run(s, credit, () => stops[1][2](s, true))).toBe("taken_over");
-    expect((await told(s)).left).toEqual([
-      `${SAID} Shepley did not close the case with it, so no reply was released.`,
-    ]);
+    expect((await told(s)).left).toEqual([LEFT]);
     expect(await rows(s)).toEqual([]);
   });
 

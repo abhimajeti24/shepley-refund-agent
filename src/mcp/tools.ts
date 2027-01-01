@@ -27,7 +27,7 @@ import { type Listed, listAnswers } from "@/memory/queries";
 import { newestBook } from "@/shop/book";
 import { doneByHand } from "@/shop/by-hand";
 import { builtIn } from "@/shop/policy";
-import { mayBeOut, sentOf } from "@/shop/sent";
+import { inHands, mayBeOut, sentOf } from "@/shop/sent";
 import { stopped } from "@/shop/stop";
 import { type Currency, currencyIn, storeOf } from "@/shop/store";
 import {
@@ -405,17 +405,14 @@ const listCases = reading({
   }),
   async store(tx, input, currency) {
     const { rows, next } = await casesAfter(tx, input);
-    const theirs = rows.filter(
-      (c) => c.state === "waiting" || c.state === "taken_over",
-    );
     const out = await mayBeOut(
       tx,
-      theirs.map((c) => c.id),
+      rows.map((c) => c.id),
     );
     return {
       cases: rows.map((c) => ({
         ...caseOf(c, currency),
-        ...(theirs.includes(c) && {
+        ...((inHands(c.state) || out.has(c.id)) && {
           before_paying: beforePaying(out.has(c.id)),
         }),
       })),
