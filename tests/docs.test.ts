@@ -42,6 +42,7 @@ import {
   appPages,
   appsReadOn,
   caseExamples,
+  claudeTriedOn,
   copiedOrders,
   countedFrom,
   curlCase,
@@ -387,10 +388,10 @@ describe("the page about AI apps", () => {
       expect(page).toContain(said);
   });
 
-  test("what the apps' own pages say is told as read there, and no app as tried", () => {
+  test("what the apps' own pages say is told as read there, and only Claude as tried", () => {
     expect(appsReadOn).toBe("1 January 2027");
     expect(page).toContain(
-      `This is what the apps' own pages said on ${appsReadOn}. Shepley was not tried with any of these apps yet.`,
+      `This is what the apps' own pages said on ${appsReadOn}. Of these, Shepley was tried only with Claude, on ${claudeTriedOn}.`,
     );
     for (const address of Object.values(appPages))
       expect(html["/docs/mcp"]).toContain(`href="${address}"`);
@@ -398,7 +399,7 @@ describe("the page about AI apps", () => {
     expect(files.length).toBeGreaterThan(80);
     for (const file of files)
       expect(readFileSync(file, "utf8"), file).not.toMatch(
-        /(tried|tested|works) with (Claude|VS Code|ChatGPT|Cursor)/,
+        /(tried|tested|works) with (Claude Code|VS Code|ChatGPT|Cursor)/,
       );
   });
 
@@ -449,7 +450,7 @@ test("what an AI app leaves open is said where its promises are", () => {
     "Any app can choose any name. Check the whole address before you connect one. A program on your own computer can also give the address of another app, so you are asked at each new sign-in, also of an app that you connected before.",
     "In a workspace without a store of its own, an app reads what customers wrote.",
     "Whoever takes over a session can connect an app of theirs for 24 hours after its sign-in, and the app goes on after the session has ended. The Account page lists it.",
-    "Shepley was tried with the official client for MCP. It was not tried with any AI app yet.",
+    "Shepley was tried with the official client for MCP and, on 1 January 2027, with Claude. No other AI app was tried yet.",
   ])
     expect(page).toContain(said);
   // tests/mcp-auth.test.ts and tests/connected.test.ts hold the code to these.
@@ -476,7 +477,7 @@ test("what an AI app leaves open is said where its promises are", () => {
   );
   for (const file of ["README.md", "SECURITY.md", "docs/THREAT-MODEL.md"])
     expect(readFileSync(file, "utf8"), file).toContain(
-      "It was tried with the official client for MCP, and not yet with any AI app.",
+      "It was tried with the official client for MCP and, on 1 January 2027, with Claude. No other AI app was tried yet.",
     );
 });
 

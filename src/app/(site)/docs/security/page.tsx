@@ -2,6 +2,7 @@ import Link from "next/link";
 import { KEPT } from "@/daily/kept";
 import { product } from "@/lib/product";
 import {
+  claudeTriedOn,
   copiedOrders,
   shownDays,
   signInHours,
@@ -133,8 +134,9 @@ export default function Security() {
                   after the session has ended. The Account page lists it.
                 </li>
                 <li>
-                  {product.name} was tried with the official client for MCP. It
-                  was not tried with any AI app yet.
+                  {product.name} was tried with the official client for MCP and,
+                  on {claudeTriedOn}, with Claude. No other AI app was tried
+                  yet.
                 </li>
               </ul>
               <p>

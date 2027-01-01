@@ -2,7 +2,13 @@ import Link from "next/link";
 import { MCP } from "@/connect/scopes";
 import { product } from "@/lib/product";
 import { mcpLimits, mcpTools } from "@/mcp/facts";
-import { appPages, appsReadOn, signInHours, toolExample } from "@/site/docs";
+import {
+  appPages,
+  appsReadOn,
+  claudeTriedOn,
+  signInHours,
+  toolExample,
+} from "@/site/docs";
 import { Code, DocsPage, link, metadataOf, Name, Names } from "../parts";
 
 export const metadata = metadataOf("/docs/mcp");
@@ -41,8 +47,9 @@ export default function Mcp() {
                 last {signInHours} hours.
               </p>
               <p>
-                This is what the apps&rsquo; own pages said on {appsReadOn}.{" "}
-                {product.name} was not tried with any of these apps yet.
+                This is what the apps&rsquo; own pages said on {appsReadOn}. Of
+                these, {product.name} was tried only with Claude, on{" "}
+                {claudeTriedOn}.
               </p>
               <dl className="space-y-6">
                 <div>

@@ -118,7 +118,7 @@ Not covered: whoever has a copy of a key can use it until it is revoked, so look
 
 ## AI apps
 
-Somebody with a workspace can let an AI app of their own read it. The app calls one address, `/mcp`, which speaks the Model Context Protocol. Shepley signs the person in, asks them, and gives the app an access for that address alone. It was tried with the official client for MCP, and not yet with any AI app.
+Somebody with a workspace can let an AI app of their own read it. The app calls one address, `/mcp`, which speaks the Model Context Protocol. Shepley signs the person in, asks them, and gives the app an access for that address alone. It was tried with the official client for MCP and, on 1 January 2027, with Claude. No other AI app was tried yet.
 
 | Who can connect one | Where it is checked |
 |---|---|

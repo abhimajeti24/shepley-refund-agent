@@ -160,8 +160,10 @@ export const curlCase = (
 ) => `curl "${origin}/api/v1/cases/$CASE_ID" \\
   -H "Authorization: Bearer $SHEPLEY_KEY"`;
 
-/** When the pages of these apps were read, and they say how each takes an address. No app was tried. */
+/** When the pages of these apps were read, and they say how each takes an address. */
 export const appsReadOn = "1 January 2027";
+/** When the owner connected Claude on the live site, the only app so far. README.md, SECURITY.md and docs/ say it too. */
+export const claudeTriedOn = "1 January 2027";
 export const appPages = {
   claude:
     "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",

@@ -112,7 +112,7 @@ These are of the part that connects a store. They were found in review and were 
 - Whoever takes over an approver's session can approve what waits, and with an admin's can download the shop's data. Neither asks for a recent sign-in.
 - Whoever takes over a session can connect an AI app for 24 hours after its sign-in. The app reads on after the session has ended, until the person finds it on their Account page and ends it. No mail tells them.
 - What somebody's AI app has read is with the company behind it, and a deletion here does not reach it. From a shop with a store that is no name and no message, but it has the numbers of orders. Whoever can also open the shop's orders can find the customer by them.
-- The way AI apps connect was never tried with a real one. It was tried with the official client for MCP, and not yet with any AI app.
+- The way AI apps connect was tried with one of them only. It was tried with the official client for MCP and, on 1 January 2027, with Claude. No other AI app was tried yet.
 - Whoever knows the address of someone with an account can use up that person's 10 links of a day, and a passkey is then their only way in. Ten such addresses use up the day's mails for everyone.
 - The limits count each action. Three refunds just under the limit go out alone for one customer, if each is borne out by its order.
 - The sample shop is in the same database as Shepley. With a shop system outside it, an action on its way when the connection breaks could be done twice, if that system cannot say so. Shopify can say so. Against a real system this has been tested on Razorpay's test mode only.
