@@ -50,6 +50,25 @@ export async function openSession(headers: Headers, renew = true) {
 }
 
 /**
+ * The workspace somebody is in now, and their role in it. Of several the one
+ * they prefer, or else the oldest. Undefined when they are in none.
+ */
+export async function membershipOf(userId: string, preferred = "") {
+  const [row] = await authDb
+    .select({ workspaceId: member.organizationId, role: member.role })
+    .from(member)
+    .where(eq(member.userId, userId))
+    .orderBy(
+      desc(sql`${member.organizationId} = ${preferred}`),
+      asc(member.createdAt),
+    )
+    .limit(1)
+    .catch(dropData);
+  // Without it the type says that there is always one.
+  return row as typeof row | undefined;
+}
+
+/**
  * Who is asking, and for which workspace. The membership row is read on every
  * call, so removing someone or changing their role applies to their next request.
  * The session only says which workspace they prefer; membership decides.
@@ -65,17 +84,10 @@ export async function requireMember(
   // in an error: the library goes on with the app's request at that moment.
   const current = await openSession(headers, !fresh);
   if (!current) throw new AuthError("signed_out");
-  const preferred = current.session.activeOrganizationId ?? "";
-  const [row] = await authDb
-    .select({ workspaceId: member.organizationId, role: member.role })
-    .from(member)
-    .where(eq(member.userId, current.user.id))
-    .orderBy(
-      desc(sql`${member.organizationId} = ${preferred}`),
-      asc(member.createdAt),
-    )
-    .limit(1)
-    .catch(dropData);
+  const row = await membershipOf(
+    current.user.id,
+    current.session.activeOrganizationId ?? "",
+  );
   if (!row) throw new AuthError("no_workspace");
   if (!hasRole(row.role, min)) throw new AuthError("forbidden");
   if (fresh && !isFresh(current.session)) throw new AuthError("stale");

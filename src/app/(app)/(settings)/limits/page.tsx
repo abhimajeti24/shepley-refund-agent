@@ -4,8 +4,7 @@ import { pageMember, signedInLately } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
 import { type Limits, limitVersions, startingLimits } from "@/gate/limits";
-import { limitChanges, limited, limitNames, shopDayNote } from "@/lib/changes";
-import { plural, shortMoney } from "@/lib/format";
+import { limitChanges, limitWords } from "@/lib/changes";
 import { builtIn } from "@/shop/policy";
 import { type Currency, currencyIn, storeOf } from "@/shop/store";
 import { sheet } from "../../asks/screen";
@@ -106,28 +105,16 @@ export default async function LimitsPage() {
 
 /** The limits as text, for someone who cannot change them now. */
 function Values({ limits, currency }: { limits: Limits; currency: Currency }) {
-  const { customerActions90d, workspaceDailyCents } = limits.volume;
-  const amount = (cents: number, before = "") =>
-    limits.unset ? "Not set yet." : before + shortMoney(cents, currency);
-  const rows = [
-    ...limited.map((action) => {
-      const { maxCents, alwaysAsk } = limits[action];
-      const alone = maxCents === null ? "Allowed" : amount(maxCents, "Up to ");
-      return [limitNames[action], alwaysAsk ? "Always ask" : alone];
-    }),
-    ["One customer in 90 days", plural(customerActions90d, "action")],
-    ["The whole shop in a day", amount(workspaceDailyCents), shopDayNote],
-  ];
   return (
     <dl className={`mt-6 divide-y divide-line ${sheet}`}>
-      {rows.map(([name, value, about]) => (
+      {limitWords(limits, currency).map(({ name, value, note }) => (
         <div
           key={name}
           className="flex justify-between gap-x-6 px-4 py-3 sm:px-6"
         >
           <dt>
             {name}
-            {about && <span className="block text-sm text-slate">{about}</span>}
+            {note && <span className="block text-sm text-slate">{note}</span>}
           </dt>
           <dd className="shrink-0 tabular-nums">{value}</dd>
         </div>

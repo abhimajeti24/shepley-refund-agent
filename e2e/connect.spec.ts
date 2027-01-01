@@ -22,6 +22,8 @@ const button = (page: Page, name: string) =>
 const heading = (page: Page, name: string | RegExp) =>
   page.getByRole("heading", { level: 1, name });
 
+const VERIFIER = "x".repeat(43);
+
 /** An app the server knows already, so that it asks no address for a document. */
 async function anApp(name = "Some App", redirect?: string) {
   const site = `https://${randomUUID()}.example.com`;
@@ -53,10 +55,11 @@ async function anApp(name = "Some App", redirect?: string) {
     state: "st4te",
     scope: "shepley:read shepley:samples offline_access",
     resource,
-    code_challenge: createHash("sha256").update("x").digest("base64url"),
+    code_challenge: createHash("sha256").update(VERIFIER).digest("base64url"),
     code_challenge_method: "S256",
   });
   return {
+    client,
     host: new URL(site).host,
     back,
     way: `/api/auth/oauth2/authorize?${asked}`,
@@ -203,4 +206,75 @@ test("a request that is wrong ends in words, and not in JSON", async ({
     await expect(heading(page, "This app is not connected")).toBeVisible();
   }
   await inspect(page, "a request that is wrong");
+});
+
+test("a connected app reads the policy at /mcp, until the agreement ends", async ({
+  page,
+  playwright,
+}) => {
+  const app = await anApp();
+  await signInAsNewPerson(page);
+  await nameWorkspace(page);
+  await waitsAt(page, app.back);
+  await page.goto(app.way);
+  await button(page, "Connect").click();
+  const { code } = await cameBack(page);
+
+  // The app's own server: it has no cookie of the person.
+  const site = process.env.BETTER_AUTH_URL as string;
+  const server = await playwright.request.newContext();
+  const tokens = await server.post(`${site}/api/auth/oauth2/token`, {
+    form: {
+      grant_type: "authorization_code",
+      client_id: app.client,
+      redirect_uri: app.back,
+      code,
+      code_verifier: VERIFIER,
+      resource: `${site}/mcp`,
+    },
+  });
+  const { access_token } = await tokens.json();
+  const call = (authorization: string, more = "") =>
+    server.post(`${site}/mcp`, {
+      headers: {
+        ...(authorization && { authorization }),
+        accept: "application/json, text/event-stream",
+      },
+      data: {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "get_policy", arguments: {} },
+        more,
+      },
+    });
+  const read = await call(`Bearer ${access_token}`);
+  expect(read.status()).toBe(200);
+  expect(await read.text()).toContain("policy_version");
+  expect(read.headers()["cache-control"]).toBe("private, no-store");
+  // The proxy, which takes in 10 MB before anybody looks, is not in front.
+  expect(read.headers()).not.toHaveProperty("content-security-policy");
+  const big = await call(`Bearer ${access_token}`, "x".repeat(70_000));
+  expect(big.status()).toBe(413);
+  // And the next request on that connection is answered.
+  const none = await call("");
+  expect(none.status()).toBe(401);
+  expect(none.headers()["www-authenticate"]).toContain(
+    `resource_metadata="${site}/.well-known/oauth-protected-resource/mcp"`,
+  );
+  expect((await server.get(`${site}/mcp`)).status()).toBe(405);
+  // The person's own browser, signed in, opens nothing here.
+  const own = await page.request.post(`${site}/mcp`, { data: {} });
+  expect(own.status()).toBe(401);
+
+  const db = new pg.Client({
+    connectionString: process.env.DATABASE_URL_OWNER,
+  });
+  await db.connect();
+  await db.query("delete from auth.oauth_consent where client_id = $1", [
+    app.client,
+  ]);
+  await db.end();
+  expect((await call(`Bearer ${access_token}`)).status()).toBe(401);
+  await server.dispose();
 });

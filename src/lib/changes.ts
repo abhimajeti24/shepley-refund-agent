@@ -24,6 +24,35 @@ export const limitNames: Record<(typeof limited)[number], string> = {
 export const shopDayNote =
   "Counts money. Replacements and return labels add nothing to it.";
 
+/** The limits as the page shows them: what, how much, and a note on one. */
+export function limitWords(
+  limits: Limits,
+  currency: Currency,
+): { name: string; value: string; note?: string }[] {
+  const { customerActions90d, workspaceDailyCents } = limits.volume;
+  const amount = (cents: number, before = "") =>
+    limits.unset ? "Not set yet." : before + shortMoney(cents, currency);
+  return [
+    ...limited.map((action) => {
+      const { maxCents, alwaysAsk } = limits[action];
+      const alone = maxCents === null ? "Allowed" : amount(maxCents, "Up to ");
+      return {
+        name: limitNames[action],
+        value: alwaysAsk ? "Always ask" : alone,
+      };
+    }),
+    {
+      name: "One customer in 90 days",
+      value: plural(customerActions90d, "action"),
+    },
+    {
+      name: "The whole shop in a day",
+      value: amount(workspaceDailyCents),
+      note: shopDayNote,
+    },
+  ];
+}
+
 /** Each difference in a line of its own, such as "Refund: $100 to $50". */
 export function limitChanges(
   before: Limits,

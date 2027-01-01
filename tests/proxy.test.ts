@@ -48,7 +48,7 @@ test("every request gets a new nonce, and the page is told which", () => {
   );
 });
 
-test("only the pictures of Moss and the ways in for tickets, for Razorpay and for Shopify go without the policy, and only the pictures keep for a day", async () => {
+test("only the pictures of Moss and the ways in for tickets, for Razorpay, for Shopify and for AI apps go without the policy, and only the pictures keep for a day", async () => {
   const passes = (url: string) => goesThrough({ config, nextConfig, url });
   const keeps = async (path: string) => {
     const url = `http://localhost${path}`;
@@ -83,6 +83,9 @@ test("only the pictures of Moss and the ways in for tickets, for Razorpay and fo
     "/api/shopify/webhooks/nope",
     "/api/shopify/webhooksx",
     "/a/api/shopify/webhooks",
+    "/mcp/x",
+    "/mcpx",
+    "/a/mcp",
   ]) {
     expect(passes(page), page).toBe(true);
     expect(await keeps(page), page).toBe(
@@ -94,6 +97,7 @@ test("only the pictures of Moss and the ways in for tickets, for Razorpay and fo
   expect(passes("/api/v1/tickets")).toBe(false);
   expect(passes("/api/billing/razorpay")).toBe(false);
   expect(passes("/api/shopify/webhooks")).toBe(false);
+  expect(passes("/mcp")).toBe(false);
   expect(await keeps("/api/v1/tickets")).toBe("private, no-store");
   for (const file of ["/moss/gather-00.webp", "/moss/stuck.webp"]) {
     expect(passes(file), file).toBe(false);
