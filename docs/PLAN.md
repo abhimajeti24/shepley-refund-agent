@@ -943,7 +943,7 @@ The roadmap above ends with Phase 6. 7a is new. It makes the site ready for a ch
 | Not in this plan: what the gate would have done | An admin reads on the store's card how many cases Shepley would have done alone, and in how many a person decided otherwise | A shop has to see that before it may ever let something go out alone |
 | 7a: the footer says that no real money moves | It says that payments for the plans are a test | A refund in a connected store is real money |
 
-**State, 1 January 2027.** 7c is built, and it is not online yet. No shop has been invited. Reading orders, one refund and one cancellation were tested on 1 January 2027 against a development store of Shopify, with orders that were paid with Shopify's test payment. A real payment was never refunded. Everything else was tested against a stand-in for Shopify on the same computer. It made no model call, and the crew is still `crew-c544bbcd`.
+**State, 1 January 2027.** 7c is released, and no shop has been invited yet. Reading orders, one refund and one cancellation were tested on 1 January 2027 against a development store of Shopify, with orders that were paid with Shopify's test payment. A real payment was never refunded. Everything else was tested against a stand-in for Shopify on the same computer. It made no model call, and the crew is still `crew-c544bbcd`.
 
 ### README at launch
 
