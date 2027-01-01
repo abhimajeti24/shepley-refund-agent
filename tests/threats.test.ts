@@ -33,9 +33,14 @@ describe("what the code never does", () => {
     // The two in components/ run in the browser and ask this site.
     expect(having(/\bfetch\(/).filter((f) => !/components\//.test(f))).toEqual([
       "src/billing/razorpay.ts",
+      "src/mcp/server.ts",
       "src/shop/razorpay.ts",
       "src/shopify/calls.ts",
     ]);
+    // The one for AI apps calls none: it hands a request to the library in here.
+    expect(
+      readFileSync("src/mcp/server.ts", "utf8").match(/\S*\bfetch\(/g),
+    ).toEqual(["}).fetch("]);
     expect(having(/from "(node:)?(https?|net|tls|dns|undici)"/)).toEqual([]);
   });
 });
