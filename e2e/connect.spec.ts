@@ -244,8 +244,7 @@ test("a connected app reads the policy at /mcp, until the agreement ends", async
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
-        params: { name: "get_policy", arguments: {} },
-        more,
+        params: { name: "get_policy", arguments: { more } },
       },
     });
   const read = await call(`Bearer ${access_token}`);
