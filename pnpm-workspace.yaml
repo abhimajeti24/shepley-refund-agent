@@ -2,3 +2,7 @@ ignoredBuiltDependencies:
   - esbuild
   - sharp
   - unrs-resolver
+# What @vercel/schedules brings asks for an older one, which a made-up input can
+# fill the memory with (GHSA-mrhx-c7xc-m3w5). Goes once it asks for 4.6.6 itself.
+overrides:
+  "@vercel/cli-config>zod": ^4.6.6
