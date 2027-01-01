@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { expect, test, vi } from "vitest";
 import { story } from "@/app/(app)/cases/[id]/story";
 import { openAsk } from "@/asks/asks";
-import { cases, executions, shopOrders } from "@/db/schema";
+import { cases, executions, shopActions, shopOrders } from "@/db/schema";
 import { undo } from "@/flows/start";
 import { tools } from "@/mcp/tools";
 import type { Proposal } from "@/shop/actions";
@@ -325,6 +325,26 @@ test("no money is told twice: what Shopify shows, what staff gave there and a pe
   giveBack(s.order, 2333, ["SUCCESS"], refundHat.lines);
   await copyFor(s.workspaceId, other);
   expect(await first(s, other, id)).toEqual([already("$33.33 refunded")]);
+});
+
+test("nor more than the order cost, where a cancellation counts what was given back before", async () => {
+  const s = await store(packing());
+  const other = await s.ticket();
+  const { id } = await s.ask(tent, other);
+  giveBack(s.order, 2333, ["SUCCESS"], refundHat.lines);
+  await s.copy();
+  await s.in((tx) =>
+    tx.insert(shopActions).values({
+      workspaceId: s.workspaceId,
+      id: "act_cancelled",
+      caseId: s.caseId,
+      orderId: "100700",
+      kind: "cancel_order",
+      amountCents: 14886,
+      lines: [],
+    }),
+  );
+  expect(await first(s, other, id)).toEqual([had(cancelIt)]);
 });
 
 test("money of staff's that has not arrived is said as well", async () => {
