@@ -590,20 +590,21 @@ describe("the agreement and the person, at every call", () => {
   });
 
   test.each([
-    "their only one",
-    "one of two",
-  ])("a workspace that goes while it is read gives no answer about it: %s", async (which) => {
+    ["and has none", false],
+    ["and is in another by then", true],
+  ])("who loses the workspace while it is read gets no answer about it, %s", async (_, moves) => {
     const { ws, userId, token } = await someone();
-    if (which === "one of two")
-      await owner.query(
-        `insert into auth.member (id, organization_id, user_id, role, created_at)
-         values (gen_random_uuid(), $1, $2, 'viewer', now() + interval '1 day')`,
-        [await bareWorkspace(), userId],
-      );
+    const other = await bareWorkspace();
     const { newestBook: real } =
       await vi.importActual<typeof import("@/shop/book")>("@/shop/book");
     vi.mocked(newestBook).mockImplementationOnce(async (tx) => {
       await owner.query("delete from auth.organization where id = $1", [ws]);
+      if (moves)
+        await owner.query(
+          `insert into auth.member (id, organization_id, user_id, role, created_at)
+           values (gen_random_uuid(), $1, $2, 'viewer', now())`,
+          [other, userId],
+        );
       return real(tx);
     });
     const res = await policy(token);
@@ -612,7 +613,8 @@ describe("the agreement and the person, at every call", () => {
       isError: true,
       content: [{ type: "text", text: "You are no longer in this workspace." }],
     });
-    expect((await policy(token)).status).toBe(403);
+    // The next call is about the workspace that they are in by then.
+    expect((await policy(token)).status).toBe(moves ? 200 : 403);
   });
 });
 
