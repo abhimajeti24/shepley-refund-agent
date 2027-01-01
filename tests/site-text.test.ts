@@ -86,6 +86,8 @@ const parts: Record<string, string> = {
   [`${settings}/account/leave.tsx`]: `${settings}/account/page.tsx`,
   [`${settings}/people/people.tsx`]: `${settings}/people/page.tsx`,
 };
+/** Shopify's own test payment in a store for trying things out, not one of ours. Two pages say it. */
+const SHOPIFYS = "with orders that were paid with Shopify's test payment.";
 /** True in both, so they stay: what was tried, and what is never real. By file. */
 const always: Record<string, string[]> = {
   [`${site}/docs/recorded/page.tsx`]: [
@@ -94,6 +96,7 @@ const always: Record<string, string[]> = {
     // On a computer of your own no other key is taken.
     "a connected Shopify store, and a Team plan paid at Razorpay in test mode.",
   ],
+  "src/site/docs.ts": [SHOPIFYS],
   [`${site}/case-study/page.tsx`]: [
     "and the refunds were tried against Razorpay's test mode too.",
     "Up to that day payments ran in test mode, and no money moved.",
@@ -418,6 +421,7 @@ describe.each([
             said,
             A_TEST,
             listed(always, file),
+            [SHOPIFYS],
             listed(payments === "test" ? inTest : inLive, file),
           ),
           `${file} for ${who}`,
