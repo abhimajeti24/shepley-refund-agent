@@ -1,6 +1,6 @@
 # Shepley: product plan
 
-Status: approved 20 December 2026, last changed 28 December 2026. The [README](../README.md) says what works today.
+Status: approved 20 December 2026, last changed 1 January 2027. The [README](../README.md) says what works today.
 
 **Shepley works refund and return tickets for online shops. When the shop's policy runs out, it asks a person, then remembers the answer.**
 
@@ -906,7 +906,7 @@ The roadmap above ends with Phase 6. 7a is new. It makes the site ready for a ch
 | 5c: 20 mails about cases a day for each person | The whole site sends 100 mails a day at most. Those about cases stop at 70, and one address gets 10 sign-in links | Five busy people could have used up the 100 of the free mail plan, and then nobody could have signed in |
 | Not in this plan: a password | The payment company's reviewers share one login with a username and a password, and one sample shop. It is there only while one setting is | Razorpay's form asks for such a pair. Nobody else has one |
 
-**State, 28 December 2026.** 7a is built, and it is not online yet. It made no model call, and the crew is still `crew-c544bbcd`. What holds for sign-in links, mails and the reviewers' login, with the test for each, is in [SECURITY.md](../SECURITY.md).
+**State, 1 January 2027.** 7a is released, at `https://shepley.tech`. It made no model call, and the crew is still `crew-c544bbcd`. What holds for sign-in links, mails and the reviewers' login, with the test for each, is in [SECURITY.md](../SECURITY.md).
 
 ### README at launch
 

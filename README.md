@@ -10,13 +10,13 @@
 </p>
 
 <p align="center">
-  <a href="https://shepley-refund-agent.vercel.app"><b>Try it on the live site</b></a><br>
+  <a href="https://shepley.tech"><b>Try it on the live site</b></a><br>
   One press on <b>Open a guest shop</b> gives you a shop of your own for a day. No email needed.
 </p>
 
 <p align="center">
-  <a href="https://shepley-refund-agent.vercel.app/case-study">How it was built</a> ·
-  <a href="https://shepley-refund-agent.vercel.app/docs">Docs</a> ·
+  <a href="https://shepley.tech/case-study">How it was built</a> ·
+  <a href="https://shepley.tech/docs">Docs</a> ·
   <a href="docs/PLAN.md">Product plan</a> ·
   <a href="#decisions-worth-a-look">Decisions</a> ·
   <a href="#run-it">Run it</a> ·
@@ -84,10 +84,10 @@ Three rules hold in every version:
 - **Saved answers.** After approving, a person can save the answer for the next case. It can be edited, stopped, or marked wrong on a case that used it. After a policy change it is no longer used for cases under the new policy, and after 180 days not at all, until a person confirms it. A late-parcel answer cannot be confirmed once the days to report damage change. Two questions can never be saved, because the policy leaves them to a person each time: a parcel marked delivered that the customer says never came, and compensation as goodwill.
 - **Runs that survive a crash.** A case can wait days for an answer and pick up where it was, and a refund is never paid twice.
 - **A crew.** A supervisor calls in workers that each do one thing: read the message, read the orders, find the clauses, write the draft, check it. Code compares every quote from the policy with the policy itself. None of them can carry anything out.
-- **An API.** A shop's own system sends tickets with a key and reads what came of them. The [docs](https://shepley-refund-agent.vercel.app/docs/api) say how.
+- **An API.** A shop's own system sends tickets with a key and reads what came of them. The [docs](https://shepley.tech/docs/api) say how.
 - **Mail about waiting questions.** Whoever may answer gets a mail after five minutes, and one more 24 hours later if nobody has answered. It names no customer and no order, and nobody can decide from it. Each person can turn it off, and gets 20 a day at most. Of the 100 mails that the whole site may send in a day, at most 70 are of this kind. A guest shop sends none.
-- **Plans, in test mode.** Sandbox is free and covers 50 cases a month. Team covers 250 for ₹3,999. An admin starts and ends it on a Plan page that shows what is used, and pays on Razorpay's own page with a test card, so no money moves. When a plan is used up, new tickets are refused with the reason, and open cases go on. A guest shop has the page too, but stays on Sandbox. The [docs](https://shepley-refund-agent.vercel.app/docs/plans) say what counts.
-- **Leaving.** An admin can download the plan, the limits, the policy, the saved answers and the cases as one JSON file, and can delete the workspace with their account. That also cancels Team at Razorpay. The [privacy page](https://shepley-refund-agent.vercel.app/privacy) says what the hosts still keep for a while.
+- **Plans, in test mode.** Sandbox is free and covers 50 cases a month. Team covers 250 for ₹3,999. An admin starts and ends it on a Plan page that shows what is used, and pays on Razorpay's own page with a test card, so no money moves. When a plan is used up, new tickets are refused with the reason, and open cases go on. A guest shop has the page too, but stays on Sandbox. The [docs](https://shepley.tech/docs/plans) say what counts.
+- **Leaving.** An admin can download the plan, the limits, the policy, the saved answers and the cases as one JSON file, and can delete the workspace with their account. That also cancels Team at Razorpay. The [privacy page](https://shepley.tech/privacy) says what the hosts still keep for a while.
 - **Cases.** Every case's timeline in words, step by step, with the model cost of each turn. An admin can stop all runs at once.
 
 ## How well it works
