@@ -45,8 +45,8 @@ export async function tokenFor(
 export async function agree(
   userId: string,
   scopes = "{shepley:read,offline_access}",
+  client = `https://${randomUUID()}.example.com/app.json`,
 ) {
-  const client = `https://${randomUUID()}.example.com/app.json`;
   await owner.query(
     `insert into auth.oauth_client (id, client_id, redirect_uris, updated_at)
      values ($1, $1, '{https://app.example.com/back}', now())`,

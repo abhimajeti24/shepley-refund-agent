@@ -10,7 +10,7 @@ import {
 } from "@/auth/page";
 import { auth } from "@/auth/server";
 import { SignOut } from "@/components/sign-out";
-import { appName, wayBack } from "@/connect/app-name";
+import { appAddress, appName, wayBack } from "@/connect/app-name";
 import { canDo, READ } from "@/connect/scopes";
 import { withWorkspace } from "@/db/client";
 import { dropData } from "@/lib/log";
@@ -89,7 +89,7 @@ export default async function Connect({ searchParams }: PageProps<"/connect">) {
     );
   if (!(await signedInLately())) redirect(signInAgain(path) as "/sign-in");
 
-  const host = new URL(client).host;
+  const { host, address } = appAddress(client);
   const name = appName(app.client_name) ?? host;
   const back = wayBack(asked.get("redirect_uri") ?? "");
   const scopes = asked.get("scope")?.split(" ") ?? [];
@@ -103,8 +103,9 @@ export default async function Connect({ searchParams }: PageProps<"/connect">) {
         <strong className="font-semibold">{name}</strong>, from{" "}
         <strong className="font-semibold">{host}</strong>, wants access to your
         workspace <strong className="font-semibold">{workspace.name}</strong>.
-        Any app can choose this name, so check the address.
+        Any app can choose this name, so check its whole address:
       </p>
+      <p className="mt-1 text-sm wrap-anywhere">{address}</p>
       <h2 className="mt-6 font-semibold">What it can do</h2>
       <ul className="mt-2 list-disc space-y-1 pl-5">
         {canDo(scopes).map((does) => (

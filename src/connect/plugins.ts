@@ -45,15 +45,16 @@ const provider = mcp({
     page: "/connect",
     shouldRedirect: async ({ headers }) => !(await mayConnect(headers)),
   },
-  // None of who the person is: an app learns their id and nothing else.
+  // None of who the person is: an app learns their id and that of the sign-in.
   scopes: [READ, SAMPLES, "offline_access"],
   grantTypes: ["authorization_code", "refresh_token"],
   // How long a code is good, and also the page at /connect.
   codeExpiresIn: 5 * 60,
   accessTokenExpiresIn: 60 * 60,
   refreshTokenExpiresIn: 30 * DAY,
-  // A used one gets the same answer for these seconds, and after them ends the
-  // connection, as only a thief would send it. Not 0: an app whose answer was
+  // A used one gets the same answer for these seconds. After them nobody can
+  // renew any more, as only a thief would send it. The agreement stays, and with
+  // it what was given before, for its hour. Not 0: an app whose answer was
   // lost on the way asks again with the token it has, and would lose the
   // connection for it.
   refreshTokenReuseInterval: 10,
@@ -73,9 +74,9 @@ const provider = mcp({
 const documents = cimd({
   // Looks the name up once, and connects to no address that is not public. The
   // library adds: https only, 5 seconds, 5 KB, JSON, and no redirect. The keys of
-  // an app that signs (`jwks_uri`) come the same way, from the app's own host.
-  // They may have 64 KB, and the counts below do not hold for them: only the
-  // limits of the token and revoke addresses do.
+  // an app that signs (`jwks_uri`) come the same way, from the app's own host or
+  // from this site. They may have 64 KB, and the counts below do not hold for
+  // them: only the limits of the token and revoke addresses do.
   fetchClientMetadataResource,
   metadataProfile: "mcp-2026-07-28",
   metadataRevalidationInterval: "1h",

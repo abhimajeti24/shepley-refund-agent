@@ -3,7 +3,7 @@ import { oauthClient, oauthConsent, verification } from "@/db/auth-schema";
 import { authDb, authTransaction } from "@/db/client";
 import { day } from "@/lib/format";
 import { dropData } from "@/lib/log";
-import { appName } from "./app-name";
+import { appAddress, appName } from "./app-name";
 import { canDo } from "./scopes";
 
 /**
@@ -25,12 +25,13 @@ export async function connectedApps(userId: string) {
     .orderBy(desc(oauthConsent.createdAt))
     .catch(dropData);
   return found.map(({ client, name, scopes, since, lastUsedOn }) => {
-    const { host } = new URL(client);
+    const { host, address } = appAddress(client);
     return {
       client,
-      // Anybody can take any name, so the host stands beside it.
+      // Anybody can take any name, and many people can publish on one host.
       name: appName(name) ?? host,
       host,
+      address,
       can: canDo(scopes),
       since: day(since),
       used: lastUsedOn && day(new Date(lastUsedOn)),

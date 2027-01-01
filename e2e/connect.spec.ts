@@ -33,9 +33,13 @@ const heading = (page: Page, name: string | RegExp) =>
 const VERIFIER = "x".repeat(43);
 
 /** An app the server knows already, so that it asks no address for a document. */
-async function anApp(name = "Some App", redirect?: string) {
-  const site = `https://${randomUUID()}.example.com`;
-  const client = `${site}/app.json`;
+async function anApp(
+  name = "Some App",
+  redirect?: string,
+  site = `https://${randomUUID()}.example.com`,
+  path = "app.json",
+) {
+  const client = `${site}/${path}`;
   const back = redirect ?? `${site}/back`;
   const resource = `${process.env.BETTER_AUTH_URL}/mcp`;
   const db = new pg.Client({
@@ -105,6 +109,7 @@ test("signed out, somebody signs in by the mail's link in another tab, and conne
   await expect(heading(tab, "Connect Some App to Shepley")).toBeVisible();
   const main = tab.getByRole("main");
   await expect(main).toContainText(`Some App, from ${app.host}`);
+  await expect(main).toContainText(`its whole address: ${app.client}`);
   await expect(main).toContainText("Tarn & Field");
   await expect(main).toContainText(`Signed in as ${email}`);
   await inspect(tab, "the page of agreement");
@@ -116,11 +121,42 @@ test("signed out, somebody signs in by the mail's link in another tab, and conne
     code: expect.any(String),
     state: "st4te",
   });
-  // The same again needs no answer: the way back comes at once. It is read and
-  // not followed, as a browser would ask for the app's address.
-  const again = await tab.request.get(app.way, { maxRedirects: 0 });
-  expect(again.status()).toBe(302);
-  expect(again.headers().location).toContain(`${app.back}?code=`);
+  // The same again asks again.
+  await tab.goto(app.way);
+  await expect(heading(tab, "Connect Some App to Shepley")).toBeVisible();
+});
+
+test("two apps of one host and one name: the address tells which one ends", async ({
+  page,
+}) => {
+  const site = `https://${randomUUID()}.example.com`;
+  const two = [
+    await anApp("Helper", undefined, site, "helper/app.json"),
+    await anApp("Helper", undefined, site, "mallory/app.json"),
+  ];
+  await signInAsNewPerson(page);
+  await nameWorkspace(page);
+  await waitsAt(page, two[0].back);
+  for (const app of two) {
+    await page.goto(app.way);
+    await expect(page.getByRole("main")).toContainText(app.client);
+    await button(page, "Connect").click();
+    await cameBack(page);
+  }
+  await page.goto("/account");
+  const apps = page.getByRole("region", { name: "Connected apps" });
+  await inspect(page, "two apps that look alike");
+  await button(page, `Disconnect Helper from ${two[1].client}`).click();
+  await expect(
+    apps.getByText(
+      `Helper from ${two[1].client} is disconnected. Its calls are refused from now on.`,
+    ),
+  ).toBeInViewport();
+  // The other one stands alone now, so its host is enough.
+  await expect(
+    button(page, `Disconnect Helper from ${two[0].host}`),
+  ).toBeVisible();
+  await expect(apps.getByRole("button")).toHaveCount(1);
 });
 
 test("Cancel tells the app no, and a program on this computer comes with a warning", async ({
@@ -371,6 +407,7 @@ test("the official client connects, lists what waits, and is refused once the pe
   await page.goto("/account");
   const apps = page.getByRole("region", { name: "Connected apps" });
   await expect(apps).toContainText(`Helper from ${app.host}`);
+  await expect(apps).toContainText(app.client);
   await expect(apps).toContainText(/Last used on \d+ \w+ \d{4}\./);
   const end = apps.getByRole("button", {
     name: `Disconnect Helper from ${app.host}`,
@@ -382,7 +419,7 @@ test("the official client connects, lists what waits, and is refused once the pe
   // Beside the heading, which has the focus: the list can be longer than a phone.
   await expect(
     apps.getByText(
-      "Helper is disconnected. Its calls are refused from now on.",
+      `Helper from ${app.host} is disconnected. Its calls are refused from now on.`,
     ),
   ).toBeInViewport();
   await expect(

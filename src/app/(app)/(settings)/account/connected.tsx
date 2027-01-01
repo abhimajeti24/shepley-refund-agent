@@ -24,7 +24,12 @@ export function Connected({
   const heading = useRef<HTMLHeadingElement>(null);
   const unready = useBeforeScripts();
 
-  function disconnect({ client, name }: (typeof apps)[number]) {
+  /** What a button and the message call an app, so that two are told apart. */
+  const called = ({ name, host, address }: (typeof apps)[number]) =>
+    `${name} from ${apps.filter((a) => a.name === name && a.host === host).length > 1 ? address : host}`;
+
+  function disconnect(app: (typeof apps)[number]) {
+    const { client } = app;
     setPressed(client);
     setDone("");
     setProblem("");
@@ -36,7 +41,9 @@ export function Connected({
       // The list comes new with the reply. Before the row goes, and the focus
       // with it.
       heading.current?.focus();
-      setDone(`${name} is disconnected. Its calls are refused from now on.`);
+      setDone(
+        `${called(app)} is disconnected. Its calls are refused from now on.`,
+      );
     });
   }
 
@@ -63,6 +70,9 @@ export function Connected({
                   <strong className="font-semibold">{app.name}</strong> from{" "}
                   {app.host}
                 </p>
+                <p className="text-sm wrap-anywhere text-slate">
+                  {app.address}
+                </p>
                 <ul className="mt-1 list-disc space-y-1 pl-5 marker:text-slate">
                   {app.can.map((does) => (
                     <li key={does}>{does}</li>
@@ -76,7 +86,7 @@ export function Connected({
                   kind="quiet"
                   busy={busy}
                   disabled={unready}
-                  aria-label={`Disconnect ${app.name} from ${app.host}`}
+                  aria-label={`Disconnect ${called(app)}`}
                   onClick={() => disconnect(app)}
                 >
                   {busy && pressed === app.client

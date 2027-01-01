@@ -1,11 +1,10 @@
 import { auth } from "@/auth/server";
-import { wayBack } from "@/connect/app-name";
 import { MCP, READ } from "@/connect/scopes";
 import { env } from "@/lib/env";
 import { logError } from "@/lib/log";
 
 /** Where an app is sent that wants no question, without a code it may not have. */
-function unasked(to: string, here: boolean): URL {
+function unasked(to: string): URL {
   const url = new URL(to, env.BETTER_AUTH_URL);
   const said = url.searchParams;
   // What the library says for the page to sign up at, see src/connect/plugins.ts.
@@ -14,7 +13,7 @@ function unasked(to: string, here: boolean): URL {
     said.set("error_description", "authentication required");
   }
   // The code is known to nobody then, and ends by itself.
-  if (here && said.has("code")) {
+  if (said.has("code")) {
     said.delete("code");
     said.set("error", "consent_required");
   }
@@ -36,13 +35,11 @@ export async function GET(req: Request) {
   // /connect asks for all of it at once: who they are, a recent sign-in, and
   // whether they agree. Asked for a sign-in alone, the library would come back
   // to the same page for ever.
-  const prompt = query.get("prompt")?.split(" ") ?? [];
-  const quiet = prompt.includes("none");
+  const quiet = query.get("prompt")?.split(" ").includes("none");
   // Any program on their computer can say that it is this app, and wait there for
-  // the code. So the person is asked every time, whatever they agreed to before.
-  const back = query.get("redirect_uri") ?? "";
-  const here = URL.canParse(back) && wayBack(back).here;
-  if (!quiet && (prompt.length || here)) query.set("prompt", "consent");
+  // the code, or have it handed on by a site, as vscode.dev does. So the person is
+  // asked at each new sign-in of any app, whatever they agreed to before.
+  if (!quiet) query.set("prompt", "consent");
   query.delete("max_age");
   // A token for something else, or for nothing in particular, opens nothing. So
   // the app is told now, and not after a person agreed. The library does not
@@ -57,7 +54,7 @@ export async function GET(req: Request) {
   try {
     const res = await auth.handler(new Request(url, { headers }));
     const to = res.headers.get("location");
-    if (to && quiet) return Response.redirect(unasked(to, here));
+    if (to && quiet) return Response.redirect(unasked(to));
     if (to) return res;
     if (res.status === 429) error = "busy";
   } catch (e) {

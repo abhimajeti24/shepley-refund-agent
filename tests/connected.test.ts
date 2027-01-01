@@ -9,6 +9,7 @@ import { authTransaction } from "@/db/client";
 import { REVIEW } from "@/review/plugin";
 import {
   connect,
+  decide,
   exchange,
   open,
   renew,
@@ -60,6 +61,7 @@ beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.mocked(refresh).mockClear();
 });
@@ -113,11 +115,11 @@ describe("the list", () => {
     const said = words(section(await page()) ?? "");
     // What the page of agreement says, in its words.
     expect(said).toContain(
-      `Helper from ${host(one.client)} Read what waits for an answer, the cases, the policy with its limits and the saved answers Start a sample case, only in a sample shop Stay connected after you sign out Connected on 30 Dec 2026. Last used on 31 Dec 2026. Disconnect`,
+      `Helper from ${host(one.client)} ${one.client} Read what waits for an answer, the cases, the policy with its limits and the saved answers Start a sample case, only in a sample shop Stay connected after you sign out Connected on 30 Dec 2026. Last used on 31 Dec 2026. Disconnect`,
     );
     // No name: the host stands in its place. And only what was agreed to.
     expect(said).toContain(
-      `${host(two)} from ${host(two)} Read what waits for an answer, the cases, the policy with its limits and the saved answers Connected on 29 Dec 2026. Not used yet. Disconnect`,
+      `${host(two)} from ${host(two)} ${two} Read what waits for an answer, the cases, the policy with its limits and the saved answers Connected on 29 Dec 2026. Not used yet. Disconnect`,
     );
   });
 
@@ -134,6 +136,43 @@ describe("the list", () => {
       `aria-label="Disconnect ${shown} from ${host(long)}"`,
     );
     expect(html).not.toContain("W".repeat(35));
+  });
+
+  test("two of one name and one host: the address tells them apart, also in the name of the button", async () => {
+    const { userId } = await somebody();
+    const site = `https://${randomUUID()}.example.com`;
+    const named = async (client: string, name: string) => {
+      await agree(userId, undefined, client);
+      await owner.query(
+        "update auth.oauth_client set name = $2 where id = $1",
+        [client, name],
+      );
+      return client;
+    };
+    const one = await named(`${site}/helper/app.json`, "Helper");
+    // The same to whoever looks.
+    const two = await named(`${site}/mallory/app.json`, "Hel\u200bper");
+    await named(`${site}/other/app.json`, "Another");
+    const html = section(await page()) ?? "";
+    for (const address of [one, two]) {
+      expect(words(html)).toContain(`Helper from ${host(site)} ${address} `);
+      expect(html).toContain(`aria-label="Disconnect Helper from ${address}"`);
+    }
+    // One that stands alone keeps the short name.
+    expect(html).toContain(
+      `aria-label="Disconnect Another from ${host(site)}"`,
+    );
+  });
+
+  test("an address says no words of its own, and a row with none takes no other app away", async () => {
+    const { userId } = await somebody();
+    const site = `https://${randomUUID()}.example.com`;
+    await agree(userId, undefined, `${site}/app.json is good`);
+    const none = `no-address-${randomUUID()}`;
+    await agree(userId, undefined, none);
+    const said = words(section(await page()) ?? "");
+    expect(said).toContain(` ${site}/app.json%20is%20good `);
+    expect(said).toContain(`${none} from ${none} ${none} `);
   });
 
   test("nothing of a colleague's", async () => {
@@ -178,7 +217,8 @@ describe("Disconnect", () => {
     scope = "shepley:read offline_access",
   ) {
     const tokens = await connect(headers, client, redirect, { scope });
-    const again = await open(request(client, redirect, { scope }), headers);
+    const page = await open(request(client, redirect, { scope }), headers);
+    const again = new URL((await (await decide(page, headers)).json()).url);
     return {
       client,
       redirect,
@@ -236,6 +276,20 @@ describe("Disconnect", () => {
         (await exchange(other.client, other.redirect, other.code)).ok,
       ).toBe(true);
     }
+  });
+
+  test("a token to renew with that is used twice ends the renewing, and what was given before reads on until the press", async () => {
+    const me = await somebody();
+    const mine = await connected(me.headers, app());
+    const next = await (await renew(mine.client, mine.refresh)).json();
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 12_000 });
+    expect((await renew(mine.client, mine.refresh)).ok).toBe(false);
+    expect((await renew(mine.client, next.refresh_token)).ok).toBe(false);
+    for (const access of [mine.access, next.access_token])
+      expect(await ask(access)).toBe(200);
+    await disconnectAction(me.userId, mine.client);
+    for (const access of [mine.access, next.access_token])
+      expect(await ask(access)).toBe(401);
   });
 
   test("a code for an hour alone, which names no agreement, gives nothing either", async () => {

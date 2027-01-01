@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import dns from "node:dns";
 import { syncBuiltinESMExports } from "node:module";
 import { verifyJwsAccessToken } from "better-auth/oauth2";
@@ -162,8 +162,10 @@ describe("the apps that people use", () => {
       iss: `${env.BETTER_AUTH_URL}/api/auth`,
       scope: "shepley:read offline_access",
     });
-    // Nothing about the person but an id.
-    expect(JSON.stringify(claims)).not.toMatch(/example\.com"|"name"|"email"/);
+    // Nothing about the person but two ids: theirs, and that of the sign-in.
+    expect(Object.keys(claims).sort().join(" ")).toBe(
+      "aud azp client_id exp iat iss jti scope sid sub",
+    );
     // Any library can check it with what the metadata names.
     const keys = await (
       await GET(new Request(`${env.BETTER_AUTH_URL}/api/auth/jwks`))
@@ -176,26 +178,11 @@ describe("the apps that people use", () => {
     ).toMatchObject({ sub: claims.sub });
   });
 
-  test("who agreed is not asked again, until the agreement is gone", async () => {
-    const headers = await member();
-    const { client, redirect } = app();
-    await connect(headers, client, redirect);
-    const again = await open(request(client, redirect), headers);
-    expect(again.origin + again.pathname).toBe(redirect);
-    expect(again.searchParams.get("code")).toBeTruthy();
-    await owner.query("delete from auth.oauth_consent where client_id = $1", [
-      client,
-    ]);
-    expect((await open(request(client, redirect), headers)).pathname).toBe(
-      "/connect",
-    );
-  });
-
   /** Where an app ends that wants its answer without a question. */
   const quietly = async (client: string, redirect: string, who: Headers) => {
     const asked = request(client, redirect, { prompt: "none" });
     const back = await open(asked, who);
-    expect(back.origin + back.pathname).toBe(redirect);
+    expect(back.href.split("?")[0]).toBe(redirect);
     expect(back.searchParams.get("state")).toBe("st4te");
     expect(back.searchParams.get("iss")).toBe(
       `${env.BETTER_AUTH_URL}/api/auth`,
@@ -217,7 +204,7 @@ describe("the apps that people use", () => {
     const old = await signIn(email);
     const { client, redirect } = app();
     await connect(old, client, redirect);
-    expect(await quietly(client, redirect, old)).toBe("a code");
+    expect(await quietly(client, redirect, old)).toBe("consent_required");
     await owner.query(
       `update auth.session set created_at = now() - interval '25 hours'
        where user_id = $1`,
@@ -237,21 +224,25 @@ describe("the apps that people use", () => {
     const headers = await signIn(email);
     const { client, redirect } = app();
     await connect(headers, client, redirect);
-    await owner.query(
-      `update auth.session set created_at = now() - interval '25 hours'
-       where user_id = $1`,
-      [userId],
-    );
-    const page = await open(request(client, redirect));
-    // The library goes on with it after any answer that sets the cookie anew.
-    const res = await post(
-      "/organization/set-active",
-      { organizationId: ws, oauth_query: page.search.slice(1) },
-      headers,
-    );
-    expect(res.headers.getSetCookie().join()).toContain("session_token");
-    const { url } = await res.json();
-    expect(new URL(url, env.BETTER_AUTH_URL).pathname).toBe("/connect");
+    for (const signedIn of ["1 minute", "25 hours"]) {
+      await owner.query(
+        `update auth.session set created_at = now() - $2::interval
+         where user_id = $1`,
+        [userId, signedIn],
+      );
+      const page = await open(request(client, redirect));
+      // The library goes on with it after any answer that sets the cookie anew.
+      const res = await post(
+        "/organization/set-active",
+        { organizationId: ws, oauth_query: page.search.slice(1) },
+        headers,
+      );
+      expect(res.headers.getSetCookie().join()).toContain("session_token");
+      const { url } = await res.json();
+      expect(new URL(url, env.BETTER_AUTH_URL).pathname, signedIn).toBe(
+        "/connect",
+      );
+    }
   });
 
   test.each([
@@ -285,26 +276,32 @@ describe("the apps that people use", () => {
     );
   });
 
-  test("a program on this computer is asked about every time", async () => {
-    const [, code] = Object.keys(published);
+  // A program on their computer can say that it is any app, and some sites hand
+  // the code on to one, as vscode.dev does.
+  test("who agreed is asked again at each new sign-in, wherever the app goes back to", async () => {
+    const [claude, code, vscode] = Object.keys(published);
     const headers = await member();
-    for (const back of [
-      "http://localhost:3118/callback",
-      "http://127.0.0.1:49152/callback",
-    ]) {
-      await connect(headers, code, back);
-      await isAsked(code, back, headers);
-      expect(await quietly(code, back, headers)).toBe("consent_required");
-      // The question can be answered as often as it is asked.
-      await connect(headers, code, back);
-    }
+    const web = app();
     const own = "com.example.app:/oauth";
-    const { client } = app({
-      application_type: "native",
-      redirect_uris: [own],
-    });
-    await connect(headers, client, own);
-    await isAsked(client, own, headers);
+    const native = app({ application_type: "native", redirect_uris: [own] });
+    for (const [client, back] of [
+      [web.client, web.redirect],
+      [claude, "https://claude.ai/api/mcp/auth_callback"],
+      [vscode, "https://vscode.dev/redirect"],
+      [code, "http://localhost:3118/callback"],
+      [code, "http://127.0.0.1:49152/callback"],
+      [native.client, own],
+    ]) {
+      await connect(headers, client, back);
+      await isAsked(client, back, headers);
+      // And one that wants no question gets no code without it.
+      expect(await quietly(client, back, headers), back).toBe(
+        "consent_required",
+      );
+      // The question can be answered as often as it is asked.
+      await connect(headers, client, back);
+    }
+    expect(await rows("oauth_consent", web.client)).toHaveLength(1);
   });
 
   test("one that asks for more asks the person again, and there is one agreement", async () => {
@@ -399,6 +396,17 @@ describe("what an app publishes about itself", () => {
     expect([...net.asked, ...names]).toEqual([]);
   });
 
+  // So the address that the person reads hides, turns and mimics no letter.
+  test.each([
+    ["nobody sees", "a\u200bpp.example.com/app.json"],
+    ["turns the others around", "app.example.com/\u202enosj.ppa"],
+    ["looks like another", "cl\u0430ude.example.com/app.json"],
+  ])("one with a letter that %s is never asked", async (_, rest) => {
+    const names = namesLeadTo("127.0.0.1");
+    await isRefused(`https://${rest}`, back);
+    expect([...net.asked, ...names]).toEqual([]);
+  });
+
   test.each([
     "10.1.2.3",
     "169.254.169.254",
@@ -420,6 +428,76 @@ describe("what an app publishes about itself", () => {
     );
     await isRefused(client, redirect);
     expect(net.asked).toEqual([client]);
+  });
+
+  // What the threat model says beside the document: a second address.
+  describe("one that signs", () => {
+    const pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const key = { ...pair.publicKey.export({ format: "jwk" }), kid: "one" };
+    const signing = (keys: (site: string) => string) => {
+      const site = `https://${randomUUID()}.example.com`;
+      const made = {
+        client: `${site}/app.json`,
+        redirect: `${site}/back`,
+        keys: keys(site),
+      };
+      publish(made.client, {
+        ...someApp().document,
+        client_id: made.client,
+        redirect_uris: [made.redirect],
+        token_endpoint_auth_method: "private_key_jwt",
+        jwks_uri: made.keys,
+      });
+      return made;
+    };
+    /** What the app sends with a code: that it is who it says. */
+    const signed = (client: string) => {
+      const now = Math.floor(Date.now() / 1000);
+      const said = [
+        { alg: "ES256", kid: "one", typ: "JWT" },
+        {
+          iss: client,
+          sub: client,
+          aud: `${env.BETTER_AUTH_URL}/api/auth/oauth2/token`,
+          jti: randomUUID(),
+          iat: now,
+          exp: now + 60,
+        },
+      ]
+        .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
+        .join(".");
+      const by = sign("sha256", Buffer.from(said), {
+        key: pair.privateKey,
+        dsaEncoding: "ieee-p1363",
+      });
+      return {
+        client_assertion: `${said}.${by.toString("base64url")}`,
+        client_assertion_type:
+          "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+      };
+    };
+
+    test.each([
+      [60, 200],
+      [65, 400],
+    ])("has its keys asked for, and with %i KB of them is answered %i", async (kb, status) => {
+      const { client, redirect, keys } = signing((site) => `${site}/keys`);
+      publish(keys, { keys: [key], more: "x".repeat(kb * 1024) });
+      const code = await codeFor(client, redirect, await member());
+      expect(net.asked).toEqual([client]);
+      const res = await exchange(client, redirect, code, signed(client));
+      expect(res.status).toBe(status);
+      expect(net.asked).toEqual([client, keys]);
+    });
+
+    test("and names them on another host: refused before anybody is asked, and that host is not", async () => {
+      const { client, redirect, keys } = signing(
+        () => `https://${randomUUID()}.example.com/keys`,
+      );
+      publish(keys, { keys: [key] });
+      await isRefused(client, redirect);
+      expect(net.asked).toEqual([client]);
+    });
   });
 
   test("one of 50 MB is left after the first of it", async () => {
@@ -505,9 +583,9 @@ describe("what an app publishes about itself", () => {
       now: Date.now() + 2 * 3_600_000,
     });
     net.answers.set(client, async () => new Response("", { status: 503 }));
-    expect(
-      (await open(request(client, redirect), headers)).searchParams.has("code"),
-    ).toBe(true);
+    const page = await open(request(client, redirect), headers);
+    expect(page.searchParams.has("sig")).toBe(true);
+    expect(page.searchParams.has("error")).toBe(false);
     expect(net.asked.filter((url) => url === client)).toHaveLength(2);
     // The library says so with the address of the app.
     const said = JSON.stringify(errors.mock.calls);
@@ -631,9 +709,7 @@ describe("the code", () => {
     const { client, redirect } = app();
     const codes = [
       await codeFor(client, redirect, headers),
-      new URL(await open(request(client, redirect), headers)).searchParams.get(
-        "code",
-      ) as string,
+      await codeFor(client, redirect, headers),
     ];
     const now = Date.now();
     vi.useFakeTimers({ toFake: ["Date"], now: now + 4.5 * 60_000 });
@@ -710,7 +786,7 @@ describe("renewing", () => {
     expect(inside(next.access_token).claims.aud).toBe(MCP);
   });
 
-  test("the old one again within ten seconds gets the same answer, and after them everything ends", async () => {
+  test("the old one again within ten seconds gets the same answer, and after them nobody can renew", async () => {
     const { client, redirect } = app();
     const first = await connect(await member(), client, redirect);
     const old = first.refresh_token as string;
@@ -729,6 +805,9 @@ describe("renewing", () => {
       await refused(await renew(client, next.refresh_token as string)),
     ).toEqual([400, "invalid_grant"]);
     expect(await rows("oauth_refresh_token", client)).toEqual([]);
+    // The agreement stays: see "a token to renew with that is used twice" in
+    // tests/connected.test.ts.
+    expect(await rows("oauth_consent", client)).toHaveLength(1);
   });
 
   test("one that was not used for 30 days is dead", async () => {
@@ -970,6 +1049,7 @@ describe("the page", () => {
       "Stay connected after you sign out",
       "It can't approve, change or save anything.",
       "What it reads goes to the company behind the app. That includes the name or address of each customer and what they wrote, also in a ticket that somebody sent there.",
+      `Any app can choose this name, so check its whole address: ${client} What it can do`,
       `After this you go to ${host}.`,
       `Signed in as ${email}`,
       "Connect Cancel",
@@ -1019,6 +1099,7 @@ describe("the page", () => {
     );
     const text = await read(page, headers);
     expect(text).toContain("Claude Code, from claude.ai,");
+    expect(text).toContain(`so check its whole address: ${code} `);
     expect(text).toContain(
       "After this you go to a program at localhost:3118. It runs on this computer. Go on only if you started it there.",
     );
@@ -1036,6 +1117,36 @@ describe("the page", () => {
     expect(appName(undefined)).toBeNull();
     // Whole signs, also those of two halves.
     expect(appName("\u{1f9e2}".repeat(50))).toBe(`${"\u{1f9e2}".repeat(40)}…`);
+  });
+
+  test("an address says no words of its own, and none that is no address breaks the page", async () => {
+    const headers = await member();
+    const { redirect, document, client: plain } = someApp();
+    const client = `${plain} is good`;
+    publish(client, { ...document, client_id: client });
+    expect(
+      await read(await open(request(client, redirect), headers), headers),
+    ).toContain(`so check its whole address: ${plain}%20is%20good What`);
+    // None comes in this way, so the row is written by hand.
+    const none = `no-address-${randomUUID()}`;
+    await owner.query(
+      `insert into auth.oauth_client
+         (id, client_id, redirect_uris, token_endpoint_auth_method,
+          grant_types, response_types, updated_at)
+       values ($1, $1, $2, 'none', '{authorization_code}', '{code}', now())`,
+      [none, [redirect]],
+    );
+    await owner.query(
+      `insert into auth.oauth_client_resource (id, client_id, resource_id)
+       values ($1, $1, $2)`,
+      [none, MCP],
+    );
+    expect(
+      await read(
+        await open(request(none, redirect, { scope: null }), headers),
+        headers,
+      ),
+    ).toContain(`so check its whole address: ${none} What`);
   });
 
   test("where it leads back to", () => {
@@ -1203,9 +1314,7 @@ describe("whoever goes takes their apps along", () => {
     const headers = await signIn(one.email);
     const { client, redirect } = app();
     const tokens = await connect(headers, client, redirect);
-    const code = (
-      await open(request(client, redirect), headers)
-    ).searchParams.get("code") as string;
+    const code = await codeFor(client, redirect, headers);
     if (guest)
       await owner.query(`update auth."user" set guest = true where id = $1`, [
         one.userId,
