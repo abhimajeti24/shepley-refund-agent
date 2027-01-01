@@ -379,9 +379,12 @@ test("the official client connects, lists what waits, and is refused once the pe
   await page.keyboard.press("Enter");
   await expect(end).toHaveCount(0);
   await expect(apps).toContainText("No AI app is connected.");
-  await expect(apps.getByRole("status")).toHaveText(
-    "Helper is disconnected. Its calls are refused from now on.",
-  );
+  // Beside the heading, which has the focus: the list can be longer than a phone.
+  await expect(
+    apps.getByText(
+      "Helper is disconnected. Its calls are refused from now on.",
+    ),
+  ).toBeInViewport();
   await expect(
     apps.getByRole("heading", { name: "Connected apps" }),
   ).toBeFocused();

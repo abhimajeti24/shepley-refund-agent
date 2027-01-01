@@ -509,7 +509,7 @@ describe("the Privacy page", () => {
       "the address and the name of the app, and what else it publishes about itself",
       "what you let it do, when you connected it and the day it was last used",
       // tests/mcp-auth.test.ts: "neither a code nor a token is stored as it is".
-      "what the app gets its access with, only as a hash or encrypted",
+      "what the app gets its access with, only as a hash or encrypted, until 30 days after the app last renewed it or a little longer",
       "how many calls your apps made in a minute, and how many sample cases the apps in a workspace started in a day",
       // tests/connected.test.ts and tests/mcp-auth.test.ts.
       "This is kept until you press Disconnect on the Account page, or your account or the workspace is deleted. Signing out does not end it.",

@@ -81,7 +81,7 @@ export default function Mcp() {
                     </Code>
                     <p>
                       Then type <Name>/mcp</Name> in a session, choose{" "}
-                      <Name>shepley</Name> and sign in in the browser.
+                      <Name>shepley</Name> and follow the steps in your browser.
                     </p>
                     <p>
                       <a href={appPages.claudeCode} className={link}>

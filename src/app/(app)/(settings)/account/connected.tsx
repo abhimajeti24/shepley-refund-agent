@@ -17,28 +17,26 @@ export function Connected({
   userId: string;
   apps: Awaited<ReturnType<typeof connectedApps>>;
 }) {
-  const [ending, setEnding] = useState("");
+  const [pressed, setPressed] = useState("");
   const [busy, start] = useTransition();
-  const [said, setSaid] = useState({ text: "", bad: false });
+  const [done, setDone] = useState("");
+  const [problem, setProblem] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   const unready = useBeforeScripts();
 
   function disconnect({ client, name }: (typeof apps)[number]) {
-    setEnding(client);
-    setSaid({ text: "", bad: false });
+    setPressed(client);
+    setDone("");
+    setProblem("");
     start(async () => {
       const failed = await disconnectAction(userId, client).catch(
         ifLost({ problem: noReply }),
       );
+      if (failed) return setProblem(failed.problem);
       // The list comes new with the reply. Before the row goes, and the focus
       // with it.
-      if (!failed) heading.current?.focus();
-      setSaid({
-        text:
-          failed?.problem ??
-          `${name} is disconnected. Its calls are refused from now on.`,
-        bad: !!failed,
-      });
+      heading.current?.focus();
+      setDone(`${name} is disconnected. Its calls are refused from now on.`);
     });
   }
 
@@ -52,6 +50,9 @@ export function Connected({
       >
         Connected apps
       </h2>
+      <output className={`block wrap-anywhere ${done && "mt-2"}`}>
+        {done}
+      </output>
       {apps.length > 0 && (
         <>
           <p className="mt-2">You connected these AI apps to this workspace.</p>
@@ -78,10 +79,13 @@ export function Connected({
                   aria-label={`Disconnect ${app.name} from ${app.host}`}
                   onClick={() => disconnect(app)}
                 >
-                  {busy && ending === app.client
+                  {busy && pressed === app.client
                     ? "Disconnecting…"
                     : "Disconnect"}
                 </Button>
+                <output className="block text-red">
+                  {pressed === app.client && problem}
+                </output>
               </li>
             ))}
           </ul>
@@ -97,11 +101,6 @@ export function Connected({
           How to connect one
         </Link>
       </p>
-      <output
-        className={`block min-h-6 wrap-anywhere ${said.bad ? "text-red" : ""}`}
-      >
-        {said.text}
-      </output>
     </section>
   );
 }

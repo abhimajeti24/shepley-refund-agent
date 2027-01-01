@@ -324,7 +324,8 @@ export default function Privacy() {
             used
           </li>
           <li>
-            what the app gets its access with, only as a hash or encrypted
+            what the app gets its access with, only as a hash or encrypted,
+            until 30 days after the app last renewed it or a little longer
           </li>
           <li>
             how many calls your apps made in a minute, and how many sample cases
@@ -334,7 +335,7 @@ export default function Privacy() {
         <p>
           This is kept until you press Disconnect on the Account page, or your
           account or the workspace is deleted. Signing out does not end it. It
-          also ends if this site gets another address. Only the counts go by
+          also ends if this site gets another address. The counts go by
           themselves, as{" "}
           <a href="#counting" className={link}>
             said below
