@@ -14,10 +14,6 @@ export const named = { limits: "limits", policy: "the policy" } as const;
 /** Also the name of its page. */
 export type Setting = keyof typeof named;
 
-/** Said in place of the limits until the store is connected. */
-export const CONNECT_FIRST =
-  "Connect Shopify first. Limits are in your store's currency.";
-
 /** The box that says who can change it. */
 export const note = "rounded-sm border border-slate bg-paper px-4";
 

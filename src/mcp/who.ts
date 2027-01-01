@@ -6,7 +6,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { type Member, membershipOf } from "@/auth/guard";
 import { auth } from "@/auth/server";
-import { MCP, READ } from "@/connect/scopes";
+import { MCP, READ, SAMPLES } from "@/connect/scopes";
 import { oauthConsent, user } from "@/db/auth-schema";
 import { authDb } from "@/db/client";
 import { takePlaces } from "@/lib/counted";
@@ -41,11 +41,16 @@ export const needsScopes = (...scopes: string[]) =>
     "This app may not do that yet. Connect it again and allow it.",
     challenge(scopes, "insufficient_scope"),
   );
+/**
+ * What an app without a good token is told to ask for. It asks the person for
+ * just these, and they are to see both before they agree.
+ */
+const BOTH = [READ, SAMPLES];
 const connectAgain = () =>
   refuse(
     401,
     "Connect this app to Shepley again.",
-    challenge([READ], "invalid_token"),
+    challenge(BOTH, "invalid_token"),
   );
 
 /** What is written in the token, or null when it is not a good one for here. */
@@ -93,7 +98,7 @@ export async function memberOfToken(
   request: Request,
 ): Promise<{ member: Member; scopes: string[] } | Response> {
   if (!request.headers.has("authorization"))
-    return refuse(401, "Connect this app to Shepley first.", challenge([READ]));
+    return refuse(401, "Connect this app to Shepley first.", challenge(BOTH));
   const claims = await claimsOf(request);
   if (!claims) return connectAgain();
   const { userId, clientId } = claims;

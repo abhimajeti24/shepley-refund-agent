@@ -12,6 +12,8 @@ function why(error: unknown): string {
   return text.split("\n")[0];
 }
 const MOST = 300;
+/** The search for addresses takes the square of the length, so not of any text. */
+const SEARCHED = 4000;
 const reason = (error: unknown) => why(error).slice(0, MOST);
 
 export function logError(where: string, error: unknown) {
@@ -33,8 +35,10 @@ export function logKind(where: string, error: unknown) {
  * the code of the error.
  */
 export function logNoAddress(where: string, error: unknown) {
-  // Cut last, or a long address would take the place of what comes after it.
+  // To 300 letters last, or a long address would take the place of what comes
+  // after it.
   const text = why(error)
+    .slice(0, SEARCHED)
     .replace(/[a-z][a-z\d+.-]*:\/\/\S+/gi, "…")
     .replace(/\b(E[A-Z_]{3,}) \S+/g, "$1 …")
     .slice(0, MOST);

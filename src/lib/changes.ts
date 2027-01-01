@@ -24,6 +24,10 @@ export const limitNames: Record<(typeof limited)[number], string> = {
 export const shopDayNote =
   "Counts money. Replacements and return labels add nothing to it.";
 
+/** Said in place of the limits until the store's currency is known. */
+export const CONNECT_FIRST =
+  "Connect Shopify first. Limits are in your store's currency.";
+
 /** The limits as the page shows them: what, how much, and a note on one. */
 export function limitWords(
   limits: Limits,

@@ -1440,6 +1440,10 @@ test("what the library says of an app is logged without where the app is", () =>
     "sign-in: to …",
     `sign-in: at … ${"y".repeat(295)}`,
   ]);
+  // Nor does a very long one hold the server up.
+  const began = performance.now();
+  log("warn", "z".repeat(64_000));
+  expect(performance.now() - began).toBeLessThan(1000);
 });
 
 test("no log line holds a code, a token, an app or a person", async () => {

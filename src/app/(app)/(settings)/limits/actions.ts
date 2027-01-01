@@ -2,6 +2,7 @@
 
 import type { Tx } from "@/db/client";
 import { LimitsForm, previewLimits, saveLimits } from "@/gate/limits";
+import { CONNECT_FIRST } from "@/lib/changes";
 import { currencyIn, storeOf } from "@/shop/store";
 import {
   type Barred,
@@ -9,7 +10,6 @@ import {
   type Saved,
   saveSetting,
 } from "../save-setting";
-import { CONNECT_FIRST } from "../setting";
 
 export type Preview = Awaited<ReturnType<typeof previewLimits>>;
 

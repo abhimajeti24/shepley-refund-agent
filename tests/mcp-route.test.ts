@@ -1,11 +1,27 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
   Client,
+  DpopSession,
+  type OAuthClientProvider,
+  type OAuthTokens,
   StreamableHTTPClientTransport,
+  UnauthorizedError,
 } from "@modelcontextprotocol/client";
 import { signJWT } from "better-auth/plugins";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
+import { z } from "zod";
 import { makeKey } from "@/api/keys";
+import { GET as serverSays } from "@/app/.well-known/oauth-authorization-server/[[...path]]/route";
+import { GET as resourceSays } from "@/app/.well-known/oauth-protected-resource/[[...path]]/route";
+import { POST as signInPost } from "@/app/api/auth/[...all]/route";
 import { DELETE, GET, OPTIONS, PATCH, POST, PUT } from "@/app/mcp/route";
 import { requireMember } from "@/auth/guard";
 import { auth } from "@/auth/server";
@@ -112,9 +128,13 @@ async function someone(workspaceId?: string) {
   return { ws, userId, client, token: await tokenFor(userId, client) };
 }
 
-type Sent = { token?: string; headers?: Record<string, string | null> };
+type Sent = {
+  token?: string;
+  headers?: Record<string, string | null>;
+  signal?: AbortSignal;
+};
 /** One request, as an app's own server would send it. */
-function send(body: unknown, { token, headers = {} }: Sent = {}) {
+function send(body: unknown, { token, headers = {}, signal }: Sent = {}) {
   const h = new Headers({
     host: SITE.host,
     accept: "application/json, text/event-stream",
@@ -127,6 +147,7 @@ function send(body: unknown, { token, headers = {} }: Sent = {}) {
     new Request(MCP, {
       method: "POST",
       headers: h,
+      signal,
       body: typeof body === "string" ? body : JSON.stringify(body),
     }),
   );
@@ -136,7 +157,7 @@ function send(body: unknown, { token, headers = {} }: Sent = {}) {
 function call(
   method: string,
   params: Record<string, unknown> = {},
-  { token, headers }: Sent = {},
+  { token, headers, signal }: Sent = {},
 ) {
   const name = params.name as string | undefined;
   const _meta = {
@@ -148,6 +169,7 @@ function call(
     { jsonrpc: "2.0", id: 1, method, params: { ...params, _meta } },
     {
       token,
+      signal,
       headers: {
         "mcp-protocol-version": NEW,
         "mcp-method": method,
@@ -163,8 +185,8 @@ const policy = (token?: string, headers?: Sent["headers"]) =>
 const result = async (res: Response) => (await res.json()).result;
 const challenge = (res: Response) => res.headers.get("www-authenticate");
 const METADATA = `resource_metadata="${SITE.origin}/.well-known/oauth-protected-resource/mcp"`;
-const ASK = `Bearer ${METADATA}, scope="shepley:read"`;
-const BAD = `Bearer error="invalid_token", ${METADATA}, scope="shepley:read"`;
+const ASK = `Bearer ${METADATA}, scope="shepley:read shepley:samples"`;
+const BAD = `Bearer error="invalid_token", ${METADATA}, scope="shepley:read shepley:samples"`;
 
 /** A short sentence of ours and nothing else. */
 async function sentence(res: Response) {
@@ -273,19 +295,30 @@ describe("an app that the person connected", () => {
       (await result(await policy(token))).structuredContent;
     const values = (p: { limits: { value: string }[] }) =>
       p.limits.map(({ value }) => value);
-    const none = [
-      ...Array(4).fill("Not set yet."),
-      "Allowed",
-      "3 actions",
-      "Not set yet.",
-    ];
-    // Before its currency is known, and after, until somebody sets them.
-    expect(values(await read())).toEqual(none);
+    // What the page says before the store's currency is known, and no list.
+    expect(await read()).toMatchObject({
+      policy_confirmed: false,
+      limits: [],
+      limits_note:
+        "Connect Shopify first. Limits are in your store's currency.",
+    });
     await owner.query(
       "update stores set currency = 'INR' where workspace_id = $1",
       [ws],
     );
-    expect(values(await read())).toEqual(none);
+    // Until somebody sets them.
+    const unset = await read();
+    expect(unset).not.toHaveProperty("limits_note");
+    expect(values(unset)).toEqual([
+      ...Array(4).fill("Not set yet."),
+      "Allowed",
+      "3 actions",
+      "Not set yet.",
+    ]);
+    await owner.query(
+      "update stores set policy_confirmed_at = now() where workspace_id = $1",
+      [ws],
+    );
     await owner.query(
       `insert into limits (workspace_id, version, author, values)
        values ($1, 1, 'x', '{"refund": {"maxCents": 250000, "alwaysAsk": false},
@@ -298,9 +331,98 @@ describe("an app that the person connected", () => {
       [ws, JSON.stringify(builtIn.days)],
     );
     const own = await read();
-    expect(own).toMatchObject({ policy_version: 2 });
+    expect(own).toMatchObject({ policy_version: 2, policy_confirmed: true });
     expect(own.policy).toContain("8.1 Mugs are never taken back.");
     expect(values(own).slice(0, 2)).toEqual(["Up to ₹2,500", "Always ask"]);
+  });
+
+  test("one that has no token yet asks the person for both permissions", async () => {
+    const { headers } = await createWorkspace(await signIn(newEmail()), "Tarn");
+    const { client, redirect } = app();
+    let sentTo: URL | undefined;
+    let tokens: OAuthTokens | undefined;
+    let verifier = "";
+    const provider: OAuthClientProvider = {
+      redirectUrl: redirect,
+      clientMetadataUrl: client,
+      clientMetadata: {
+        client_name: "Some App",
+        redirect_uris: [redirect],
+        grant_types: ["authorization_code", "refresh_token"],
+        token_endpoint_auth_method: "none",
+      },
+      clientInformation: () => ({ client_id: client }),
+      tokens: () => tokens,
+      saveTokens: (got) => {
+        tokens = got;
+      },
+      redirectToAuthorization: (url) => {
+        sentTo = url;
+      },
+      saveCodeVerifier: (it) => {
+        verifier = it;
+      },
+      codeVerifier: () => verifier,
+    };
+    const transport = () =>
+      new StreamableHTTPClientTransport(SITE, {
+        authProvider: provider,
+        fetch: async (url, init) => {
+          const req = new Request(url, init);
+          const { pathname } = new URL(req.url);
+          if (pathname === "/mcp") {
+            req.headers.set("host", SITE.host);
+            return req.method === "POST" ? POST(req) : GET(req);
+          }
+          if (req.method === "POST") return signInPost(req);
+          return pathname.startsWith("/.well-known/oauth-protected-resource")
+            ? resourceSays(req)
+            : serverSays(req);
+        },
+      });
+    const first = transport();
+    const it = new Client({ name: "Test", version: "1" });
+    await expect(it.connect(first)).rejects.toThrow(UnauthorizedError);
+    expect(sentTo?.searchParams.get("scope")).toBe(
+      "shepley:read shepley:samples offline_access",
+    );
+    const page = await open(sentTo?.searchParams as URLSearchParams, headers);
+    expect(page.pathname).toBe("/connect");
+    expect(page.searchParams.get("scope")).toContain(
+      "shepley:read shepley:samples",
+    );
+    const { url } = await (await decide(page, headers)).json();
+    await first.finishAuth(new URL(url).searchParams);
+    expect(tokens?.scope).toBe("shepley:read shepley:samples offline_access");
+    const again = new Client({ name: "Test", version: "1" });
+    await again.connect(transport());
+    expect((await again.listTools()).tools.length).toBeGreaterThan(0);
+    await again.close();
+  });
+
+  test("a token bound to a key works with a proof, and with each proof once", async () => {
+    const { userId, client } = await someone();
+    const keys = await DpopSession.create();
+    const token = await tokenFor(userId, client, {
+      cnf: { jkt: keys.thumbprint },
+    });
+    const proof = () =>
+      keys.buildProof({ htm: "POST", htu: SITE, accessToken: token });
+    const bound = async (dpop: string) =>
+      (await policy(undefined, { authorization: `DPoP ${token}`, dpop }))
+        .status;
+    const one = await proof();
+    expect(await bound(one)).toBe(200);
+    expect(await bound(one)).toBe(401);
+    expect(await bound(await proof())).toBe(200);
+    // And without one, or with another's key.
+    expect((await policy(token)).status).toBe(401);
+    const other = await DpopSession.create();
+    expect(
+      await bound(
+        await other.buildProof({ htm: "POST", htu: SITE, accessToken: token }),
+      ),
+    ).toBe(401);
   });
 
   test("the day of its last call is kept, and written once", async () => {
@@ -654,6 +776,16 @@ describe("what is no call", () => {
       method: await policy(token, { "mcp-method": "zebra" }),
       version: await policy(token, { "mcp-protocol-version": "zebra" }),
       tool: await call("tools/call", { name: "zebra" }, { token }),
+      "tool that is a list": await call(
+        "tools/call",
+        { name: ["get_policy"] },
+        { token, headers: { "mcp-name": "get_policy" } },
+      ),
+      "tool that is an object": await call(
+        "tools/call",
+        { name: { toString: 5, zebra: 1 } },
+        { token, headers: { "mcp-name": "get_policy" } },
+      ),
       inherited: await call("tools/call", { name: "constructor" }, { token }),
       "no name": await call("tools/call", { zebra: 1 }, { token }),
       unknown: await call("zebra/zebra", {}, { token }),
@@ -685,6 +817,105 @@ describe("what is no call", () => {
       expect(text, what).not.toMatch(/zebra|constructor/);
     }
     expect(said()).not.toContain("zebra");
+  });
+
+  /** The code and the sentence, from JSON or from the one message of a stream. */
+  async function told(res: Response) {
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    const { error, id, ...rest } = JSON.parse(
+      text.match(/^data: (.+)$/m)?.[1] ?? text,
+    );
+    expect(Object.keys(rest)).toEqual(["jsonrpc"]);
+    expect(Object.keys(error).sort()).toEqual(["code", "message"]);
+    return [id, error.code, error.message];
+  }
+  const UNFIT =
+    "The arguments do not fit. The tool's input schema says what it takes.";
+
+  test("what the library refuses with 200 is said in our words too", async () => {
+    const { token } = await someone();
+    const old = (method: string, params: unknown) =>
+      send({ jsonrpc: "2.0", id: 5, method, params }, { token });
+    const beginning = {
+      protocolVersion: "2025-06-18",
+      clientInfo: { name: "Test", version: "1" },
+      capabilities: { experimental: { zebra: 5 } },
+    };
+    expect(await told(await old("initialize", beginning))).toEqual([
+      5,
+      expect.any(Number),
+      "Shepley cannot answer this. The headers or the body are not as they should be.",
+    ]);
+    expect(await told(await old("zebra", {}))).toEqual([
+      5,
+      -32_601,
+      "Shepley has no such method.",
+    ]);
+    // For who listens, whether older or newer.
+    for (const res of [
+      await old("subscriptions/listen", { notifications: {} }),
+      await call(
+        "subscriptions/listen",
+        { notifications: { toolsListChanged: true } },
+        { token },
+      ),
+    ])
+      expect((await told(res))[2]).toBe(
+        "Shepley has no subscriptions. Call a tool again to see what is new.",
+      );
+    expect(said()).not.toContain("zebra");
+  });
+
+  test("arguments that do not fit, in our words and with the code of the library", async () => {
+    const { token } = await someone();
+    const run = vi.fn(async () => ({}));
+    const input = z.object({ count: z.number(), kind: z.enum(["a"]) });
+    tools.made_up = { ...tools.get_policy, input, run };
+    onTestFinished(() => {
+      delete tools.made_up;
+    });
+    for (const [name, args] of [
+      ["get_policy", "x"],
+      ["get_policy", null],
+      ["get_policy", ["zebra"]],
+      ["made_up", undefined],
+      ["made_up", { count: "zebra", kind: "zebra", zebra: 1 }],
+    ] as const) {
+      const params = { name, arguments: args };
+      const old = { jsonrpc: "2.0", id: 1, method: "tools/call", params };
+      for (const res of [
+        await call("tools/call", params, { token }),
+        await send(old, { token }),
+      ])
+        expect(await told(res), JSON.stringify(args)).toEqual([
+          1,
+          -32_602,
+          UNFIT,
+        ]);
+    }
+    expect(run).not.toHaveBeenCalled();
+    expect(said()).not.toContain("zebra");
+  });
+
+  test("an app that hangs up during a call is no fault of ours", async () => {
+    const { token } = await someone();
+    const { newestBook: real } =
+      await vi.importActual<typeof import("@/shop/book")>("@/shop/book");
+    const params = { name: "get_policy", arguments: {} };
+    const old = { jsonrpc: "2.0", id: 1, method: "tools/call", params };
+    for (const start of [
+      (signal: AbortSignal) => call("tools/call", params, { token, signal }),
+      (signal: AbortSignal) => send(old, { token, signal }),
+    ]) {
+      const app = new AbortController();
+      vi.mocked(newestBook).mockImplementationOnce((tx) => {
+        app.abort();
+        return real(tx);
+      });
+      expect((await start(app.signal)).status).toBeLessThan(500);
+    }
+    expect(logs[3]).not.toHaveBeenCalled();
   });
 
   test("an app of a version that is not there yet is told which are", async () => {

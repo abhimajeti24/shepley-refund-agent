@@ -13,21 +13,36 @@ const site = new URL(MCP);
 const notACall = (code = -32_600) =>
   refuse(400, "The body is not one call in JSON.", {}, code);
 
+/** Why the library refused, as far as its code and the method say. */
+const because = (method: unknown, code: number) =>
+  method === "subscriptions/listen"
+    ? "Shepley has no subscriptions. Call a tool again to see what is new."
+    : code === -32_601
+      ? "Shepley has no such method."
+      : "Shepley cannot answer this. The headers or the body are not as they should be.";
+
 /**
- * The library's refusal without its words, which repeat what the app sent. The
- * code says what was wrong. An app that is newer than this server needs the
- * versions, and the library of an app wants to read both of these.
+ * The library's answer, and a refusal without its words, which repeat what the
+ * app sent. Many of those come with status 200. An app that is newer than this
+ * server needs the versions, and the library of an app wants to read both of
+ * these.
  */
-async function inOurWords(res: Response) {
-  const { error, id } = await res.json();
+async function inOurWords(res: Response, method: unknown) {
+  // The app hung up. There is no body, and nobody to read one.
+  if (res.status === 499) return res;
+  const text = await res.text();
+  // Older apps get their one message as a stream. In JSON a line never breaks.
+  const message = text.match(/^data: (.+)$/m)?.[1] ?? text;
+  const { error, id } = message ? JSON.parse(message) : {};
+  if (res.ok && !error) return new Response(text || null, res);
+  const code = error?.code ?? -32_600;
   const supported = error?.data?.supported;
   return Response.json(
     {
       jsonrpc: "2.0",
       error: {
-        code: error?.code ?? -32_600,
-        message:
-          "Shepley cannot answer this. The headers or the body are not as they should be.",
+        code,
+        message: because(method, code),
         ...(supported && { data: { supported, requested: "another" } }),
       },
       id: id ?? null,
@@ -62,7 +77,7 @@ async function answer(request: Request): Promise<Response> {
   let call: {
     id?: unknown;
     method?: unknown;
-    params?: { name?: unknown };
+    params?: { name?: unknown; arguments?: unknown };
   } | null;
   try {
     call = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
@@ -72,19 +87,29 @@ async function answer(request: Request): Promise<Response> {
   // A list too: to older apps it is up to 100 calls, which would count as one.
   if (typeof call !== "object" || call === null || Array.isArray(call))
     return notACall();
-  // The library would repeat the name. It says 200 too: the request was fine.
   const { id, method, params } = call;
-  if (method === "tools/call" && !Object.hasOwn(tools, String(params?.name)))
-    return refuse(
-      200,
-      "Shepley has no such tool.",
-      {},
-      -32_602,
-      typeof id === "string" || typeof id === "number" ? id : null,
-    );
+  if (method === "tools/call") {
+    // The library would repeat what was sent. It says 200 too: the request was
+    // fine.
+    const no = (message: string) =>
+      refuse(
+        200,
+        message,
+        {},
+        -32_602,
+        typeof id === "string" || typeof id === "number" ? id : null,
+      );
+    const name = params?.name;
+    if (typeof name !== "string" || !Object.hasOwn(tools, name))
+      return no("Shepley has no such tool.");
+    const { arguments: given = {} } = params ?? {};
+    if (!tools[name].input.safeParse(given).success)
+      return no(
+        "The arguments do not fit. The tool's input schema says what it takes.",
+      );
+  }
 
-  const res = await answerCall(who.member, request, call);
-  return res.ok ? res : inOurWords(res);
+  return inOurWords(await answerCall(who.member, request, call), method);
 }
 
 async function handle(request: Request): Promise<Response> {

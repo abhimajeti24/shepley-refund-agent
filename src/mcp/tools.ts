@@ -3,7 +3,7 @@ import type { Member } from "@/auth/guard";
 import { MCP } from "@/connect/scopes";
 import { withWorkspace } from "@/db/client";
 import { newestLimits, startingLimits } from "@/gate/limits";
-import { limitWords } from "@/lib/changes";
+import { CONNECT_FIRST, limitWords } from "@/lib/changes";
 import { newestBook } from "@/shop/book";
 import { builtIn } from "@/shop/policy";
 import { currencyIn, storeOf } from "@/shop/store";
@@ -34,6 +34,12 @@ const getPolicy: Tool = {
       .number()
       .describe("Cases name the version they ran under"),
     policy: z.string().describe("The whole policy, with numbered clauses"),
+    policy_confirmed: z
+      .boolean()
+      .optional()
+      .describe(
+        "Whether an admin has confirmed the policy. Left out in a sample shop, which needs no yes",
+      ),
     policy_page: z.url(),
     limits: z.array(
       z.object({
@@ -42,6 +48,10 @@ const getPolicy: Tool = {
         note: z.string().optional(),
       }),
     ),
+    limits_note: z
+      .string()
+      .optional()
+      .describe("Why there is no list of limits yet"),
     limits_page: z.url(),
   }),
   run: (member) =>
@@ -55,12 +65,12 @@ const getPolicy: Tool = {
       return {
         policy_version: policyVersion,
         policy,
+        ...(store && { policy_confirmed: store.policyConfirmedAt !== null }),
         policy_page: page("/policy"),
-        // The page shows no amount before the store's currency is known.
-        limits: limitWords(
-          store && !store.currency ? { ...now, unset: true } : now,
-          currency,
-        ),
+        // As on the page: no limits before the store's currency is known.
+        ...(store && !store.currency
+          ? { limits: [], limits_note: CONNECT_FIRST }
+          : { limits: limitWords(now, currency) }),
         limits_page: page("/limits"),
       };
     }),
