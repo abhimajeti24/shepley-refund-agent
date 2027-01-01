@@ -838,6 +838,32 @@ describe("who may agree", () => {
     expect((await tries(headers, false))[0]).toBe(200);
   });
 
+  test("the day ends between the page and the press: to sign in again, and nothing breaks", async () => {
+    const { email, userId } = await person(await bareWorkspace(), "viewer");
+    const headers = await signIn(email);
+    const { client, redirect } = app();
+    const page = await open(request(client, redirect), headers);
+    expect(page.searchParams.has("sig")).toBe(true);
+    // As old as it says: its next use moves its end too.
+    await owner.query(
+      `update auth.session set created_at = now() - interval '25 hours',
+         updated_at = now() - interval '25 hours',
+         expires_at = now() + interval '143 hours'
+       where user_id = $1`,
+      [userId],
+    );
+    for (const press of ["first", "second"]) {
+      const res = await decide(page, headers);
+      expect([press, res.status, (await res.json()).code]).toEqual([
+        press,
+        401,
+        "stale",
+      ]);
+    }
+    expect(errors.mock.calls).toEqual([]);
+    expect(await rows("oauth_consent", client)).toEqual([]);
+  });
+
   test("any role", async () => {
     const { email } = await person(await bareWorkspace(), "viewer");
     const { client, redirect } = app();
@@ -1403,6 +1429,8 @@ test("what the library says of an app is logged without where the app is", () =>
   log("warn", `${keys}connect ECONNREFUSED 192.0.2.7:443`);
   log("warn", "it leads to com.example.app://back", new Error("no"));
   log("warn", "sent back", new Error("to cursor://anysphere/oauth"));
+  // What comes after a long address is not lost with it.
+  log("warn", `at https://a.example.com/${"x".repeat(400)} ${"y".repeat(400)}`);
   const start =
     "sign-in: oauth-provider is verifying client … with cached keys from … because refreshing them failed: JWKS fetch failed:";
   expect(errors.mock.calls.flat()).toEqual([
@@ -1410,6 +1438,7 @@ test("what the library says of an app is logged without where the app is", () =>
     `${start} connect ECONNREFUSED …`,
     "sign-in: no",
     "sign-in: to …",
+    `sign-in: at … ${"y".repeat(295)}`,
   ]);
 });
 

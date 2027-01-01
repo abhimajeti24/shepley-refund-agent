@@ -75,7 +75,7 @@ const documents = cimd({
   // library adds: https only, 5 seconds, 5 KB, JSON, and no redirect. The keys of
   // an app that signs (`jwks_uri`) come the same way, from the app's own host.
   // They may have 64 KB, and the counts below do not hold for them: only the
-  // limit of the token address does.
+  // limits of the token and revoke addresses do.
   fetchClientMetadataResource,
   metadataProfile: "mcp-2026-07-28",
   metadataRevalidationInterval: "1h",

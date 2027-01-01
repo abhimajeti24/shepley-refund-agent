@@ -42,8 +42,10 @@ export const isFresh = (session: { createdAt: Date | string }) =>
  * Who is signed in, or null. The one place that asks the library: a reviewer
  * is nobody once their login is gone, whatever cookie they still have.
  */
-export async function openSession(headers: Headers) {
-  const current = await auth.api.getSession({ headers }).catch(dropData);
+export async function openSession(headers: Headers, renew = true) {
+  const current = await auth.api
+    .getSession({ headers, query: { disableRefresh: !renew } })
+    .catch(dropData);
   return current && !loginIsGone(current.user.id) ? current : null;
 }
 
@@ -58,7 +60,10 @@ export async function requireMember(
   min: Role = "viewer",
   { fresh = false }: { fresh?: boolean } = {},
 ): Promise<Member> {
-  const current = await openSession(headers);
+  // One from the last 24 hours is never due to be renewed, and an older one is
+  // refused. Renewed inside a call of an AI app's sign-in, it would end that call
+  // in an error: the library goes on with the app's request at that moment.
+  const current = await openSession(headers, !fresh);
   if (!current) throw new AuthError("signed_out");
   const preferred = current.session.activeOrganizationId ?? "";
   const [row] = await authDb

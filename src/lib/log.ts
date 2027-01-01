@@ -3,14 +3,16 @@
  * why. The ones around it, like Drizzle's, repeat every query parameter, which
  * can include customer details and session tokens.
  */
-function reason(error: unknown): string {
+function why(error: unknown): string {
   let e = error;
   while (e instanceof Error && e.cause instanceof Error) e = e.cause;
-  if (!(e instanceof Error)) return String(e).split("\n")[0].slice(0, 300);
+  if (!(e instanceof Error)) return String(e).split("\n")[0];
   // A refused connection has a code and an empty message.
   const text = e.message || String((e as { code?: string }).code ?? e.name);
-  return text.split("\n")[0].slice(0, 300);
+  return text.split("\n")[0];
 }
+const MOST = 300;
+const reason = (error: unknown) => why(error).slice(0, MOST);
 
 export function logError(where: string, error: unknown) {
   console.error(`${where}: ${reason(error)}`);
@@ -31,9 +33,11 @@ export function logKind(where: string, error: unknown) {
  * the code of the error.
  */
 export function logNoAddress(where: string, error: unknown) {
-  const text = reason(error)
+  // Cut last, or a long address would take the place of what comes after it.
+  const text = why(error)
     .replace(/[a-z][a-z\d+.-]*:\/\/\S+/gi, "…")
-    .replace(/\b(E[A-Z_]{3,}) \S+/g, "$1 …");
+    .replace(/\b(E[A-Z_]{3,}) \S+/g, "$1 …")
+    .slice(0, MOST);
   console.error(`${where}: ${text}`);
 }
 
