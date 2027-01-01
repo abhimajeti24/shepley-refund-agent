@@ -138,7 +138,7 @@ Somebody with a workspace can let an AI app of their own read it. The app calls 
 | How the access is kept, and how it ends | Where it is checked |
 |---|---|
 | An access is signed, good for an hour and for `/mcp` alone. Another kind of access opens nothing there, and nor does an API key | `tests/mcp-route.test.ts` |
-| What the app renews it with is stored as a hash, and ends after 30 days without use. Nobody can renew any more once it was used a second time, later than ten seconds after the first. An access that was given before still opens `/mcp` until its hour ends, or until **Disconnect**, which ends it at once | `tests/mcp-auth.test.ts`, `tests/connected.test.ts` |
+| What the app renews it with is stored as a hash, and ends after 30 days without use. Nobody can renew any more once it was used a second time, later than ten seconds after the first. An access that was given before still opens `/mcp` until its hour ends, or until **Disconnect**, which ends it at once. Connecting the app again does not bring it back | `tests/mcp-auth.test.ts`, `tests/connected.test.ts` |
 | The agreement and the membership are read at every call. So **Disconnect** on the Account page, or being taken out of the workspace, counts from the next call on | `tests/mcp-route.test.ts`, `tests/connected.test.ts`, `e2e/connect.spec.ts` |
 | Each person sees and ends only their own connections | `tests/connected.test.ts` |
 | Connections go with the account, and with the workspace | `tests/mcp-auth.test.ts` |

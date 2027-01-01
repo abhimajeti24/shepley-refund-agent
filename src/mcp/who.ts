@@ -70,7 +70,7 @@ async function claimsOf(request: Request) {
           audience: MCP,
           // The same key signs the JWT of a session, which is no token for here.
           typ: "at+jwt",
-          requiredClaims: ["azp", "sub", "exp"],
+          requiredClaims: ["azp", "sub", "exp", "iat"],
         },
         // Read in here, and kept for a few minutes.
         jwksFetch: () => auth.api.getJwks(),
@@ -82,6 +82,8 @@ async function claimsOf(request: Request) {
       userId: String(claims.sub),
       clientId: String(claims.azp),
       scopes: String(claims.scope ?? "").split(" "),
+      /** In whole seconds, as the token has it. */
+      givenAt: Number(claims.iat),
     };
   } catch (e) {
     if (isAPIError(e) && e.status === "UNAUTHORIZED") return null;
@@ -101,7 +103,7 @@ export async function memberOfToken(
     return refuse(401, "Connect this app to Shepley first.", challenge(BOTH));
   const claims = await claimsOf(request);
   if (!claims) return connectAgain();
-  const { userId, clientId } = claims;
+  const { userId, clientId, givenAt } = claims;
 
   const ofBoth = and(
     eq(oauthConsent.userId, userId),
@@ -111,6 +113,7 @@ export async function memberOfToken(
     .select({
       scopes: oauthConsent.scopes,
       resources: oauthConsent.resources,
+      since: oauthConsent.createdAt,
       lastUsedOn: oauthConsent.lastUsedOn,
       guest: user.guest,
     })
@@ -119,6 +122,9 @@ export async function memberOfToken(
     .where(ofBoth)
     .catch(dropData);
   if (!agreed?.resources?.includes(MCP)) return connectAgain();
+  // Given under an agreement that was ended, and the same app was connected
+  // again since. A second yes leaves the start of a standing one as it is.
+  if (givenAt < Math.floor(+agreed.since / 1000)) return connectAgain();
   const scopes = claims.scopes.filter((s) => agreed.scopes.includes(s));
   if (!scopes.includes(READ)) return needsScopes(READ);
 

@@ -11,6 +11,7 @@ import {
   connect,
   decide,
   exchange,
+  inside,
   open,
   renew,
   request,
@@ -276,6 +277,36 @@ describe("Disconnect", () => {
         (await exchange(other.client, other.redirect, other.code)).ok,
       ).toBe(true);
     }
+  });
+
+  test("an access from before it stays refused once the same app is connected again", async () => {
+    const me = await somebody();
+    const one = app();
+    const old = await connected(me.headers, one);
+    expect(await ask(old.access)).toBe(200);
+    await disconnectAction(me.userId, one.client);
+    expect(await ask(old.access)).toBe(401);
+    const now = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now: now + 2_000 });
+    const next = await connected(me.headers, one);
+    expect(await ask(old.access)).toBe(401);
+    expect(await ask(next.access)).toBe(200);
+    // A second yes on the agreement that stands ends nothing, also one to more.
+    vi.setSystemTime(now + 60_000);
+    const more = await connected(
+      me.headers,
+      one,
+      "shepley:read shepley:samples offline_access",
+    );
+    for (const access of [next.access, more.access])
+      expect(await ask(access)).toBe(200);
+    // And what is renewed is as new as the renewing.
+    const renewed = await (await renew(one.client, next.refresh)).json();
+    expect(await ask(renewed.access_token)).toBe(200);
+    expect(inside(renewed.access_token).claims.iat).toBe(
+      Math.floor((now + 60_000) / 1000),
+    );
+    expect(await ask(old.access)).toBe(401);
   });
 
   test("a token to renew with that is used twice ends the renewing, and what was given before reads on until the press", async () => {

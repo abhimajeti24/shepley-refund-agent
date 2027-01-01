@@ -429,6 +429,9 @@ describe("without a good token", () => {
       "that has ended": await tokenFor(userId, client, { exp: now - 1 }),
       "of no app": await tokenFor(userId, client, { azp: undefined }),
       "of nobody": await tokenFor(userId, client, { sub: undefined }),
+      "that does not say since when": await tokenFor(userId, client, {
+        iat: undefined,
+      }),
       "bound to a key, without its proof": await tokenFor(userId, client, {
         cnf: { jkt: "x" },
       }),
@@ -495,6 +498,20 @@ describe("the agreement and the person, at every call", () => {
     ).json();
     const res = await policy(tokens.access_token);
     expect([res.status, challenge(res)]).toEqual([401, BAD]);
+  });
+
+  // A token counts in whole seconds, and the table in parts of one.
+  test("a token from before the agreement is refused, and one of the same second is not", async () => {
+    const { userId, client } = await someone();
+    const now = Math.floor(Date.now() / 1000);
+    await owner.query(
+      "update auth.oauth_consent set created_at = to_timestamp($2) where client_id = $1",
+      [client, now - 60 + 0.9],
+    );
+    const given = async (iat: number) =>
+      (await policy(await tokenFor(userId, client, { iat }))).status;
+    expect(await given(now - 60)).toBe(200);
+    expect(await given(now - 61)).toBe(401);
   });
 
   test("an agreement for another address, or of another person, is none", async () => {
