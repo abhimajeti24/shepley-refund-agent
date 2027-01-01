@@ -10,6 +10,7 @@ import { decide, openAsk } from "@/asks/asks";
 import { askMail, MOST_A_DAY } from "@/asks/mail";
 import { isFresh } from "@/auth/guard";
 import { plans } from "@/billing/plans";
+import { MCP } from "@/connect/scopes";
 import { KEPT } from "@/daily/kept";
 import { withWorkspace } from "@/db/client";
 import { cases } from "@/db/schema";
@@ -27,6 +28,8 @@ import {
 import { rupees, shortMoney } from "@/lib/format";
 import { mailLimits } from "@/lib/mail";
 import { product } from "@/lib/product";
+import { mcpLimits } from "@/mcp/facts";
+import { tools } from "@/mcp/tools";
 import { checkProposal, saveProposal } from "@/shop/actions";
 import { most } from "@/shop/clause";
 import { execute } from "@/shop/executor";
@@ -36,6 +39,8 @@ import { RECENT } from "@/shopify/copy";
 import { SENDER } from "@/shopify/queries";
 import { cannotSee } from "@/shopify/seen";
 import {
+  appPages,
+  appsReadOn,
   caseExamples,
   copiedOrders,
   countedFrom,
@@ -50,6 +55,7 @@ import {
   siteMailsADay,
   states,
   ticketExample,
+  toolExample,
   triedInStore,
   undoSeconds,
   volumeDays,
@@ -62,6 +68,7 @@ import Contact from "../src/app/(site)/contact/page";
 import Api from "../src/app/(site)/docs/api/page";
 import Decides from "../src/app/(site)/docs/decides/page";
 import Limits from "../src/app/(site)/docs/limits/page";
+import Mcp from "../src/app/(site)/docs/mcp/page";
 import Start from "../src/app/(site)/docs/page";
 import Plans from "../src/app/(site)/docs/plans/page";
 import Recorded from "../src/app/(site)/docs/recorded/page";
@@ -85,6 +92,7 @@ const html: Record<string, string> = {
   "/docs/decides": render(Decides),
   "/docs/limits": render(Limits),
   "/docs/api": render(Api),
+  "/docs/mcp": render(Mcp),
   "/docs/plans": render(Plans),
   "/docs/security": render(Security),
   "/docs/recorded": render(Recorded),
@@ -344,6 +352,112 @@ describe("the API page", () => {
   });
 });
 
+describe("the page about AI apps", () => {
+  const page = shown["/docs/mcp"].replaceAll("\u2019", "'");
+
+  test("has the address of this site, and never one that was typed", () => {
+    expect(MCP).toBe(
+      `${new URL(process.env.BETTER_AUTH_URL as string).origin}/mcp`,
+    );
+    expect(html["/docs/mcp"]).toContain(`<code>${MCP}</code>`);
+    expect(page).toContain(`claude mcp add --transport http shepley ${MCP}`);
+    expect(
+      readFileSync("src/app/(site)/docs/mcp/page.tsx", "utf8"),
+    ).not.toMatch(/https?:|\/mcp`/);
+  });
+
+  test("has every tool in its order, with its title and how an app is told of it", () => {
+    let last = 0;
+    for (const [name, { title, description }] of Object.entries(tools)) {
+      // Its first sentence. No tool has a full stop inside one.
+      const [does] = description.split(/(?<=\.) /);
+      const at = page.indexOf(`${name} ${title} ${does}`);
+      expect(at, name).toBeGreaterThan(last);
+      last = at;
+    }
+  });
+
+  test("its numbers are the code's", () => {
+    for (const said of [
+      `${mcpLimits.callsPerMinute} calls a minute`,
+      `${mcpLimits.samplesPerDay} sample cases a day`,
+      `${mcpLimits.atOnce} at a time`,
+      `a sign-in from the last ${signInHours} hours`,
+    ])
+      expect(page).toContain(said);
+  });
+
+  test("what the apps' own pages say is told as read there, and no app as tried", () => {
+    expect(appsReadOn).toBe("1 January 2027");
+    expect(page).toContain(
+      `This is what the apps' own pages said on ${appsReadOn}. Shepley was not tried with any of these apps yet.`,
+    );
+    for (const address of Object.values(appPages))
+      expect(html["/docs/mcp"]).toContain(`href="${address}"`);
+    const files = globSync(["src/app/**/*.tsx", "src/site/*.ts", "*.md"]);
+    expect(files.length).toBeGreaterThan(80);
+    for (const file of files)
+      expect(readFileSync(file, "utf8"), file).not.toMatch(
+        /(tried|tested|works) with (Claude|VS Code|ChatGPT|Cursor)/,
+      );
+  });
+
+  test("the example is what came back, and says where it was made", () => {
+    expect(page).toContain(
+      JSON.stringify(toolExample.answer, null, 2).replace(/\s+/g, " "),
+    );
+    expect(page).toContain(
+      `This was made on ${toolExample.madeOn} in a sample shop on a computer of ours, with the official client for MCP.`,
+    );
+    expect(Object.keys(tools)).toContain(toolExample.tool);
+  });
+
+  test("says what an app gets, what it does not, and how it is ended", () => {
+    for (const said of [
+      "It takes an account with a workspace. A guest shop cannot connect an app.",
+      // tests/mcp-auth.test.ts: "a program on this computer is asked about every time".
+      "An app that runs on your own computer asks you at each new sign-in, not only at the first.",
+      "One that can only register itself cannot connect.",
+      // The words of the page of agreement, src/app/(auth)/connect/page.tsx.
+      "It can't approve, change or save anything.",
+      "That includes the name or address of each customer and what they wrote, also in a ticket that somebody sent there.",
+      // tests/mcp-tools.test.ts holds the code to these.
+      "In a workspace that was made for a Shopify store, the names and addresses of your customers, and what they wrote, are left out.",
+      "So is every text that can quote a customer: Shepley's question, what it found, its draft of a reply and the words of a saved answer.",
+      "Somebody who can also open the shop's orders can find the customer by them.",
+      "The policy is given whole, with the clauses that you wrote yourselves.",
+      "A question, what Shepley found, a reply and a saved answer can quote a customer too, outside that field.",
+      "Starting a sample case takes an approver or an admin. Any role can use the others.",
+      // tests/connected.test.ts.
+      "The next call of that app is refused.",
+      "An admin does not see what others connected.",
+    ])
+      expect(page).toContain(said);
+    for (const to of ["/privacy#apps", "/docs/security#apps"])
+      expect(html["/docs/mcp"]).toContain(`href="${to}"`);
+  });
+});
+
+test("what an AI app leaves open is said where its promises are", () => {
+  const page = shown["/docs/security"].replaceAll("\u2019", "'");
+  for (const said of [
+    "What an app has read cannot be taken back.",
+    "Any app can choose any name.",
+    "In a workspace without a store of its own, an app reads what customers wrote.",
+    "Whoever takes over a session can connect an app of theirs for 24 hours after its sign-in, and the app goes on after the session has ended. The Account page lists it.",
+    "Shepley was tried with the official client for MCP. It was not tried with any AI app yet.",
+  ])
+    expect(page).toContain(said);
+  // A model of Shepley's reads none there, but the one of an app can.
+  expect(shown["/docs/recorded"]).toContain(
+    "An AI app that you connect yourself can read it.",
+  );
+  for (const file of ["README.md", "SECURITY.md", "docs/THREAT-MODEL.md"])
+    expect(readFileSync(file, "utf8"), file).toContain(
+      "It was tried with the official client for MCP, and not yet with any AI app.",
+    );
+});
+
 describe("the other pages", () => {
   test("the rules stand in the gate's order, each with its number", () => {
     let last = 0;
@@ -484,7 +598,7 @@ describe("the other pages", () => {
     ]);
     for (const said of [
       "It has the currency of its amounts, the plan with its state, every version of the limits and the policy, the saved answers and every case. A case comes with the customer's email address, the message, the drafts and the saved answers they used, the questions, who decided what, and what was carried out. If the customer's name, address and messages were deleted from it, it says when, and has none of them.",
-      "It leaves out the steps the agents took, the API keys, what is kept about mails, and the customers and orders of the sample shop or copied from Shopify. Nothing about your own sign-in is in it: no address, no passkeys and no sign-in records.",
+      "It leaves out the steps the agents took, the API keys, the AI apps that people connected, what is kept about mails, and the customers and orders of the sample shop or copied from Shopify. Nothing about your own sign-in is in it: no address, no passkeys and no sign-in records.",
       "A colleague without a name is called Someone.",
       "A ticket that comes in during the download, or what is decided during it, may be missing.",
     ])
@@ -895,6 +1009,8 @@ describe("all of them", () => {
       for (const [, to] of markup.matchAll(/href="([^"]+)"/g)) {
         if ([product.repo, `${product.repo}/security`].includes(to)) continue;
         if (/^(mailto|tel):/.test(to)) continue;
+        // The apps' own pages.
+        if (Object.values<string>(appPages).includes(to)) continue;
         const file = to.split(`${product.repo}/blob/main/`)[1];
         if (file) {
           expect(existsSync(file), to).toBe(true);

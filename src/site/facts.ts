@@ -197,6 +197,40 @@ export const storePromises: Promised = [
   },
 ];
 
+/** What holds of the AI apps that people connect, in the same form. */
+export const appPromises: Promised = [
+  {
+    text: "An AI app that somebody connects can decide nothing. Its tools read, and one of them starts a sample case.",
+    file: "tests/mcp-tools.test.ts",
+    test: "seven, of which one starts something and none decides",
+  },
+  {
+    text: "Nothing that a customer wrote or is called reaches an app from a workspace that was made for a Shopify store.",
+    file: "tests/mcp-tools.test.ts",
+    test: "never leaves a real shop, whatever is asked",
+  },
+  {
+    text: "Only somebody with an account and a workspace can connect an app, with a sign-in from the last day.",
+    file: "tests/mcp-auth.test.ts",
+    test: "nobody who signed in more than a day ago, though they may say no",
+  },
+  {
+    text: "Only an access that was made for the one address that apps call opens it, and none that was changed, has ended or is for something else.",
+    file: "tests/mcp-route.test.ts",
+    test: "a token that is not one for this address",
+  },
+  {
+    text: "Once a person ends a connection, the next call of that app is refused. What somebody else connected goes on.",
+    file: "tests/connected.test.ts",
+    test: "ends this person's connection with this app from the next call on, and no other",
+  },
+  {
+    text: "Whoever is taken out of a workspace reads nothing more of it through an app, from the next call on.",
+    file: "tests/mcp-route.test.ts",
+    test: "somebody who was taken out is refused, and somebody who moved reads the new workspace",
+  },
+];
+
 /** Each with the title of one test that checks it, word for word. */
 export const promises: Promised = [
   {

@@ -78,6 +78,17 @@ describe("docs/THREAT-MODEL.md", () => {
     for (const row of rows) expect(row).toMatch(/`(tests|\.github)/);
   });
 
+  test("names the one address of a stranger that the server asks", () => {
+    const row = model
+      .split("\n")
+      .find((l) =>
+        l.startsWith("| Making the server call an inside address |"),
+      );
+    expect(row).not.toContain("is ever called");
+    expect(row).toContain("An AI app names the address of a document");
+    expect(row).toContain("`tests/mcp-auth.test.ts`");
+  });
+
   test("a bill is held by who gets a model, by the limits and by booking first", () => {
     const row = model
       .split("\n")

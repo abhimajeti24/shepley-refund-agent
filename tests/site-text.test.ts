@@ -64,7 +64,7 @@ const A_TEST = new RegExp(
  * sample shop's own answer, and "when no model is connected" holds in both.
  */
 const NO_MODEL =
-  /(?<!when )no (AI )?model is connected(?! here)|calls no AI model on|switched off|nothing is sent to Anthropic|\bno AI (works|reads|answers|runs)\b/gi;
+  /(?<!when )no (AI )?model is connected(?! here)|calls no AI model on|switched off|sends nothing to Anthropic|\bno AI (works|reads|answers|runs)\b/gi;
 
 /** Why one case came to a person, on the day it did. */
 const ofCase: Record<string, string[]> = {

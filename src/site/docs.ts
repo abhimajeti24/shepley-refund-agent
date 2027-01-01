@@ -35,6 +35,13 @@ export const docsPages = [
       "Send tickets from your own system, and read what came of them.",
   },
   {
+    href: "/docs/mcp",
+    name: "AI apps",
+    title: "Connect an AI app",
+    description:
+      "Let an AI app of yours read your workspace, and what it gets to see.",
+  },
+  {
     href: "/docs/plans",
     name: "Plans",
     title: "Plans",
@@ -152,6 +159,44 @@ export const curlCase = (
   origin: string,
 ) => `curl "${origin}/api/v1/cases/$CASE_ID" \\
   -H "Authorization: Bearer $SHEPLEY_KEY"`;
+
+/** When the pages of these apps were read, and they say how each takes an address. No app was tried. */
+export const appsReadOn = "1 January 2027";
+export const appPages = {
+  claude:
+    "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
+  claudeCode: "https://code.claude.com/docs/en/mcp",
+  vsCode:
+    "https://code.visualstudio.com/docs/copilot/customization/mcp-servers",
+} as const;
+/**
+ * What `list_questions` gave the official client on this day, in a sample shop on
+ * a computer of ours with one sample case waiting. Nothing in it was changed.
+ * e2e/connect.spec.ts makes it again.
+ */
+export const toolExample = {
+  madeOn: "1 January 2027",
+  tool: "list_questions",
+  answer: {
+    questions: [
+      {
+        id: "ask_ec5bdc0e-b75e-47d2-a9df-bd8386d44f71",
+        case_id: "case_a36d5608-3ac0-4b46-9f62-6440a10731b5",
+        asked_at: "2027-01-01T06:14:42.882Z",
+        reason: "the parcel was late",
+        proposal: {
+          action: "refund",
+          order_number: 11201,
+          amount: { cents: 9500, currency: "USD", text: "$95.00" },
+        },
+        link: "http://localhost:3100/asks/ask_ec5bdc0e-b75e-47d2-a9df-bd8386d44f71",
+        question: "Refund $95.00 on order 11201?",
+        customer: "Maya R.",
+      },
+    ],
+    next: null,
+  },
+} as const;
 
 /** `final`: nothing changes the case any more. Names out of the code stand in `these`. */
 export const states: Record<

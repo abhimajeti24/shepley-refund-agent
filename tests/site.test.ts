@@ -14,7 +14,7 @@ import type { Role } from "@/crew/models";
 import { promptsFor, supervisorTools } from "@/crew/prompts";
 import { runCrew } from "@/crew/run";
 import { KEPT } from "@/daily/kept";
-import { closing, invite, subscription } from "@/db/auth-schema";
+import { closing, invite, oauthConsent, subscription } from "@/db/auth-schema";
 import { withWorkspace } from "@/db/client";
 import {
   aiMonths,
@@ -40,7 +40,13 @@ import {
   remindAfterHours,
   shownDays,
 } from "@/site/docs";
-import { gateRules, grid, promises, storePromises } from "@/site/facts";
+import {
+  appPromises,
+  gateRules,
+  grid,
+  promises,
+  storePromises,
+} from "@/site/facts";
 import {
   applied,
   attacked,
@@ -417,7 +423,7 @@ describe("the Privacy page", () => {
     for (const said of [
       "An account is kept until you delete it on its Account page.",
       "This also deletes the workspace, with its orders, cases, answers, keys, settings and plan.",
-      "Your sign-in goes at once, with your passkeys, your sign-in records and any sign-in link you never used.",
+      "Your sign-in goes at once, with your passkeys, your sign-in records, the connections of your AI apps and any sign-in link you never used.",
       "The other people in the workspace keep their accounts.",
       // src/app/api/export/route.ts gives it to nobody else.
       "Before an account is deleted, an admin can download the workspace\u2019s plan, limits, policy, answers and cases",
@@ -476,6 +482,46 @@ describe("the Privacy page", () => {
     ])
       expect(privacy).toContain(said);
     expect(privacy).not.toContain("only its owner");
+  });
+
+  test("what an AI app gets, what is kept of it and for how long is named", () => {
+    // A column more, and the page has to say so.
+    expect(Object.keys(getTableColumns(oauthConsent)).sort()).toEqual([
+      "clientId",
+      "createdAt",
+      "id",
+      "lastUsedOn",
+      "referenceId",
+      "requestedUserInfoClaims",
+      "resources",
+      "scopes",
+      "updatedAt",
+      "userId",
+    ]);
+    const page = privacy.replaceAll("\u2019", "'");
+    for (const said of [
+      "What the app reads then goes to the company behind it. Whoever connects the app chooses that company, and we do not.",
+      "A deletion here does not reach what that company keeps.",
+      // tests/mcp-tools.test.ts holds the code to the next three.
+      "In a workspace that was made for a Shopify store, the names and addresses of customers, and what they wrote, are left out, and so is every text that can quote them.",
+      "What does leave is the number of an order, what was done or would be done, the amount, the state and the dates of a case, why a person was asked, and the shop's policy and limits. Somebody who can also open the shop's orders can find the customer by them.",
+      "That includes the name or address of each customer and what they wrote, also in a ticket that somebody sent there.",
+      "the address and the name of the app, and what else it publishes about itself",
+      "what you let it do, when you connected it and the day it was last used",
+      // tests/mcp-auth.test.ts: "neither a code nor a token is stored as it is".
+      "what the app gets its access with, only as a hash or encrypted",
+      "how many calls your apps made in a minute, and how many sample cases the apps in a workspace started in a day",
+      // tests/connected.test.ts and tests/mcp-auth.test.ts.
+      "This is kept until you press Disconnect on the Account page, or your account or the workspace is deleted. Signing out does not end it.",
+      // src/connect/clear.ts, tests/daily.test.ts.
+      "What an app publishes about itself is kept from the moment you open the page to connect it, also if you do not go on. Once nobody has the app connected, a daily run deletes it, a day or more after it was last read.",
+      // In the part about a store.
+      "Whoever works there can also let an AI app of their own read the workspace. It gets no name, no address and no message of a customer, but it does get the numbers of orders and what was done for them.",
+      "An account holds your email address, the passkeys you add, the AI apps you connect, and your workspace with what you do in it.",
+      // In the part about Anthropic.
+      "Claude is run by Anthropic too. If somebody connects it as an AI app of their own, what it reads goes there, from any workspace.",
+    ])
+      expect(page).toContain(said);
   });
 
   test("what is kept to send a sign-in link is named", () => {
@@ -800,7 +846,7 @@ describe("the Privacy page", () => {
       said([
         "The models are run by Anthropic.",
         // tests/who.test.ts.
-        "This is only for a shop that has connected its store and is on the Team plan. Nothing is sent for any other shop.",
+        "This is only for a shop that has connected its store and is on the Team plan. For any other shop Shepley sends it nothing.",
         // privacy.claude.com, articles 7996866 and 7996868, read on 31 December 2026.
         "Anthropic says that it deletes what it got, and what its models wrote, within 30 days . It keeps them longer where the law asks for it. Where they are flagged for breaking its rules, it keeps them for up to 2 years, and the trust and safety scores it gave them for up to 7. By default it does not train its models on them .",
         "The deletion described above does not reach what Anthropic keeps.",
@@ -996,7 +1042,7 @@ describe("what the files say of the plans", () => {
   test("SECURITY.md says what nothing holds back, and what somebody has to do", () => {
     for (const said of [
       `held only by the ${keyLimits.perMinute} requests a minute of each key, and it can have ${keyLimits.active} keys`,
-      "Sample cases have no limit but in a guest shop",
+      "Sample cases that a person starts on the page have no limit but in a guest shop",
       "Then somebody has to switch the webhook on again in Razorpay's dashboard",
     ])
       expect(security).toContain(said);
@@ -1039,6 +1085,7 @@ describe("robots.txt", () => {
       "/results",
       "/docs",
       "/docs/api",
+      "/docs/mcp",
       // Not taken for the Plan page of the app.
       "/docs/plans",
       "/docs/security",
@@ -1106,6 +1153,7 @@ describe("the front page", () => {
       import("../src/app/(site)/docs/decides/page"),
       import("../src/app/(site)/docs/limits/page"),
       import("../src/app/(site)/docs/api/page"),
+      import("../src/app/(site)/docs/mcp/page"),
       import("../src/app/(site)/docs/plans/page"),
       import("../src/app/(site)/docs/security/page"),
       import("../src/app/(site)/docs/recorded/page"),
@@ -1119,7 +1167,11 @@ describe("the front page", () => {
   test("every promise links to a test that exists", () => {
     expect(promises).toHaveLength(6);
     const security = renderToStaticMarkup(createElement(Security));
-    for (const { text, file, test: title } of [...promises, ...storePromises]) {
+    for (const { text, file, test: title } of [
+      ...promises,
+      ...storePromises,
+      ...appPromises,
+    ]) {
       expect(readFileSync(file, "utf8")).toContain(`${title}"`);
       expect(security).toContain(`href="${product.repo}/blob/main/${file}"`);
       for (const said of [text, title]) expect(words(security)).toContain(said);

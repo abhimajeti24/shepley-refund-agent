@@ -1,6 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
+import {
+  Client,
+  type OAuthClientProvider,
+  StreamableHTTPClientTransport,
+  UnauthorizedError,
+} from "@modelcontextprotocol/client";
 import type { Page } from "@playwright/test";
 import pg from "pg";
+import { toolExample } from "../src/site/docs";
 import {
   askForLink,
   expect,
@@ -11,6 +18,7 @@ import {
   signInAsNewPerson,
   tabTo,
   test,
+  withAsks,
 } from "./fixtures";
 import { inspect } from "./inspect";
 
@@ -294,4 +302,93 @@ test("a connected app reads the policy and starts a sample case at /mcp, until t
   await db.end();
   expect((await call(`Bearer ${access_token}`)).status()).toBe(401);
   await server.dispose();
+});
+
+test("the official client connects, lists what waits, and is refused once the person ends it", async ({
+  page,
+}) => {
+  const app = await anApp("Helper");
+  await withAsks(page);
+
+  // The app, as the official client has it. It knows the address and no more.
+  let sentTo: URL | undefined;
+  let tokens: Awaited<ReturnType<OAuthClientProvider["tokens"]>>;
+  let verifier = "";
+  const authProvider: OAuthClientProvider = {
+    redirectUrl: app.back,
+    clientMetadataUrl: app.client,
+    clientMetadata: { client_name: "Helper", redirect_uris: [app.back] },
+    clientInformation: () => ({ client_id: app.client }),
+    tokens: () => tokens,
+    saveTokens: (got) => {
+      tokens = got;
+    },
+    redirectToAuthorization: (url) => {
+      sentTo = url;
+    },
+    saveCodeVerifier: (it) => {
+      verifier = it;
+    },
+    codeVerifier: () => verifier,
+  };
+  const transport = () =>
+    new StreamableHTTPClientTransport(
+      new URL(`${process.env.BETTER_AUTH_URL}/mcp`),
+      { authProvider },
+    );
+  const first = transport();
+  await expect(
+    new Client({ name: "Helper", version: "1" }).connect(first),
+  ).rejects.toThrow(UnauthorizedError);
+  if (!sentTo) throw new Error("the app sent the person nowhere");
+
+  // The person agrees in their browser, and it goes back to the app.
+  await waitsAt(page, app.back);
+  await page.goto(sentTo.href);
+  await button(page, "Connect").click();
+  await cameBack(page);
+  await first.finishAuth(new URL(page.url()).searchParams);
+  const helper = new Client({ name: "Helper", version: "1" });
+  await helper.connect(transport());
+  const ask = () => helper.callTool({ name: "list_questions", arguments: {} });
+  const { structuredContent: waiting } = await ask();
+  // As the docs page shows it, but for its ids, its time and its link.
+  const [was] = toolExample.answer.questions;
+  expect(waiting).toEqual({
+    ...toolExample.answer,
+    questions: [
+      {
+        ...was,
+        id: expect.stringMatching(/^ask_[\w-]+$/),
+        case_id: expect.stringMatching(/^case_[\w-]+$/),
+        asked_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/),
+        link: expect.stringContaining("/asks/ask_"),
+      },
+    ],
+  });
+
+  // By keyboard alone.
+  await page.goto("/account");
+  const apps = page.getByRole("region", { name: "Connected apps" });
+  await expect(apps).toContainText(`Helper from ${app.host}`);
+  await expect(apps).toContainText(/Last used on \d+ \w+ \d{4}\./);
+  const end = apps.getByRole("button", {
+    name: `Disconnect Helper from ${app.host}`,
+  });
+  await tabTo(page, end);
+  await page.keyboard.press("Enter");
+  await expect(end).toHaveCount(0);
+  await expect(apps).toContainText("No AI app is connected.");
+  await expect(apps.getByRole("status")).toHaveText(
+    "Helper is disconnected. Its calls are refused from now on.",
+  );
+  await expect(
+    apps.getByRole("heading", { name: "Connected apps" }),
+  ).toBeFocused();
+
+  // The very next call is refused, though the token has most of its hour left.
+  // The client then tries to renew it, gets nothing, and has to ask the person.
+  sentTo = undefined;
+  await expect(ask()).rejects.toThrow(UnauthorizedError);
+  expect(sentTo).toBeDefined();
 });

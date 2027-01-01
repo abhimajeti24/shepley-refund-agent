@@ -129,7 +129,7 @@ describe("whether a model can be asked here", () => {
   const all = { Pricing, Terms, About, Api, Plans, Recorded, Privacy };
   // "No model is connected here" is a sample shop's own answer, true in both.
   const none =
-    /no (AI )?model is connected(?! here)|calls no AI model on|switched off|nothing is sent to Anthropic/i;
+    /no (AI )?model is connected(?! here)|calls no AI model on|switched off|sends nothing to Anthropic/i;
   const only =
     "A model works a ticket only in a shop that has connected its store and is on the Team plan.";
 
@@ -143,7 +143,7 @@ describe("whether a model can be asked here", () => {
     for (const [name, page] of Object.entries(all))
       expect(words(html(page)), name).toMatch(none);
     expect(words(html(Privacy))).toContain(
-      "On this site that is switched off, so nothing is sent to Anthropic, and a person at the shop works on each message.",
+      "On this site that is switched off, so Shepley sends nothing to Anthropic, and a person at the shop works on each message.",
     );
     // Where the store is spoken of, not only behind the link.
     expect(words(html(Privacy))).toContain(

@@ -33,7 +33,11 @@ export default function Recorded() {
                   {modelOn()
                     ? "No model reads a ticket that you send to a sample shop."
                     : "No model is connected, so none reads a ticket that you send."}{" "}
-                  If you decline in a sample case, the agents do not read your
+                  An AI app that you connect yourself can read it.{" "}
+                  <Link href="/docs/mcp#sees" prefetch={false} className={link}>
+                    What an app gets to see
+                  </Link>
+                  . If you decline in a sample case, the agents do not read your
                   reason. What they do next is a recording too, or the recording
                   ends and you finish the case.
                 </dd>

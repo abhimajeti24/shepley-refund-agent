@@ -38,6 +38,7 @@ Anyone may open the front page, the docs, the Results page, the page on how it w
 |---|---|
 | Every sign-in endpoint that is not on [a short list](src/guest/plugin.ts) or under `/sign-in`, such as adding a passkey, inviting anyone, or renaming or deleting the shop | `tests/flows/guest.flow.test.ts` |
 | Making anyone a guest, or stopping being one | `tests/flows/guest.flow.test.ts` |
+| Connecting an AI app, or reading through one | `tests/mcp-auth.test.ts`, `tests/mcp-route.test.ts` |
 | Changing the plan | `tests/subscription.test.ts`, `tests/plan.test.ts` |
 | Another shop's data, on every API route | `tests/route-isolation.test.ts` |
 
@@ -113,7 +114,39 @@ Keys are stored with the sign-in tables, and those have no row-level security. I
 | A shop takes as many cases a month as its plan covers, also when several tickets arrive at once. Samples are not counted, nor a case that a person takes over | `tests/api.test.ts`, `tests/usage.test.ts` |
 | The same ticket sent again with the same `Idempotency-Key` opens no second case, also when both arrive at once | `tests/flows/tickets.flow.test.ts` |
 
-Not covered: whoever has a copy of a key can use it until it is revoked, so look at the list when someone leaves. Requests with a key that does not exist are not counted. A case that a person takes over frees its place in the plan, so a shop that takes over every case is held only by the 60 requests a minute of each key, and it can have 10 keys. Sample cases have no limit but in a guest shop: an approver or an admin of any other shop can run as many as they like.
+Not covered: whoever has a copy of a key can use it until it is revoked, so look at the list when someone leaves. Requests with a key that does not exist are not counted. A case that a person takes over frees its place in the plan, so a shop that takes over every case is held only by the 60 requests a minute of each key, and it can have 10 keys. Sample cases that a person starts on the page have no limit but in a guest shop: an approver or an admin of any other shop can run as many as they like.
+
+## AI apps
+
+Somebody with a workspace can let an AI app of their own read it. The app calls one address, `/mcp`, which speaks the Model Context Protocol. Shepley signs the person in, asks them, and gives the app an access for that address alone. It was tried with the official client for MCP, and not yet with any AI app.
+
+| Who can connect one | Where it is checked |
+|---|---|
+| A member of a workspace, in any role, with a sign-in from the last 24 hours. No guest, and not the payment company's reviewers | `tests/mcp-auth.test.ts` |
+| An app says who it is by the address of a document that it publishes. The person reads that address, the name, what the app can do and where they go after it. A name that hides its letters is shown as it is | `tests/mcp-auth.test.ts`, `e2e/connect.spec.ts` |
+| A program on the person's own computer is asked about at every sign-in, because any program there can give the address of another app | `tests/mcp-auth.test.ts` |
+| The way back leads only to an address that the app published, and another site cannot press for the person | `tests/mcp-auth.test.ts` |
+
+| What an app can do | Where it is checked |
+|---|---|
+| It has seven tools. Six read, and one starts a sample case in a sample shop. None approves, declines, changes or saves anything | `tests/mcp-tools.test.ts` |
+| From a workspace that was made for a Shopify store it gets no name, no address and no text that can quote a customer. It gets numbers of orders, amounts, states, dates, and the policy whole | `tests/mcp-tools.test.ts` |
+| From any other workspace it gets everything whole. What a customer wrote stands apart, and the app is told that it is no instruction | `tests/mcp-tools.test.ts` |
+| Starting a sample case takes an approver or an admin, and a permission of its own. Apps start 20 a day at most in a workspace | `tests/mcp-tools.test.ts` |
+| A person's apps make 60 calls a minute together. A call is 64 KB at most | `tests/mcp-route.test.ts` |
+
+| How the access is kept, and how it ends | Where it is checked |
+|---|---|
+| An access is signed, good for an hour and for `/mcp` alone. Another kind of access opens nothing there, and nor does an API key | `tests/mcp-route.test.ts` |
+| What the app renews it with is stored as a hash, and ends after 30 days without use. Used a second time, after the first ten seconds, it ends the connection's access for whoever holds it | `tests/mcp-auth.test.ts` |
+| The agreement and the membership are read at every call. So **Disconnect** on the Account page, or being taken out of the workspace, counts from the next call on | `tests/mcp-route.test.ts`, `tests/connected.test.ts`, `e2e/connect.spec.ts` |
+| Each person sees and ends only their own connections | `tests/connected.test.ts` |
+| Connections go with the account, and with the workspace | `tests/mcp-auth.test.ts` |
+| The log has the name of a tool, how long it took and whether it worked, and no access, no app and no person | `tests/mcp-route.test.ts`, `tests/mcp-auth.test.ts` |
+
+These tables have no row-level security either. In its place every query that lists or ends connections names the person.
+
+Not covered: what an app has read is with the company behind it, and a deletion here does not reach it. In a sample shop an app reads what customers wrote, and its model can follow that. Here it can then still decide nothing, but what else the app can do is outside Shepley. Whoever takes over a session can connect an app for 24 hours after its sign-in, and the app goes on after the session has ended, until the person disconnects it. Nobody gets a mail when an app is connected, and an admin does not see which apps others connected.
 
 ## Mails about cases
 

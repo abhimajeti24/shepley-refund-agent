@@ -1,8 +1,13 @@
 import Link from "next/link";
 import { KEPT } from "@/daily/kept";
 import { product } from "@/lib/product";
-import { copiedOrders, shownDays, triedInStore } from "@/site/docs";
-import { promises, storePromises } from "@/site/facts";
+import {
+  copiedOrders,
+  shownDays,
+  signInHours,
+  triedInStore,
+} from "@/site/docs";
+import { appPromises, promises, storePromises } from "@/site/facts";
 import { DocsPage, link, metadataOf } from "../parts";
 
 export const metadata = metadataOf("/docs/security");
@@ -88,6 +93,52 @@ export default function Security() {
               <p>
                 <Link href="/privacy#store" prefetch={false} className={link}>
                   What is copied from a store, and when it is deleted
+                </Link>
+              </p>
+            </>
+          ),
+        },
+        {
+          id: "apps",
+          title: "When somebody connects an AI app",
+          body: (
+            <>
+              <p>
+                An app says who it is by the address of a document that it
+                publishes. The person who is asked reads that address and the
+                name, and says yes or no. These promises hold for every app:
+              </p>
+              <List of={appPromises} />
+              <p>This is left open:</p>
+              <ul className="list-disc space-y-2 pl-6 marker:text-slate">
+                <li>
+                  What an app has read cannot be taken back. It is with the
+                  company behind the app.
+                </li>
+                <li>
+                  Any app can choose any name. Check the address before you
+                  connect one. A program on your own computer can also give the
+                  address of another app, so you are asked about it each time.
+                </li>
+                <li>
+                  In a workspace without a store of its own, an app reads what
+                  customers wrote. That is marked as no instruction, but a model
+                  can follow it all the same. What the app can do here stays the
+                  same then. What it can do elsewhere is up to you.
+                </li>
+                <li>
+                  Whoever takes over a session can connect an app of theirs for{" "}
+                  {signInHours} hours after its sign-in, and the app goes on
+                  after the session has ended. The Account page lists it.
+                </li>
+                <li>
+                  {product.name} was tried with the official client for MCP. It
+                  was not tried with any AI app yet.
+                </li>
+              </ul>
+              <p>
+                <Link href="/docs/mcp" prefetch={false} className={link}>
+                  What an app can ask for
                 </Link>
               </p>
             </>

@@ -118,14 +118,14 @@ export default function Start() {
                 from it, it says when, and has none of them.
               </p>
               <p>
-                It leaves out the steps the agents took, the API keys, what is
-                kept about mails, and the customers and orders of the sample
-                shop or copied from Shopify. Nothing about your own sign-in is
-                in it: no address, no passkeys and no sign-in records. A
-                colleague without a name is called Someone. A ticket that comes
-                in during the download, or what is decided during it, may be
-                missing. If the file cannot be read to its end, the download
-                fails.
+                It leaves out the steps the agents took, the API keys, the AI
+                apps that people connected, what is kept about mails, and the
+                customers and orders of the sample shop or copied from Shopify.
+                Nothing about your own sign-in is in it: no address, no passkeys
+                and no sign-in records. A colleague without a name is called
+                Someone. A ticket that comes in during the download, or what is
+                decided during it, may be missing. If the file cannot be read to
+                its end, the download fails.
               </p>
               <p>
                 <strong>Delete everything</strong> deletes the workspace with

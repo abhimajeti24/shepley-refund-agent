@@ -101,8 +101,16 @@ export default function Privacy() {
           who works there, and an admin can remove somebody there. An admin can
           download the messages, the addresses they came from and the replies.
           If the shop&rsquo;s own system sent the message, it can ask for the
-          subject and the reply. Neon and Vercel store all of this for the site,
-          and{" "}
+          subject and the reply. Whoever works there can also let an AI app of
+          their own read the workspace. It gets no name, no address and no
+          message of a customer, but it does get the numbers of orders and what
+          was done for them.{" "}
+          <a href="#apps" className={link}>
+            What an AI app gets
+          </a>
+        </p>
+        <p>
+          Neon and Vercel store all of this for the site, and{" "}
           <a href="#hosts" className={link}>
             can hold a copy for a short time
           </a>{" "}
@@ -200,11 +208,11 @@ export default function Privacy() {
         <p>
           AI models can read a customer&rsquo;s message and orders, and draft
           what to do. The models are run by Anthropic. This is only for a shop
-          that has connected its store and is on the Team plan. Nothing is sent
-          for any other shop.{" "}
+          that has connected its store and is on the Team plan. For any other
+          shop {product.name} sends it nothing.{" "}
           {modelOn()
             ? "On this site that is switched on."
-            : "On this site that is switched off, so nothing is sent to Anthropic, and a person at the shop works on each message."}
+            : `On this site that is switched off, so ${product.name} sends nothing to Anthropic, and a person at the shop works on each message.`}
         </p>
         <p>For each message that the models work on, Anthropic gets:</p>
         <ul className={list}>
@@ -265,6 +273,13 @@ export default function Privacy() {
           .
         </p>
         <p>
+          Claude is run by Anthropic too. If somebody connects it as an AI app
+          of their own, what it reads goes there, from any workspace.{" "}
+          <a href="#apps" className={link}>
+            What an AI app gets
+          </a>
+        </p>
+        <p>
           The deletion described above does not reach what Anthropic keeps. The
           models&rsquo; own words also stay in the case here, and are deleted
           with the customer&rsquo;s.
@@ -274,6 +289,68 @@ export default function Privacy() {
           most that this can have cost, beside the random id of the workspace.
           It says nothing about a customer. It stays after the workspace is
           deleted, because it counts towards the limit for the whole site.
+        </p>
+      </Part>
+
+      <Part id="apps" title="When somebody connects an AI app">
+        <p>
+          Anyone with an account and a workspace can let an AI app of their own
+          read that workspace. What the app reads then goes to the company
+          behind it. Whoever connects the app chooses that company, and we do
+          not. A deletion here does not reach what that company keeps.
+        </p>
+        <p>
+          In a workspace that was made for a Shopify store, the names and
+          addresses of customers, and what they wrote, are left out, and so is
+          every text that can quote them. What does leave is the number of an
+          order, what was done or would be done, the amount, the state and the
+          dates of a case, why a person was asked, and the shop&rsquo;s policy
+          and limits. Somebody who can also open the shop&rsquo;s orders can
+          find the customer by them.
+        </p>
+        <p>
+          From any other workspace the app gets everything whole. That includes
+          the name or address of each customer and what they wrote, also in a
+          ticket that somebody sent there.
+        </p>
+        <p>Of the apps that you connect the site keeps:</p>
+        <ul className={list}>
+          <li>
+            the address and the name of the app, and what else it publishes
+            about itself
+          </li>
+          <li>
+            what you let it do, when you connected it and the day it was last
+            used
+          </li>
+          <li>
+            what the app gets its access with, only as a hash or encrypted
+          </li>
+          <li>
+            how many calls your apps made in a minute, and how many sample cases
+            the apps in a workspace started in a day
+          </li>
+        </ul>
+        <p>
+          This is kept until you press Disconnect on the Account page, or your
+          account or the workspace is deleted. Signing out does not end it. It
+          also ends if this site gets another address. Only the counts go by
+          themselves, as{" "}
+          <a href="#counting" className={link}>
+            said below
+          </a>
+          .
+        </p>
+        <p>
+          What an app publishes about itself is kept from the moment you open
+          the page to connect it, also if you do not go on. Once nobody has the
+          app connected, a daily run deletes it, a day or more after it was last
+          read.
+        </p>
+        <p>
+          <Link href="/docs/mcp" prefetch={false} className={link}>
+            How to connect an app, and what it can ask for
+          </Link>
         </p>
       </Part>
 
@@ -296,9 +373,9 @@ export default function Privacy() {
 
       <Part title="An account">
         <p>
-          An account holds your email address, the passkeys you add, and your
-          workspace with what you do in it. Each sign-in records your IP address
-          and your browser&rsquo;s name.
+          An account holds your email address, the passkeys you add, the AI apps
+          you connect, and your workspace with what you do in it. Each sign-in
+          records your IP address and your browser&rsquo;s name.
         </p>
         <p>
           If you are invited, the site keeps your address and when you were
@@ -334,9 +411,9 @@ export default function Privacy() {
           name or open one.
         </p>
         <p>
-          Your sign-in goes at once, with your passkeys, your sign-in records
-          and any sign-in link you never used. What the hosts still keep is at
-          the end of this page.
+          Your sign-in goes at once, with your passkeys, your sign-in records,
+          the connections of your AI apps and any sign-in link you never used.
+          What the hosts still keep is at the end of this page.
         </p>
         <p>
           If a workspace you worked in stays, your user id stays there beside
@@ -477,7 +554,7 @@ export default function Privacy() {
         </p>
       </Part>
 
-      <Part title="Cookies and counting">
+      <Part id="counting" title="Cookies and counting">
         <p>
           Cookies here are only for signing in. The site has no advertising or
           analytics scripts.
