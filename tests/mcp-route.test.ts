@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { createHmac } from "node:crypto";
 import {
   Client,
   DpopSession,
@@ -7,7 +7,6 @@ import {
   StreamableHTTPClientTransport,
   UnauthorizedError,
 } from "@modelcontextprotocol/client";
-import { signJWT } from "better-auth/plugins";
 import {
   afterEach,
   beforeEach,
@@ -43,6 +42,16 @@ import {
 } from "./helpers/ai-app";
 import { createWorkspace, newEmail, person, signIn } from "./helpers/auth";
 import { bareWorkspace, owner, storeIn } from "./helpers/db";
+import {
+  agree,
+  call,
+  NEW,
+  result,
+  type Sent,
+  send,
+  someone,
+  tokenFor,
+} from "./helpers/mcp";
 
 vi.mock("@/shop/book", { spy: true });
 vi.mock("@/mcp/server", { spy: true });
@@ -62,9 +71,7 @@ function app() {
   return made;
 }
 
-const ISSUER = `${env.BETTER_AUTH_URL}/api/auth`;
 const SITE = new URL(MCP);
-const NEW = "2026-07-28";
 
 let logs: ReturnType<typeof vi.spyOn>[];
 /** All that was written to the log since the test began. */
@@ -79,112 +86,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** A token as the sign-in makes one, but for what a test changes in it. */
-async function tokenFor(
-  sub: string,
-  azp: string,
-  change: Record<string, unknown> = {},
-  typ: string | null = "at+jwt",
-) {
-  const now = Math.floor(Date.now() / 1000);
-  const payload = {
-    sub,
-    azp,
-    client_id: azp,
-    aud: MCP,
-    iss: ISSUER,
-    iat: now,
-    exp: now + 3600,
-    scope: "shepley:read offline_access",
-    ...change,
-  };
-  const ctx = { context: await auth.$context } as never;
-  return signJWT(ctx, {
-    payload,
-    header: typ === null ? {} : { typ },
-  } as never);
-}
-
-/** An agreement between this person and an app, as the sign-in stores one. */
-async function agree(userId: string, scopes = "{shepley:read,offline_access}") {
-  const client = `https://${randomUUID()}.example.com/app.json`;
-  await owner.query(
-    `insert into auth.oauth_client (id, client_id, redirect_uris, updated_at)
-     values ($1, $1, '{https://app.example.com/back}', now())`,
-    [client],
-  );
-  await owner.query(
-    `insert into auth.oauth_consent
-       (id, client_id, user_id, resources, scopes, created_at, updated_at)
-     values ($1, $1, $2, $3, $4, now(), now())`,
-    [client, userId, [MCP], scopes],
-  );
-  return client;
-}
-
-/** Somebody in a workspace, with an app that they connected. */
-async function someone(workspaceId?: string) {
-  const ws = workspaceId ?? (await bareWorkspace());
-  const { userId } = await person(ws, "viewer");
-  const client = await agree(userId);
-  return { ws, userId, client, token: await tokenFor(userId, client) };
-}
-
-type Sent = {
-  token?: string;
-  headers?: Record<string, string | null>;
-  signal?: AbortSignal;
-};
-/** One request, as an app's own server would send it. */
-function send(body: unknown, { token, headers = {}, signal }: Sent = {}) {
-  const h = new Headers({
-    host: SITE.host,
-    accept: "application/json, text/event-stream",
-    "content-type": "application/json",
-  });
-  if (token) h.set("authorization", `Bearer ${token}`);
-  for (const [name, value] of Object.entries(headers))
-    value === null ? h.delete(name) : h.set(name, value);
-  return POST(
-    new Request(MCP, {
-      method: "POST",
-      headers: h,
-      signal,
-      body: typeof body === "string" ? body : JSON.stringify(body),
-    }),
-  );
-}
-
-/** A call the way apps of today make it: what it is stands in the headers too. */
-function call(
-  method: string,
-  params: Record<string, unknown> = {},
-  { token, headers, signal }: Sent = {},
-) {
-  const name = params.name as string | undefined;
-  const _meta = {
-    "io.modelcontextprotocol/protocolVersion": NEW,
-    "io.modelcontextprotocol/clientInfo": { name: "Test", version: "1" },
-    "io.modelcontextprotocol/clientCapabilities": {},
-  };
-  return send(
-    { jsonrpc: "2.0", id: 1, method, params: { ...params, _meta } },
-    {
-      token,
-      signal,
-      headers: {
-        "mcp-protocol-version": NEW,
-        "mcp-method": method,
-        ...(name && { "mcp-name": name }),
-        ...headers,
-      },
-    },
-  );
-}
 const policy = (token?: string, headers?: Sent["headers"]) =>
   call("tools/call", { name: "get_policy", arguments: {} }, { token, headers });
 
-const result = async (res: Response) => (await res.json()).result;
 const challenge = (res: Response) => res.headers.get("www-authenticate");
 const METADATA = `resource_metadata="${SITE.origin}/.well-known/oauth-protected-resource/mcp"`;
 const ASK = `Bearer ${METADATA}, scope="shepley:read shepley:samples"`;
@@ -239,7 +143,10 @@ describe("an app that the person connected", () => {
         description: expect.any(String),
         inputSchema: { type: "object" },
         outputSchema: { type: "object" },
-        annotations: { readOnlyHint: true, openWorldHint: false },
+        annotations: {
+          readOnlyHint: tool.name !== "start_sample_case",
+          openWorldHint: false,
+        },
       });
     const got = await it.callTool({ name: "get_policy", arguments: {} });
     expect(got.isError).toBeFalsy();
@@ -682,8 +589,17 @@ describe("the agreement and the person, at every call", () => {
     }
   });
 
-  test("a workspace that goes while it is read gives no answer about it", async () => {
-    const { ws, token } = await someone();
+  test.each([
+    "their only one",
+    "one of two",
+  ])("a workspace that goes while it is read gives no answer about it: %s", async (which) => {
+    const { ws, userId, token } = await someone();
+    if (which === "one of two")
+      await owner.query(
+        `insert into auth.member (id, organization_id, user_id, role, created_at)
+         values (gen_random_uuid(), $1, $2, 'viewer', now() + interval '1 day')`,
+        [await bareWorkspace(), userId],
+      );
     const { newestBook: real } =
       await vi.importActual<typeof import("@/shop/book")>("@/shop/book");
     vi.mocked(newestBook).mockImplementationOnce(async (tx) => {

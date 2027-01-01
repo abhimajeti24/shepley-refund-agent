@@ -208,7 +208,7 @@ test("a request that is wrong ends in words, and not in JSON", async ({
   await inspect(page, "a request that is wrong");
 });
 
-test("a connected app reads the policy at /mcp, until the agreement ends", async ({
+test("a connected app reads the policy and starts a sample case at /mcp, until the agreement ends", async ({
   page,
   playwright,
 }) => {
@@ -234,7 +234,11 @@ test("a connected app reads the policy at /mcp, until the agreement ends", async
     },
   });
   const { access_token } = await tokens.json();
-  const call = (authorization: string, more = "") =>
+  const call = (
+    authorization: string,
+    args: Record<string, string> = {},
+    name = "get_policy",
+  ) =>
     server.post(`${site}/mcp`, {
       headers: {
         ...(authorization && { authorization }),
@@ -244,7 +248,7 @@ test("a connected app reads the policy at /mcp, until the agreement ends", async
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
-        params: { name: "get_policy", arguments: { more } },
+        params: { name, arguments: args },
       },
     });
   const read = await call(`Bearer ${access_token}`);
@@ -253,7 +257,9 @@ test("a connected app reads the policy at /mcp, until the agreement ends", async
   expect(read.headers()["cache-control"]).toBe("private, no-store");
   // The proxy, which takes in 10 MB before anybody looks, is not in front.
   expect(read.headers()).not.toHaveProperty("content-security-policy");
-  const big = await call(`Bearer ${access_token}`, "x".repeat(70_000));
+  const big = await call(`Bearer ${access_token}`, {
+    more: "x".repeat(70_000),
+  });
   expect(big.status()).toBe(413);
   // And the next request on that connection is answered.
   const none = await call("");
@@ -265,6 +271,18 @@ test("a connected app reads the policy at /mcp, until the agreement ends", async
   // The person's own browser, signed in, opens nothing here.
   const own = await page.request.post(`${site}/mcp`, { data: {} });
   expect(own.status()).toBe(401);
+
+  // The app starts a sample case, and the person opens its page by the link.
+  const sample = await call(
+    `Bearer ${access_token}`,
+    { sample: "asks" },
+    "start_sample_case",
+  );
+  // It comes as an event, whose one line of data is the answer.
+  const [, data] = /^data: (.*)$/m.exec(await sample.text()) ?? [];
+  const { link } = JSON.parse(data).result.structuredContent;
+  await page.goto(link);
+  await expect(heading(page, "Tent arrived torn")).toBeVisible();
 
   const db = new pg.Client({
     connectionString: process.env.DATABASE_URL_OWNER,

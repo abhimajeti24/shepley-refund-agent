@@ -3,6 +3,7 @@ import { arrival } from "@/api/arrival";
 import type { Tx } from "@/db/client";
 import {
   asks,
+  caseEvents,
   cases,
   decisions,
   proposals,
@@ -31,6 +32,8 @@ import {
 } from "./asks";
 import { byHand } from "./by-hand";
 import { citedWords } from "./words";
+
+type CaseState = (typeof cases.$inferSelect)["state"];
 
 /** No newer question about the same case: an older one was put again. */
 const newest = sql`not exists (select 1 from asks later where later.case_id = ${asks.caseId} and later.created_at > ${asks.createdAt})`;
@@ -69,6 +72,70 @@ export async function openAsks(tx: Tx) {
     .orderBy(asc(asks.createdAt), asc(asks.id));
 }
 export type OpenAsk = Awaited<ReturnType<typeof openAsks>>[number];
+
+/** Goes on after this row, by the time of its table and then by its id. */
+const beyond = (
+  table: typeof asks | typeof cases,
+  after: string | undefined,
+  which: "older" | "newer",
+) =>
+  after === undefined
+    ? undefined
+    : // Compared in the database: a Date keeps milliseconds, Postgres keeps
+      // microseconds.
+      sql`(${table.createdAt}, ${table.id}) ${sql.raw(which === "older" ? "<" : ">")} (select p.created_at, p.id from ${table} p where p.id = ${after})`;
+
+/**
+ * The same questions, so many of them after this one, with why each was asked and
+ * what was proposed. In a query of its own, as the page reads all there are.
+ */
+export const waitingAsks = async (
+  tx: Tx,
+  { most, after }: { most: number; after?: string },
+) =>
+  tx
+    .select({
+      id: asks.id,
+      caseId: asks.caseId,
+      rule: asks.rule,
+      question: asks.question,
+      createdAt: asks.createdAt,
+      customer: whoWrote,
+      action: proposals.action,
+      amountCents: proposals.amountCents,
+      orderNumber: proposals.orderNumber,
+    })
+    .from(asks)
+    .innerJoin(cases, eq(cases.id, asks.caseId))
+    .leftJoin(shopCustomers, eq(shopCustomers.id, cases.customerId))
+    .leftJoin(decisions, eq(decisions.askId, asks.id))
+    .leftJoin(proposals, eq(proposals.id, asks.proposalId))
+    .where(and(stillWaits, beyond(asks, after, "newer")))
+    .orderBy(asc(asks.createdAt), asc(asks.id))
+    .limit(most);
+
+/** So many cases, the newest first, with what was proposed last. */
+export const newestCases = async (
+  tx: Tx,
+  { state, most, after }: { state?: CaseState; most: number; after?: string },
+) =>
+  tx
+    .select({
+      id: cases.id,
+      state: cases.state,
+      subject: cases.subject,
+      createdAt: cases.createdAt,
+      customer: whoWrote,
+      amountCents: sql<
+        number | null
+      >`(select ${proposals.amountCents} from ${proposals} where ${proposals.caseId} = ${cases.id} order by ${proposals.createdAt} desc limit 1)`,
+      costMicros: sql<number>`(select coalesce(sum(${caseEvents.costMicros}), 0)::int from ${caseEvents} where ${caseEvents.caseId} = ${cases.id})`,
+    })
+    .from(cases)
+    .leftJoin(shopCustomers, eq(shopCustomers.id, cases.customerId))
+    .where(and(state && eq(cases.state, state), beyond(cases, after, "older")))
+    .orderBy(desc(cases.createdAt), desc(cases.id))
+    .limit(most);
 
 /** Whether this shop has ever stopped to ask, which tells first run from empty. */
 export async function everAsked(tx: Tx): Promise<boolean> {

@@ -1,11 +1,9 @@
-import { desc, eq, sql } from "drizzle-orm";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { whoWrote } from "@/asks/queries";
+import { newestCases } from "@/asks/queries";
 import { pageMember } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
 import { withWorkspace } from "@/db/client";
-import { caseEvents, cases, proposals, shopCustomers } from "@/db/schema";
 import { day, money } from "@/lib/format";
 import { setUp } from "@/shop/ready";
 import { currencyIn, storeOf } from "@/shop/store";
@@ -39,24 +37,8 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
     member.workspaceId,
     async (tx) => {
       const store = await storeOf(tx);
-      const rows = await tx
-        .select({
-          id: cases.id,
-          state: cases.state,
-          subject: cases.subject,
-          createdAt: cases.createdAt,
-          customer: whoWrote,
-          amountCents: sql<
-            number | null
-          >`(select ${proposals.amountCents} from ${proposals} where ${proposals.caseId} = ${cases.id} order by ${proposals.createdAt} desc limit 1)`,
-          costMicros: sql<number>`(select coalesce(sum(${caseEvents.costMicros}), 0)::int from ${caseEvents} where ${caseEvents.caseId} = ${cases.id})`,
-        })
-        .from(cases)
-        .leftJoin(shopCustomers, eq(shopCustomers.id, cases.customerId))
-        .where(state ? eq(cases.state, state) : undefined)
-        .orderBy(desc(cases.createdAt))
-        // ponytail: the newest 200; pages when a shop has more.
-        .limit(200);
+      // ponytail: the newest 200; pages when a shop has more.
+      const rows = await newestCases(tx, { state, most: 200 });
       return { rows, store, setup: await setUp(tx, store) };
     },
   );

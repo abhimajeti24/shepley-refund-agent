@@ -142,6 +142,10 @@ const outcomes = {
   undone: "The order had changed, so it didn't go out",
 };
 
+type Carried = Pick<typeof executions.$inferSelect, "state" | "sentAt"> & {
+  p: Pick<Proposal, "action" | "amountCents" | "orderNumber">;
+};
+
 /**
  * What became of it in a store, where what was only claimed has sent nothing. The
  * shop is not said to have refused what was replaced or handed over.
@@ -188,6 +192,17 @@ export const onTheirWord = (
           other: "Shepley did not see in Shopify that it did.",
         }[shown] ?? "Shepley did not see it in Shopify."
       }`;
+/** What became of a proposal that was to be carried out. Never in the words of anybody. */
+export function cameOfIt(
+  { state, sentAt, p }: Carried,
+  /** What Shopify showed when a person said that it went out: see `wordOf`. */
+  word: string | null,
+  currency: Currency,
+  store: boolean,
+): string {
+  if (state !== "done") return store ? inStore(state, sentAt) : outcomes[state];
+  return onTheirWord(word, p.action) ?? done(p, currency, store);
+}
 /** Whether Shopify could not be asked when a person said that it didn't. */
 export const unasked = (shown: string | null) =>
   shown === "away" || shown === "gone";
@@ -433,8 +448,8 @@ export async function story(
     events,
   );
   for (const x of carried) {
+    const text = cameOfIt(x, word, currency, store);
     if (x.state !== "done") {
-      const text = store ? inStore(x.state, x.sentAt) : outcomes[x.state];
       entries.push({ at: x.at, text });
       continue;
     }
@@ -442,7 +457,7 @@ export async function story(
     const tells = arrived !== null || alone.has(x.p.id);
     entries.push({
       at: x.at,
-      text: onTheirWord(word, x.p.action) ?? done(x.p, currency, store),
+      text,
       quote: tells ? x.p.reply : undefined,
       reply: tells,
       details: arrived ? [underReply[arrived]] : undefined,

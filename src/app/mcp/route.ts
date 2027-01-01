@@ -1,9 +1,9 @@
-import { MCP } from "@/connect/scopes";
+import { MCP, READ } from "@/connect/scopes";
 import { bytesOf } from "@/lib/body";
 import { logKind } from "@/lib/log";
 import { answerCall, BROKEN } from "@/mcp/server";
 import { tools } from "@/mcp/tools";
-import { memberOfToken, refuse } from "@/mcp/who";
+import { memberOfToken, needsScopes, refuse } from "@/mcp/who";
 
 // The one address for connected AI apps. They come with a token that a person
 // gave them at /connect, and with nothing else: no cookie and no API key counts.
@@ -115,8 +115,10 @@ async function answer(request: Request): Promise<Response> {
     const name = params?.name;
     if (typeof name !== "string" || !Object.hasOwn(tools, name))
       return no("Shepley has no such tool.");
+    const { needs, input } = tools[name];
+    if (needs && !who.scopes.includes(needs)) return needsScopes(READ, needs);
     const { arguments: given = {} } = params ?? {};
-    if (!tools[name].input.safeParse(given).success)
+    if (!input.safeParse(given).success)
       return no(
         "The arguments do not fit. The tool's input schema says what it takes.",
       );

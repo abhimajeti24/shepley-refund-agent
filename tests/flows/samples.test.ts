@@ -36,6 +36,7 @@ import {
 } from "@/flows/start";
 import type { Limits } from "@/gate/limits";
 import { guestLimits } from "@/guest/limits";
+import { tools } from "@/mcp/tools";
 import { listAnswers } from "@/memory/queries";
 import {
   type AnswerDraft,
@@ -205,6 +206,53 @@ describe.concurrent("sample cases", () => {
       kind: "late_parcel",
       draft: { actions: ["refund"] },
     });
+  });
+
+  test("a connected app starts it, sees the question wait, and after a person's yes what became of it", async () => {
+    const ws = await shop();
+    const use = async (name: string, args: Record<string, unknown>) => {
+      const { output, run } = tools[name];
+      return output.parse(await run(member(ws), args));
+    };
+    const made = await use("start_sample_case", { sample: "asks" });
+    const id = made.case_id as string;
+    await until(async () => {
+      expect(await use("get_case", { id })).toMatchObject({ state: "waiting" });
+    });
+    const [ask] = (await look(ws, id)).asks;
+    const waiting = await use("get_case", { id });
+    expect(waiting).toMatchObject({ open_question: ask.id, outcome: null });
+    const told = (found: typeof waiting) =>
+      (found.steps as { what: string }[]).map((s) => s.what);
+    const before = [
+      "The case was opened.",
+      "Intake read the message.",
+      "Records looked up the customer's orders.",
+      "Policy looked at the shop's policy and saved answers.",
+      "The checker looked at the draft.",
+      "Shepley settled on a draft.",
+      "Shepley asked a person: the parcel was late.",
+    ];
+    expect(told(waiting)).toEqual(before);
+
+    await answer(ws, { caseId: id, ask });
+    const closed = await use("get_case", { id });
+    expect(closed).toMatchObject({
+      state: "closed",
+      open_question: null,
+      outcome: {
+        proposal: {
+          action: "refund",
+          order_number: 10003,
+          amount: { cents: 9500, currency: "USD", text: "$95.00" },
+        },
+      },
+    });
+    expect(told(closed)).toEqual([
+      ...before,
+      "A person approved.",
+      "Refunded $95.00.",
+    ]);
   });
 
   test("a no on the late tent: the crew's recorded reply goes out", async () => {
