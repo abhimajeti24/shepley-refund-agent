@@ -10,7 +10,7 @@ export const mcpLimits = {
   atOnce: 25,
   /**
    * Apps that Shepley has not read yet. Whoever names one needs no sign-in, and
-   * each is kept for a day. One that is known already always comes in.
+   * each is kept for a day at least. One that is known already always comes in.
    */
   newAppsFromOneAddress: 20,
   newAppsPerDay: 500,
