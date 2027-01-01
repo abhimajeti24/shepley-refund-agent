@@ -135,6 +135,7 @@ describe("an app that the person connected", () => {
     expect(it.getServerVersion()).toMatchObject({
       name: "Shepley",
       websiteUrl: SITE.origin,
+      icons: [{ src: `${SITE.origin}/apple-icon.png`, mimeType: "image/png" }],
     });
     expect(it.getInstructions()).toContain("customer_wrote");
     const { tools: listed } = await it.listTools();
