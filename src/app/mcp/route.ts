@@ -31,8 +31,10 @@ async function inOurWords(res: Response, method: unknown) {
   // The app hung up. There is no body, and nobody to read one.
   if (res.status === 499) return res;
   const text = await res.text();
-  // Older apps get their one message as a stream. In JSON a line never breaks.
-  const message = text.match(/^data: (.+)$/m)?.[1] ?? text;
+  // Older apps get their one message as a stream. Split at "\n" alone: a pattern
+  // would also end a line at letters that JSON leaves as they are.
+  const data = text.split("\n").find((line) => line.startsWith("data: {"));
+  const message = data?.slice("data: ".length) ?? text;
   const { error, id } = message ? JSON.parse(message) : {};
   if (res.ok && !error) return new Response(text || null, res);
   const code = error?.code ?? -32_600;

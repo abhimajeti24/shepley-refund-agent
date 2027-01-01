@@ -288,6 +288,25 @@ describe("an app that the person connected", () => {
     expect((await res.text()).match(/^data: /gm)).toHaveLength(1);
   });
 
+  test("letters that some take for the end of a line arrive as they are", async () => {
+    const { token } = await someone();
+    const odd = "one\u2028two\u2029three\u0085four\r\ndata: five";
+    const params = { name: "get_policy", arguments: {} };
+    const old = { jsonrpc: "2.0", id: 1, method: "tools/call", params };
+    for (const answer of [() => policy(token), () => send(old, { token })]) {
+      vi.mocked(newestBook).mockResolvedValueOnce({ ...builtIn, policy: odd });
+      const res = await answer();
+      expect(res.status).toBe(200);
+      const message = (await res.text())
+        .split("\n")
+        .find((line) => line.includes("jsonrpc"));
+      const { result: got } = JSON.parse(
+        message?.replace(/^data: /, "") as string,
+      );
+      expect(got.structuredContent.policy).toBe(odd);
+    }
+  });
+
   test("a shop's own policy and limits, and no amount where none is set", async () => {
     const { ws, token } = await someone();
     await storeIn(ws);
