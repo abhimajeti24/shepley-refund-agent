@@ -40,6 +40,12 @@ import { liveKeys } from "./helpers/live-keys";
 // Who works in a store's workspace comes and goes. Two at the same moment are
 // two real transactions here: both are seen to wait before either goes on.
 
+// Other files use the same database beside this one. So the connections of this
+// file have a name, and only its own count among those that wait.
+vi.hoisted(() => {
+  process.env.PGAPPNAME = crypto.randomUUID();
+});
+
 // What Next.js gives a page and an action.
 let asking = new Headers();
 vi.mock("next/headers", () => ({ headers: async () => asking }));
@@ -123,7 +129,7 @@ async function hold(query: string, ...ids: string[]) {
   await door.query("begin");
   await door.query(query, ids);
   const { rows } = await door.query("select pg_backend_pid() pid");
-  /** Until this many wait: for the row, or one behind another. */
+  /** Until this many of ours wait: for the row, or one behind another. */
   const waiting = (count: number) =>
     vi.waitFor(
       async () => {
@@ -132,7 +138,8 @@ async function hold(query: string, ...ids: string[]) {
              select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid))
              union select a.pid from pg_stat_activity a
                join waits w on w.pid = any(pg_blocking_pids(a.pid)))
-           select from waits`,
+           select from waits join pg_stat_activity using (pid)
+             where application_name = current_setting('application_name')`,
           [rows[0].pid],
         );
         expect(rowCount).toBe(count);
