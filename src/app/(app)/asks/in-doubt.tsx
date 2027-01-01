@@ -32,6 +32,7 @@ export function WentOut({
   level,
   closed,
   inShopify,
+  owing,
 }: {
   askId: string;
   caseId: string;
@@ -46,6 +47,8 @@ export function WentOut({
   closed: string | null;
   /** Whether Shopify was found to show it, so that only one answer is left. */
   inShopify: boolean;
+  /** Whether the order is cancelled, and the customer may not have all the money. */
+  owing: boolean;
 }) {
   const desk = useDesk();
   const ids = useId();
@@ -141,8 +144,10 @@ export function WentOut({
             )}
             <div className="mb-4 grid max-w-prose gap-2">
               <p id={`${ids}-went_out`}>
-                &ldquo;It went out&rdquo; closes the case and releases the
-                reply.
+                &ldquo;It went out&rdquo; closes the case and releases the reply
+                {owing && !shown
+                  ? ", which can say that all of the money goes back. If some of it is still missing in Shopify, give it back there first."
+                  : "."}
               </p>
               {!shown && (
                 <p id={`${ids}-take_over`}>

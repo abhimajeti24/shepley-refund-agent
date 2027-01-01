@@ -539,5 +539,6 @@ describe("the script invites for a store", () => {
       expect(said).toMatch(/^invite: .+\n$/);
     }
     expect(await kept(email)).toEqual([]);
-  });
+    // It starts the script eleven times.
+  }, 60_000);
 });

@@ -31,6 +31,7 @@ import {
   saidDone,
 } from "./asks";
 import { byHand } from "./by-hand";
+import { NOT_ALL_BACK } from "./question";
 import { citedWords } from "./words";
 
 type CaseState = (typeof cases.$inferSelect)["state"];
@@ -410,6 +411,18 @@ export async function askDetail(tx: Tx, askId: string, approver = false) {
       open &&
       ask.rule === "in_doubt" &&
       (await sentOf(tx, ask.caseId))?.written === true,
+    /**
+     * Whether what is asked about is a cancellation that was found, by whoever it
+     * was, and its money may not all be back or on its way.
+     */
+    owing:
+      open &&
+      ask.rule === "in_doubt" &&
+      proposal?.action === "cancel_order" &&
+      (ask.found.some((line) => line.endsWith(NOT_ALL_BACK)) ||
+        (order?.facts.status === "cancelled" &&
+          order.refundedCents < order.totalCents &&
+          !order.misfit?.includes("refund_open"))),
     /** Whether something else of the case may be open, which keeps it open too. */
     beside:
       (await tx.$count(

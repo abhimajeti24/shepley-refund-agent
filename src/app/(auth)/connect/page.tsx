@@ -34,7 +34,7 @@ export default async function Connect({ searchParams }: PageProps<"/connect">) {
     ),
   );
   const client = asked.get("client_id") ?? "";
-  // It checks that the request is signed, and less than five minutes old.
+  // It checks that the request is signed, and less than 15 minutes old.
   const app = await auth.api
     .getOAuthClientPublicPrelogin({
       body: { client_id: client, oauth_query: asked.toString() },
@@ -52,7 +52,7 @@ export default async function Connect({ searchParams }: PageProps<"/connect">) {
           ? "Too many new apps asked to be connected today. Start again from your app tomorrow. Apps that are connected already go on working."
           : why === "busy"
             ? "There were too many tries. Wait a minute, then start again from your app."
-            : "Its request was not complete, or it is more than five minutes old. Go back to your app and connect it again from there."}
+            : "Its request was not complete, or it is more than 15 minutes old. Go back to your app and connect it again from there."}
       </Instead>
     );
   }

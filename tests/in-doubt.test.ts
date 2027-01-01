@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import type { PoolClient } from "pg";
-import type { ReactNode } from "react";
-import { renderToReadableStream } from "react-dom/server";
+import { createElement, type ReactNode } from "react";
+import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { apiCase } from "@/api/cases";
+import { Desk } from "@/app/(app)/asks/keys";
+import { AskView } from "@/app/(app)/asks/screen";
 import { whatIsLeft } from "@/app/(app)/cases/[id]/blanked";
 import CasePage from "@/app/(app)/cases/[id]/page";
 import { story } from "@/app/(app)/cases/[id]/story";
@@ -69,6 +71,10 @@ const {
 /** Who has the page of a case open. */
 const reader = vi.hoisted(() => ({ is: null as unknown }));
 vi.mock("@/auth/page", () => ({ pageMember: async () => reader.is }));
+vi.mock("next/navigation", async (original) => ({
+  ...(await original<object>()),
+  useRouter: () => ({}),
+}));
 
 const hat = [{ lineId: "100702", quantity: 1 }];
 const credit: Proposal = {
@@ -461,6 +467,72 @@ describe("the question", () => {
       ...lines,
       `What I do in Shopify has this note: ${noteOf(row.id)}`,
     ]);
+  });
+
+  // The reply was written for a cancellation that gives everything back.
+  const plainly = "“It went out” closes the case and releases the reply.";
+  const first =
+    "“It went out” closes the case and releases the reply, which can say that all of the money goes back. If some of it is still missing in Shopify, give it back there first.";
+  const without = (s: Store, by: string | null) =>
+    cancelAtShopify(s.order, by, []);
+  type Above = [string, Proposal, (s: Store, note: string) => unknown, string];
+  test.each<Above>([
+    ["cancelled without its money", cancelIt, without, first],
+    [
+      "cancelled by staff without its money",
+      cancelIt,
+      (s) => without(s, "They called"),
+      first,
+    ],
+    [
+      "cancelled without its money, and the order could not be copied",
+      cancelIt,
+      (s, note) => {
+        without(s, note);
+        s.it.on.Sender = always(503);
+      },
+      first,
+    ],
+    [
+      "cancelled by staff with all of its money",
+      cancelIt,
+      (s) => cancelAtShopify(s.order, "They called"),
+      plainly,
+    ],
+    [
+      "cancelled with its money on the way",
+      cancelIt,
+      (s, note) => cancelAtShopify(s.order, note, ["PENDING"]),
+      plainly,
+    ],
+    [
+      "cancelled by staff with its money on the way",
+      cancelIt,
+      (s) => cancelAtShopify(s.order, "They called", ["PENDING"]),
+      plainly,
+    ],
+    ["not cancelled", cancelIt, () => {}, plainly],
+    [
+      "a refund without a payment",
+      refundHat,
+      (s, note) => giveBack(s.order, 2333, [], hat, note),
+      plainly,
+    ],
+  ])("what stands above the answers: %s", async (_, p, shows, line) => {
+    const s = await store(p === cancelIt ? packing() : plain());
+    const { askId } = await doubted(s, p, async (id) => {
+      await sent(s, 60, "in_doubt")(id);
+      shows(s, noteOf((await s.row(id)).id));
+    });
+    const page = await AskView({
+      detail: await detailOf(s, askId),
+      member: s.admin,
+      level: 1,
+      next: null,
+    });
+    const desk = {} as { children: ReactNode };
+    const html = renderToStaticMarkup(createElement(Desk, desk, page));
+    expect(/-went_out">(.*?)<\/p>/.exec(html)?.[1]).toBe(line);
   });
 
   test("Shopify that lets Shepley in no more", async () => {

@@ -55,6 +55,10 @@ export const doubt = (proposalId: string, why?: string): Question => ({
   wouldDo: "",
 });
 
+/** How a line ends that found an order cancelled, and its money maybe not back. */
+export const NOT_ALL_BACK =
+  "the order as cancelled, but not by whom, or not with all of its money back.";
+
 /** That question once Shopify was looked at. It says no more than is known. */
 export function inDoubt(
   { id, p, sentAt }: Sent,
@@ -80,7 +84,7 @@ export function inDoubt(
       ? `${looked} the order as cancelled, with money still on its way back.`
       : `${looked} the refund, with its money still on the way.`,
     unfinished: cancels
-      ? `${looked} the order as cancelled, but not by whom, or not with all of its money back.`
+      ? `${looked} ${NOT_ALL_BACK}`
       : `${looked} the refund, but no payment with it.`,
     other: cancels
       ? `${looked} the order as cancelled for another case, or no longer showed it.`

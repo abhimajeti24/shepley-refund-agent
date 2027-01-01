@@ -1032,7 +1032,7 @@ describe("who may agree", () => {
     ).toBeTruthy();
   });
 
-  test("a page that was changed, or that is older than five minutes, counts for nothing", async () => {
+  test("a page that was changed, or that is older than 15 minutes, counts for nothing", async () => {
     const headers = await member();
     const { client, redirect } = app();
     const page = await open(request(client, redirect), headers);
@@ -1044,9 +1044,24 @@ describe("who may agree", () => {
     expect((await decide(bare, headers)).status).toBe(400);
     const bareYes = { accept: true, ...(await shownTo(headers)) };
     expect((await post("/oauth2/consent", bareYes, headers)).status).toBe(400);
-    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 5.5 * 60_000 });
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 15.5 * 60_000 });
     expect((await decide(page, headers)).status).toBe(400);
     expect(await rows("oauth_consent", client)).toEqual([]);
+  });
+
+  // Whoever has to sign in first waits for a mail, and its link is good for ten.
+  test("the page is good for 15 minutes, and the code after it for five", async () => {
+    const headers = await member();
+    const { client, redirect } = app();
+    const opened = Date.now();
+    const page = await open(request(client, redirect), headers);
+    vi.useFakeTimers({ toFake: ["Date"], now: opened + 14.5 * 60_000 });
+    const res = await decide(page, headers);
+    expect(res.status).toBe(200);
+    const code = new URL((await res.json()).url).searchParams.get("code");
+    vi.setSystemTime(opened + 20 * 60_000);
+    const late = await exchange(client, redirect, code as string);
+    expect(late.status).toBe(400);
   });
 
   test("another site cannot press for them", async () => {
@@ -1336,7 +1351,7 @@ describe("the page", () => {
     const client = at("/app.json");
     const began = Date.now();
     await open(request(client, `${site}/back`), headers);
-    // It is good for an hour, and the page for five minutes.
+    // It is good for an hour, and the page for 15 minutes.
     vi.useFakeTimers({ toFake: ["Date"], now: began + 58 * 60_000 });
     const page = await open(request(client, `${site}/back`), headers);
     expect(page.searchParams.has("sig")).toBe(true);
@@ -1352,7 +1367,7 @@ describe("the page", () => {
     const headers = await member();
     const { page } = await shown(headers);
     const why =
-      "This app is not connected Its request was not complete, or it is more than five minutes old. Go back to your app and connect it again from there.";
+      "This app is not connected Its request was not complete, or it is more than 15 minutes old. Go back to your app and connect it again from there.";
     const other = new URL(page);
     other.searchParams.set("client_id", Object.keys(published)[0]);
     for (const wrong of [
@@ -1367,7 +1382,7 @@ describe("the page", () => {
     ).toBe(
       "This app is not connected There were too many tries. Wait a minute, then start again from your app.",
     );
-    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 5.5 * 60_000 });
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 15.5 * 60_000 });
     expect(await read(page, headers)).toBe(why);
   });
 });
@@ -1596,14 +1611,14 @@ describe("the addresses", () => {
           },
         ),
       );
-    for (let i = 0; i < 30; i++) expect((await ask()).status).toBe(302);
+    for (let i = 0; i < 10; i++) expect((await ask()).status).toBe(302);
     expect((await ask()).status).toBe(429);
     const { rows: counts } = await owner.query(
       "select key, count from auth.rate_limit where key like $1",
       [`${from}|%`],
     );
     expect(counts).toEqual([
-      { key: expect.stringContaining("/oauth2/authorize"), count: 30 },
+      { key: expect.stringContaining("/oauth2/authorize"), count: 10 },
     ]);
   });
 });

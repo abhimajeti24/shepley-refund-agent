@@ -244,6 +244,7 @@ export async function AskView({
           level={level === 1 ? 2 : 3}
           closed={closed}
           inShopify={detail.shown}
+          owing={detail.owing}
         />
       ) : (
         <Decide

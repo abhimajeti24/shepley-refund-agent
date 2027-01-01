@@ -93,8 +93,10 @@ const provider = mcp({
   // None of who the person is: an app learns their id and that of the sign-in.
   scopes: [READ, SAMPLES, "offline_access"],
   grantTypes: ["authorization_code", "refresh_token"],
-  // How long a code is good, and also the page at /connect.
-  codeExpiresIn: 5 * 60,
+  // How long the page at /connect is good. Longer than the link in a sign-in
+  // mail, which some have to wait for first. The library gives a code the same
+  // time, and it is cut short below.
+  codeExpiresIn: 15 * 60,
   accessTokenExpiresIn: 60 * 60,
   refreshTokenExpiresIn: 30 * DAY,
   // A used one gets the same answer for these seconds. After them nobody can
@@ -113,6 +115,8 @@ const provider = mcp({
   // Nobody manages apps or resources, also not through a call from this server.
   clientPrivileges: () => false,
   resourcePrivileges: () => false,
+  // For each address, as the library counts. Nobody connects so often.
+  rateLimit: { authorize: { window: 60, max: 10 } },
 });
 
 const pressFailed = (status: 401 | 403, code: string) =>
@@ -124,6 +128,21 @@ const pressFailed = (status: 401 | 403, code: string) =>
  */
 const members = {
   id: "connect",
+  init: () => ({
+    options: {
+      databaseHooks: {
+        verification: {
+          create: {
+            // An app uses its code at once, so five minutes are enough for it.
+            before: async ({ value }: { value: string }) =>
+              value.startsWith('{"type":"authorization_code"')
+                ? { data: { expiresAt: new Date(Date.now() + 5 * 60_000) } }
+                : undefined,
+          },
+        },
+      },
+    },
+  }),
   hooks: {
     before: [
       {
