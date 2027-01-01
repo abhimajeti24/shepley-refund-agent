@@ -17,14 +17,7 @@ import { actionNouns, longDay } from "@/lib/format";
 import { doneByHand } from "@/shop/by-hand";
 import { sentOf } from "@/shop/sent";
 import { currencyIn, storeOf } from "@/shop/store";
-import {
-  done,
-  onTheirWord,
-  stillOpen,
-  turnedUp,
-  unasked,
-  wordOf,
-} from "./story";
+import { didntGoOut, done, onTheirWord, wordOf } from "./story";
 
 /**
  * What a case still tells once its customer's words were deleted. Null while
@@ -56,7 +49,7 @@ export async function whatIsLeft(tx: Tx, caseId: string, member: Member) {
   );
   const sent = await sentOf(tx, caseId);
   /** A person said that it didn't go out. */
-  const not = sent?.state === "refused" ? sent.p : null;
+  const not = sent?.state === "refused" ? sent : null;
   const decided = await tx
     .select({
       askId: decisions.askId,
@@ -86,8 +79,7 @@ export async function whatIsLeft(tx: Tx, caseId: string, member: Member) {
     .from(caseEvents)
     .where(eq(caseEvents.caseId, caseId));
   const word = did && onTheirWord(wordOf(decided, events), did.p.action);
-  const about = did?.p ?? not;
-  const later = turnedUp(sent, currencyIn(store));
+  const about = did?.p ?? not?.p;
   const number = about && about.action !== "reply_only" && about.orderNumber;
   return {
     title: ended ? `${title} on ${longDay(ended)}` : title,
@@ -95,16 +87,7 @@ export async function whatIsLeft(tx: Tx, caseId: string, member: Member) {
     // No more than Shepley knows. What a person did in the shop is not in here,
     // nor whether staff passed the reply on.
     done: not
-      ? [
-          `A person said that the ${actionNouns[not.action]} didn't go out.`,
-          !later &&
-            unasked(wordOf(decided, events, "take_over")) &&
-            "Shopify could not be asked then.",
-          later,
-          sent && stillOpen(sent),
-        ]
-          .filter(Boolean)
-          .join(" ")
+      ? didntGoOut(not, currencyIn(store), wordOf(decided, events, "take_over"))
       : !did
         ? `Shepley changed nothing on an order.${takenOver ? " A person took the case over to finish it." : ""}`
         : did.state !== "done"

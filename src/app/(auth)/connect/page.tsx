@@ -124,8 +124,10 @@ export default async function Connect({ searchParams }: PageProps<"/connect">) {
       <h2 className="mt-6 font-semibold">Where it goes</h2>
       <p className="mt-2 break-words">
         What it reads goes to the company behind the app.
-        {store &&
-          " The names and addresses of your customers, and what they wrote, are left out."}
+        {store
+          ? " The names and addresses of your customers, and what they wrote, are left out."
+          : scopes.includes(READ) &&
+            " It reads everything in this workspace, also a ticket that somebody sent there."}
       </p>
       <p className="mt-2 break-words">
         {back.here ? (

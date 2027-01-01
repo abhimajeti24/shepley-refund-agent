@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { wasUndone } from "@/agent/cases";
 import { arrival } from "@/api/arrival";
 import { orderChanged } from "@/asks/question";
@@ -20,6 +20,7 @@ import {
   didWhat,
   leftAsIs,
   money,
+  shownNow,
   underReply,
   verbs,
 } from "@/lib/format";
@@ -27,8 +28,8 @@ import { latestVersion, usedOn } from "@/memory/queries";
 import { forPeople } from "@/shop/actions";
 import { bookOf } from "@/shop/book";
 import { doneByHand } from "@/shop/by-hand";
-import { type Sent, sentOf } from "@/shop/sent";
-import { type Currency, storeOf } from "@/shop/store";
+import { type Sent, sentOf, unsettled } from "@/shop/sent";
+import { type Currency, currencyIn, storeOf } from "@/shop/store";
 import { cost } from "../state";
 import { crewRows, proposed, type Row } from "./crew";
 
@@ -210,20 +211,47 @@ export const unasked = (shown: string | null) =>
 /** What the last copy shows of something that a person said didn't go out. */
 export function turnedUp(sent: Sent | null, currency: Currency): string | null {
   if (sent?.state !== "refused") return null;
-  const { p, written, orderStatus } = sent;
+  const { p, written } = sent;
   if (written)
     return `Shopify shows the refund of ${money(p.amountCents ?? 0, currency)} on order ${p.orderNumber} after all.`;
-  // By whom is not in a copy.
-  return p.action === "cancel_order" && orderStatus === "cancelled"
+  return cancelledNow(sent);
+}
+/** By whom is not in a copy. */
+const cancelledNow = ({ p, orderStatus }: Sent) =>
+  p.action === "cancel_order" && orderStatus === "cancelled"
     ? `Shopify shows order ${p.orderNumber} as cancelled now.`
     : null;
-}
+/** What the last copy shows of something that nobody has answered for yet. */
+export const foundSince = (sent: Sent | null): string | null =>
+  !unsettled(sent)
+    ? null
+    : sent.written
+      ? shownNow(sent.p.action)
+      : cancelledNow(sent);
 
 /** That money may be on its way there: a copy writes down only what arrived. */
 export const stillOpen = ({ p, orderMisfit }: Sent) =>
   orderMisfit?.includes("refund_open")
     ? `The last copy from Shopify shows a refund on order ${p.orderNumber} that gave no money back, or not yet.`
     : null;
+
+/** What their "It didn't go out" comes to, with what a later copy shows. */
+export function didntGoOut(
+  sent: Sent,
+  currency: Currency,
+  /** What Shopify showed when they said so: see `wordOf`. */
+  shown: string | null,
+): string {
+  const later = turnedUp(sent, currency);
+  return [
+    `A person said that the ${actionNouns[sent.p.action]} didn't go out.`,
+    !later && unasked(shown) && "Shopify could not be asked then.",
+    later,
+    stillOpen(sent),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
 
 /**
  * What whoever has it then needs to know first. They are about to do it by hand, so
@@ -250,6 +278,80 @@ export function leftToDo(
       "Shopify could not be asked when a person said that it didn't go out.",
     `Shepley sends nothing more for this case, and released no reply.${shows || open ? "" : " If it isn't there, do in Shopify what is still to do."}`,
   ].filter((text) => typeof text === "string");
+}
+
+/**
+ * What has to be known before anybody does something for the case by hand. Its page
+ * and the connected apps both ask here, so that neither sends somebody to pay for
+ * what went out. Nothing in a sample shop.
+ */
+export async function toKnow(
+  tx: Tx,
+  caseId: string,
+  /** Whether Shopify was asked for the orders just now, and gave none. */
+  noCopy = false,
+): Promise<{
+  /** Whether nothing of it goes out any more, as a person said that it didn't. */
+  over: boolean;
+  first: string[];
+}> {
+  const store = await storeOf(tx);
+  const [found] = await tx
+    .select({
+      state: cases.state,
+      customerId: cases.customerId,
+      blankedAt: cases.blankedAt,
+    })
+    .from(cases)
+    .where(eq(cases.id, caseId));
+  if (!store || !found) return { over: false, first: [] };
+  const decided = await tx
+    .select({
+      askId: decisions.askId,
+      choice: decisions.choice,
+      action: proposals.action,
+    })
+    .from(decisions)
+    .innerJoin(asks, eq(asks.id, decisions.askId))
+    .leftJoin(proposals, eq(proposals.id, decisions.proposalId))
+    .where(eq(asks.caseId, caseId))
+    .orderBy(asc(asks.createdAt));
+  const sent = await sentOf(tx, caseId);
+  if (sent?.state === "refused") {
+    const events = await tx
+      .select({ kind: caseEvents.kind, data: caseEvents.data })
+      .from(caseEvents)
+      .where(
+        and(eq(caseEvents.caseId, caseId), eq(caseEvents.kind, "decision")),
+      );
+    return {
+      over: true,
+      first: leftToDo(sent, currencyIn(store), {
+        // Nor does a copy tell of an order that Shopify left out of it. Once the
+        // words of a case are deleted its order may be too, which says nothing
+        // of Shopify.
+        unseen:
+          !found.blankedAt &&
+          (noCopy ||
+            !!sent.orderHidden ||
+            sent.customerId !== found.customerId),
+        neverAsked: unasked(wordOf(decided, events, "take_over")),
+      }),
+    };
+  }
+  const since = foundSince(sent);
+  if (since) return { over: false, first: [since] };
+  // Staff said so, and the case went to a person without closing on it.
+  if (found.state === "taken_over")
+    for (const { askId, action } of decided)
+      if (action && doneByHand(action) && !(await wasUndone(tx, caseId, askId)))
+        return {
+          over: false,
+          first: [
+            "Staff said that this is done in Shopify. Shepley did not close the case with it, so no reply was released.",
+          ],
+        };
+  return { over: false, first: [] };
 }
 
 type Turn = {
@@ -496,34 +598,7 @@ export async function story(
   const answered = decided.some(
     ({ decision }) => decision.askId === newest?.id,
   );
-  /** Staff said so, and the case went to a person without closing on it. */
-  const unclosed = async () => {
-    if (!store || found.state !== "taken_over") return false;
-    for (const { decision: d } of decided) {
-      const p = made.find((p) => p.id === d.proposalId);
-      if (p && doneByHand(p.action) && !(await wasUndone(tx, caseId, d.askId)))
-        return true;
-    }
-    return false;
-  };
-  const sent = await sentOf(tx, caseId);
-  const left =
-    sent?.state === "refused"
-      ? leftToDo(sent, currency, {
-          // Nor does a copy tell of an order that Shopify left out of it.
-          unseen:
-            noCopy ||
-            !!sent.orderHidden ||
-            sent.customerId !== found.customerId,
-          neverAsked: unasked(
-            wordOf(
-              decided.map((d) => d.decision),
-              events,
-              "take_over",
-            ),
-          ),
-        })
-      : null;
+  const { over, first } = await toKnow(tx, caseId, noCopy);
   // A case carries out one action at most.
   const stays = carried.flatMap(({ p, state }) =>
     state === "done" || state === "in_doubt" ? [leftAsIs(p.action, state)] : [],
@@ -538,14 +613,8 @@ export async function story(
     declined: decided.some(({ decision }) => decision.choice === "decline"),
     stays: stays.join(" "),
     /** Whether nothing of it goes out any more, as a person said that it didn't. */
-    over: left !== null,
+    over,
     /** What whoever has it now needs to know first. */
-    left:
-      left ??
-      ((await unclosed())
-        ? [
-            "Staff said that this is done in Shopify. Shepley did not close the case with it, so no reply was released.",
-          ]
-        : []),
+    left: first,
   };
 }

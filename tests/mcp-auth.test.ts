@@ -969,7 +969,7 @@ describe("the page", () => {
       "Read what waits for an answer, the cases, the policy with its limits and the saved answers",
       "Stay connected after you sign out",
       "It can't approve, change or save anything.",
-      "What it reads goes to the company behind the app.",
+      "What it reads goes to the company behind the app. It reads everything in this workspace, also a ticket that somebody sent there.",
       `After this you go to ${host}.`,
       `Signed in as ${email}`,
       "Connect Cancel",
@@ -995,6 +995,7 @@ describe("the page", () => {
     expect(text).toContain(
       "The names and addresses of your customers, and what they wrote, are left out.",
     );
+    expect(text).not.toContain("everything");
   });
 
   test("does not say that it reads the workspace if it did not ask for that", async () => {

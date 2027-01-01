@@ -26,6 +26,7 @@ import { caseFlow, handOverStep } from "@/flows/case";
 import { answerAsk, undo } from "@/flows/start";
 import { offRecord } from "@/gate/record";
 import { moment } from "@/lib/format";
+import { tools } from "@/mcp/tools";
 import { checkProposal, type Proposal, settledByOrder } from "@/shop/actions";
 import { bookOf } from "@/shop/book";
 import { execute } from "@/shop/executor";
@@ -176,6 +177,15 @@ const told = async (s: Store, caseId = s.caseId) => {
   const found = await s.in((tx) => story(tx, caseId, s.admin));
   if (!found) throw new Error("no such case");
   return { ...found, texts: found.entries.map((e) => e.text) };
+};
+/** What a connected app reads of the case, or of a question of it. */
+const toApp = async (s: Store, askId?: string) => {
+  const { output, run } = tools[askId ? "get_question" : "get_case"];
+  const args = { id: askId ?? s.caseId };
+  return output.parse(await run(s.admin, args)) as {
+    read_first?: string[];
+    outcome: { what: string } | null;
+  };
 };
 const rows = (s: Store) =>
   s.in((tx) =>
@@ -1554,6 +1564,29 @@ describe("the answers", () => {
     });
   });
 
+  describe("and what turns up before anybody answers", () => {
+    test.each([
+      ["refund", refundHat, "Shopify shows this refund now."],
+      ["cancellation", cancelIt, "Shopify shows order 1007 as cancelled now."],
+    ])("a %s: its page and a connected app say so", async (_, p, shows) => {
+      const s = await store(p === cancelIt ? packing() : undefined);
+      const { id, note } = await asking(s, p);
+      expect((await toApp(s, id)).read_first).toBeUndefined();
+      expect((await toApp(s)).outcome?.what).toBe(
+        "It may not have gone through. A person must check the shop.",
+      );
+      if (p === cancelIt) cancelAtShopify(s.order, note);
+      else refundShown(s, note);
+      await s.copy();
+      expect((await told(s)).left).toEqual([shows]);
+      expect((await toApp(s, id)).read_first).toEqual([shows]);
+      expect(await toApp(s)).toMatchObject({
+        read_first: [shows],
+        outcome: { what: shows },
+      });
+    });
+  });
+
   describe("and what turns up after it didn't", () => {
     test("a refund: the order shows it, tied to its case, which stays with the person", async () => {
       const s = await store();
@@ -1569,10 +1602,19 @@ describe("the answers", () => {
         executions: ["refused"],
       });
       await counts(s, 1, 2333);
-      expect((await told(s)).left).toEqual([
+      const first = [
         "Shopify shows the refund of $23.33 on order 1007 after all. Look there before you refund anything.",
         "Shepley sends nothing more for this case, and released no reply.",
-      ]);
+      ];
+      expect((await told(s)).left).toEqual(first);
+      // Whoever asks an app what is left to do is not sent to pay again.
+      expect(await toApp(s)).toMatchObject({
+        read_first: first,
+        outcome: {
+          what: "A person said that the refund didn't go out. Shopify shows the refund of $23.33 on order 1007 after all.",
+        },
+      });
+      expect((await toApp(s, id)).read_first).toEqual(first);
     });
 
     test("a cancellation: the case shows that the order is cancelled", async () => {
@@ -1642,25 +1684,31 @@ describe("the answers", () => {
       test("Shopify shows nothing of it: look there first", async () => {
         const { s } = await didnt();
         expect(await page(s)).toEqual([lookFirst, THEN]);
+        const app = { read_first: [lookFirst, THEN], outcome: { what: said } };
+        expect(await toApp(s)).toMatchObject(app);
         expect(await blanked(s)).toBe(said);
+        expect(await toApp(s)).toMatchObject(app);
       });
 
       test("its money has not arrived: that is said, and nobody is sent to refund", async () => {
         const { s, note } = await didnt();
         if (p === cancelIt) cancelAtShopify(s.order, note, ["PENDING"]);
         else refundShown(s, note, ["PENDING"]);
-        expect(await page(s)).toEqual([
+        const first = [
           p === cancelIt
             ? "Shopify shows order 1007 as cancelled now. Look there before you refund anything."
             : lookFirst,
           OPEN,
           ENDED,
-        ]);
+        ];
+        expect(await page(s)).toEqual(first);
+        expect((await toApp(s)).read_first).toEqual(first);
         const cancelled =
           p === cancelIt ? " Shopify shows order 1007 as cancelled now." : "";
         expect(await blanked(s)).toBe(
           `${said}${cancelled} The last copy from Shopify shows a refund on order 1007 that gave no money back, or not yet.`,
         );
+        expect((await toApp(s)).read_first).toEqual(first);
       });
 
       test.each<[string, (s: Store) => unknown]>([
@@ -1754,6 +1802,16 @@ describe("the answers", () => {
       expect(await due(s)).toBe(true);
     });
 
+    test("the order goes with the words of its customer's last case: an app still says to look first", async () => {
+      const s = await store();
+      const { id } = await asking(s);
+      await s.answer(id, { choice: "take_over" });
+      await older(s, 91);
+      await s.in((tx) => tx.execute(sql`select blank_case(${s.caseId})`));
+      expect(await s.in((tx) => tx.$count(shopOrders))).toBe(0);
+      expect((await toApp(s)).read_first).toEqual([LOOK_FIRST, THEN]);
+    });
+
     test.each([
       ["refund", refundHat, "the refund of $23.33 on order 1007 after all"],
       ["cancellation", cancelIt, "order 1007 as cancelled now"],
@@ -1771,15 +1829,23 @@ describe("the answers", () => {
       expect((await left())?.done).toBe(
         `A person said that the ${noun} didn't go out.`,
       );
+      const first = [LOOK_FIRST.replace("refund", noun), THEN];
+      expect((await toApp(s)).read_first).toEqual(first);
       if (p === cancelIt) cancelAtShopify(s.order, note);
       else refundShown(s, note);
       expect(await copyFor(s.workspaceId, later)).toBe("copied");
       expect(await rows(s)).toMatchObject([
         { kind: "refund", caseId: p === cancelIt ? null : s.caseId },
       ]);
-      expect((await left())?.done).toBe(
-        `A person said that the ${noun} didn't go out. Shopify shows ${what}.`,
-      );
+      const done = `A person said that the ${noun} didn't go out. Shopify shows ${what}.`;
+      expect((await left())?.done).toBe(done);
+      expect(await toApp(s)).toMatchObject({
+        read_first: [
+          `Shopify shows ${what}. Look there before you refund anything.`,
+          "Shepley sends nothing more for this case, and released no reply.",
+        ],
+        outcome: { what: done },
+      });
     });
   });
 });

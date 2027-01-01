@@ -150,6 +150,10 @@ export const actionNouns: Record<Proposal["action"], string> = {
   cancel_order: "cancellation",
   reply_only: "reply",
 };
+/** What a copy, or a look at Shopify, found of something that nobody answered yet. */
+export const shownNow = (action: Proposal["action"]) =>
+  `Shopify shows this ${actionNouns[action]} now.`;
+
 /** What saying an answer was wrong leaves as it is on that case. */
 export const leftAsIs = (
   action: Proposal["action"],

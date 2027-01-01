@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
 import type { Arrival } from "@/api/arrival";
 import type { Choice } from "@/asks/asks";
 import { Button } from "@/components/button";
-import { actionNouns, didWhat } from "@/lib/format";
+import { didWhat, shownNow } from "@/lib/format";
 import type { Currency } from "@/shop/store";
 import { ifLost, noReply } from "../answers/buttons";
 import { decideAction } from "./actions";
@@ -54,8 +54,7 @@ export function WentOut({
   const [found, setFound] = useState("");
   const told = useRef<HTMLParagraphElement>(null);
   const H = level === 2 ? "h2" : "h3";
-  const noun = actionNouns[proposal.action];
-  const shown = found || (inShopify ? `Shopify shows this ${noun} now.` : "");
+  const shown = found || (inShopify ? shownNow(proposal.action) : "");
 
   async function say(choice: Word) {
     if (busy || !desk.online) return;

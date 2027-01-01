@@ -126,6 +126,9 @@ export const isFull = async (
   { guest }: { guest?: boolean },
 ): Promise<boolean> => !!guest && (await tx.$count(cases)) >= guestLimits.cases;
 
+/** A sample case is there, and no run works on it. Its cause says why. */
+export class NotStarted extends Error {}
+
 /**
  * Opens a sample case in this shop and starts its run. Its turns are played
  * back, so it needs no key and spends nothing. "full" when a guest's shop has
@@ -178,7 +181,9 @@ export async function startSampleCase(
         .set({ state: "taken_over" })
         .where(and(eq(cases.id, caseId), eq(cases.state, "working"))),
     );
-    throw e;
+    throw new NotStarted("The run of a sample case did not start", {
+      cause: e,
+    });
   }
   return { caseId };
 }
