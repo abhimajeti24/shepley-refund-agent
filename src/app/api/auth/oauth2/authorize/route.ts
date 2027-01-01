@@ -1,4 +1,5 @@
 import { auth } from "@/auth/server";
+import { NO_ROOM } from "@/connect/new-apps";
 import { MCP, READ } from "@/connect/scopes";
 import { env } from "@/lib/env";
 import { logError } from "@/lib/log";
@@ -56,7 +57,8 @@ export async function GET(req: Request) {
     const to = res.headers.get("location");
     if (to && quiet) return Response.redirect(unasked(to));
     if (to) return res;
-    if (res.status === 429) error = "busy";
+    if (res.status === 429)
+      error = (await res.json()).code === NO_ROOM ? NO_ROOM : "busy";
   } catch (e) {
     logError("GET /api/auth/oauth2/authorize", e);
   }

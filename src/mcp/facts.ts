@@ -8,6 +8,12 @@ export const mcpLimits = {
   samplesPerDay: 20,
   /** How many of a list go out at once. */
   atOnce: 25,
+  /**
+   * Apps that Shepley has not read yet. Whoever names one needs no sign-in, and
+   * each is kept for a day. One that is known already always comes in.
+   */
+  newAppsFromOneAddress: 20,
+  newAppsPerDay: 500,
 } as const;
 
 /** Each tool in its order, with the first sentence that an app is told of it. */

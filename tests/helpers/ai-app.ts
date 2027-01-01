@@ -77,7 +77,7 @@ export function request(
 /** Goes there as a browser does, and gives where it is sent. */
 export async function open(query: URLSearchParams, headers = new Headers()) {
   const h = new Headers(headers);
-  h.set("x-forwarded-for", newAddress());
+  if (!h.has("x-forwarded-for")) h.set("x-forwarded-for", newAddress());
   h.set("accept", "text/html");
   h.set("sec-fetch-mode", "navigate");
   const res = await authorize(
@@ -116,13 +116,17 @@ export const decide = async (
   );
 
 /** What the app sends from its own server or program. */
-export const send = (path: string, form: Record<string, string>) =>
+export const send = (
+  path: string,
+  form: Record<string, string>,
+  address = newAddress(),
+) =>
   POST(
     new Request(`${env.BETTER_AUTH_URL}/api/auth${path}`, {
       method: "POST",
       headers: {
         "content-type": "application/x-www-form-urlencoded",
-        "x-forwarded-for": newAddress(),
+        "x-forwarded-for": address,
       },
       body: new URLSearchParams(form),
     }),

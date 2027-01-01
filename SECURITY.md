@@ -126,6 +126,7 @@ Somebody with a workspace can let an AI app of their own read it. The app calls 
 | An app says who it is by the address of a document that it publishes. The person reads that address whole, the name, what the app can do and where they go after it. A name that hides its letters is shown as it is | `tests/mcp-auth.test.ts`, `e2e/connect.spec.ts` |
 | Every app is asked about at each new sign-in, also one that was connected before, and a request that wants no question gets no code. A program on the person's own computer can give the address of another app, and some sites hand what they get on to such a program | `tests/mcp-auth.test.ts` |
 | The way back leads only to an address that the app published, and another site cannot press for the person | `tests/mcp-auth.test.ts` |
+| An app that is new here is read and stored before anybody signs in. So 20 a day come in from one internet address, and 500 in all. The next one is neither asked for nor stored, and an app that is known here already passes | `tests/new-apps.test.ts` |
 | **Connect** counts only for the person and the workspace that the page named. If somebody else signed in there meanwhile, nothing is connected, and the page shows who it is now | `tests/mcp-auth.test.ts`, `e2e/connect.spec.ts` |
 
 | What an app can do | Where it is checked |
@@ -147,7 +148,7 @@ Somebody with a workspace can let an AI app of their own read it. The app calls 
 
 These tables have no row-level security either. In its place every query that lists or ends connections names the person.
 
-Not covered: what an app has read is with the company behind it, and a deletion here does not reach it. In a sample shop an app reads what customers wrote, and its model can follow that. Here it can then still decide nothing, but what else the app can do is outside Shepley. Whoever takes over a session can connect an app for 24 hours after its sign-in, and the app goes on after the session has ended, until the person disconnects it. Nobody gets a mail when an app is connected, and an admin does not see which apps others connected.
+Not covered: what an app has read is with the company behind it, and a deletion here does not reach it. In a sample shop an app reads what customers wrote, and its model can follow that. Here it can then still decide nothing, but what else the app can do is outside Shepley. Whoever takes over a session can connect an app for 24 hours after its sign-in, and the app goes on after the session has ended, until the person disconnects it. Nobody gets a mail when an app is connected, and an admin does not see which apps others connected. A stranger with many internet addresses can use up the 500 new apps of a day. Then an app that is new here cannot be connected until midnight UTC, and a line in the log says so.
 
 ## Mails about cases
 

@@ -1600,7 +1600,7 @@ describe("the addresses", () => {
     expect((await ask()).status).toBe(429);
     const { rows: counts } = await owner.query(
       "select key, count from auth.rate_limit where key like $1",
-      [`%${from}%`],
+      [`${from}|%`],
     );
     expect(counts).toEqual([
       { key: expect.stringContaining("/oauth2/authorize"), count: 30 },

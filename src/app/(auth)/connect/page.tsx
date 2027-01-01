@@ -11,6 +11,7 @@ import {
 import { auth } from "@/auth/server";
 import { SignOut } from "@/components/sign-out";
 import { appAddress, appName, wayBack } from "@/connect/app-name";
+import { NO_ROOM } from "@/connect/new-apps";
 import { canDo, READ } from "@/connect/scopes";
 import { withWorkspace } from "@/db/client";
 import { dropData } from "@/lib/log";
@@ -40,16 +41,21 @@ export default async function Connect({ searchParams }: PageProps<"/connect">) {
     })
     .catch((e) => {
       if (!isAPIError(e)) dropData(e);
+      if (e.body?.code === NO_ROOM) return NO_ROOM;
       return e.statusCode === 429 ? "busy" : null;
     });
-  if (!app || app === "busy")
+  if (!app || typeof app === "string") {
+    const why = app ?? asked.get("error");
     return (
       <Instead title="This app is not connected">
-        {app === "busy" || asked.get("error") === "busy"
-          ? "There were too many tries. Wait a minute, then start again from your app."
-          : "Its request was not complete, or it is more than five minutes old. Go back to your app and connect it again from there."}
+        {why === NO_ROOM
+          ? "Too many new apps asked to be connected today. Start again from your app tomorrow. Apps that are connected already go on working."
+          : why === "busy"
+            ? "There were too many tries. Wait a minute, then start again from your app."
+            : "Its request was not complete, or it is more than five minutes old. Go back to your app and connect it again from there."}
       </Instead>
     );
+  }
 
   const path = `/connect?${asked}`;
   const user = await currentUser();

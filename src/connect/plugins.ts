@@ -1,11 +1,12 @@
-import { cimd } from "@better-auth/cimd";
+import { createCimdClientDiscovery } from "@better-auth/cimd";
 import { fetchClientMetadataResource } from "@better-auth/cimd/node";
 import { mcp } from "@better-auth/mcp";
 import type { BetterAuthPlugin } from "better-auth";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware, getIP } from "better-auth/api";
 import { jwt } from "better-auth/plugins";
 import { AuthError, requireMember } from "@/auth/guard";
 import { REVIEW } from "@/review/plugin";
+import { NO_ROOM, roomForApp } from "./new-apps";
 import { MCP, READ, SAMPLES } from "./scopes";
 
 // A member lets an AI app of their own read their workspace. The app says who it
@@ -33,8 +34,52 @@ const signing = jwt({
   disableSettingJwtHeader: true,
 });
 
+/** Lets an app come with the address of its document, and with nothing else. */
+const documents = createCimdClientDiscovery({
+  // Looks the name up once, and connects to no address that is not public. The
+  // library adds: https only, 5 seconds, 5 KB, JSON, and no redirect. The keys of
+  // an app that signs (`jwks_uri`) come the same way, from the app's own host or
+  // from this site. They may have 64 KB, and the counts below do not hold for
+  // them: only the limits of the token and revoke addresses do.
+  fetchClientMetadataResource,
+  metadataProfile: "mcp-2026-07-28",
+  metadataRevalidationInterval: "1h",
+  // An app's host that is down for a while must not end its connections.
+  metadataStaleIfError: "24h",
+  // Anybody can have us ask an address, so not often. Each server counts alone.
+  metadataFetchPolicy: {
+    minimumFetchInterval: 1,
+    maximumConcurrentFetches: 16,
+    maximumConcurrentFetchesPerOrigin: 4,
+    maximumFetchesPerMinute: 120,
+    maximumFetchesPerOriginPerMinute: 30,
+  },
+});
+
+/**
+ * The same, with a place taken for each app that has no row yet. One that has
+ * one always passes, or strangers could end the connections of others. Not in
+ * `isMetadataDocumentUrlAllowed`, which is made for such a check: by then the
+ * library has counted the request for the minute of that host. So whoever is
+ * refused could still use it up, and keep out the apps that are really there.
+ */
+const clientDiscovery: typeof documents = {
+  ...documents,
+  resolve: async (ctx, client, known) => {
+    const from = ctx.request ?? ctx.headers ?? new Headers();
+    if (!known && !(await roomForApp(getIP(from, ctx.context.options))))
+      throw new APIError("TOO_MANY_REQUESTS", {
+        code: NO_ROOM,
+        error: "temporarily_unavailable",
+        error_description: "too many new apps today, try again tomorrow",
+      });
+    return documents.resolve(ctx, client, known);
+  },
+};
+
 const provider = mcp({
   resource: MCP,
+  extensions: [{ clientDiscovery }],
   loginPage: "/connect",
   consentPage: "/connect",
   // Made for a page to sign up at. It is the one thing that the library asks
@@ -68,28 +113,6 @@ const provider = mcp({
   // Nobody manages apps or resources, also not through a call from this server.
   clientPrivileges: () => false,
   resourcePrivileges: () => false,
-});
-
-/** Lets an app come with the address of its document, and with nothing else. */
-const documents = cimd({
-  // Looks the name up once, and connects to no address that is not public. The
-  // library adds: https only, 5 seconds, 5 KB, JSON, and no redirect. The keys of
-  // an app that signs (`jwks_uri`) come the same way, from the app's own host or
-  // from this site. They may have 64 KB, and the counts below do not hold for
-  // them: only the limits of the token and revoke addresses do.
-  fetchClientMetadataResource,
-  metadataProfile: "mcp-2026-07-28",
-  metadataRevalidationInterval: "1h",
-  // An app's host that is down for a while must not end its connections.
-  metadataStaleIfError: "24h",
-  // Anybody can have us ask an address, so not often. Each server counts alone.
-  metadataFetchPolicy: {
-    minimumFetchInterval: 1,
-    maximumConcurrentFetches: 16,
-    maximumConcurrentFetchesPerOrigin: 4,
-    maximumFetchesPerMinute: 120,
-    maximumFetchesPerOriginPerMinute: 30,
-  },
 });
 
 const pressFailed = (status: 401 | 403, code: string) =>
@@ -127,7 +150,7 @@ const members = {
   },
 } satisfies BetterAuthPlugin;
 
-export const connectPlugins = [signing, provider, documents, members];
+export const connectPlugins = [signing, provider, members];
 
 const open = new Set([
   "/oauth2/authorize",

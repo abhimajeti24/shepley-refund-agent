@@ -571,10 +571,11 @@ export default function Privacy() {
           To limit repeated tries, the site counts calls to its sign-in service
           by IP address, with the time of the last one. Only looking at this
           site is not counted. After {tries} tries at a guest shop, an address
-          must wait a day. The site also counts the sign-in links sent to one
-          email address in a day, under a code made from that address. An old
-          count is removed when someone tries again after about a day, so it can
-          stay longer.
+          must wait a day. In the same way the site counts how many AI apps that
+          are new to it an address brought in a day. The site also counts the
+          sign-in links sent to one email address in a day, under a code made
+          from that address. An old count is removed when someone tries again
+          after about a day, so it can stay longer.
         </p>
       </Part>
 

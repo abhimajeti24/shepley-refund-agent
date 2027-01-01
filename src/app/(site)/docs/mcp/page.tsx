@@ -118,6 +118,12 @@ export default function Mcp() {
                 ID Metadata Document. One that can only register itself cannot
                 connect.
               </p>
+              <p>
+                From one internet address, {mcpLimits.newAppsFromOneAddress}{" "}
+                apps that are new to {product.name} can ask in a day, and{" "}
+                {mcpLimits.newAppsPerDay} from everywhere. A day starts at
+                midnight UTC. Apps that are connected already go on working.
+              </p>
             </>
           ),
         },
