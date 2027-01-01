@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inspect } from "node:util";
@@ -30,6 +30,7 @@ import { authTransaction, withWorkspace } from "@/db/client";
 import { shopOrders } from "@/db/schema";
 import { leave } from "@/leaving/close";
 import { env } from "@/lib/env";
+import type { sendMail } from "@/lib/mail";
 import { REVIEW } from "@/review/plugin";
 import { seedSampleShop } from "@/shop/seed";
 import {
@@ -379,12 +380,14 @@ describe("no second way in", () => {
   describe("by mail", () => {
     // The app a second time, as it is where Resend sends its mail.
     let live: typeof post;
+    let send: typeof sendMail;
     beforeAll(async () => {
       vi.stubEnv("MAIL_TRANSPORT", "resend");
       vi.stubEnv("RESEND_API_KEY", "re_test");
       vi.stubEnv("MAIL_FROM", "hello@example.com");
       vi.resetModules();
       live = (await import("./helpers/auth")).post;
+      send = (await import("@/lib/mail")).sendMail;
       vi.unstubAllEnvs();
     });
 
@@ -393,13 +396,19 @@ describe("no second way in", () => {
       const log = vi.spyOn(console, "error").mockImplementation(() => {});
       const resend = vi.fn(async () => Response.json({ id: "1" }));
       vi.stubGlobal("fetch", resend);
-      const mails = async () =>
-        (
+      // Theirs alone: other test files send mails at the same time. A mail takes
+      // its place among those of the day in the same step, or neither.
+      const places = async (email: string) => {
+        const code = createHmac("sha256", env.BETTER_AUTH_SECRET)
+          .update(email.toLowerCase())
+          .digest("hex");
+        return (
           await owner.query(
-            "select count from auth.rate_limit where key like 'mail:%' or key like 'link:%'",
+            "select count from auth.rate_limit where key like $1",
+            [`link:${code}:%`],
           )
         ).rows;
-      const before = await mails();
+      };
       const ask = async (email: string) => {
         const res = await live("/sign-in/magic-link", {
           email,
@@ -414,12 +423,17 @@ describe("no second way in", () => {
       for (const email of ["review@review.invalid", "Review@REVIEW.Invalid"])
         expect(await ask(email)).toEqual(stranger);
       expect(resend).not.toHaveBeenCalled();
-      vi.unstubAllGlobals();
       // They have an account, so it came as far as the mail.
       expect(log.mock.calls).toEqual(
         Array(2).fill(["sign-in link: mail was not accepted: no such address"]),
       );
-      expect(await mails()).toEqual(before);
+      expect(await places("review@review.invalid")).toEqual([]);
+      // One that does go out is found that way.
+      const to = newEmail();
+      await send({ about: "link", key: to, to, subject: "A", text: "B" });
+      expect(resend).toHaveBeenCalledOnce();
+      expect(await places(to)).toEqual([{ count: 1 }]);
+      vi.unstubAllGlobals();
     });
   });
 });

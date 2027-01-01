@@ -15,6 +15,9 @@ import { broken } from "./helpers/addresses";
 import { createWorkspace, newEmail, person, signIn } from "./helpers/auth";
 import { bareWorkspace, owner } from "./helpers/db";
 
+// Some tests here start the script six times or more, each a program of its own.
+vi.setConfig({ testTimeout: 60_000 });
+
 // What goes on after an answer. On Vercel this keeps the function alive.
 const later = vi.hoisted(() => [] as Promise<unknown>[]);
 vi.mock("@vercel/functions", async (real) => ({
