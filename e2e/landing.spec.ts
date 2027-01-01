@@ -628,6 +628,9 @@ for (const [width, height] of [
         async (page: Page) => {
           await page.goto("/privacy");
           await page.goBack();
+          // Next.js writes the address of a page again once it has started. Where
+          // that comes now, goBack() takes it for the arrival and is too early.
+          await page.waitForURL("/");
         },
       ],
       ["a reload", (page: Page) => page.reload()],
