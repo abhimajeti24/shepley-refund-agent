@@ -45,6 +45,7 @@ import {
   signIn,
 } from "./helpers/auth";
 import { bareWorkspace, owner, storeIn } from "./helpers/db";
+import { aloneWithTheReviewer } from "./helpers/reviewer";
 
 // What Next.js gives a page.
 let asking = new Headers();
@@ -1300,6 +1301,7 @@ describe("the page", () => {
   });
 
   test("the reviewers' login reads why not, and is refused where the press arrives", async () => {
+    onTestFinished(await aloneWithTheReviewer());
     const { createHash } = await import("node:crypto");
     const pair = { username: "shepley-review", password: "made-up-here" };
     env.REVIEW_LOGIN = createHash("sha256")
@@ -1335,7 +1337,7 @@ describe("the page", () => {
     expect(again.searchParams.has("code")).toBe(false);
     await owner.query("delete from auth.organization where id = $1", [REVIEW]);
     await owner.query(`delete from auth."user" where id = $1`, [REVIEW]);
-  });
+  }, 120_000);
 
   test("the document has to be read again and there is no room: the page says so", async () => {
     const headers = await member();

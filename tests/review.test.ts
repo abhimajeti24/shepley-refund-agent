@@ -46,6 +46,7 @@ import {
 } from "./helpers/auth";
 import { owner } from "./helpers/db";
 import { liveKeys } from "./helpers/live-keys";
+import { aloneWithTheReviewer } from "./helpers/reviewer";
 
 let asking = new Headers();
 vi.mock("next/headers", () => ({ headers: async () => asking }));
@@ -85,6 +86,11 @@ const tries = async () =>
     )
   ).rows;
 /** As if nobody had ever logged in. */
+let done = async () => {};
+beforeAll(async () => {
+  done = await aloneWithTheReviewer();
+}, 120_000);
+afterAll(() => done());
 const forgetShop = async () => {
   await owner.query("delete from auth.organization where id = $1", [REVIEW]);
   await owner.query(`delete from auth."user" where id = $1`, [REVIEW]);

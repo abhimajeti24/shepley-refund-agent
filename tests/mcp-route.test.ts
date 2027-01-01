@@ -53,6 +53,8 @@ import {
   tokenFor,
 } from "./helpers/mcp";
 
+// A reviewer of this file alone: test files run side by side on one database.
+vi.mock("@/review/id", () => ({ REVIEW: "review-of-mcp-route" }));
 vi.mock("@/shop/book", { spy: true });
 vi.mock("@/mcp/server", { spy: true });
 
