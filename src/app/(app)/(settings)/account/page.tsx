@@ -13,6 +13,7 @@ import { hasRole } from "@/auth/roles";
 import { auth } from "@/auth/server";
 import { standing, stillCharged } from "@/billing/subscription";
 import { SignOut } from "@/components/sign-out";
+import { connectedApps } from "@/connect/connected";
 import { member as members } from "@/db/auth-schema";
 import { authDb, withWorkspace } from "@/db/client";
 import { paymentsAre } from "@/lib/env";
@@ -24,6 +25,7 @@ import { roleWords } from "../setting";
 import { closeShopAction } from "./actions";
 import { AskMail } from "./ask-mail";
 import { AskOnceMore } from "./ask-once-more";
+import { Connected } from "./connected";
 import { DeleteMine, Leave } from "./leave";
 import { Passkeys } from "./passkeys";
 
@@ -42,13 +44,15 @@ export default async function Account() {
   const member = await pageMember("/account");
   // They log in with a password, and no mail can reach their made-up address.
   const reviewer = member.userId === REVIEW;
-  const [user, workspace, passkeys, askMail, store] = await Promise.all([
+  const [user, workspace, passkeys, apps, askMail, store] = await Promise.all([
     currentUser(),
     currentWorkspace(),
     // Refused to a guest and to a reviewer, who can have none.
     member.guest || reviewer
       ? null
       : auth.api.listPasskeys({ headers: await headers() }).catch(dropData),
+    // Nor can either connect an AI app.
+    member.guest || reviewer ? null : connectedApps(member.userId),
     reviewer ? null : wantsMail(member),
     withWorkspace(member.workspaceId, storeOf),
   ]);
@@ -114,6 +118,7 @@ export default async function Account() {
               />
             </section>
           )}
+          {apps && <Connected userId={member.userId} apps={apps} />}
           <div className="mt-10 border-t border-line pt-8">
             <SignOut />
           </div>

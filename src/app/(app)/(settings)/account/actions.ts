@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { setAskMail } from "@/asks/mail";
 import { AuthError, openSession, requireMember } from "@/auth/guard";
 import { turnAway } from "@/auth/page";
+import { endConnection } from "@/connect/connected";
 import { organization, user } from "@/db/auth-schema";
 import { authDb, withWorkspace } from "@/db/client";
 import { closeShop, leave, leaveAlone } from "@/leaving/close";
@@ -192,6 +193,30 @@ export async function askMailAction(
     }
     logError("ask mail switch", e);
     return { problem: "Something went wrong. Try again." };
+  }
+  refresh();
+}
+
+/**
+ * Ends somebody's own connection with the AI app at this address. `userId` is
+ * whose screen it was pressed on, which is only compared: the sign-in alone
+ * decides whose connection ends. An old sign-in will do, and no workspace is
+ * needed, as this only takes away. One that is gone already is no error.
+ */
+export async function disconnectAction(
+  userId: unknown,
+  client: unknown,
+): Promise<{ problem: string } | undefined> {
+  try {
+    const current = await openSession(await headers());
+    if (!current) throw new AuthError("signed_out");
+    if (current.user.id !== userId) return elsewhere;
+    if (typeof client !== "string") return unread;
+    await endConnection(current.user.id, client);
+  } catch (e) {
+    if (e instanceof AuthError) turnAway(e);
+    logError("ending a connection", e);
+    return { problem: "It wasn't disconnected. Try again." };
   }
   refresh();
 }

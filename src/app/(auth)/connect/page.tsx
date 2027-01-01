@@ -11,7 +11,7 @@ import {
 import { auth } from "@/auth/server";
 import { SignOut } from "@/components/sign-out";
 import { appName, wayBack } from "@/connect/app-name";
-import { READ, SAMPLES } from "@/connect/scopes";
+import { canDo, READ } from "@/connect/scopes";
 import { withWorkspace } from "@/db/client";
 import { dropData } from "@/lib/log";
 import { product } from "@/lib/product";
@@ -107,18 +107,9 @@ export default async function Connect({ searchParams }: PageProps<"/connect">) {
       </p>
       <h2 className="mt-6 font-semibold">What it can do</h2>
       <ul className="mt-2 list-disc space-y-1 pl-5">
-        {scopes.includes(READ) && (
-          <li>
-            Read what waits for an answer, the cases, the policy with its limits
-            and the saved answers
-          </li>
-        )}
-        {scopes.includes(SAMPLES) && (
-          <li>Start a sample case, only in a sample shop</li>
-        )}
-        {scopes.includes("offline_access") && (
-          <li>Stay connected after you sign out</li>
-        )}
+        {canDo(scopes).map((does) => (
+          <li key={does}>{does}</li>
+        ))}
       </ul>
       <p className="mt-2">It can’t approve, change or save anything.</p>
       <h2 className="mt-6 font-semibold">Where it goes</h2>

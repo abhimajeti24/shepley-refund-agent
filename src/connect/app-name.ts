@@ -5,7 +5,7 @@ const MOST = 40;
  * anything there: signs that nobody sees or that turn the text around are taken
  * out, and a long one is cut. Null when nothing is left.
  */
-export function appName(said: string | undefined): string | null {
+export function appName(said: string | null | undefined): string | null {
   const letters = [
     ...(said ?? "")
       .replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu, "")
