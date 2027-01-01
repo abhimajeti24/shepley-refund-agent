@@ -1,6 +1,7 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, ne } from "drizzle-orm";
 import { wasUndone } from "@/agent/cases";
 import { arrival } from "@/api/arrival";
+import { type Facts, factsOf } from "@/asks/asks";
 import { orderChanged } from "@/asks/question";
 import type { Member } from "@/auth/guard";
 import { nameOf } from "@/auth/names";
@@ -12,7 +13,9 @@ import {
   decisions,
   executions,
   proposals,
+  shopActions,
   shopCustomers,
+  shopOrders,
 } from "@/db/schema";
 import {
   actionNouns,
@@ -20,6 +23,7 @@ import {
   didWhat,
   leftAsIs,
   money,
+  plural,
   shownNow,
   underReply,
   verbs,
@@ -28,7 +32,7 @@ import { latestVersion, usedOn } from "@/memory/queries";
 import { forPeople } from "@/shop/actions";
 import { bookOf } from "@/shop/book";
 import { doneByHand } from "@/shop/by-hand";
-import { type Sent, sentOf, unsettled } from "@/shop/sent";
+import { type Sent, sentElsewhere, sentOf, unsettled } from "@/shop/sent";
 import { type Currency, currencyIn, storeOf } from "@/shop/store";
 import { cost } from "../state";
 import { crewRows, proposed, type Row } from "./crew";
@@ -234,6 +238,11 @@ export const stillOpen = ({ p, orderMisfit }: Sent) =>
   orderMisfit?.includes("refund_open")
     ? `The last copy from Shopify shows a refund on order ${p.orderNumber} that gave no money back, or not yet.`
     : null;
+const LOOK_THERE = "Look there before you refund anything.";
+const openFirst = (sent: Sent) => {
+  const open = stillOpen(sent);
+  return open && `${open} Look at it there before you refund anything.`;
+};
 
 /** What their "It didn't go out" comes to, with what a later copy shows. */
 export function didntGoOut(
@@ -260,24 +269,127 @@ export function didntGoOut(
 export function leftToDo(
   sent: Sent,
   currency: Currency,
-  { unseen, neverAsked }: { unseen: boolean; neverAsked: boolean },
+  {
+    unseen,
+    neverAsked,
+  }: {
+    /** Why it does not know what stands on the order, if it doesn't. */
+    unseen: "asked just now" | "not in the copy" | null;
+    neverAsked: boolean;
+  },
 ): string[] {
   const { action, orderNumber } = sent.p;
   const shows = turnedUp(sent, currency);
-  const open = stillOpen(sent);
+  const open = openFirst(sent);
   return [
     shows
-      ? `${shows} Look there before you refund anything.`
+      ? `${shows} ${LOOK_THERE}`
       : `Look at order ${orderNumber} in Shopify first. This ${actionNouns[action]} can still turn up there.`,
-    open && `${open} Look at it there before you refund anything.`,
+    open,
     unseen &&
       !shows &&
-      `Shepley could not see order ${orderNumber} in Shopify just now, so it does not know what stands there.`,
+      (unseen === "asked just now"
+        ? `Shepley could not see order ${orderNumber} in Shopify just now, so it does not know what stands there.`
+        : `The last copy from Shopify did not show order ${orderNumber} for this customer, so Shepley does not know what stands there.`),
     neverAsked &&
       !shows &&
       "Shopify could not be asked when a person said that it didn't go out.",
     `Shepley sends nothing more for this case, and released no reply.${shows || open ? "" : " If it isn't there, do in Shopify what is still to do."}`,
   ].filter((text) => typeof text === "string");
+}
+
+/** The same of something that nobody has answered for yet. */
+function notKnown(sent: Sent): string[] {
+  const shows = foundSince(sent);
+  const open = openFirst(sent);
+  return [
+    shows
+      ? `${shows} ${LOOK_THERE}`
+      : `Nobody knows whether this ${actionNouns[sent.p.action]} went out. Look at order ${sent.p.orderNumber} in Shopify before you refund anything.`,
+    ...(open ? [open] : []),
+  ];
+}
+
+/**
+ * What the order of a draft has had already, whoever gave it. By numbers alone:
+ * connected apps hear it too.
+ */
+function hadAlready(
+  number: number,
+  { status, refundedCents, storeCreditCents, returnLabels }: Facts,
+  replacements: number,
+  currency: Currency,
+): string | null {
+  const had = [
+    status === "cancelled" && "cancelled",
+    refundedCents && `${money(refundedCents, currency)} refunded`,
+    storeCreditCents &&
+      `${money(storeCreditCents, currency)} given in store credit`,
+    replacements && `${plural(replacements, "replacement")} sent`,
+    returnLabels && `${plural(returnLabels, "return label")} made`,
+  ].filter(Boolean);
+  return had.length
+    ? `Already on order ${number}: ${had.join(", ")}. Look whether that covers this before you give more.`
+    : null;
+}
+
+/** What other cases did on the order of the last draft, or still may have. */
+async function byOthers(
+  tx: Tx,
+  caseId: string,
+  customerId: string | null,
+  currency: Currency,
+  /** Whether nothing was sent for this case itself, which tells enough. */
+  alone: boolean,
+): Promise<string[]> {
+  // The number in a reply was never looked up.
+  const [draft] = await tx
+    .select({ id: shopOrders.id, number: shopOrders.number })
+    .from(proposals)
+    .innerJoin(shopOrders, eq(shopOrders.number, proposals.orderNumber))
+    .where(
+      and(eq(proposals.caseId, caseId), ne(proposals.action, "reply_only")),
+    )
+    .orderBy(desc(proposals.createdAt))
+    .limit(1);
+  const had =
+    draft && alone
+      ? hadAlready(
+          draft.number,
+          await factsOf(tx, caseId, draft.number),
+          await tx.$count(
+            shopActions,
+            and(
+              eq(shopActions.orderId, draft.id),
+              eq(shopActions.kind, "replacement"),
+            ),
+          ),
+          currency,
+        )
+      : null;
+  // Without a draft it can be about any of theirs. What was given is to be seen in
+  // Shopify then, but what nobody knows of is not.
+  const orders = draft
+    ? [draft]
+    : customerId
+      ? await tx
+          .select({ number: shopOrders.number })
+          .from(shopOrders)
+          .where(eq(shopOrders.customerId, customerId))
+      : [];
+  const others = await sentElsewhere(
+    tx,
+    caseId,
+    orders.map((o) => o.number),
+  );
+  return [
+    ...(had ? [had] : []),
+    ...others.map(({ says, open, number }) =>
+      open
+        ? `${says} Look at order ${number} in Shopify before you refund anything.`
+        : says,
+    ),
+  ];
 }
 
 /**
@@ -305,6 +417,9 @@ export async function toKnow(
     .from(cases)
     .where(eq(cases.id, caseId));
   if (!store || !found) return { over: false, first: [] };
+  const currency = currencyIn(store);
+  /** Whether a person has it, or is asked: then it may be done by hand. */
+  const theirs = found.state === "waiting" || found.state === "taken_over";
   const decided = await tx
     .select({
       askId: decisions.askId,
@@ -317,41 +432,56 @@ export async function toKnow(
     .where(eq(asks.caseId, caseId))
     .orderBy(asc(asks.createdAt));
   const sent = await sentOf(tx, caseId);
-  if (sent?.state === "refused") {
-    const events = await tx
-      .select({ kind: caseEvents.kind, data: caseEvents.data })
-      .from(caseEvents)
-      .where(
-        and(eq(caseEvents.caseId, caseId), eq(caseEvents.kind, "decision")),
-      );
-    return {
-      over: true,
-      first: leftToDo(sent, currencyIn(store), {
-        // Nor does a copy tell of an order that Shopify left out of it. Once the
-        // words of a case are deleted its order may be too, which says nothing
-        // of Shopify.
-        unseen:
-          !found.blankedAt &&
-          (noCopy ||
-            !!sent.orderHidden ||
-            sent.customerId !== found.customerId),
+  const events = await tx
+    .select({ kind: caseEvents.kind, data: caseEvents.data })
+    .from(caseEvents)
+    .where(and(eq(caseEvents.caseId, caseId), eq(caseEvents.kind, "decision")));
+  const first: string[] = [];
+  if (sent?.state === "refused")
+    first.push(
+      ...leftToDo(sent, currency, {
+        unseen: noCopy
+          ? "asked just now"
+          : // Nor does a copy tell of an order that Shopify left out of it. Once the
+            // words of a case are deleted its order may be too, which says nothing
+            // of Shopify.
+            !found.blankedAt &&
+              (sent.orderHidden || sent.customerId !== found.customerId)
+            ? "not in the copy"
+            : null,
         neverAsked: unasked(wordOf(decided, events, "take_over")),
       }),
-    };
-  }
-  const since = foundSince(sent);
-  if (since) return { over: false, first: [since] };
-  // Staff said so, and the case went to a person without closing on it.
-  if (found.state === "taken_over")
+    );
+  // While it is being carried out nobody has to know, but for what was found.
+  else if (unsettled(sent)) {
+    if (theirs || sent.state === "in_doubt" || foundSince(sent))
+      first.push(...notKnown(sent));
+  } else if (theirs && sent && !doneByHand(sent.p.action)) {
+    // It went out while somebody took the case over.
+    const came = cameOfIt(sent, wordOf(decided, events), currency, true);
+    first.push(
+      `${came.endsWith(".") ? came : `${came}.`} Shepley released no reply.`,
+    );
+  } else if (theirs) {
+    // Staff said so, and the case did not close on it.
+    const undone: boolean[] = [];
     for (const { askId, action } of decided)
-      if (action && doneByHand(action) && !(await wasUndone(tx, caseId, askId)))
-        return {
-          over: false,
-          first: [
-            "Staff said that this is done in Shopify. Shepley did not close the case with it, so no reply was released.",
-          ],
-        };
-  return { over: false, first: [] };
+      if (action && doneByHand(action))
+        undone.push(await wasUndone(tx, caseId, askId));
+    if (undone.includes(false))
+      first.push(
+        "Staff said that this is done in Shopify. Shepley did not close the case with it, so no reply was released.",
+      );
+    else if (undone.length)
+      first.push(
+        "Staff said that this is done in Shopify, and then stopped it here. Look there before you do it again.",
+      );
+  }
+  if (theirs)
+    first.push(
+      ...(await byOthers(tx, caseId, found.customerId, currency, !sent)),
+    );
+  return { over: sent?.state === "refused", first };
 }
 
 type Turn = {

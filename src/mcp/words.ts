@@ -4,14 +4,16 @@ import {
   cameOfIt,
   didntGoOut,
   foundSince,
+  stillOpen,
   toKnow,
+  turnedUp,
 } from "@/app/(app)/cases/[id]/story";
 import { MCP } from "@/connect/scopes";
 import type { Tx } from "@/db/client";
 import { type decisions, proposals } from "@/db/schema";
 import { didWhat, money } from "@/lib/format";
 import { REVIEW_DAYS, type Stop } from "@/memory/answers";
-import { type Sent, sentElsewhere } from "@/shop/sent";
+import type { Sent } from "@/shop/sent";
 import type { Currency } from "@/shop/store";
 
 // What may leave a real shop. Whoever connects an AI app sends what it reads to
@@ -87,20 +89,31 @@ export const askedFor = (rule: string) =>
 /** What has to be known before anybody pays by hand, as the page of the case says it. */
 export const toKnowFirst = async (tx: Tx, caseId: string) =>
   (await toKnow(tx, caseId)).first.map(by);
-/** What other cases sent on this order that can still turn up. */
-export const fromOthers = async (tx: Tx, caseId: string, order: number) =>
-  (await sentElsewhere(tx, caseId, [order])).map((o) => by(o.says));
-/** What became of what was sent, where the last copy or a person's no tells more. */
+const READ_FIRST = "Read get_case before anybody pays or sends anything.";
+/** What a row of a list says of a case that a person has, or is asked about. */
+export const beforePaying = (mayBeOut: boolean) =>
+  by(
+    mayBeOut
+      ? `Money or goods may have gone out already. ${READ_FIRST}`
+      : READ_FIRST,
+  );
+/**
+ * What became of what was sent, where the last copy or a person's no tells more.
+ * The moment that is stored is of their no. A copy does not say since when it
+ * shows something.
+ */
 export function newerWord(
   sent: Sent | null,
   currency: Currency,
   shown: string | null,
-): Ours | null {
-  const text =
-    sent?.state === "refused"
-      ? didntGoOut(sent, currency, shown)
-      : foundSince(sent);
-  return text === null ? null : by(text);
+): { what: Ours; at?: null } | null {
+  if (sent?.state === "refused")
+    return {
+      what: by(didntGoOut(sent, currency, shown)),
+      ...((turnedUp(sent, currency) || stillOpen(sent)) && { at: null }),
+    };
+  const since = foundSince(sent);
+  return since === null ? null : { what: by(since), at: null };
 }
 
 /** What a person answered, and not who it was nor why. */

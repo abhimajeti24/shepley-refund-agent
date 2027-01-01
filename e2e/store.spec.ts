@@ -1264,6 +1264,13 @@ test("two cases of one order: the second waits for the first, and is warned once
   await button(page, "Cancel").click();
 
   const at = page.url();
+  // Whoever takes it over may pay from the page of the case, which says it too.
+  await page.goto(`/cases/${second}`);
+  await expect(main(page)).toContainText(
+    `${OPEN} Look at order 1007 in Shopify before you refund anything.`,
+  );
+  await inspect(page, "a case beside one that nobody can tell of");
+  await page.goto(at);
   await doubt.click();
   await button(page, "It didn\u2019t").click();
   await expect(main(page).getByRole("status").first()).toContainText(

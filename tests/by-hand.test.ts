@@ -326,8 +326,10 @@ describe("taking it back", () => {
     const texts = told?.entries.map((e) => e.text) ?? [];
     expect(texts).toContain("Asked: it was stopped before the case closed");
     expect(texts.join("\n")).not.toMatch(/went out|carry|sent/i);
-    // It is taken back in Shopify too, so nobody hears that it is done.
-    expect(told?.left).toEqual([]);
+    // It may be taken back in Shopify too, or not yet: whoever has it looks.
+    expect(told?.left).toEqual([
+      "Staff said that this is done in Shopify, and then stopped it here. Look there before you do it again.",
+    ]);
   });
 
   test("beside something that may have gone out, it is asked again without saying that it was not done", async () => {

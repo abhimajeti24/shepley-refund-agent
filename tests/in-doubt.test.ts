@@ -184,8 +184,16 @@ const toApp = async (s: Store, askId?: string) => {
   const args = { id: askId ?? s.caseId };
   return output.parse(await run(s.admin, args)) as {
     read_first?: string[];
-    outcome: { what: string } | null;
+    outcome: { at: string | null; what: string } | null;
   };
+};
+/** What it reads in a list of the cases in one state, by the id of each. */
+const listed = async (s: Store, state: string) => {
+  const { output, run } = tools.list_cases;
+  const got = output.parse(await run(s.admin, { state })) as {
+    cases: { id: string; before_paying?: string }[];
+  };
+  return Object.fromEntries(got.cases.map((c) => [c.id, c.before_paying]));
 };
 const rows = (s: Store) =>
   s.in((tx) =>
@@ -1568,23 +1576,87 @@ describe("the answers", () => {
     test.each([
       ["refund", refundHat, "Shopify shows this refund now."],
       ["cancellation", cancelIt, "Shopify shows order 1007 as cancelled now."],
-    ])("a %s: its page and a connected app say so", async (_, p, shows) => {
+    ])("a %s: its page and a connected app say so", async (noun, p, shows) => {
       const s = await store(p === cancelIt ? packing() : undefined);
-      const { id, note } = await asking(s, p);
-      expect((await toApp(s, id)).read_first).toBeUndefined();
-      expect((await toApp(s)).outcome?.what).toBe(
-        "It may not have gone through. A person must check the shop.",
-      );
+      const { id, note, row } = await asking(s, p);
+      const nobody = [
+        `Nobody knows whether this ${noun} went out. Look at order 1007 in Shopify before you refund anything.`,
+      ];
+      expect((await told(s)).left).toEqual(nobody);
+      expect((await toApp(s, id)).read_first).toEqual(nobody);
+      expect(await toApp(s)).toMatchObject({
+        read_first: nobody,
+        outcome: {
+          at: row.updatedAt.toISOString(),
+          what: "It may not have gone through. A person must check the shop.",
+        },
+      });
       if (p === cancelIt) cancelAtShopify(s.order, note);
       else refundShown(s, note);
       await s.copy();
-      expect((await told(s)).left).toEqual([shows]);
-      expect((await toApp(s, id)).read_first).toEqual([shows]);
+      const first = [`${shows} Look there before you refund anything.`];
+      expect((await told(s)).left).toEqual(first);
+      expect((await toApp(s, id)).read_first).toEqual(first);
+      // A copy shows that it is there, and not since when.
       expect(await toApp(s)).toMatchObject({
-        read_first: [shows],
-        outcome: { what: shows },
+        read_first: first,
+        outcome: { at: null, what: shows },
       });
     });
+
+    test("with its money still on the way: that too", async () => {
+      const s = await store();
+      const { note } = await asking(s);
+      refundShown(s, note, ["PENDING"]);
+      await s.copy();
+      expect((await told(s)).left).toEqual([
+        "Nobody knows whether this refund went out. Look at order 1007 in Shopify before you refund anything.",
+        "The last copy from Shopify shows a refund on order 1007 that gave no money back, or not yet. Look at it there before you refund anything.",
+      ]);
+    });
+  });
+
+  test("a list of the cases says so of each, in the state that a store gives them", async () => {
+    const MAY =
+      "Money or goods may have gone out already. Read get_case before anybody pays or sends anything.";
+    const s = await store();
+    const { id } = await asking(s);
+    const other = await s.ticket();
+    await s.ask(refundHat, other);
+    // In doubt is the state of a sample shop. Here it is one that waits.
+    expect(await listed(s, "in_doubt")).toEqual({});
+    expect(await listed(s, "waiting")).toEqual({
+      [s.caseId]: MAY,
+      [other]: "Read get_case before anybody pays or sends anything.",
+    });
+    const { output, run } = tools.list_questions;
+    const { questions } = output.parse(await run(s.admin, {})) as {
+      questions: { id: string; before_paying?: string }[];
+    };
+    expect(questions.find((q) => q.id === id)?.before_paying).toBe(MAY);
+    await s.answer(id, { choice: "take_over" });
+    expect(await listed(s, "taken_over")).toEqual({ [s.caseId]: MAY });
+  });
+
+  test("one that went out after all needs no such word once it is closed", async () => {
+    const s = await store();
+    const { id } = await asking(s);
+    await s.answer(id, { choice: "went_out" });
+    expect(await listed(s, "closed")).toEqual({ [s.caseId]: undefined });
+  });
+
+  test("one that went out while somebody took the case over: that it did", async () => {
+    const s = await store();
+    expect(await s.send(await s.approved())).toBe("done");
+    await s.in((tx) =>
+      tx
+        .update(cases)
+        .set({ state: "taken_over", reply: null })
+        .where(eq(cases.id, s.caseId)),
+    );
+    const first = ["Refunded $23.33. Shepley released no reply."];
+    expect((await told(s)).left).toEqual(first);
+    expect((await toApp(s)).read_first).toEqual(first);
   });
 
   describe("and what turns up after it didn't", () => {
@@ -1611,6 +1683,7 @@ describe("the answers", () => {
       expect(await toApp(s)).toMatchObject({
         read_first: first,
         outcome: {
+          at: null,
           what: "A person said that the refund didn't go out. Shopify shows the refund of $23.33 on order 1007 after all.",
         },
       });
@@ -1684,7 +1757,14 @@ describe("the answers", () => {
       test("Shopify shows nothing of it: look there first", async () => {
         const { s } = await didnt();
         expect(await page(s)).toEqual([lookFirst, THEN]);
-        const app = { read_first: [lookFirst, THEN], outcome: { what: said } };
+        const [{ updatedAt }] = await s.in((tx) =>
+          tx.select().from(executions),
+        );
+        const app = {
+          read_first: [lookFirst, THEN],
+          // When they said so.
+          outcome: { at: updatedAt.toISOString(), what: said },
+        };
         expect(await toApp(s)).toMatchObject(app);
         expect(await blanked(s)).toBe(said);
         expect(await toApp(s)).toMatchObject(app);
@@ -1711,32 +1791,42 @@ describe("the answers", () => {
         expect((await toApp(s)).read_first).toEqual(first);
       });
 
-      test.each<[string, (s: Store) => unknown]>([
+      const NOT_SHOWN =
+        "The last copy from Shopify did not show order 1007 for this customer, so Shepley does not know what stands there.";
+      test.each<[string, (s: Store) => unknown, string, string[]]>([
         [
           "does not answer",
           (s) => {
             s.it.on.Sender = always(503);
           },
+          UNSEEN,
+          // An app has no Shopify asked, and the last copy did show the order.
+          [],
         ],
-        ["lets Shepley in no more", noAccess],
+        ["lets Shepley in no more", noAccess, UNSEEN, []],
         [
           "no longer shows the order",
           (s) => {
             s.it.orders = [];
           },
+          NOT_SHOWN,
+          [NOT_SHOWN],
         ],
         [
           "no longer knows the customer",
           (s) => {
             s.it.customers = [];
           },
+          NOT_SHOWN,
+          [NOT_SHOWN],
         ],
-      ])("Shopify %s: the page says that it does not know", async (_, breaks) => {
+      ])("Shopify %s: the page says that it does not know", async (_, breaks, why, app) => {
         const { s } = await didnt();
         await breaks(s);
-        expect(await page(s)).toEqual([lookFirst, UNSEEN, THEN]);
+        expect(await page(s)).toEqual([lookFirst, why, THEN]);
         // The same for whoever looks a moment later.
-        expect(await page(s)).toEqual([lookFirst, UNSEEN, THEN]);
+        expect(await page(s)).toEqual([lookFirst, why, THEN]);
+        expect((await toApp(s)).read_first).toEqual([lookFirst, ...app, THEN]);
       });
 
       test("Shopify could not be asked when they said so: that stays with the case", async () => {
@@ -1980,10 +2070,15 @@ describe("what the history says", () => {
     const { ask } = await detailOf(s, found.askId);
     expect(ask.rule).toBe("broken");
     expect(ask.found).toContain(`${SAID} The case was not closed with it.`);
-    expect(await found.say("take_over")).toBe("taken_over");
-    expect((await told(s)).left).toEqual([
+    // While it waits too, or an app would tell them to give it.
+    const first = [
       `${SAID} Shepley did not close the case with it, so no reply was released.`,
-    ]);
+      "Already on order 1007: 1 return label made. Look whether that covers this before you give more.",
+    ];
+    expect((await told(s)).left).toEqual(first);
+    expect((await toApp(s, found.askId)).read_first).toEqual(first);
+    expect(await found.say("take_over")).toBe("taken_over");
+    expect((await told(s)).left).toEqual(first);
   });
 
   test("of what staff did, after ten waits for the pause: the same", async () => {

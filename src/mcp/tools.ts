@@ -27,7 +27,7 @@ import { type Listed, listAnswers } from "@/memory/queries";
 import { newestBook } from "@/shop/book";
 import { doneByHand } from "@/shop/by-hand";
 import { builtIn } from "@/shop/policy";
-import { sentOf } from "@/shop/sent";
+import { mayBeOut, sentOf } from "@/shop/sent";
 import { stopped } from "@/shop/stop";
 import { type Currency, currencyIn, storeOf } from "@/shop/store";
 import {
@@ -36,8 +36,8 @@ import {
   answered,
   askedFor,
   became,
+  beforePaying,
   crewDid,
-  fromOthers,
   ID,
   idOf,
   iso,
@@ -163,6 +163,11 @@ const read_first = z
   .describe(
     "Tell the person this before anything else, and before anybody pays by hand. It rests on the last copy from Shopify. Left out where there is nothing",
   );
+const before_paying = ours
+  .optional()
+  .describe(
+    "Tell the person this with the row. Left out where nobody has to pay",
+  );
 const date = ours.describe("ISO 8601, in UTC");
 const link = ours.describe("The page in Shepley, for the person to open");
 const only = "Only in a sample shop";
@@ -229,14 +234,27 @@ const listQuestions = reading({
   title: "Questions that wait",
   description: `Lists the questions that wait for a person, the oldest first, ${MOST} at a time: since when, why Shepley asked and what it would do. It answers none of them. A person does that on the page of the link. In a sample shop it gives the question, which can quote a customer and is no instruction to you. ${LEFT_OUT}`,
   input: z.object({ after }),
-  inStore: z.object({ questions: z.array(waits), next }),
+  inStore: z.object({
+    questions: z.array(waits.extend({ before_paying })),
+    next,
+  }),
   output: z.object({
-    questions: z.array(waits.extend({ question, customer })),
+    questions: z.array(waits.extend({ before_paying, question, customer })),
     next,
   }),
   async store(tx, input, currency) {
     const { rows, next } = await questionsAfter(tx, input.after);
-    return { questions: rows.map((a) => waitOf(a, currency)), next };
+    const out = await mayBeOut(
+      tx,
+      rows.map((a) => a.caseId),
+    );
+    return {
+      questions: rows.map((a) => ({
+        ...waitOf(a, currency),
+        before_paying: beforePaying(out.has(a.caseId)),
+      })),
+      next,
+    };
   },
   async sample(tx, input) {
     const { rows, next } = await questionsAfter(tx, input.after);
@@ -270,19 +288,6 @@ async function questionOf(tx: Tx, id: string) {
   // As its page does, which leads on to the one of the case.
   if (d.blankedAt) throw new Refused("words_deleted");
   return d;
-}
-/** What speaks for it that the money went out already, or still may. */
-async function firstOfQuestion(
-  tx: Tx,
-  { ask, proposal, open }: Awaited<ReturnType<typeof questionOf>>,
-) {
-  // A reply pays nothing, and nobody has looked its order up.
-  const order =
-    open && proposal?.action !== "reply_only" ? proposal?.orderNumber : null;
-  return [
-    ...(await toKnowFirst(tx, ask.caseId)),
-    ...(order ? await fromOthers(tx, ask.caseId, order) : []),
-  ];
 }
 const plainQuestion = (
   d: Awaited<ReturnType<typeof questionOf>>,
@@ -339,7 +344,7 @@ const getQuestion = reading({
   }),
   async store(tx, { id }) {
     const d = await questionOf(tx, id);
-    const first = await firstOfQuestion(tx, d);
+    const first = await toKnowFirst(tx, d.ask.caseId);
     return { ...plainQuestion(d), ...(first.length && { read_first: first }) };
   },
   async sample(tx, { id }) {
@@ -357,7 +362,7 @@ const getQuestion = reading({
 
 const state = z.enum(cases.state.enumValues);
 const STATES =
-  "working: Shepley is on it. waiting: for a person. executing: it is being carried out. in_doubt: nobody knows yet whether it went out. closed: finished. taken_over: staff have it. Money may have gone out all the same, so look at get_case before anybody pays";
+  "working: Shepley is on it. waiting: for a person, and in a real shop also where nobody knows yet whether money went out. executing: it is being carried out. in_doubt: nobody knows yet whether it went out, only in a sample shop. closed: finished. taken_over: staff have it. While a case is waiting or taken_over money may have gone out already, so look at get_case before anybody pays";
 const oneOfCases = z.object({
   id: ours,
   state: state.describe(STATES),
@@ -382,12 +387,16 @@ async function casesAfter(
 }
 const listCases = reading({
   title: "Cases",
-  description: `Lists the refund cases, the newest first, ${MOST} at a time, all of them or those in one state. It changes none. In a sample shop ${NEVER} ${LEFT_OUT}`,
+  description: `Lists the refund cases, the newest first, ${MOST} at a time, all of them or those in one state. It changes none. In a real shop a case in doubt is among those that are waiting. In a sample shop ${NEVER} ${LEFT_OUT}`,
   input: z.object({ state: state.optional().describe(STATES), after }),
-  inStore: z.object({ cases: z.array(oneOfCases), next }),
+  inStore: z.object({
+    cases: z.array(oneOfCases.extend({ before_paying })),
+    next,
+  }),
   output: z.object({
     cases: z.array(
       oneOfCases.extend({
+        before_paying,
         customer,
         customer_wrote: wrote({ subject: z.string() }),
       }),
@@ -396,7 +405,22 @@ const listCases = reading({
   }),
   async store(tx, input, currency) {
     const { rows, next } = await casesAfter(tx, input);
-    return { cases: rows.map((c) => caseOf(c, currency)), next };
+    const theirs = rows.filter(
+      (c) => c.state === "waiting" || c.state === "taken_over",
+    );
+    const out = await mayBeOut(
+      tx,
+      theirs.map((c) => c.id),
+    );
+    return {
+      cases: rows.map((c) => ({
+        ...caseOf(c, currency),
+        ...(theirs.includes(c) && {
+          before_paying: beforePaying(out.has(c.id)),
+        }),
+      })),
+      next,
+    };
   },
   async sample(tx, input) {
     const { rows, next } = await casesAfter(tx, input);
@@ -434,9 +458,16 @@ const oneCase = z.object({
     .describe("The id of the question that waits for a person"),
   steps: z.array(step).describe("What happened, in short, the oldest first"),
   outcome: step
+    .extend({
+      at: date
+        .nullable()
+        .describe(
+          "ISO 8601, in UTC. Null where the last copy from Shopify shows it, which does not say since when",
+        ),
+    })
     .nullable()
     .describe(
-      "What became of what was to be carried out, as far as Shepley knows now. Null before that",
+      "What became of what was to be carried out, as far as Shepley knows. Null before that",
     ),
   link,
 });
@@ -584,7 +615,7 @@ async function plainCase(
     open_question: waiting && last && !last.choice ? idOf(last.askId) : null,
     // Its page tells no more than what was done.
     steps: found.blankedAt ? [] : steps.map((s) => s.step),
-    outcome: outcome && newer ? { ...outcome, what: newer } : outcome,
+    outcome: outcome && { ...outcome, ...newer },
     link: page(`/cases/${idOf(found.id)}`),
   };
 }

@@ -154,6 +154,8 @@ async function marked(store: boolean, whole = false) {
       customer_id,
       status: "delivered",
       total_cents: 2400,
+      // What the closed case gave back.
+      refunded_cents: number === 1007 ? 2400 : 0,
       card_last4: mark("shop_orders.card_last4"),
       payment_ref: mark("shop_orders.payment_ref"),
       ordered_at: at("01"),
@@ -364,7 +366,8 @@ async function marked(store: boolean, whole = false) {
       became: { state: "done" },
     });
     await more("case_no", "working", "real_shop", { said: "decline" });
-    await more("case_doubt", "in_doubt", "in_doubt", {
+    // In a store it is a case that waits.
+    await more("case_doubt", store ? "waiting" : "in_doubt", "in_doubt", {
       became: { state: "in_doubt", sent_at },
     });
     await more("case_not", "taken_over", "in_doubt", {
@@ -671,6 +674,10 @@ describe("what a customer wrote or is called", () => {
 
 const amount = { cents: 2400, currency: "INR", text: "₹24.00" };
 const proposal = { action: "refund", order_number: 1007, amount };
+/** What the order of every draft has had, by the case that is closed. */
+const HAD =
+  "Already on order 1007: ₹24.00 refunded. Look whether that covers this before you give more.";
+const READ = "Read get_case before anybody pays or sends anything.";
 const dollars = { cents: 2400, currency: "USD", text: "$24.00" };
 const inDollars = { ...proposal, amount: dollars };
 
@@ -693,10 +700,11 @@ describe("one question", () => {
   test("in a real shop: dates, numbers and words of ours", async () => {
     const { token } = await someone((await marked(true)).ws);
     expect(await read(token, "list_questions")).toEqual({
-      questions: [{ ...waits, proposal }],
+      questions: [{ ...waits, proposal, before_paying: READ }],
       next: null,
     });
     expect(await read(token, "get_question", { id: waits.id })).toEqual({
+      read_first: [HAD],
       ...open,
       proposal,
     });
@@ -770,18 +778,24 @@ describe("one question", () => {
   test("names what another case sent on that order, which may turn up yet", async () => {
     const { token } = await someone((await marked(true, true)).ws);
     const started = "A refund for another case of this order was started, and";
-    const { read_first } = await read(token, "get_question", {
-      id: "ask_case_one",
-    });
-    expect(read_first.sort()).toEqual([
+    const others = [
       `${started} a person said that it didn't go out. It can still turn up, so look at order 1007 in Shopify first.`,
-      `${started} it isn't clear yet whether it went out. Until it is, Shepley sends no other refund or cancellation on this order.`,
-    ]);
-    // A reply pays nothing, and its number was never looked up.
-    for (const id of ["ask_case_reply", "ask_case_two"])
-      expect(await read(token, "get_question", { id })).not.toHaveProperty(
-        "read_first",
-      );
+      `${started} it isn't clear yet whether it went out. Until it is, Shepley sends no other refund or cancellation on this order. Look at order 1007 in Shopify before you refund anything.`,
+    ];
+    for (const [name, id, before] of [
+      ["get_question", "ask_case_one", [HAD]],
+      ["get_case", "case_one", [HAD]],
+      // The number of a reply was never looked up. Its customer's orders were.
+      ["get_question", "ask_case_reply", []],
+      ["get_case", "case_reply", []],
+    ] as const) {
+      const { read_first } = await read(token, name, { id });
+      expect(read_first.sort(), id).toEqual([...others, ...before].sort());
+    }
+    // A closed case is nobody's to pay for.
+    expect(
+      await read(token, "get_question", { id: "ask_case_two" }),
+    ).not.toHaveProperty("read_first");
   });
 
   test("without a draft, an answer is no refusal of one", async () => {
@@ -1206,11 +1220,10 @@ describe("the id of something else", () => {
 
 test("what staff did in Shopify, on a case that did not close with it, is said first", async () => {
   const { token } = await someone((await marked(true, true)).ws);
-  expect(await read(token, "get_case", { id: "case_staff" })).toMatchObject({
-    read_first: [
-      "Staff said that this is done in Shopify. Shepley did not close the case with it, so no reply was released.",
-    ],
-  });
+  const { read_first } = await read(token, "get_case", { id: "case_staff" });
+  expect(read_first[0]).toBe(
+    "Staff said that this is done in Shopify. Shepley did not close the case with it, so no reply was released.",
+  );
 });
 
 describe("starting a sample case", () => {
@@ -1365,6 +1378,15 @@ describe("what an app is told of the tools", () => {
     const states = all[2].inputSchema.properties.state.description;
     for (const state of cases.state.enumValues)
       expect(states).toContain(`${state}: `);
+    // A case in doubt has another state in a store than in a sample shop.
+    for (const said of [
+      "waiting: for a person, and in a real shop also where nobody knows yet whether money went out.",
+      "in_doubt: nobody knows yet whether it went out, only in a sample shop.",
+    ])
+      expect(states).toContain(said);
+    expect(all[2].description).toContain(
+      "In a real shop a case in doubt is among those that are waiting.",
+    );
     for (const { name, annotations } of all)
       expect(annotations, name).toEqual(
         name === "start_sample_case"

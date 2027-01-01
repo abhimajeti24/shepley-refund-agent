@@ -5,11 +5,14 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { RetryableError } from "workflow";
 import { Desk } from "@/app/(app)/asks/keys";
 import { AskView } from "@/app/(app)/asks/screen";
+import { whatIsLeft } from "@/app/(app)/cases/[id]/blanked";
+import { story } from "@/app/(app)/cases/[id]/story";
 import { type Choice, changedSince, openAsk } from "@/asks/asks";
 import { askDetail } from "@/asks/queries";
-import { asks, cases, executions } from "@/db/schema";
+import { asks, cases, executions, shopActions, shopOrders } from "@/db/schema";
 import { beforeSending } from "@/flows/before-crew";
 import { caseFlow } from "@/flows/case";
+import { tools } from "@/mcp/tools";
 import type { Proposal } from "@/shop/actions";
 import { warnings } from "@/shop/by-hand";
 import { noteOf } from "@/shopify/act";
@@ -894,5 +897,104 @@ describe("where a person decides", () => {
     cancelAtShopify(s.order, noteOf(id));
     await s.copy();
     expect((await s.detail(other)).order?.elsewhere).toEqual([]);
+  });
+});
+
+describe("whoever has the other case, and may pay by hand", () => {
+  const now = (s: Two, about: string, state: "taken_over" | "working") =>
+    s.in((tx) => tx.update(cases).set({ state }).where(eq(cases.id, about)));
+  /** What its page and a connected app say first, which has to be the same. */
+  const first = async (s: Two, about: string, askId?: string) => {
+    const page = await s.in((tx) => story(tx, about, s.admin));
+    const app = async (name: string, id: string) =>
+      ((await tools[name].run(s.admin, { id })) as { read_first?: string[] })
+        .read_first ?? [];
+    expect(await app("get_case", about)).toEqual(page?.left);
+    if (askId) expect(await app("get_question", askId)).toEqual(page?.left);
+    return page?.left;
+  };
+  const LOOK = " Look at order 1007 in Shopify before you refund anything.";
+
+  test.each([
+    ["refund", refundHat],
+    ["cancellation", cancelIt],
+  ])("hears of a %s of this order that nobody knows of, while it waits and once it is theirs", async (noun, p) => {
+    const s = await two(p === cancelIt ? packing() : undefined);
+    const one = await doubted(s, p);
+    const other = await s.second(refundTent);
+    const open = [`${OPEN(noun)}${LOOK}`];
+    expect(await first(s, other.about, other.id)).toEqual(open);
+    expect(await s.answer(other.id, { choice: "take_over" })).toEqual({
+      ok: true,
+    });
+    expect(await first(s, other.about, other.id)).toEqual(open);
+    await s.says(one, "take_over");
+    expect(await first(s, other.about, other.id)).toEqual([DENIED(noun)]);
+    // Nor does it go away with the words of this case.
+    await owner.query("update cases set blanked_at = now() where id = $1", [
+      other.about,
+    ]);
+    const blanked = await s.in((tx) => whatIsLeft(tx, other.about, s.admin));
+    expect(blanked?.first).toEqual([DENIED(noun)]);
+  });
+
+  test("hears of it still once it turned up, or staff gave something: what the order has had", async () => {
+    const s = await two();
+    const one = await doubted(s);
+    const other = await s.second(refundTent);
+    await s.answer(other.id, { choice: "take_over" });
+    const { id } = await s.row(one.proposalId);
+    giveBack(
+      s.order,
+      2333,
+      ["SUCCESS"],
+      [{ lineId: "100702", quantity: 1 }],
+      noteOf(id),
+    );
+    await s.copy();
+    expect(await first(s, other.about, other.id)).toEqual([
+      "Already on order 1007: $23.33 refunded. Look whether that covers this before you give more.",
+    ]);
+  });
+
+  test("hears of all that staff gave on the order for another case", async () => {
+    const s = await two();
+    const other = await s.second(refundTent);
+    const gave = (kind: "store_credit" | "replacement" | "return_label") =>
+      s.in((tx) =>
+        tx.insert(shopActions).values({
+          workspaceId: s.workspaceId,
+          id: `act_${kind}`,
+          orderId: "100700",
+          kind,
+          amountCents: kind === "store_credit" ? 500 : null,
+          lines: [],
+        }),
+      );
+    await gave("store_credit");
+    await gave("replacement");
+    await gave("return_label");
+    await s.in((tx) => tx.update(shopOrders).set({ status: "cancelled" }));
+    expect(await first(s, other.about, other.id)).toEqual([
+      "Already on order 1007: cancelled, $5.00 given in store credit, 1 replacement sent, 1 return label made. Look whether that covers this before you give more.",
+    ]);
+  });
+
+  test("hears it where nobody drafted anything, of every order of the customer", async () => {
+    const s = await two();
+    await doubted(s);
+    const about = await s.ticket();
+    await copyFor(s.workspaceId, about);
+    await now(s, about, "taken_over");
+    expect(await first(s, about)).toEqual([`${OPEN("refund")}${LOOK}`]);
+  });
+
+  test("hears nothing where the other case has settled and done nothing, nor while Shepley is on it", async () => {
+    const s = await two();
+    const other = await s.second(refundTent);
+    expect(await first(s, other.about, other.id)).toEqual([]);
+    await doubted(s);
+    await now(s, other.about, "working");
+    expect(await first(s, other.about)).toEqual([]);
   });
 });

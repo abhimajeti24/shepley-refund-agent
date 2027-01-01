@@ -127,7 +127,7 @@ export default async function Connect({ searchParams }: PageProps<"/connect">) {
         {store
           ? " The names and addresses of your customers, and what they wrote, are left out."
           : scopes.includes(READ) &&
-            " It reads everything in this workspace, also a ticket that somebody sent there."}
+            " That includes the name or address of each customer and what they wrote, also in a ticket that somebody sent there."}
       </p>
       <p className="mt-2 break-words">
         {back.here ? (

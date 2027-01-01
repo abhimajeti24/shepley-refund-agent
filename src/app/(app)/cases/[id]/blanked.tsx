@@ -17,7 +17,7 @@ import { actionNouns, longDay } from "@/lib/format";
 import { doneByHand } from "@/shop/by-hand";
 import { sentOf } from "@/shop/sent";
 import { currencyIn, storeOf } from "@/shop/store";
-import { didntGoOut, done, onTheirWord, wordOf } from "./story";
+import { didntGoOut, done, onTheirWord, toKnow, wordOf } from "./story";
 
 /**
  * What a case still tells once its customer's words were deleted. Null while
@@ -107,8 +107,20 @@ export async function whatIsLeft(tx: Tx, caseId: string, member: Member) {
     /** Whether that was their word that it is done in Shopify. */
     saidDone: store !== null && did !== undefined && doneByHand(did.p.action),
     takenOverBy: await said(takenOver),
+    /** What whoever has it needs to know first. */
+    first: (await toKnow(tx, caseId)).first,
   };
 }
+
+/** What has to be known before anybody does something by hand. */
+export const First = ({ first }: { first: string[] }) =>
+  first.length > 0 && (
+    <div className="mt-4 grid max-w-prose gap-2">
+      {first.map((text) => (
+        <p key={text}>{text}</p>
+      ))}
+    </div>
+  );
 
 const Fact = ({ name, children }: { name: string; children: ReactNode }) => (
   <div>
@@ -118,7 +130,16 @@ const Fact = ({ name, children }: { name: string; children: ReactNode }) => (
 );
 
 export function Blanked({
-  left: { title, blankedOn, done, order, approvedBy, saidDone, takenOverBy },
+  left: {
+    title,
+    blankedOn,
+    done,
+    order,
+    approvedBy,
+    saidDone,
+    takenOverBy,
+    first,
+  },
 }: {
   left: NonNullable<Awaited<ReturnType<typeof whatIsLeft>>>;
 }) {
@@ -129,6 +150,7 @@ export function Blanked({
         The customer&rsquo;s name, address and messages were deleted from this
         case on {blankedOn}.
       </p>
+      <First first={first} />
       <dl className="-mx-4 mt-6 grid gap-x-6 gap-y-5 border-y border-line bg-paper px-4 py-5 sm:mx-0 sm:grid-cols-2 sm:rounded-sm sm:border-x sm:px-6">
         <Fact name="What was done">{done}</Fact>
         {order && (

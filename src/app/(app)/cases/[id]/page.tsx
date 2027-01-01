@@ -10,7 +10,7 @@ import { day } from "@/lib/format";
 import { builtIn } from "@/shop/policy";
 import { WrongHere } from "../../answers/buttons";
 import { cost, StateWord } from "../state";
-import { Blanked, whatIsLeft } from "./blanked";
+import { Blanked, First, whatIsLeft } from "./blanked";
 import { Live } from "./live";
 import { story } from "./story";
 
@@ -116,13 +116,7 @@ export default async function CasePage({ params }: PageProps<"/cases/[id]">) {
           </Link>
         </p>
       )}
-      {c.left.length > 0 && (
-        <div className="mt-4 grid max-w-prose gap-2">
-          {c.left.map((text) => (
-            <p key={text}>{text}</p>
-          ))}
-        </div>
-      )}
+      <First first={c.left} />
       <h2 className="mt-8 text-lg font-semibold">What happened</h2>
       <ol
         aria-label="What happened"

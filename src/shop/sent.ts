@@ -26,6 +26,7 @@ import { asking } from "@/shopify/access";
 import { look, type Refunded, sameItems } from "@/shopify/act";
 import { ShopifyDenied, ShopifyGone } from "@/shopify/calls";
 import type { StoredProposal } from "./actions";
+import { doneByHand } from "./by-hand";
 
 // What a store sent to Shopify is the one chance of its case. Whoever sends, asks
 // or decides something about a case looks here first.
@@ -82,6 +83,36 @@ export async function sentOf(tx: Tx, caseId: string) {
   return found ?? null;
 }
 export type Sent = NonNullable<Awaited<ReturnType<typeof sentOf>>>;
+
+/**
+ * Those of these cases for which money or goods may have gone out: something was
+ * sent, or staff said that it is done. For a list, in one query. What came of it
+ * tells `sentOf`.
+ */
+export async function mayBeOut(tx: Tx, caseIds: string[]) {
+  const made = await tx
+    .select({
+      caseId: proposals.caseId,
+      action: proposals.action,
+      state: executions.state,
+      sentAt: executions.sentAt,
+      answered: decisions.askId,
+    })
+    .from(proposals)
+    .leftJoin(executions, eq(executions.proposalId, proposals.id))
+    .leftJoin(decisions, eq(decisions.proposalId, proposals.id))
+    .where(inArray(proposals.caseId, caseIds));
+  return new Set(
+    made
+      .filter(
+        (p) =>
+          p.sentAt ||
+          p.state === "done" ||
+          (p.answered && doneByHand(p.action)),
+      )
+      .map((p) => p.caseId),
+  );
+}
 
 /** Whether nobody has said yet what became of it. */
 export const unsettled = (
