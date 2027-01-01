@@ -666,6 +666,10 @@ describe("what is no call", () => {
         { token },
       ),
       "old unknown": await send({ ...list, method: "zebra" }, { token }),
+      "old beginning": await send(
+        { ...list, method: "initialize", params: { zebra: "zebra" } },
+        { token },
+      ),
       "no rpc": await send({ zebra: "zebra" }, { token }),
       "other type": await send(list, {
         token,
@@ -678,7 +682,7 @@ describe("what is no call", () => {
       expect(res.headers.get("cache-control"), what).toBe("private, no-store");
       const text = await res.text();
       expect(text, what).toContain('"error"');
-      expect(text, what).not.toContain("zebra");
+      expect(text, what).not.toMatch(/zebra|constructor/);
     }
     expect(said()).not.toContain("zebra");
   });
