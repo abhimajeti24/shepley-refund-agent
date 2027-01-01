@@ -12,9 +12,9 @@ import { authDb } from "@/db/client";
 import { takePlaces } from "@/lib/counted";
 import { dropData } from "@/lib/log";
 import { REVIEW } from "@/review/plugin";
+import { mcpLimits } from "./facts";
 
 const MINUTE = 60_000;
-const MOST_CALLS = 60;
 
 /** An answer without a result. The sentence is ours and never quotes the request. */
 export const refuse = (
@@ -130,11 +130,15 @@ export async function memberOfToken(
     return refuse(403, "You are in no workspace. Open one in Shepley first.");
 
   const now = new Date();
-  const place = { key: `mcp:${userId}`, most: MOST_CALLS };
+  const place = { key: `mcp:${userId}`, most: mcpLimits.callsPerMinute };
   if (!(await takePlaces([place], MINUTE, now)))
-    return refuse(429, "Too many calls. Shepley answers 60 a minute.", {
-      "Retry-After": String(Math.ceil((MINUTE - (+now % MINUTE)) / 1000)),
-    });
+    return refuse(
+      429,
+      `Too many calls. Shepley answers ${mcpLimits.callsPerMinute} a minute.`,
+      {
+        "Retry-After": String(Math.ceil((MINUTE - (+now % MINUTE)) / 1000)),
+      },
+    );
 
   const today = now.toISOString().slice(0, 10);
   if (agreed.lastUsedOn !== today)
