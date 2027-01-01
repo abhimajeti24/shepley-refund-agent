@@ -710,7 +710,7 @@ describe("a shop with a store of its own", () => {
   test("what it does in Shopify, and how far that was tried, is said everywhere alike", () => {
     // Asked of Shopify on that day, by hand. Nothing here can check it.
     expect(triedInStore).toBe(
-      "Reading orders was tested on 29 December 2026 against a development store of Shopify, with orders that were marked as paid by hand. A refund or a cancellation was never tried in a real store.",
+      "Reading orders, one refund and one cancellation were tested on 1 January 2027 against a development store of Shopify, with orders that were paid with Shopify's test payment. A real payment was never refunded.",
     );
     for (const path of ["/docs/recorded", "/docs/security"])
       expect(page(path), path).toContain(triedInStore);

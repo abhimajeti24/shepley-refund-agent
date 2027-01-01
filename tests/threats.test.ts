@@ -202,7 +202,7 @@ describe("docs/THREAT-MODEL.md on a connected store", () => {
       "for up to a minute",
       "Whoever has both the database and the server's key",
       `the ${copiedOrders} newest orders of the last ${shownDays} days`,
-      "A refund or a cancellation was never tried in a real store.",
+      "A real payment was never refunded.",
       "Where it is not clear which order that is, nothing is compared",
       "what was sent before that is looked up and not sent again",
       "can refund or cancel orders in that store itself",

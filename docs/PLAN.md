@@ -926,7 +926,7 @@ The roadmap above ends with Phase 6. 7a is new. It makes the site ready for a ch
 | 5b: a ticket with a valid key is taken while the plan has room | In a store it is taken only once an admin has connected the store, confirmed the policy and, in rupees, set the limits. Once Shepley knows that Shopify has ended the access, it takes none until the store is connected again | The words of such a ticket would be deleted soon, and nobody would be told |
 | Not in this plan: work that nobody's visit starts | A run once a day does the deletions, starts cases whose run never started, and asks each store whether it is still connected | A shop that has left opens no page |
 
-**State, 1 January 2027.** 7b is released, and no shop has been invited yet. It has been tested against a stand-in for Shopify on the same computer, and not with a real store. A person does that with `pnpm test:shopify`. It made no model call, and the crew is still `crew-c544bbcd`.
+**State, 1 January 2027.** 7b is released, and no shop has been invited yet. It was tested against a stand-in for Shopify on the same computer, and the released site was connected to a development store the same day. `pnpm test:shopify` asks such a store by hand. It made no model call, and the crew is still `crew-c544bbcd`.
 
 ### Changes made in Phase 7c
 
@@ -943,7 +943,7 @@ The roadmap above ends with Phase 6. 7a is new. It makes the site ready for a ch
 | Not in this plan: what the gate would have done | An admin reads on the store's card how many cases Shepley would have done alone, and in how many a person decided otherwise | A shop has to see that before it may ever let something go out alone |
 | 7a: the footer says that no real money moves | It says that payments for the plans are a test | A refund in a connected store is real money |
 
-**State, 31 December 2026.** 7c is built, and it is not online yet. No shop has been invited. Reading orders was tested on 29 December 2026 against a development store of Shopify, with orders that were marked as paid by hand. A refund or a cancellation was never tried in a real store. Everything else was tested against a stand-in for Shopify on the same computer. It made no model call, and the crew is still `crew-c544bbcd`.
+**State, 1 January 2027.** 7c is built, and it is not online yet. No shop has been invited. Reading orders, one refund and one cancellation were tested on 1 January 2027 against a development store of Shopify, with orders that were paid with Shopify's test payment. A real payment was never refunded. Everything else was tested against a stand-in for Shopify on the same computer. It made no model call, and the crew is still `crew-c544bbcd`.
 
 ### README at launch
 

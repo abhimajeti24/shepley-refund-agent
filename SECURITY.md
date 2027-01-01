@@ -188,7 +188,7 @@ Not covered: the download needs no recent sign-in, so an admin's stolen session 
 
 ## A connected store
 
-A shop can be invited to connect its Shopify store. None has been invited yet. Reading orders was tested on 29 December 2026 against a development store of Shopify, with orders that were marked as paid by hand. A refund or a cancellation was never tried in a real store. What could go wrong there, what stops it and what is left open is in the [threat model](docs/THREAT-MODEL.md).
+A shop can be invited to connect its Shopify store. None has been invited yet. Reading orders, one refund and one cancellation were tested on 1 January 2027 against a development store of Shopify, with orders that were paid with Shopify's test payment. A real payment was never refunded. What could go wrong there, what stops it and what is left open is in the [threat model](docs/THREAT-MODEL.md).
 
 | What holds | Where it is checked |
 |---|---|
