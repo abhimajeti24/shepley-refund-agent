@@ -26,6 +26,7 @@ import { DELETE, GET, OPTIONS, PATCH, POST, PUT } from "@/app/mcp/route";
 import { requireMember } from "@/auth/guard";
 import { auth } from "@/auth/server";
 import { env } from "@/lib/env";
+import { answerCall } from "@/mcp/server";
 import { tools } from "@/mcp/tools";
 import { REVIEW } from "@/review/plugin";
 import { newestBook } from "@/shop/book";
@@ -44,6 +45,7 @@ import { createWorkspace, newEmail, person, signIn } from "./helpers/auth";
 import { bareWorkspace, owner, storeIn } from "./helpers/db";
 
 vi.mock("@/shop/book", { spy: true });
+vi.mock("@/mcp/server", { spy: true });
 
 // No test asks the internet: the document of an app comes from here.
 const net = vi.hoisted(() => ({ documents: new Map<string, unknown>() }));
@@ -1010,6 +1012,50 @@ describe("when something breaks", () => {
       expect.stringMatching(/^mcp: get_policy, \d+ ms, failed$/),
     ]);
     expect(logs[3].mock.calls.flat()).toEqual(["mcp get_policy: at …"]);
+  });
+
+  /** Has the library answer the next call with this, as a stream or as JSON. */
+  const answersWith = (body: string, type: string, status = 200) =>
+    vi
+      .mocked(answerCall)
+      .mockResolvedValueOnce(
+        new Response(body, { status, headers: { "content-type": type } }),
+      );
+
+  test("an older app that hangs up after the first sign of life is no fault", async () => {
+    const { token } = await someone();
+    answersWith(": keepalive\n\n", "text/event-stream");
+    const res = await policy(token);
+    expect([res.status, await res.text()]).toEqual([200, ": keepalive\n\n"]);
+    expect(logs[3]).not.toHaveBeenCalled();
+  });
+
+  test("a refusal behind another message of the stream is said in our words", async () => {
+    const { token } = await someone();
+    const message = (m: object) =>
+      `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", ...m })}\n\n`;
+    answersWith(
+      message({ method: "notifications/progress", params: {} }) +
+        message({ id: 4, error: { code: -32_602, message: "zebra" } }),
+      "text/event-stream",
+    );
+    const text = await (await policy(token)).text();
+    expect(text).not.toContain("zebra");
+    expect(JSON.parse(text)).toMatchObject({ id: 4, error: { code: -32_602 } });
+  });
+
+  test("in the library: no word that the caller was wrong", async () => {
+    const { token } = await someone();
+    answersWith(
+      '{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"zebra"}}',
+      "application/json",
+      500,
+    );
+    const res = await policy(token);
+    expect(res.status).toBe(500);
+    expect(await sentence(res)).toBe(
+      "Shepley could not answer. Try again later.",
+    );
   });
 
   test("before it: 500 and the same silence", async () => {

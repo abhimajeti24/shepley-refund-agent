@@ -31,12 +31,22 @@ async function inOurWords(res: Response, method: unknown) {
   // The app hung up. There is no body, and nobody to read one.
   if (res.status === 499) return res;
   const text = await res.text();
-  // Older apps get their one message as a stream. Split at "\n" alone: a pattern
-  // would also end a line at letters that JSON leaves as they are.
-  const data = text.split("\n").find((line) => line.startsWith("data: {"));
-  const message = data?.slice("data: ".length) ?? text;
-  const { error, id } = message ? JSON.parse(message) : {};
-  if (res.ok && !error) return new Response(text || null, res);
+  // Older apps get their answer in a stream, maybe after other messages. Split at
+  // "\n" alone: a pattern would also end a line at letters that JSON leaves as they
+  // are. One that hung up got no message at all.
+  const stream = res.headers.get("content-type")?.startsWith("text/event-");
+  const messages = stream
+    ? text
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice("data:".length))
+    : [text];
+  const refused = messages
+    .filter((message) => message.trim())
+    .map((message) => JSON.parse(message))
+    .find((message) => message.error);
+  if (res.ok && !refused) return new Response(text || null, res);
+  const { error, id } = refused ?? {};
   const code = error?.code ?? -32_600;
   const supported = error?.data?.supported;
   return Response.json(
@@ -44,7 +54,8 @@ async function inOurWords(res: Response, method: unknown) {
       jsonrpc: "2.0",
       error: {
         code,
-        message: because(method, code),
+        // Its own fault, and not the caller's.
+        message: res.status === 500 ? BROKEN : because(method, code),
         ...(supported && { data: { supported, requested: "another" } }),
       },
       id: id ?? null,
