@@ -351,9 +351,9 @@ export default function Privacy() {
         </p>
         <p>
           What an app publishes about itself is kept from the moment you open
-          the page to connect it, also if you do not go on. Once nobody has the
-          app connected, a daily run deletes it, a day or more after it was last
-          read.
+          the page to connect it, also if you do not go on. A daily run deletes
+          it once nobody has the app connected and it has been stored for more
+          than a day.
         </p>
         <p>
           <Link href="/docs/mcp" prefetch={false} className={link}>

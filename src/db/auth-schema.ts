@@ -323,7 +323,7 @@ export const oauthClient = auth.table("oauth_client", {
   /** Always null: no person registers an app here. */
   userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
   createdAt: at("created_at"),
-  /** When its document was last read, so also when it was last used. */
+  /** When its document was last read. */
   updatedAt: at("updated_at"),
   name: text("name"),
   uri: text("uri"),

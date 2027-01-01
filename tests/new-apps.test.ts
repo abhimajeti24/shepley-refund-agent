@@ -172,6 +172,27 @@ describe("from one address", () => {
   }, 30_000);
 });
 
+// The daily run deletes by it.
+test("a document that is read again leaves the time at which the app was stored", async () => {
+  const one = app(undefined, { "cache-control": "no-store" });
+  expect(await from(newAddress(), one)).toBe("in");
+  const times = async () =>
+    (
+      await owner.query(
+        "select created_at stored, updated_at read from auth.oauth_client where client_id = $1",
+        [one.client],
+      )
+    ).rows[0];
+  const first = await times();
+  const later = Date.now() + 2 * DAY;
+  vi.useFakeTimers({ toFake: ["Date"], now: later });
+  expect(await from(newAddress(), one)).toBe("in");
+  expect(net.asked).toEqual([one.client, one.client]);
+  const { stored, read } = await times();
+  expect(stored).toEqual(first.stored);
+  expect(+read).toBeGreaterThan(later - 2_000);
+});
+
 // On a day of its own, as all tests share the count of the site.
 describe("for the whole site", () => {
   test("five hundred a day, then a line in the log, and those that are known go on", async () => {

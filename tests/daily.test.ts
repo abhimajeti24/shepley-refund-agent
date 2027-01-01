@@ -854,12 +854,13 @@ describe("a store that lost its access", () => {
 
 describe("what AI apps leave behind", () => {
   const MCP = `${new URL(env.BETTER_AUTH_URL).origin}/mcp`;
-  const anApp = async (id: string, at: Date) =>
+  const anApp = async (id: string, stored: Date, read = stored) =>
     put(owner, "auth.oauth_client", {
       id,
       client_id: id,
       redirect_uris: "{https://app.example.com/back}",
-      updated_at: at,
+      created_at: stored,
+      updated_at: read,
     });
   const agreed = async (app: string, resource = MCP) => {
     const { userId } = await person(await bareWorkspace(), "viewer");
@@ -931,13 +932,20 @@ describe("what AI apps leave behind", () => {
     expect(await ids("oauth_client")).toEqual(["app"]);
   });
 
-  test("an app that nobody agreed to goes a day after it was last there", async () => {
-    await anApp("asked now", hoursAgo(23));
-    await anApp("asked once", hoursAgo(25));
+  // Or whoever names theirs again each day would keep them all.
+  test("an app that nobody agreed to goes a day after it was stored, however often it is named", async () => {
+    await anApp("new", hoursAgo(23));
+    await anApp("named once", hoursAgo(25));
+    await anApp("named again", hoursAgo(25), hoursAgo(0));
     await anApp("agreed", hoursAgo(25));
-    await agreed("agreed");
+    await anApp("agreed and named again", hoursAgo(25), hoursAgo(0));
+    for (const app of ["agreed", "agreed and named again"]) await agreed(app);
     expect(await aDay()).toEqual(nothing);
-    expect(await ids("oauth_client")).toEqual(["agreed", "asked now"]);
+    expect(await ids("oauth_client")).toEqual([
+      "agreed",
+      "agreed and named again",
+      "new",
+    ]);
   });
 
   test("the site has another address: what was agreed for the old one ends", async () => {

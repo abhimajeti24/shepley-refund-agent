@@ -516,7 +516,7 @@ describe("the Privacy page", () => {
       // tests/connected.test.ts and tests/mcp-auth.test.ts.
       "This is kept until you press Disconnect on the Account page, or your account or the workspace is deleted. Signing out does not end it.",
       // src/connect/clear.ts, tests/daily.test.ts.
-      "What an app publishes about itself is kept from the moment you open the page to connect it, also if you do not go on. Once nobody has the app connected, a daily run deletes it, a day or more after it was last read.",
+      "What an app publishes about itself is kept from the moment you open the page to connect it, also if you do not go on. A daily run deletes it once nobody has the app connected and it has been stored for more than a day.",
       // In the part about a store.
       "Whoever works there can also let an AI app of their own read the workspace. It gets no name, no address and no message of a customer, but it does get the numbers of orders and what was done for them.",
       "An account holds your email address, the passkeys you add, the AI apps you connect, and your workspace with what you do in it.",

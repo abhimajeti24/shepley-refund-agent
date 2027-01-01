@@ -9,9 +9,9 @@ export const NO_ROOM = "no_room_today";
 
 /**
  * Takes a place for an app that has no row yet, before its document is asked for.
- * Anybody can name one, signed in or not, and each leaves a row for a day at least. So one
- * address brings so many in a day, and the site takes so many in all. The days
- * are those of UTC.
+ * Anybody can name one, signed in or not, and each leaves a row for a day or two.
+ * So one address brings so many in a day, and the site takes so many in all. The
+ * days are those of UTC.
  *
  * The place stays taken when the document turns out to be none. Or somebody could
  * have us ask for such documents all day, and wait five seconds for each.

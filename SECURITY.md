@@ -148,7 +148,7 @@ Somebody with a workspace can let an AI app of their own read it. The app calls 
 
 These tables have no row-level security either. In its place every query that lists or ends connections names the person.
 
-Not covered: what an app has read is with the company behind it, and a deletion here does not reach it. In a sample shop an app reads what customers wrote, and its model can follow that. Here it can then still decide nothing, but what else the app can do is outside Shepley. Whoever takes over a session can connect an app for 24 hours after its sign-in, and the app goes on after the session has ended, until the person disconnects it. Nobody gets a mail when an app is connected, and an admin does not see which apps others connected. A stranger with many internet addresses can use up the 500 new apps of a day. Then an app that is new here cannot be connected until midnight UTC, and a line in the log says so. What they brought is kept for as long as they name it again each day, so that can add up.
+Not covered: what an app has read is with the company behind it, and a deletion here does not reach it. In a sample shop an app reads what customers wrote, and its model can follow that. Here it can then still decide nothing, but what else the app can do is outside Shepley. Whoever takes over a session can connect an app for 24 hours after its sign-in, and the app goes on after the session has ended, until the person disconnects it. Nobody gets a mail when an app is connected, and an admin does not see which apps others connected. A stranger with many internet addresses can use up the 500 new apps of a day. Then an app that is new here cannot be connected until midnight UTC, and a line in the log says so.
 
 ## Mails about cases
 
