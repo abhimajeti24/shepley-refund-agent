@@ -109,7 +109,8 @@ test("signed out, somebody signs in by the mail's link in another tab, and conne
   await expect(heading(tab, "Connect Some App to Shepley")).toBeVisible();
   const main = tab.getByRole("main");
   await expect(main).toContainText(`Some App, from ${app.host}`);
-  await expect(main).toContainText(`its whole address: ${app.client}`);
+  await expect(main).toContainText("so check its whole address:");
+  await expect(main.getByText(app.client, { exact: true })).toBeVisible();
   await expect(main).toContainText("Tarn & Field");
   await expect(main).toContainText(`Signed in as ${email}`);
   await inspect(tab, "the page of agreement");
