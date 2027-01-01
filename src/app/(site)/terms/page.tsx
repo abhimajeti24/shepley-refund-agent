@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 };
 
 /** Change it with the text. */
-const changed = "28 December 2026";
+const changed = "1 January 2027";
 
 // What is promised here is for the site's owner to decide. Change none of it alone.
 export default function Terms() {

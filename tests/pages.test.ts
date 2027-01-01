@@ -147,7 +147,7 @@ test("Terms and Refunds say what deleting the workspace does to Team", () => {
 test("Terms and Refunds say who offers the plan, and when they last changed", () => {
   expect(terms).toContain(contact.name);
   for (const page of [terms, refunds])
-    expect(page).toMatch(/Last changed on 28 December 2026\.$/);
+    expect(page).toMatch(/Last changed on 1 January 2027\.$/);
 });
 
 test("Contact shows all four details", () => {
