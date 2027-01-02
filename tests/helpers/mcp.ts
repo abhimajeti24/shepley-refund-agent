@@ -10,7 +10,7 @@ import { bareWorkspace, owner } from "./db";
 
 // A connected AI app that calls /mcp.
 
-export const ISSUER = `${env.BETTER_AUTH_URL}/api/auth`;
+const ISSUER = `${env.BETTER_AUTH_URL}/api/auth`;
 const SITE = new URL(MCP);
 /** The version that apps of today speak. */
 export const NEW = "2026-07-28";

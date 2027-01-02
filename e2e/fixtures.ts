@@ -108,7 +108,7 @@ export async function withAsks(page: Page, count = 1) {
   return email;
 }
 
-export type Turn = {
+type Turn = {
   model: ModelId;
   usage: Anthropic.Usage;
   content: { type: string; text?: string }[];

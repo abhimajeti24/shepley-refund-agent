@@ -12,7 +12,7 @@ type Answer =
   | number
   | "lost"
   | { status: number; body: string };
-export type Reply = Answer | (() => Answer | Promise<Answer>);
+type Reply = Answer | (() => Answer | Promise<Answer>);
 
 /**
  * Payments as they are set up. Nobody listens at the address: what the tests

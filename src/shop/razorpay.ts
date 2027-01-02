@@ -76,7 +76,7 @@ export function razorpayProvider(
           method: "POST",
           idempotency: key,
           // Exactly these fields, so a retry sends the same bytes.
-          // ponytail: one currency on test fixtures; currencies arrive with real shops in Phase 5
+          // ponytail: one currency, that of the test fixtures; a real shop would need its own
           body: JSON.stringify({
             amount: p.amountCents,
             notes: { execution_id: key, case_id: p.caseId },
