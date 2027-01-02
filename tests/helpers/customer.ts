@@ -256,12 +256,14 @@ export async function caseOf(
 
 /**
  * Every column of every table that holds one of these, whatever its type and
- * its table. A column added later is searched like the others.
+ * its table. A column added later is searched like the others. Each text is put
+ * in small letters once, by the plain rules: `ilike` does it for every pattern
+ * and by the rules of a language, which takes seconds in a full database.
  */
 export async function placesOf(db: Db, who: Someone): Promise<string[]> {
   const { rows: columns } = await db.query<{ place: string; query: string }>(
     `select format('%I.%I', table_name, column_name) place,
-       format('select %L place from %I.%I where %I::text ilike any ($1)',
+       format('select %L place from %I.%I where lower(%I::text collate "C") like any ($1)',
          format('%I.%I', table_name, column_name), table_schema, table_name, column_name) query
      from information_schema.columns
      join information_schema.tables using (table_schema, table_name)
@@ -270,7 +272,7 @@ export async function placesOf(db: Db, who: Someone): Promise<string[]> {
   );
   const { rows } = await db.query<{ place: string }>(
     columns.map((c) => c.query).join(" union "),
-    [Object.values(who).map((text) => `%${text}%`)],
+    [Object.values(who).map((text) => `%${text.toLowerCase()}%`)],
   );
   return rows.map((r) => r.place).sort();
 }

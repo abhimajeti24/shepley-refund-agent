@@ -189,38 +189,46 @@ describe.each([
     expect(await rowsIn(db, ws)).toEqual(after);
   });
 
-  test.each<[string, Date, Parameters<typeof workspaceWith>[1], boolean]>([
-    ["90 days ago, but for a minute", daysAgo(90 - MINUTE), {}, false],
-    ["90 days and a minute ago", daysAgo(90 + MINUTE), {}, true],
-    ["a year ago in a sample shop", daysAgo(365), null, false],
+  // Days, and no dates: these rows are made when the file is read, and the tests
+  // before them can take longer than the minute.
+  test.each<
+    [string, number, { removed_at?: number; lost_at?: number } | null, boolean]
+  >([
+    ["90 days ago, but for a minute", 90 - MINUTE, {}, false],
+    ["90 days and a minute ago", 90 + MINUTE, {}, true],
+    ["a year ago in a sample shop", 365, null, false],
     [
       "now, of a store removed 48 hours ago, but for a minute",
-      new Date(),
-      { removed_at: daysAgo(2 - MINUTE) },
+      0,
+      { removed_at: 2 - MINUTE },
       false,
     ],
     [
       "now, of a store removed 48 hours and a minute ago",
-      new Date(),
-      { removed_at: daysAgo(2 + MINUTE) },
+      0,
+      { removed_at: 2 + MINUTE },
       true,
     ],
     [
       "now, of a store lost 30 days ago, but for a minute",
-      new Date(),
-      { lost_at: daysAgo(30 - MINUTE) },
+      0,
+      { lost_at: 30 - MINUTE },
       false,
     ],
     [
       "now, of a store lost 30 days and a minute ago",
-      new Date(),
-      { lost_at: daysAgo(30 + MINUTE) },
+      0,
+      { lost_at: 30 + MINUTE },
       true,
     ],
-  ])("a case closed %s", async (_, at, store, may) => {
+  ])("a case closed %s", async (_, days, store, may) => {
     const who = someone();
-    const ws = await workspaceWith(db, store);
-    await caseOf(db, ws, who, { at });
+    const since = Object.entries(store ?? {}).map(([at, n]) => [
+      at,
+      daysAgo(n),
+    ]);
+    const ws = await workspaceWith(db, store && Object.fromEntries(since));
+    await caseOf(db, ws, who, { at: daysAgo(days) });
     const before = await rowsIn(db, ws);
     expect(await blankAt(url, ws, "case1")).toBe(may);
     if (may) expect(await placesOf(db, who)).toEqual([]);
