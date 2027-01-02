@@ -305,7 +305,7 @@ function Case({
 }) {
   return (
     <div
-      className={`-mx-4 mt-6 grid border-y border-line bg-paper sm:mx-0 sm:mt-8 sm:overflow-clip sm:rounded-sm sm:border-x md:grid-rows-[auto_1fr] ${columns}`}
+      className={`-mx-4 mt-6 grid border-y border-line bg-paper sm:mx-0 sm:mt-8 sm:overflow-clip sm:rounded-md sm:border-x md:grid-rows-[auto_1fr] ${columns}`}
     >
       <div className={inset}>
         <p className="font-semibold">New ticket, from {told.customer}</p>

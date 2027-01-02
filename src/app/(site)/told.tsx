@@ -9,7 +9,7 @@ export const link =
   "inline-flex min-h-11 items-center text-carbon underline underline-offset-4 hover:no-underline";
 /** A panel that is as wide as the window on a phone. */
 export const panel =
-  "-mx-4 border-y border-line bg-paper sm:mx-0 sm:rounded-sm sm:border-x";
+  "-mx-4 border-y border-line bg-paper sm:mx-0 sm:rounded-md sm:border-x";
 
 export const longDay = (iso: string) =>
   new Intl.DateTimeFormat("en-GB", {

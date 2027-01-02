@@ -85,7 +85,7 @@ export function DocsPage({
 }
 
 const box =
-  "-mx-4 border-y border-line bg-paper sm:mx-0 sm:rounded-sm sm:border-x";
+  "-mx-4 border-y border-line bg-paper sm:mx-0 sm:rounded-md sm:border-x";
 
 /** Too wide for the window, it scrolls inside itself, with the arrow keys too. */
 export const Code = ({
@@ -174,7 +174,7 @@ export const Numbers = ({
   head: readonly [name: string, first: string, second: string];
   rows: [name: string, first: string, second: string, note?: string][];
 }) => (
-  <div className="-mx-4 max-w-prose border-y border-line bg-paper sm:mx-0 sm:rounded-sm sm:border-x">
+  <div className="-mx-4 max-w-prose border-y border-line bg-paper sm:mx-0 sm:rounded-md sm:border-x">
     <table className="w-full text-left">
       <thead>
         <tr className="border-b border-line text-sm">

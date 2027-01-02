@@ -5,7 +5,6 @@ import { modelOn, paymentsAre } from "@/lib/env";
 import { rupees } from "@/lib/format";
 import { product } from "@/lib/product";
 import { aiLimit, whoGetsAi } from "@/site/docs";
-import { Numbers } from "../docs/parts";
 import { link, Part } from "../part";
 
 export const metadata: Metadata = {
@@ -24,16 +23,23 @@ export default function Pricing() {
         A shop can be invited to connect its Shopify store. Any other workspace
         comes with a sample shop.
       </p>
-      <Numbers
-        head={["Plan", "Price a month", "Cases a month"]}
-        rows={Object.values(plans).map(({ name, paise, cases }) => [
-          name,
-          paise ? rupees(paise) : "Free",
-          String(cases),
-        ])}
-      />
+      <ul className="grid gap-4 sm:grid-cols-2">
+        {Object.values(plans).map(({ name, paise, cases }) => (
+          <li
+            key={name}
+            className="rounded-md border border-line bg-paper px-5 py-5"
+          >
+            <h2 className="font-semibold">{name}</h2>
+            <p className="mt-2 text-4xl font-semibold tracking-tight">
+              {paise ? rupees(paise) : "Free"}
+            </p>
+            <p className="mt-3">{cases} cases a month</p>
+          </li>
+        ))}
+      </ul>
       <p className="mt-3">
-        The price is the whole amount. No tax is added to it.
+        The price is for a month, and it is the whole amount. No tax is added to
+        it.
       </p>
       {paymentsAre() === "live" && (
         <p className="mt-3">

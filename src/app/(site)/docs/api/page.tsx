@@ -46,7 +46,7 @@ export default function Api() {
             to your customer. Call it from your server, never from a web page: a
             key in a page is a key for everyone.
           </p>
-          <p className="rounded-sm border border-slate bg-paper px-4 py-3">
+          <p className="rounded-sm border border-edge bg-paper px-4 py-3">
             {modelOn()
               ? `${whoGetsAi} Any other goes straight to a person, and says so.`
               : "On this site no model is connected. A ticket you send goes straight to a person, and says so."}

@@ -407,7 +407,7 @@ const Table = ({ head, body }: { head: string[]; body: string[][] }) => (
     aria-label={head[0]}
     // biome-ignore lint/a11y/noNoninteractiveTabindex: without it a keyboard cannot scroll the table
     tabIndex={0}
-    className="-mx-4 overflow-x-auto border-y border-line bg-paper sm:mx-0 sm:rounded-sm sm:border-x"
+    className="-mx-4 overflow-x-auto border-y border-line bg-paper sm:mx-0 sm:rounded-md sm:border-x"
   >
     <table className="w-full text-sm">
       <thead>
