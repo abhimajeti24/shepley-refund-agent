@@ -154,7 +154,7 @@ for (const { href, title } of docsPages)
     ).toBeInViewport();
   });
 
-test("on a phone the header stays in its rows, and code scrolls in its own box", async ({
+test("on a phone the header is one row with a menu, and code scrolls in its own box", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 375, height: 700 });
@@ -182,27 +182,39 @@ test("on a phone the header stays in its rows, and code scrolls in its own box",
       true,
     );
 
-  const oneRow = async () => {
-    const tops = await page
-      .getByRole("banner")
-      .getByRole("navigation", { name: "Site" })
-      .getByRole("link")
-      .evaluateAll((all) => all.map((a) => a.getBoundingClientRect().top));
-    expect(tops).toHaveLength(4);
-    expect(new Set(tops).size).toBe(1);
-  };
+  // One row, and the links are behind a button.
+  const banner = page.getByRole("banner");
   const height = () =>
-    page
-      .getByRole("banner")
-      .evaluate((el) => el.getBoundingClientRect().height);
-  await oneRow();
+    banner.evaluate((el) => el.getBoundingClientRect().height);
   const before = await height();
+  expect(before).toBeLessThan(70);
+  const links = banner
+    .getByRole("navigation", { name: "Site" })
+    .getByRole("link");
+  await expect(links).toHaveCount(0);
+  const menu = banner.getByRole("button", { name: "Menu" });
+  await menu.click();
+  await expect(links).toHaveText(["Results", "Docs", "Security", "GitHub"]);
+  await expect(
+    banner.getByRole("button", { name: "Open a guest shop" }),
+  ).toBeInViewport({ ratio: 1 });
+  expect(await height()).toBe(before);
+  await inspect(page, "the menu on a phone");
+  // By keyboard too, and a page that it leads to has it closed.
+  await page.keyboard.press("Escape");
+  await expect(links).toHaveCount(0);
+  await expect(menu).toBeFocused();
+  await page.keyboard.press("Enter");
+  await links.filter({ hasText: "Security" }).click();
+  await expect(page).toHaveURL("/docs/security");
+  await expect(links).toHaveCount(0);
+
   await guestShop(page);
   await page.goto("/docs");
+  await menu.click();
   await expect(
-    page.getByRole("banner").getByRole("link", { name: "Open Shepley" }),
+    banner.getByRole("link", { name: "Open Shepley" }),
   ).toBeVisible();
-  await oneRow();
   expect(await height()).toBe(before);
 });
 

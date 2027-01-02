@@ -53,6 +53,7 @@ import {
   attacks,
   attackTable,
   crew,
+  endings,
   fooled,
   headline,
   memory,
@@ -1351,6 +1352,11 @@ describe("the front page", () => {
       "20 made-up cases, 4 times each, on 23 December 2026.",
     ])
       expect(shown).toContain(said);
+    // The picture above them has a mark for each run, and red for each of the wrong.
+    expect(endings).toHaveLength(80);
+    expect(new Set(endings.map((e) => e.run)).size).toBe(80);
+    expect(wrong.match(/<span class="[^"]*bg-edge/g)).toHaveLength(78);
+    expect(wrong.match(/<span class="[^"]*bg-red/g)).toHaveLength(2);
     expect(wrong).toContain('href="/results#wrong"');
     expect(results).toContain('id="wrong"');
   });

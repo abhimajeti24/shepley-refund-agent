@@ -17,11 +17,17 @@ export const Picture = ({
     width={width}
     height={height}
     loading={lazy ? "lazy" : undefined}
+    // What a page opens with is its words.
+    fetchPriority={lazy ? undefined : "low"}
     decoding="async"
   />
 );
 
-/** Decoration beside words that already say it. Never beside money, an error or a log. */
+/**
+ * Decoration beside words that already say it. Never in a card with money
+ * buttons, an error or a log. Asking, done and working stand on the lower edge
+ * of their picture, so they can sit on the edge of something.
+ */
 export const Moss = ({
   pose,
   size,
@@ -29,6 +35,11 @@ export const Moss = ({
   pose: "resting" | "working" | "asking" | "done" | "stuck";
   size: number;
 }) => (
-  // Where no page is, there is nothing else to load first.
-  <Picture name={pose} width={size} height={size} lazy={pose !== "stuck"} />
+  // These two are on the first screen.
+  <Picture
+    name={pose}
+    width={size}
+    height={size}
+    lazy={pose !== "stuck" && pose !== "asking"}
+  />
 );

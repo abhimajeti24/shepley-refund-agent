@@ -33,11 +33,12 @@ export function proxy(request: NextRequest) {
 
 // Durable runs talk to themselves under /.well-known/workflow/: no session there.
 // A picture runs nothing, and the front page can ask for 60 of Moss. Only the
-// files themselves: anything else under /moss/ is a page, and needs the policy.
+// files themselves, and the screens of the app beside them: anything else under
+// /moss/ is a page, and needs the policy.
 // Tickets: with a proxy in front, Next.js takes in up to 10 MB of a body before
 // the route has seen the key. The same for what Razorpay, Shopify and AI apps send.
 // Exactly those addresses, for the same reason.
 export const config = {
   matcher:
-    "/((?!_next/static|_next/image|.well-known/workflow/|moss/[^/]+\\.webp$|api/v1/tickets$|api/billing/razorpay$|api/shopify/webhooks$|mcp$).*)",
+    "/((?!_next/static|_next/image|.well-known/workflow/|(?:moss|screens)/[^/]+\\.webp$|api/v1/tickets$|api/billing/razorpay$|api/shopify/webhooks$|mcp$).*)",
 };

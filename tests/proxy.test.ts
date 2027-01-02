@@ -48,7 +48,7 @@ test("every request gets a new nonce, and the page is told which", () => {
   );
 });
 
-test("only the pictures of Moss and the ways in for tickets, for Razorpay, for Shopify and for AI apps go without the policy, and only the pictures keep for a day", async () => {
+test("only the pictures of Moss and of the app and the ways in for tickets, for Razorpay, for Shopify and for AI apps go without the policy, and only the pictures keep for a day", async () => {
   const passes = (url: string) => goesThrough({ config, nextConfig, url });
   const keeps = async (path: string) => {
     const url = `http://localhost${path}`;
@@ -67,6 +67,9 @@ test("only the pictures of Moss and the ways in for tickets, for Razorpay, for S
     "/moss/nopewebp",
     "/moss/a/b.webp",
     "/a/moss/b.webp",
+    "/screens",
+    "/screens/nope",
+    "/screens/a/b.webp",
     // Nothing else under it: an unknown address there is a page.
     "/api/v1/ticketsx",
     "/api/v1/tickets/nope",
@@ -99,7 +102,11 @@ test("only the pictures of Moss and the ways in for tickets, for Razorpay, for S
   expect(passes("/api/shopify/webhooks")).toBe(false);
   expect(passes("/mcp")).toBe(false);
   expect(await keeps("/api/v1/tickets")).toBe("private, no-store");
-  for (const file of ["/moss/gather-00.webp", "/moss/stuck.webp"]) {
+  for (const file of [
+    "/moss/gather-00.webp",
+    "/moss/stuck.webp",
+    "/screens/home-light.webp",
+  ]) {
     expect(passes(file), file).toBe(false);
     expect(await keeps(file), file).toBe("public, max-age=86400");
   }
@@ -117,7 +124,7 @@ test("the looser rules Next.js needs are for development only", () => {
   expect(dev["style-src"]).toBe("'self' 'unsafe-inline'");
 });
 
-test("fixed headers go on every response, and pictures of Moss keep for a day", async () => {
+test("fixed headers go on every response, and the pictures keep for a day", async () => {
   expect(await nextConfig.headers?.()).toEqual([
     {
       source: "/:path*",
@@ -135,7 +142,7 @@ test("fixed headers go on every response, and pictures of Moss keep for a day", 
       ],
     },
     {
-      source: "/moss/:file([^/]+\\.webp)",
+      source: "/:folder(moss|screens)/:file([^/]+\\.webp)",
       headers: [{ key: "Cache-Control", value: "public, max-age=86400" }],
     },
     // Also on what Next.js answers there by itself, such as a 405.

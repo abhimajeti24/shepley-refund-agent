@@ -32,10 +32,10 @@ export const nextConfig: NextConfig = {
         },
       ],
     },
-    // The pictures of Moss. Their names carry no hash, so a changed one shows
-    // after a day.
+    // The pictures of Moss and of the app. Their names carry no hash, so a
+    // changed one shows after a day.
     {
-      source: "/moss/:file([^/]+\\.webp)",
+      source: "/:folder(moss|screens)/:file([^/]+\\.webp)",
       headers: [{ key: "Cache-Control", value: "public, max-age=86400" }],
     },
     // The routes say this themselves. Next.js answers a wrong method without.

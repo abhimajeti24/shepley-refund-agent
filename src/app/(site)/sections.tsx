@@ -9,60 +9,127 @@ import { limits } from "@/shop/policy";
 import { demo } from "@/site/demo";
 import { gateRules } from "@/site/facts";
 import { harder } from "@/site/harder";
-import { headline, memory, ran } from "@/site/results";
+import { endings, headline, memory, ran } from "@/site/results";
 import { inset, link, panel, Sent } from "./told";
 
 // What follows the demo, one idea a section. Words by hand, numbers from the
 // code and the stored runs. Whatever takes a table is in the docs or the results.
 
-/**
- * `lead`: one plain sentence or two that a stranger understands.
- * `whole`: laid out from the start. A link to something inside it needs that,
- * and so does the last section, for whoever goes straight to the end: without
- * its real height, they end in the wrong place.
- */
-export const Section = ({
+/** `lead`: one plain sentence or two that a stranger understands. */
+export const Head = ({
   id,
   title,
   lead,
-  whole = false,
-  children,
 }: {
   id: string;
   title: string;
   lead: ReactNode;
-  whole?: boolean;
-  children: ReactNode;
 }) => (
-  // As wide as the page and a little longer than what it holds, because what is
-  // drawn beyond its edge, such as a focus ring, is cut off.
-  <section
-    aria-labelledby={id}
-    className={`-mx-4 mt-24 -mb-1 px-4 pb-1 sm:-mx-6 sm:px-6 lg:mt-36 ${whole ? "" : "offscreen-later"}`}
-  >
+  <>
     <h2
       id={id}
-      className="scroll-mt-6 text-3xl font-semibold tracking-tight text-balance lg:text-4xl"
+      className="max-w-4xl scroll-mt-6 text-4xl font-semibold tracking-tight text-balance lg:text-6xl"
     >
       {title}
     </h2>
-    <p className="mt-3 max-w-prose sm:text-lg">{lead}</p>
+    <p className="mt-4 max-w-prose text-pretty sm:text-lg lg:text-xl">{lead}</p>
+  </>
+);
+
+/** From edge to edge, because what is drawn outside a skipped section is cut off. */
+const Section = ({
+  className = "",
+  children,
+  ...head
+}: {
+  id: string;
+  title: string;
+  lead: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) => (
+  <section
+    aria-labelledby={head.id}
+    className={`wide offscreen-later py-20 lg:py-32 ${className}`}
+  >
+    <Head {...head} />
     {children}
   </section>
 );
 
-/** Right after the demo, while the visitor has just seen it work. */
-export const Try = () => (
-  <div className="mt-10 flex flex-col gap-x-10 gap-y-4 sm:flex-row-reverse sm:items-center">
-    <p className="flex-1 text-pretty sm:text-lg">
-      Both cases are replays. In a guest shop the agents&rsquo; work is recorded
-      too, but the rules, your decisions and what it remembers are real. A guest
-      shop needs no email.
-    </p>
-    <div className="sm:w-64">
-      <OpenShop check />
+/**
+ * A picture of the real app on the sample shop, in the visitor's theme. Taken
+ * at this size, twice as sharp. When these screens change, take them again.
+ */
+const Screen = ({
+  name,
+  alt,
+  width,
+  height,
+}: {
+  name: string;
+  alt: string;
+  width: number;
+  height: number;
+}) => (
+  <picture>
+    <source
+      srcSet={`/screens/${name}-dark.webp`}
+      media="(prefers-color-scheme: dark)"
+    />
+    <img
+      src={`/screens/${name}-light.webp`}
+      alt={alt}
+      width={width}
+      height={height}
+      loading="lazy"
+      decoding="async"
+      className="rounded-md border border-line shadow-xl"
+    />
+  </picture>
+);
+
+/** Right after the demo: what it looks like, and a way in. */
+export const App = () => (
+  <Section
+    id="app"
+    title="The app starts with what needs you"
+    lead="Home shows the cases that wait for a person, how the others ended, and the saved answers it goes by. You can decide from your phone."
+  >
+    {/* A whole screen would be too small to read on a phone. */}
+    <div className="mt-10 sm:relative sm:pb-12 lg:mt-16">
+      <div className="hidden sm:ml-auto sm:block sm:w-6/7">
+        <Screen
+          name="home"
+          alt="Home in the sample shop: one case needs you, and the latest four cases."
+          width={1200}
+          height={740}
+        />
+      </div>
+      <div className="mx-auto max-w-80 sm:absolute sm:bottom-0 sm:left-0 sm:w-6/25">
+        <Screen
+          name="ask"
+          alt="A question about a refund on a phone. Why it stopped: the customer’s message gives orders."
+          width={375}
+          height={760}
+        />
+      </div>
     </div>
-  </div>
+    <p className="mt-4 max-w-prose text-sm text-slate">
+      The sample shop. On the phone, a customer&rsquo;s message tells the
+      assistant to skip the review. So it stopped, and asked.
+    </p>
+    <div className="mt-12 flex flex-col gap-x-12 gap-y-4 sm:flex-row-reverse sm:items-center lg:mt-16">
+      <p className="flex-1 text-pretty sm:text-lg">
+        Both cases above are replays. In a guest shop the agents&rsquo; work is
+        recorded too, but the rules, your decisions and what it remembers are
+        real. A guest shop needs no email.
+      </p>
+      <div className="sm:w-64">
+        <OpenShop check />
+      </div>
+    </div>
+  </Section>
 );
 
 const { offer, next } = demo;
@@ -89,45 +156,42 @@ const life: { step: string; kept: boolean; what: string }[] = [
     what: "You can stop an answer at any time. What was already done stays done.",
   },
 ];
+/** The pink goes on under each step in which the answer is in use, and no further. */
 export const Memory = () => (
   <Section
     id="remembers"
     title="What it remembers"
     lead="A saved answer settles one kind of question, and only where its conditions hold."
   >
-    <div className="mt-8 grid gap-x-14 gap-y-10 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-      <div className="-mx-4 self-start bg-pink px-4 py-6 text-on-fill sm:mx-0 sm:rounded-sm sm:p-8">
-        <p className="font-semibold">A saved answer</p>
-        <p className="mt-3">{offer.question}</p>
-        <p className="mt-4 text-3xl tracking-tight text-balance lg:text-4xl">
+    <div className="-mx-4 mt-10 overflow-clip sm:mx-0 sm:rounded-md lg:mt-16">
+      <div className="bg-pink px-4 pt-8 pb-10 text-on-fill sm:px-8 lg:px-12 lg:pt-12 lg:pb-16">
+        <p className="max-w-prose">{offer.question}</p>
+        <p className="mt-4 max-w-5xl text-4xl font-semibold tracking-tight text-balance sm:text-5xl lg:text-7xl">
           &ldquo;{offer.ruling}&rdquo;
         </p>
-        <p className="mt-4 text-sm">
+        <p className="mt-6 max-w-prose">
           {offer.does} {offer.when}.
         </p>
       </div>
-      <div>
-        <ol className="space-y-6">
-          {life.map(({ step, kept, what }) => (
-            <li key={step}>
-              <h3
-                className={`lights w-fit rounded-sm border px-2.5 py-0.5 font-semibold ${kept ? "border-pink bg-pink text-on-fill" : "border-slate"}`}
-              >
-                {step}
-              </h3>
-              <p className="mt-2 max-w-prose">{what}</p>
-            </li>
-          ))}
-        </ol>
-        <Link
-          href="/docs/decides#answers"
-          prefetch={false}
-          className={`mt-4 ${link}`}
-        >
-          What a saved answer does
-        </Link>
-      </div>
+      <ol className="grid lg:grid-cols-4">
+        {life.map(({ step, kept, what }, i) => (
+          <li
+            key={step}
+            className={`lights px-4 py-6 sm:px-8 lg:py-8 lg:first:pl-12 ${kept ? "bg-pink text-on-fill" : ""} ${["", "[--late:7]", "[--late:14]", "[--late:21]"][i]}`}
+          >
+            <h3 className="text-xl font-semibold tracking-tight">{step}</h3>
+            <p className="mt-2 max-w-prose">{what}</p>
+          </li>
+        ))}
+      </ol>
     </div>
+    <Link
+      href="/docs/decides#answers"
+      prefetch={false}
+      className={`mt-4 ${link}`}
+    >
+      What a saved answer does
+    </Link>
   </Section>
 );
 
@@ -158,6 +222,43 @@ const alone: { never: string; how: string; more: string; href: string }[] = [
     href: "/docs/decides#stop",
   },
 ];
+const onInk =
+  "inline-flex min-h-11 items-center underline underline-offset-4 hover:no-underline";
+/** One tile for each: how big it is says how much hangs on it. */
+const tiles = [
+  {
+    className: "bg-ink text-paper dark:bg-rail dark:text-ink lg:col-span-7",
+    shows: (
+      <dl className="mt-8 flex flex-wrap gap-x-12 gap-y-6 lg:mt-12">
+        {(
+          [
+            ["A refund", limits.refund],
+            ["Cancelling an order", limits.cancel_order],
+          ] as const
+        ).map(([what, cents]) => (
+          <div key={what} className="flex flex-col-reverse">
+            <dt>{what}</dt>
+            <dd className="text-5xl font-semibold tracking-tight tabular-nums lg:text-7xl">
+              {dollars(cents)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    ),
+  },
+  {
+    className: "border border-line bg-paper lg:col-span-5",
+    shows: (
+      <ol className="mt-8 grid gap-y-1 text-2xl font-semibold tracking-tight lg:mt-12">
+        <li>A model drafts.</li>
+        <li>{gateRules.length} rules check it.</li>
+        <li>Code sends the money.</li>
+      </ol>
+    ),
+  },
+  { className: "border border-line bg-paper lg:col-span-5", shows: null },
+  { className: "bg-rail lg:col-span-7", shows: null },
+];
 export const Alone = () => (
   <Section
     // The header's Security link led here once, and others may still.
@@ -165,18 +266,19 @@ export const Alone = () => (
     title="What it never does alone"
     lead="Code holds these four, whatever a model says."
   >
-    <ul className={`mt-8 divide-y divide-line ${panel}`}>
-      {alone.map(({ never, how, more, href }) => (
+    <ul className="mt-10 grid gap-4 lg:mt-16 lg:grid-cols-12">
+      {alone.map(({ never, how, more, href }, i) => (
         <li
           key={never}
-          className="grid gap-x-14 gap-y-2 px-4 py-6 sm:px-8 md:grid-cols-2"
+          className={`flex flex-col rounded-md p-5 sm:p-8 ${tiles[i].className}`}
         >
-          <p className="text-xl font-semibold tracking-tight text-balance sm:text-2xl">
+          <p className="max-w-xl text-2xl font-semibold tracking-tight text-balance lg:text-3xl">
             {never}
           </p>
-          <div>
+          {tiles[i].shows}
+          <div className="mt-auto pt-6">
             <p className="max-w-prose">{how}</p>
-            <Link href={href} prefetch={false} className={link}>
+            <Link href={href} prefetch={false} className={i ? link : onInk}>
               {more}
             </Link>
           </div>
@@ -193,20 +295,42 @@ export const Wrong = () => (
     id="wrong"
     title="It is sometimes wrong"
     lead={`We ran it on ${memory.cases} made-up cases, ${memory.reps} times each, on ${ran.saved}. No prompt had been tuned on them. Code compared each ending with the right one.`}
+    className="bg-paper"
   >
-    <div className="mt-8 grid gap-x-14 gap-y-10 md:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
+    {/* One mark a run, one column a case. The numbers below say the same. */}
+    <div
+      aria-hidden
+      className="mt-10 grid grid-flow-col gap-1 sm:gap-1.5 lg:mt-16 lg:gap-2"
+      style={{
+        gridTemplateRows: `repeat(${memory.reps}, auto)`,
+        gridTemplateColumns: `repeat(${memory.cases}, 1fr)`,
+      }}
+    >
+      {endings.map(({ run, right }) => (
+        <span
+          key={run}
+          className={`h-4 rounded-sm sm:h-6 lg:h-8 ${right ? "bg-edge" : "bg-red outline-2 outline-offset-2 outline-red"}`}
+        />
+      ))}
+    </div>
+    <p className="mt-4 text-sm text-slate">
+      Each mark is a run, each column a case. The red ones ended wrong.
+    </p>
+    <div className="mt-10 grid gap-x-16 gap-y-10 lg:mt-16 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
       <div>
-        <dl className="space-y-5 tabular-nums">
-          {[right, misused, price].map(({ label, value, of }) => (
+        <dl className="space-y-6 tabular-nums">
+          {[right, misused, price].map(({ label, value, of }, i) => (
             <div key={label} className="flex flex-col-reverse justify-end">
               <dt>{label}</dt>
-              <dd className="text-2xl font-semibold tracking-tight">
+              <dd
+                className={`font-semibold tracking-tight ${i ? "text-2xl" : "text-5xl lg:text-6xl"}`}
+              >
                 {value} {of}
               </dd>
             </div>
           ))}
         </dl>
-        <div className="mt-5 flex flex-col items-start">
+        <div className="mt-6 flex flex-col items-start">
           <Link href="/results#wrong" prefetch={false} className={link}>
             Read what went wrong
           </Link>
@@ -241,27 +365,33 @@ export const Wrong = () => (
   </Section>
 );
 
+/**
+ * Laid out from the start, for whoever goes straight to the end: without its
+ * real height, they end in the wrong place.
+ */
 export const Shop = () => (
-  <Section
-    id="shop"
-    title="Run a shop yourself"
-    whole
-    lead={`A guest shop is full of made-up orders, needs no email and is deleted after ${guestLimits.hours} hours. The agent’s answers in it are recorded. Everything after them is real: the gate, your decisions and what it remembers.`}
-  >
-    <div className="group mt-6 flex flex-col gap-x-10 gap-y-6 sm:flex-row sm:justify-between">
-      <div className="sm:w-64">
-        <OpenShop check />
+  <section aria-labelledby="shop" className="wide overflow-clip bg-rail">
+    <div className="group grid gap-x-10 lg:grid-cols-[minmax(0,1fr)_auto]">
+      <div className="pt-20 lg:py-32">
+        <Head
+          id="shop"
+          title="Run a shop yourself"
+          lead={`A guest shop is full of made-up orders, needs no email and is deleted after ${guestLimits.hours} hours. The agent’s answers in it are recorded. Everything after them is real: the gate, your decisions and what it remembers.`}
+        />
+        <div className="mt-8 sm:w-64">
+          <OpenShop check />
+        </div>
       </div>
       {/* Both in one place, so nothing moves. The button says when it is busy.
           Moss stays out of errors. */}
-      <div className="grid shrink-0 self-center *:[grid-area:1/1] sm:-mt-10 sm:self-start lg:-mt-36">
+      <div className="mt-6 grid w-72 self-end justify-self-center *:[grid-area:1/1] xl:w-md">
         <div className="group-has-[[aria-disabled],[role=alert]]:invisible">
-          <Moss pose="done" size={288} />
+          <Moss pose="done" size={448} />
         </div>
         <div className="invisible group-has-[[aria-disabled]]:visible">
-          <Moss pose="working" size={288} />
+          <Moss pose="working" size={448} />
         </div>
       </div>
     </div>
-  </Section>
+  </section>
 );

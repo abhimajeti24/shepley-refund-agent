@@ -7,9 +7,11 @@ Every shape is a signed distance field: rounded parts that melt into each other,
 turned into a mesh. Moss faces -Y, Z is up, and the ground is z = 0.
 
 public/moss/ holds them as WebP (sharp: effort 6, smart subsampling, alpha below
-5 cleared). Poses: 640 x 640, quality 78, alpha 80. The gather: as rendered, 70
-and 60. Stills: frames 0, 30 and 59, 1240 x 620 cut out at (20, 90), then
-960 x 480, 72 and 80.
+5 cleared). Resting and stuck: 640 x 640, quality 78, alpha 80. Asking, done and
+working: rendered at 1280 with --step 0.012, a square of 1140 cut out around
+Moss whose lower edge is what he stands on, then 1000 x 1000, 78 and 80. The
+gather: as rendered, 70 and 60. Stills: frames 0, 30 and 59, 1240 x 620 cut out
+at (20, 90), then 960 x 480, 72 and 80.
 """
 
 import argparse

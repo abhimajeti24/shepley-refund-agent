@@ -225,6 +225,11 @@ export const headline: { label: string; value: string; of: string }[] = [
   { label: "Model cost of a case", value: cost(memory), of: "a case, median" },
 ];
 
+/** Each run on the cases about saved answers, case by case. */
+export const endings = runs.memory.rows
+  .map((r) => ({ run: `${r.id}-${r.rep}`, right: r.verdict === "correct" }))
+  .sort((a, b) => a.run.localeCompare(b.run));
+
 const notCorrect = (rows: Row[]) => rows.filter((r) => r.verdict !== "correct");
 
 /** The single agents' runs that did not end right. */

@@ -81,6 +81,26 @@
   overflow: clip;
 }
 
+/* From edge to edge, and what it holds no wider than the public header. */
+@utility wide {
+  padding-inline: max(1rem, (100% - 76rem) / 2);
+  @variant sm {
+    padding-inline: max(1.5rem, (100% - 76rem) / 2);
+  }
+}
+
+/* Moss comes up from behind the edge that he sits on, to ask or to be content. */
+@utility sits-up {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: sits-up 700ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+@keyframes sits-up {
+  from {
+    transform: translateY(22%);
+  }
+}
+
 /* The menu lies over the foot of a phone's screen. What is scrolled to stops above it. */
 @media (width < 64rem) {
   :root:has(#menu) {
@@ -116,20 +136,20 @@
 /* biome-ignore-end lint/correctness/noUnknownTypeSelector: as above */
 
 /* The life of a saved answer lights up step by step while it is scrolled past.
-   Without motion, or without scroll timelines, all of it is lit from the start. */
+   Steps beside each other wait for their turn with --late. Without motion, or
+   without scroll timelines, all of it is lit from the start. */
 @utility lights {
   @supports (animation-timeline: view()) {
     @media (prefers-reduced-motion: no-preference) {
       animation: unlit 1ms steps(1) both;
       animation-timeline: view();
-      animation-range: entry 100% cover 30%;
+      animation-range: entry 100% cover calc(24% + var(--late, 0) * 1%);
     }
   }
 }
 @keyframes unlit {
   from {
     background-color: transparent;
-    border-color: var(--color-slate);
     color: var(--color-slate);
   }
 }
@@ -144,11 +164,11 @@
     @slot;
   }
 }
-/* How wide its picture is, how tall that is with the captions, and what is left
-   of the window above and below. */
+/* How wide its picture is, how tall that is with the words above it, and what is
+   left of the window above and below. */
 @utility gather {
-  --wide: min(80rem, 100vw - 3rem);
-  --tall: min(100svh, 12rem + var(--wide) * 7 / 16);
+  --wide: min(90rem, 100vw);
+  --tall: min(100svh, 24rem + var(--wide) * 7 / 16);
   --edge: calc((100svh - var(--tall)) / 2);
   view-timeline: --gather;
   view-timeline-inset: var(--edge);

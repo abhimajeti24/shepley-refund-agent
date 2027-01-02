@@ -1,7 +1,7 @@
 import { Picture } from "@/components/moss";
 import { product } from "@/lib/product";
 import { Scene } from "./gather-scene";
-import { Section } from "./sections";
+import { Head } from "./sections";
 
 const captions = [
   "The sheep are the tickets. Moss gathers them without help.",
@@ -10,19 +10,23 @@ const captions = [
 ];
 
 /**
- * In a wide window it is one scene that follows the scroll, with its
- * captions above it. Everywhere else each caption has a still. `whole`, because
- * a section that is skipped cuts off what is wider than the page.
+ * In a wide window it is one scene that follows the scroll and fills the
+ * window, with its words above it. Everywhere else each caption has a still.
  */
 export const Gather = () => (
-  <Section
-    id="sheepdog"
-    title="It works like a sheepdog"
-    whole
-    lead={`${product.mascot} is the dog in the logo, and ${product.name} does the job the same way.`}
+  <section
+    aria-labelledby="sheepdog"
+    className="wide overflow-clip bg-rail py-20 moves:py-0"
   >
     <Scene>
-      <ol className="grid gap-x-10 gap-y-12 text-xl tracking-tight text-balance sm:gap-y-6 sm:text-2xl moves:grid-cols-3">
+      <div>
+        <Head
+          id="sheepdog"
+          title="It works like a sheepdog"
+          lead={`${product.mascot} is the dog in the logo, and ${product.name} does the job the same way.`}
+        />
+      </div>
+      <ol className="mt-10 grid gap-x-10 gap-y-12 text-xl tracking-tight text-balance sm:gap-y-6 sm:text-2xl moves:mt-0 moves:grid-cols-3">
         {captions.map((caption, i) => (
           <li
             key={caption}
@@ -36,5 +40,5 @@ export const Gather = () => (
         ))}
       </ol>
     </Scene>
-  </Section>
+  </section>
 );

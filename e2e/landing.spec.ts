@@ -11,6 +11,7 @@ const harder: Hard[] = JSON.parse(readFileSync("src/site/harder.json", "utf8"));
 const headings = [
   "It asks once.",
   "The next case",
+  "The app starts with what needs you",
   "It works like a sheepdog",
   "What it remembers",
   "What it never does alone",
@@ -27,18 +28,20 @@ const button = (page: Page, name: string) =>
 const heading = (page: Page, name: string) =>
   page.getByRole("heading", { name, exact: true });
 
-/** Which section holds an area filled with a colour that means something. */
+/** Which section is, or holds, an area filled with a colour that means something. */
 const allFills = (page: Page) =>
   page.evaluate(() => {
     const meaning: Record<string, string> = {
       "rgb(255, 217, 74)": "canary",
       "rgb(249, 180, 194)": "pink",
     };
-    return [...document.querySelectorAll("main > section")].map((section) =>
-      [...section.querySelectorAll("*")]
-        .map((el) => meaning[getComputedStyle(el).backgroundColor])
-        .filter(Boolean),
-    );
+    return [...document.querySelectorAll("main > section")].map((section) => [
+      ...new Set(
+        [section, ...section.querySelectorAll("*")]
+          .map((el) => meaning[getComputedStyle(el).backgroundColor])
+          .filter(Boolean),
+      ),
+    ]);
   });
 /** The two sections of the demo. */
 const fills = async (page: Page) => (await allFills(page)).slice(0, 2);
@@ -309,8 +312,9 @@ test("pressing Approve twice refunds once, and saves nothing", async ({
   await expect(next(page)).toContainText(waiting);
 
   await page.reload();
+  // The second press lands on plain text, which takes the focus with it.
   await button(page, "Decline").dblclick();
-  await expect(heading(page, "Why not?")).toBeFocused();
+  await expect(heading(page, "Why not?")).toBeInViewport();
   await expect(page.getByText("A reply went out instead")).toHaveCount(0);
 
   // Also where the next button happens to appear under the same finger.
@@ -658,10 +662,10 @@ for (const [width, height] of [
     }) => {
       await page.goto("/#security");
       await expectPlace(page, "What it never does alone", 24);
-      await page
-        .getByRole("banner")
-        .getByRole("link", { name: "Security" })
-        .click();
+      const banner = page.getByRole("banner");
+      const menu = banner.getByRole("button", { name: "Menu" });
+      if (await menu.isVisible()) await menu.click();
+      await banner.getByRole("link", { name: "Security" }).click();
       await expect(page).toHaveURL("/docs/security");
       await expect(
         page.getByRole("heading", { level: 1, name: "Security" }),
@@ -669,12 +673,50 @@ for (const [width, height] of [
     });
   });
 
+const app = (page: Page) => page.getByRole("region", { name: headings[2] });
+const screen = (page: Page, name: RegExp) =>
+  app(page)
+    .getByRole("img", { name })
+    .evaluate(async (el: HTMLImageElement) => {
+      await el.decode();
+      return `${new URL(el.currentSrc).pathname} ${el.naturalWidth}`;
+    });
+
+for (const colorScheme of ["light", "dark"] as const)
+  test.describe(`the pictures of the app, ${colorScheme}`, () => {
+    test.use({ colorScheme });
+
+    test("are of this theme", async ({ page }) => {
+      await page.goto("/");
+      await app(page).scrollIntoViewIfNeeded();
+      const of = (name: string, wide: number) =>
+        `/screens/${name}-${colorScheme}.webp ${wide}`;
+      expect(await screen(page, /^Home/)).toBe(of("home", 2000));
+      expect(await screen(page, /phone/)).toBe(of("ask", 750));
+    });
+
+    // The whole screen would be too small to read there.
+    test("are only of a phone on a phone, and no other is loaded", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 375, height: 700 });
+      const loaded: string[] = [];
+      page.on("request", (r) => loaded.push(new URL(r.url()).pathname));
+      await page.goto("/");
+      await app(page).getByRole("img").scrollIntoViewIfNeeded();
+      await screen(page, /phone/);
+      await page.waitForLoadState("networkidle");
+      expect(loaded.filter((path) => path.startsWith("/screens/"))).toEqual([
+        `/screens/ask-${colorScheme}.webp`,
+      ]);
+    });
+  });
+
 test("canary and pink are only where they may be", async ({ page }) => {
   await page.goto("/");
-  const colours = async () =>
-    (await allFills(page)).map((used) => [...new Set(used)].join());
+  const colours = async () => (await allFills(page)).map((used) => used.join());
   const at = (first: string, next: string) => [
-    ...[first, next, ""],
+    ...[first, next, "", ""],
     ...["pink", "", "", ""],
   ];
   expect(await colours()).toEqual(at("canary", ""));
@@ -696,7 +738,9 @@ test("canary and pink are only where they may be", async ({ page }) => {
 test.describe("the life of a saved answer", () => {
   const pink = (page: Page, step: string) =>
     heading(page, step).evaluate(
-      (el) => getComputedStyle(el).backgroundColor === "rgb(249, 180, 194)",
+      (el) =>
+        getComputedStyle(el.closest("li") as Element).backgroundColor ===
+        "rgb(249, 180, 194)",
     );
 
   test("lights up step by step, pink only while the answer is in use", async ({
@@ -1022,11 +1066,11 @@ test.describe("Moss", () => {
       for (const width of [1280, 375]) {
         await page.setViewportSize({ width, height: 700 });
         await page.goto(path);
-        const main = page.getByRole("main");
-        // The front page has another one after the demo. Moss is by the last.
-        const open = main
-          .getByRole("button", { name: "Open a guest shop" })
-          .last();
+        // The front page has another button further up, and Moss at the top.
+        const main = before
+          ? page.getByRole("region", { name: "Run a shop yourself" })
+          : page.getByRole("main");
+        const open = main.getByRole("button", { name: "Open a guest shop" });
         // real-heights.tsx is through with a section when it takes its style back.
         // Going to the button waits for that: a jump by script in the instant a
         // section gets its height can end beside its place.
@@ -1073,7 +1117,8 @@ test.describe("Moss", () => {
     await expect(moss(page).first()).toBeAttached();
     for (const place of [
       page.getByRole("region", { name: "What it never does alone" }),
-      first(page),
+      // The card with the money buttons. He sits beside it.
+      first(page).locator("[data-part]").locator(".."),
       next(page),
     ]) {
       await expect(place).toHaveCount(1);
@@ -1107,6 +1152,29 @@ test.describe("Moss", () => {
     await expect(moss(page)).toHaveCount(0);
   });
 
+  test("asks until someone has decided: content after a yes, back at work after a no", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const only = async (shown: string) => {
+      for (const name of ["asking", "done", "working"])
+        await expect(pose(first(page), name)).toBeVisible({
+          visible: name === shown,
+        });
+      await expect(pose(first(page), shown)).toBeInViewport();
+    };
+    await only("asking");
+    await button(page, "Decline").click();
+    await only("asking");
+    await button(page, "Decline").click();
+    await only("working");
+    await button(page, "Go back and approve").click();
+    await button(page, "Approve refund of $95.00").click();
+    await only("done");
+    await button(page, "Save this answer").click();
+    await expect(pose(first(page), "done")).toBeVisible();
+  });
+
   test("rests when nothing is waiting, and is stuck where no page is", async ({
     page,
   }) => {
@@ -1123,13 +1191,15 @@ test.describe("Moss", () => {
   test("the pictures are kept for a day and need no policy", async ({
     request,
   }) => {
-    const picture = await request.get("/moss/gather-00.webp");
-    expect(picture.status()).toBe(200);
-    const { "cache-control": keeps, ...headers } = picture.headers();
-    expect(keeps).toBe("public, max-age=86400");
-    expect(headers["content-type"]).toBe("image/webp");
-    expect(headers["x-content-type-options"]).toBe("nosniff");
-    expect(headers["content-security-policy"]).toBeUndefined();
+    for (const file of ["/moss/gather-00.webp", "/screens/home-light.webp"]) {
+      const picture = await request.get(file);
+      expect(picture.status()).toBe(200);
+      const { "cache-control": keeps, ...headers } = picture.headers();
+      expect(keeps).toBe("public, max-age=86400");
+      expect(headers["content-type"]).toBe("image/webp");
+      expect(headers["x-content-type-options"]).toBe("nosniff");
+      expect(headers["content-security-policy"]).toBeUndefined();
+    }
     // What is no picture is a page, and a page has the policy.
     for (const path of ["/moss", "/moss/nope", "/moss/a/b.webp"]) {
       const page = await request.get(path);

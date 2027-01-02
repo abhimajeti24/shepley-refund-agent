@@ -1,8 +1,10 @@
 import Link from "next/link";
+import { Button } from "@/components/button";
 import { OpenShop } from "@/components/open-shop";
 import { Wordmark } from "@/components/wordmark";
 import { paymentsAre } from "@/lib/env";
 import { product } from "@/lib/product";
+import { MENU, SiteMenu } from "./site-menu";
 
 const link =
   "flex min-h-11 items-center text-slate transition-colors hover:text-ink";
@@ -38,33 +40,36 @@ const pages = [
 export default function SiteLayout({ children }: LayoutProps<"/">) {
   return (
     <div className="flex min-h-dvh flex-col">
-      <header className="border-b border-line bg-paper">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-start justify-between gap-x-4 px-4 sm:gap-x-6 sm:px-6">
+      <header className="wide border-b border-line bg-paper">
+        <div className="flex items-start justify-between gap-x-6">
           <Link href="/" prefetch={false} className="py-3">
             <Wordmark />
           </Link>
-          <nav
-            aria-label="Site"
-            className="order-last flex w-full gap-x-6 sm:order-none sm:mt-2 sm:ml-auto sm:w-auto"
-          >
-            <Results />
-            <Docs />
-            <Link href="/docs/security" prefetch={false} className={link}>
-              Security
-            </Link>
-            <GitHub />
-          </nav>
-          {/* A fixed width, so nothing moves when its words change. */}
-          <div className="w-48 py-2">
-            <OpenShop kind="secondary" check />
-          </div>
+          <Button popoverTarget={MENU} className="my-2.5 md:hidden">
+            Menu
+          </Button>
+          <SiteMenu>
+            <nav aria-label="Site" className="md:mt-2 md:flex md:gap-x-6">
+              <Results />
+              <Docs />
+              <Link href="/docs/security" prefetch={false} className={link}>
+                Security
+              </Link>
+              <GitHub />
+            </nav>
+            {/* A fixed width, so nothing moves when its words change. */}
+            <div className="md:w-48 md:py-2.5">
+              <OpenShop kind="secondary" check />
+            </div>
+          </SiteMenu>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-10 sm:px-6">
+      {/* The sections of the front page go from edge to edge by themselves. */}
+      <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-10 sm:px-6 has-[>.wide]:max-w-none has-[>.wide]:p-0">
         {children}
       </main>
-      <footer className="border-t border-line">
-        <div className="mx-auto max-w-5xl px-4 py-6 text-sm sm:px-6">
+      <footer className="wide border-t border-line">
+        <div className="py-6 text-sm">
           <p className="text-slate">
             {product.name} is in a pilot, by invitation.{" "}
             {paymentsAre() === "live"
