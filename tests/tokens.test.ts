@@ -36,6 +36,8 @@ const text = [
   ["ink", "sheet"],
   ["slate", "paper"],
   ["slate", "sheet"],
+  ["ink", "rail"],
+  ["slate", "rail"],
   ["carbon", "paper"],
   ["carbon", "sheet"],
   ["red", "paper"],
@@ -52,6 +54,8 @@ describe.each([
 ])("%s", (_name, colour) => {
   test.each(text)("%s on %s is readable", (fg, bg) =>
     expect(contrast(colour[fg], colour[bg])).toBeGreaterThanOrEqual(4.5));
+  test.each(["paper", "sheet"])("the edge of a control shows on %s", (bg) =>
+    expect(contrast(colour.edge, colour[bg])).toBeGreaterThanOrEqual(3));
 });
 
 test("the two themes differ where they should", () => {

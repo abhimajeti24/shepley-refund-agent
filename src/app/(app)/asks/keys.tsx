@@ -253,7 +253,7 @@ export function Desk({ children }: { children: ReactNode }) {
         className={`${!online || said.text || going ? "mb-5" : ""} ${going ? "sticky top-0 z-10 bg-sheet py-2" : ""}`}
       >
         {!online && (
-          <p className="mb-3 rounded-sm border border-slate bg-paper px-4 py-3">
+          <p className="mb-3 rounded-sm border border-edge bg-paper px-4 py-3">
             You&rsquo;re offline. Decisions are off until you&rsquo;re back, and
             nothing is saved meanwhile.
           </p>
@@ -343,7 +343,7 @@ function Countdown({
   }
 
   return (
-    <div className="mt-2 flex items-center justify-between gap-x-4 rounded-sm border border-slate bg-paper py-1 pr-1 pl-4">
+    <div className="mt-2 flex items-center justify-between gap-x-4 rounded-sm border border-edge bg-paper py-1 pr-1 pl-4">
       <span className="tabular-nums">
         {going.doing} in {left} s
       </span>

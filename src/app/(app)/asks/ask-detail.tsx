@@ -442,7 +442,7 @@ export function Decide({
             <div className="mt-2">
               {shown ? (
                 <>
-                  <p className="tabular-nums">
+                  <p className="text-lg font-semibold tabular-nums">
                     {inWords(shown, cardLast4, currency)}
                     {byStaff && " in Shopify"}
                   </p>
@@ -463,7 +463,7 @@ export function Decide({
         </section>
       )}
 
-      <div className="border-t border-line px-4 py-5 sm:px-6">
+      <div className="border-t border-line bg-sheet px-4 py-5 sm:px-6">
         {/* It stays once the question was put again, which takes a moment. */}
         {changes.length > 0 && (
           <div role="alert" className="mb-4">

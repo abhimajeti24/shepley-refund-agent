@@ -31,8 +31,6 @@ export type Listed = {
 /** One made just now, with its text. */
 type Made = { id: string; name: string; key: string };
 
-const sheet =
-  "-mx-4 border-y border-line bg-paper sm:mx-0 sm:rounded-sm sm:border-x";
 const elsewhere =
   "You are signed in to another workspace now. Reload the page to see its keys.";
 const guestRule = `A guest shop can have ${plural(keyLimits.guestActive, "active key")}. It stops working when the shop closes.`;
@@ -162,10 +160,7 @@ export function Keys({
         </h2>
         <output className="block wrap-anywhere">{said}</output>
         {active.length ? (
-          <ul
-            aria-label="Active"
-            className={`mt-3 divide-y divide-line ${sheet}`}
-          >
+          <ul aria-label="Active" className="mt-3 divide-y divide-line sheet">
             {active.map((k) => (
               <Row key={k.id} listed={k}>
                 <Revoke
@@ -196,7 +191,7 @@ export function Keys({
             </h3>
             <ul
               aria-labelledby="revoked"
-              className={`mt-3 divide-y divide-line ${sheet}`}
+              className="mt-3 divide-y divide-line sheet"
             >
               {revoked.map((k) => (
                 <Row key={k.id} listed={k} />
@@ -263,7 +258,7 @@ function MakeKey({
     <form
       aria-label="Make a key"
       noValidate
-      className={`mt-4 px-4 py-5 sm:px-6 ${sheet}`}
+      className="mt-4 px-4 py-5 sm:px-6 sheet"
       onSubmit={(e) => {
         e.preventDefault();
         make();
@@ -327,7 +322,7 @@ function ShownKey({ made, onDone }: { made: Made; onDone: () => void }) {
   useEffect(() => select(field.current), []);
 
   return (
-    <div className={`mt-4 px-4 py-5 sm:px-6 ${sheet}`}>
+    <div className="mt-4 px-4 py-5 sm:px-6 sheet">
       <label htmlFor={id} className="font-semibold wrap-anywhere">
         Key “{made.name}”
       </label>

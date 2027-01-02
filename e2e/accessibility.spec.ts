@@ -58,6 +58,7 @@ test.describe("signed in", () => {
   test.use({ storageState: ACCOUNT });
   // The heading proves it is the right screen, and not an accessible error page.
   for (const [path, heading] of [
+    ["/home", "Nothing needs you."],
     ["/asks", "Asks"],
     ["/cases", "Cases"],
     ["/answers", "Answers"],

@@ -20,14 +20,12 @@ import { StoreCard } from "./store-card";
 
 export const metadata: Metadata = { title: "Orders" };
 
-const sheet =
-  "-mx-4 mt-6 border-y border-line bg-paper sm:mx-0 sm:rounded-sm sm:border-x";
 const cell = "px-3 py-3 align-top";
 const firstCell = `${cell} pl-4 sm:pl-5`;
 const lastCell = `${cell} pr-4 text-right tabular-nums sm:pr-5`;
 const wide = "hidden sm:table-cell"; // on a phone these sit under the name instead
 const pageLink =
-  "flex min-h-11 items-center rounded-sm border border-slate bg-paper px-4 transition-colors hover:bg-sheet";
+  "flex min-h-11 items-center rounded-sm border border-edge bg-paper px-4 transition-colors hover:bg-sheet";
 
 export default async function Orders({ searchParams }: PageProps<"/shop">) {
   const { cursor, find, problem } = await searchParams;
@@ -132,7 +130,7 @@ async function OrderTable({
 
   return (
     <>
-      <div className={sheet}>
+      <div className="sheet mt-6">
         <table className="w-full text-left">
           <thead className="text-sm text-slate">
             <tr>
@@ -154,7 +152,7 @@ async function OrderTable({
                   <Link
                     href={`/shop/${order.number}`}
                     prefetch={false}
-                    className="text-carbon tabular-nums underline-offset-4 after:absolute after:inset-0 hover:underline"
+                    className="font-semibold tabular-nums underline-offset-4 after:absolute after:inset-0 hover:underline"
                   >
                     {order.number}
                   </Link>
@@ -216,7 +214,7 @@ const Column = ({
 
 /** Row-shaped placeholders. `late` hides them for 300 ms, so a quick page never flashes. */
 const Waiting = () => (
-  <output className={`late block divide-y divide-line ${sheet}`}>
+  <output className="late block divide-y divide-line sheet mt-6">
     <span className="sr-only">Loading orders</span>
     {["w-32", "w-24", "w-36", "w-28", "w-32", "w-40", "w-24", "w-36"].map(
       (name, i) => (

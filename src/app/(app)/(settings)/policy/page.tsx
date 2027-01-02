@@ -9,7 +9,6 @@ import { day } from "@/lib/format";
 import { partsOf, writePolicy } from "@/shop/policy";
 import { savedPolicies, startingPolicy } from "@/shop/policy-save";
 import { storeOf } from "@/shop/store";
-import { sheet } from "../../asks/screen";
 import { note } from "../setting";
 import { KeepOpen, SignInAgain } from "../sign-in-again";
 import { Versions } from "../versions";
@@ -83,7 +82,7 @@ export default async function PolicyPage() {
             </p>
           </div>
         )}
-        <div className={`mt-3 divide-y divide-line ${sheet}`}>
+        <div className="mt-3 divide-y divide-line sheet">
           {partsOf(writePolicy(policy.days, policy.clauses)).map((part) => (
             <section
               key={part.number}

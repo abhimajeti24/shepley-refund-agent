@@ -4,11 +4,11 @@ import { useRouter } from "next/navigation";
 import { useCallback } from "react";
 import { useNews } from "@/components/use-news";
 
-/** While a case runs and someone is there, its page reads it again. */
-export function Live() {
+/** While someone is there, the page reads what it shows again. */
+export function Live({ every = 2_000 }: { every?: number }) {
   const router = useRouter();
   useNews(
-    2_000,
+    every,
     useCallback(() => router.refresh(), [router]),
   );
   return null;

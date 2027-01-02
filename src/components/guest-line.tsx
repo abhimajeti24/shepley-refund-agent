@@ -18,7 +18,7 @@ function when(closes: Date, now: number, zone?: string) {
   return `${time}${zone ? ` ${zone}` : ""} ${day}`;
 }
 
-/** Under the app's header, for guests. */
+/** Above every page of the app, for guests. */
 export function GuestLine({ closes, now }: { closes: Date; now: number }) {
   // The server cannot know the visitor's zone, so it says UTC and the browser
   // puts it right once it has taken over.
@@ -28,7 +28,7 @@ export function GuestLine({ closes, now }: { closes: Date; now: number }) {
     () => when(closes, now, "UTC"),
   );
   return (
-    <p className="mx-auto max-w-5xl px-4 pt-3 text-sm text-slate sm:px-6">
+    <p className="border-b border-line px-4 py-2.5 text-sm text-slate sm:px-6 lg:px-10">
       Guest shop. Closes at <time dateTime={closes.toISOString()}>{at}</time>.
       The agent&rsquo;s answers here are recorded; everything after them is
       real. Have an account?{" "}

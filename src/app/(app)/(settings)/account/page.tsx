@@ -61,108 +61,109 @@ export default async function Account() {
   return (
     <div className="max-w-xl">
       <h1 className="text-2xl font-semibold">Account</h1>
-      <dl className="mt-6 space-y-3">
-        {!member.guest && !reviewer && <Row name="Email">{user?.email}</Row>}
-        <Row name="Workspace">{workspace?.name}</Row>
-        <Row name="Role">{roleWords[member.role]}</Row>
-      </dl>
-      {member.guest ? (
-        <div className="mt-10 border-t border-line pt-8">
-          <AskOnceMore
-            about="Its orders, cases and answers are deleted. This can’t be undone."
-            first="Close this shop now"
-            keep="Keep the shop"
-            sure="Close and delete it"
-            busy="Closing…"
-            act={closeShopAction}
-          />
-        </div>
-      ) : (
-        <>
-          {askMail !== null && (
-            <section
-              aria-labelledby="email"
-              className="mt-10 border-t border-line pt-8"
-            >
-              <h2 id="email" className="text-xl font-semibold">
-                Email
-              </h2>
-              <AskMail
-                userId={member.userId}
-                on={askMail}
-                note="ask-mail-note"
-              />
-              <p id="ask-mail-note" className="text-slate">
-                After five minutes, and once more after a day. At most{" "}
-                {MOST_A_DAY} a day.
-              </p>
-            </section>
-          )}
-          {passkeys && (
-            <section
-              aria-labelledby="passkeys"
-              className="mt-10 border-t border-line pt-8"
-            >
-              <h2 id="passkeys" className="text-xl font-semibold">
-                Passkeys
-              </h2>
-              <p className="mt-2">
-                Sign in with your fingerprint, face or device PIN. No email
-                needed.
-              </p>
-              <Passkeys
-                items={passkeys.map(({ id, createdAt }) => ({
-                  id,
-                  added: day(new Date(createdAt)),
-                }))}
-              />
-            </section>
-          )}
-          {apps && <Connected userId={member.userId} apps={apps} />}
-          <div className="mt-10 border-t border-line pt-8">
-            <SignOut />
+      <div className="sheet mt-6">
+        <dl className="space-y-3 px-4 py-6 sm:px-6">
+          {!member.guest && !reviewer && <Row name="Email">{user?.email}</Row>}
+          <Row name="Workspace">{workspace?.name}</Row>
+          <Row name="Role">{roleWords[member.role]}</Row>
+        </dl>
+        {member.guest ? (
+          <div className={part}>
+            <AskOnceMore
+              about="Its orders, cases and answers are deleted. This can’t be undone."
+              first="Close this shop now"
+              keep="Keep the shop"
+              sure="Close and delete it"
+              busy="Closing…"
+              act={closeShopAction}
+            />
           </div>
-          <section
-            aria-labelledby="leave"
-            className="mt-10 border-t border-line pt-8"
-          >
-            <h2 id="leave" className="text-xl font-semibold">
-              Leave
-            </h2>
-            {hasRole(member.role, "admin") ? (
-              <Leave
-                userId={member.userId}
-                workspace={workspace?.name ?? ""}
-                mine={
-                  store &&
-                  ((await notTheLast(member.workspaceId))
-                    ? "possible"
-                    : "last_admin")
-                }
-                endedBy={endedBy}
-                team={plan.plan === "team"}
-                payments={paymentsAre()}
-                installed={
-                  store?.state === "connected" || store?.state === "lost"
-                }
-                fresh={await signedInLately()}
-              />
-            ) : store ? (
-              <DeleteMine
-                userId={member.userId}
-                admin={false}
-                endedBy={endedBy}
-                fresh={await signedInLately()}
-              />
-            ) : (
-              <p className="mt-2">An admin of this workspace can delete it.</p>
+        ) : (
+          <>
+            {askMail !== null && (
+              <section aria-labelledby="email" className={part}>
+                <h2 id="email" className="text-xl font-semibold">
+                  Email
+                </h2>
+                <AskMail
+                  userId={member.userId}
+                  on={askMail}
+                  note="ask-mail-note"
+                />
+                <p id="ask-mail-note" className="text-slate">
+                  After five minutes, and once more after a day. At most{" "}
+                  {MOST_A_DAY} a day.
+                </p>
+              </section>
             )}
-          </section>
-        </>
+            {passkeys && (
+              <section aria-labelledby="passkeys" className={part}>
+                <h2 id="passkeys" className="text-xl font-semibold">
+                  Passkeys
+                </h2>
+                <p className="mt-2">
+                  Sign in with your fingerprint, face or device PIN. No email
+                  needed.
+                </p>
+                <Passkeys
+                  items={passkeys.map(({ id, createdAt }) => ({
+                    id,
+                    added: day(new Date(createdAt)),
+                  }))}
+                />
+              </section>
+            )}
+            {apps && <Connected userId={member.userId} apps={apps} />}
+            <div className={part}>
+              <SignOut />
+            </div>
+          </>
+        )}
+      </div>
+      {!member.guest && (
+        <section
+          aria-labelledby="leave"
+          className="sheet mt-8 px-4 py-6 sm:px-6"
+        >
+          <h2 id="leave" className="text-xl font-semibold">
+            Leave
+          </h2>
+          {hasRole(member.role, "admin") ? (
+            <Leave
+              userId={member.userId}
+              workspace={workspace?.name ?? ""}
+              mine={
+                store &&
+                ((await notTheLast(member.workspaceId))
+                  ? "possible"
+                  : "last_admin")
+              }
+              endedBy={endedBy}
+              team={plan.plan === "team"}
+              payments={paymentsAre()}
+              installed={
+                store?.state === "connected" || store?.state === "lost"
+              }
+              fresh={await signedInLately()}
+            />
+          ) : store ? (
+            <DeleteMine
+              userId={member.userId}
+              admin={false}
+              endedBy={endedBy}
+              fresh={await signedInLately()}
+            />
+          ) : (
+            <p className="mt-2">An admin of this workspace can delete it.</p>
+          )}
+        </section>
       )}
     </div>
   );
 }
+
+/** One after another on the same sheet. */
+const part = "border-t border-line px-4 py-6 sm:px-6";
 
 const Row = ({ name, children }: { name: string; children: ReactNode }) => (
   <div className="sm:flex sm:gap-x-6">

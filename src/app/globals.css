@@ -6,9 +6,11 @@
   --color-*: initial;
   --color-paper: #ffffff; /* facts and content */
   --color-sheet: #f3f5f6; /* page */
+  --color-rail: #e9ecef; /* what frames the work: the sidebar, tab strips */
   --color-line: #d5dae0; /* dividers; never the only edge of a control */
+  --color-edge: #7f8794; /* the edge of a control, 3:1 on paper */
   --color-ink: #15181e;
-  --color-slate: #5a6270; /* secondary text, control borders */
+  --color-slate: #5a6270; /* secondary text */
   --color-carbon: #2340c7; /* links and primary actions */
   --color-on-carbon: #ffffff;
   --color-canary: #ffd94a;
@@ -16,13 +18,17 @@
   --color-on-fill: #15181e;
   --color-red: #b3261e;
   --color-green: #1b6e45;
+  --radius-sm: 0.375rem; /* controls */
+  --radius-md: 0.625rem; /* sheets */
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     --color-paper: #1a1e25;
     --color-sheet: #101318;
+    --color-rail: #0b0d11;
     --color-line: #2e3540;
+    --color-edge: #6b7482;
     --color-ink: #e8ebef;
     --color-slate: #9aa3b0;
     --color-carbon: #9db0ff;
@@ -59,10 +65,27 @@
   color: var(--color-on-fill);
   --color-paper: #ffffff;
   --color-sheet: #f3f5f6;
+  --color-rail: #e9ecef;
   --color-line: #d5dae0;
+  --color-edge: #7f8794;
   --color-slate: #5a6270;
   --color-carbon: #2340c7;
   --color-on-carbon: #ffffff;
+}
+
+/* Where facts stand. On a phone it reaches both sides of the screen. */
+@utility sheet {
+  @apply -mx-4 border-y border-line bg-paper sm:mx-0 sm:rounded-md sm:border-x;
+  box-shadow: 0 1px 2px rgb(21 24 30 / 0.05);
+  /* Rows light up to the corners. Clip, so what sticks inside still sticks. */
+  overflow: clip;
+}
+
+/* The menu lies over the foot of a phone's screen. What is scrolled to stops above it. */
+@media (width < 64rem) {
+  :root:has(#menu) {
+    scroll-padding-bottom: 5rem;
+  }
 }
 
 /* The front page carries a saved answer into the next case. It is pink from
@@ -196,7 +219,7 @@
 
 /* A meter in our colours. Its own are green on white, also in the dark theme. */
 @utility gauge {
-  @apply appearance-none overflow-hidden rounded-sm border border-slate bg-paper bg-none;
+  @apply appearance-none overflow-hidden rounded-sm border border-edge bg-paper bg-none;
   /* It stands in the middle one of three rows otherwise, half as high. */
   &::-webkit-meter-bar {
     @apply row-span-full rounded-none border-0 bg-paper bg-none;

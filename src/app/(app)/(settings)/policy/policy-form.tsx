@@ -130,7 +130,7 @@ export function EditPolicy({
     <form
       aria-label="Policy"
       noValidate
-      className="mt-3 -mx-4 border-y border-line bg-paper sm:mx-0 sm:rounded-sm sm:border-x"
+      className="sheet mt-3"
       onSubmit={(e) => {
         e.preventDefault();
         save();

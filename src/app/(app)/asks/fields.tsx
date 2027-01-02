@@ -3,7 +3,7 @@ import { currencyNames, signs } from "@/lib/format";
 import type { Currency } from "@/shop/store";
 
 export const field =
-  "block min-h-11 w-full rounded-sm border border-slate bg-paper px-3 py-2.5 text-ink aria-invalid:border-red";
+  "block min-h-11 w-full rounded-sm border border-edge bg-paper px-3 py-2.5 text-ink aria-invalid:border-red";
 
 /** What is wrong with a field, beside it. The field names it by `${id}-problem`. */
 export const Problem = ({ of, text }: { of: string; text?: string }) =>

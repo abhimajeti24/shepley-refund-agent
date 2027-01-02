@@ -22,8 +22,6 @@ const filters: CaseState[] = [
   "taken_over",
 ];
 
-const sheet =
-  "-mx-4 mt-6 border-y border-line bg-paper sm:mx-0 sm:rounded-sm sm:border-x";
 const cell = "px-3 py-3 align-top";
 const firstCell = `${cell} pl-4 sm:pl-5`;
 const lastCell = `${cell} pr-4 text-right tabular-nums sm:pr-5`;
@@ -52,13 +50,16 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
           <NewTicketLink />
         )}
       </div>
-      <nav aria-label="Filter by state" className="mt-4 flex flex-wrap gap-2">
+      <nav
+        aria-label="Filter by state"
+        className="mt-5 flex w-fit flex-wrap gap-1 rounded-md bg-rail p-1"
+      >
         {[undefined, ...filters].map((s) => (
           <Link
             key={s ?? "all"}
             href={s ? `/cases?state=${s}` : "/cases"}
             aria-current={s === state ? "page" : undefined}
-            className="flex min-h-11 items-center rounded-sm border border-slate bg-paper px-4 transition-colors hover:bg-sheet aria-[current]:border-carbon aria-[current]:bg-carbon aria-[current]:font-semibold aria-[current]:text-on-carbon"
+            className="flex min-h-11 items-center rounded-sm px-3.5 text-slate transition-colors hover:text-ink aria-[current]:bg-paper aria-[current]:font-semibold aria-[current]:text-ink aria-[current]:shadow-xs"
           >
             {s ? states[s].word : "All"}
           </Link>
@@ -69,7 +70,7 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
         <FirstSteps of={setup} admin={hasRole(member.role, "admin")} />
       )}
       {rows.length ? (
-        <div className={sheet}>
+        <div className="sheet mt-6">
           <table className="w-full text-left">
             <thead className="text-sm text-slate">
               <tr>
@@ -101,7 +102,7 @@ export default async function Cases({ searchParams }: PageProps<"/cases">) {
                     <Link
                       href={`/cases/${c.id}`}
                       prefetch={false}
-                      className="font-semibold break-words text-carbon underline-offset-4 after:absolute after:inset-0 hover:underline"
+                      className="font-semibold break-words underline-offset-4 after:absolute after:inset-0 hover:underline"
                     >
                       {c.customer}
                     </Link>

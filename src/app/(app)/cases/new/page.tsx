@@ -8,7 +8,6 @@ import { withWorkspace } from "@/db/client";
 import { setUp } from "@/shop/ready";
 import { storeOf } from "@/shop/store";
 import { note } from "../../(settings)/setting";
-import { sheet } from "../../asks/screen";
 import { FirstSteps } from "../../shop/first-steps";
 import { NewTicket } from "./new-ticket";
 
@@ -38,7 +37,7 @@ export default async function NewTicketPage() {
       {!hasRole(member.role, "approver") ? (
         <p className={`mt-6 py-3 ${note}`}>Only approvers can take a ticket.</p>
       ) : setup.ready ? (
-        <div className={`mt-6 px-4 py-5 sm:px-6 ${sheet}`}>
+        <div className="mt-6 px-4 py-5 sm:px-6 sheet">
           <NewTicket
             // What was typed for one store is not carried into another.
             key={member.workspaceId}

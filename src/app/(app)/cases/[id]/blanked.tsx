@@ -151,7 +151,7 @@ export function Blanked({
         case on {blankedOn}.
       </p>
       <First first={first} />
-      <dl className="-mx-4 mt-6 grid gap-x-6 gap-y-5 border-y border-line bg-paper px-4 py-5 sm:mx-0 sm:grid-cols-2 sm:rounded-sm sm:border-x sm:px-6">
+      <dl className="sheet mt-6 grid gap-x-6 gap-y-5 px-4 py-5 sm:grid-cols-2 sm:px-6">
         <Fact name="What was done">{done}</Fact>
         {order && (
           <Fact name="Order">

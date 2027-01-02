@@ -3,7 +3,7 @@ import type { Currency } from "@/shop/store";
 import { Sign } from "../asks/fields";
 
 export const box =
-  "min-h-11 w-full rounded-sm border border-slate bg-paper px-3 text-ink tabular-nums caret-carbon aria-invalid:border-red";
+  "min-h-11 w-full rounded-sm border border-edge bg-paper px-3 text-ink tabular-nums caret-carbon aria-invalid:border-red";
 const row =
   "grid grid-cols-[8.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-1 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_8.5rem_10rem] sm:px-6";
 

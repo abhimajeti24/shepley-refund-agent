@@ -13,8 +13,6 @@ import { Decide, RunSample, type Shown } from "./ask-detail";
 import { WentOut } from "./in-doubt";
 import { Heading, LastChecked } from "./keys";
 
-export const sheet =
-  "-mx-4 border-y border-line bg-paper sm:mx-0 sm:rounded-sm sm:border-x";
 const link = "text-carbon underline underline-offset-4 hover:no-underline";
 
 /** How long something has waited, short enough for a list row. */
@@ -46,7 +44,7 @@ export function AskList({
   const H = level === 1 ? "h1" : "h2";
   return (
     <>
-      <nav aria-label="Asks" className={sheet}>
+      <nav aria-label="Asks" className="sheet">
         <H className="flex items-baseline justify-between px-4 py-3 text-xl font-semibold">
           Asks
           <span className="text-base font-normal text-slate tabular-nums">
@@ -62,7 +60,7 @@ export function AskList({
                 data-ask-link
                 data-open={current === undefined && i === 0 ? "" : undefined}
                 aria-current={a.id === current ? "page" : undefined}
-                className="block px-4 py-3 transition-colors hover:bg-sheet focus-visible:-outline-offset-2 aria-[current]:bg-sheet aria-[current]:ring-1 aria-[current]:ring-slate aria-[current]:ring-inset md:data-open:bg-sheet md:data-open:ring-1 md:data-open:ring-slate md:data-open:ring-inset"
+                className="block px-4 py-3 transition-colors hover:bg-sheet focus-visible:-outline-offset-2 aria-[current]:bg-rail md:data-open:bg-rail"
               >
                 <span className="line-clamp-2 font-semibold">{a.question}</span>
                 <span className="mt-0.5 flex justify-between gap-x-3 text-sm text-slate">
@@ -134,14 +132,14 @@ export async function AskView({
     hash: proposal.hash,
   };
   const message = (
-    <blockquote className="mt-1 border-l border-slate pl-4">
+    <blockquote className="mt-2 rounded-sm bg-sheet px-4 py-3">
       <p className="font-semibold">{detail.subject}</p>
       <p className="mt-1 whitespace-pre-line">{detail.message}</p>
     </blockquote>
   );
 
   return (
-    <article className={sheet}>
+    <article className="sheet">
       <header className="px-4 py-5 sm:px-6">
         <Heading key={ask.id} level={level}>
           {ask.question}
@@ -208,20 +206,29 @@ export async function AskView({
 
       <section className="border-t border-line px-4 py-5 sm:px-6">
         {found.length > 0 ? (
-          <>
-            <H className="font-semibold">What I found</H>
-            <ul className="mt-2 grid gap-2 wrap-anywhere tabular-nums">
-              {found.map((f) => (
-                <Fact key={f}>{f}</Fact>
-              ))}
-            </ul>
-            <details className="group mt-3">
-              <summary className="flex min-h-11 cursor-pointer items-center text-carbon underline underline-offset-4">
-                Read their message
+          <div className="xl:grid xl:grid-cols-2 xl:gap-x-8">
+            <div>
+              <H className="font-semibold">What I found</H>
+              <ul className="mt-2 grid gap-2 wrap-anywhere tabular-nums">
+                {found.map((f) => (
+                  <Fact key={f}>{f}</Fact>
+                ))}
+              </ul>
+            </div>
+            {/* There to be read beside the facts, unless it is long. */}
+            <details
+              className="group mt-3 xl:-mt-2.5"
+              open={detail.message.length < 400}
+            >
+              <summary className="flex min-h-11 cursor-pointer items-center gap-x-3 font-semibold">
+                Their message
+                <span className="font-normal text-carbon underline underline-offset-4 group-open:hidden">
+                  Read it
+                </span>
               </summary>
               {message}
             </details>
-          </>
+          </div>
         ) : (
           <>
             <H className="font-semibold">Their message</H>
@@ -295,9 +302,7 @@ export function Nothing({
   return (
     <>
       <Heading level={1}>Asks</Heading>
-      <div
-        className={`group mt-6 px-4 py-6 sm:flex sm:items-center sm:justify-between sm:gap-x-10 sm:px-6 ${sheet}`}
-      >
+      <div className="group mt-6 px-4 py-6 sm:flex sm:items-center sm:justify-between sm:gap-x-10 sm:px-6 sheet">
         <div>
           {ever ? (
             <>
@@ -345,7 +350,7 @@ export function Panes({
   phone: "list" | "ask";
 }) {
   return (
-    <div className="grid gap-6 md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] md:items-start">
+    <div className="grid gap-6 md:grid-cols-[minmax(0,15rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] md:items-start">
       <div className={phone === "list" ? "" : "hidden md:block"}>{list}</div>
       <div className={phone === "ask" ? "" : "hidden md:block"}>{ask}</div>
     </div>

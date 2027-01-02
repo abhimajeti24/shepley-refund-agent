@@ -15,7 +15,7 @@ export const named = { limits: "limits", policy: "the policy" } as const;
 export type Setting = keyof typeof named;
 
 /** The box that says who can change it. */
-export const note = "rounded-sm border border-slate bg-paper px-4";
+export const note = "rounded-sm border border-edge bg-paper px-4";
 
 export const each = <K extends string, V>(
   keys: readonly K[],

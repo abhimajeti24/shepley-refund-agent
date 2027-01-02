@@ -148,7 +148,7 @@ export function EditLimits({
         );
       }}
     >
-      <div className="-mx-4 border-y border-line bg-paper sm:mx-0 sm:rounded-sm sm:border-x">
+      <div className="sheet">
         <div className="divide-y divide-line">
           {limited.map((action) => (
             <Row

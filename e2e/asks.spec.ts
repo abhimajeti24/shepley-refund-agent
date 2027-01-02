@@ -47,6 +47,37 @@ test("answer the sample ask with the keyboard", async ({ page }) => {
   await expect(page.getByLabel("Why not?")).toBeFocused();
 });
 
+test("Home says what waits, and how the cases ended", async ({ page }) => {
+  await withAsks(page);
+  await page.goto("/home");
+  await expect(heading(page)).toHaveText("1 case needs you.");
+  const menu = page.getByRole("navigation", { name: "Main" });
+  await expect(
+    menu.getByRole("link", { name: "Asks 1 waiting" }),
+  ).toBeVisible();
+  await inspect(page, "/home with an ask");
+
+  await page
+    .getByRole("region", { name: "Waiting on you" })
+    .getByRole("link", { name: /order 11201/ })
+    .click();
+  await approve(page).click();
+  await expect(page.getByText(/^Refunding \$95\.00 in \d s$/)).toBeVisible();
+  // Nothing is loaded anew by hand: Home looks again by itself.
+  await page.goto("/home");
+  await expect(heading(page)).toHaveText("Nothing needs you.");
+  await expect(page.getByText(/^Shepley closed 1 case in /)).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(
+    page
+      .getByRole("region", { name: /^How cases ended in / })
+      .getByRole("definition"),
+  ).toHaveText(["0", "0", "1", "0"]);
+  await expect(menu.getByRole("link", { name: /waiting/ })).toHaveCount(0);
+  await inspect(page, "/home with a closed case");
+});
+
 test("a stray Enter does not approve", async ({ page }) => {
   await withAsks(page);
   await approve(page).focus();

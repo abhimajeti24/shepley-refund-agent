@@ -89,7 +89,7 @@ export function AnswerButtons({
         role="group"
         tabIndex={-1}
         aria-labelledby={`stop-${id}`}
-        className="mt-3 rounded-sm border border-slate px-4 py-4"
+        className="mt-3 rounded-sm border border-edge px-4 py-4"
       >
         <p id={`stop-${id}`} className="font-semibold">
           Stop using this?
@@ -176,7 +176,7 @@ export function AnswerButtons({
           role="group"
           tabIndex={-1}
           aria-labelledby={`overlap-${id}`}
-          className="mt-3 rounded-sm border border-slate px-4 py-4"
+          className="mt-3 rounded-sm border border-edge px-4 py-4"
         >
           <p id={`overlap-${id}`} className="font-semibold">
             Another answer covers some of the same cases

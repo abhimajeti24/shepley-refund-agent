@@ -4,7 +4,6 @@ import { month, type usage, whenFull } from "@/billing/usage";
 import { day, moment, rupees } from "@/lib/format";
 import { contact } from "@/site/contact";
 import { aiLimit, whoGetsAi } from "@/site/docs";
-import { sheet } from "../../asks/screen";
 import { note } from "../setting";
 import { SignInAgain } from "../sign-in-again";
 import { PlanButtons } from "./plan-buttons";
@@ -69,10 +68,7 @@ export function Shown({
     status === "active" && standing.until !== null && standing.until < now;
   return (
     <>
-      <section
-        aria-labelledby="holds"
-        className={`mt-6 px-4 py-5 sm:px-6 ${sheet}`}
-      >
+      <section aria-labelledby="holds" className="mt-6 px-4 py-5 sm:px-6 sheet">
         <h2 id="holds" className="text-xl font-semibold">
           Current plan: {name}
         </h2>
@@ -94,7 +90,7 @@ export function Shown({
           they came.
         </p>
       </section>
-      <section aria-labelledby="team" className="mt-8">
+      <section aria-labelledby="team" className="sheet mt-6 px-4 py-5 sm:px-6">
         <h2
           id="team"
           tabIndex={-1}

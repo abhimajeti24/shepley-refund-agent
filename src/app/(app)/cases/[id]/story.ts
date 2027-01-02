@@ -50,6 +50,8 @@ type Entry = Row & {
   used?: Used;
   /** Whether the quote is the finished reply, for somebody to pass on. */
   reply?: boolean;
+  /** What stands out of the steps between: a question, a person's word, the end. */
+  mark?: "asked" | "person" | "done";
 };
 
 /** Why it asked, short enough to follow "Asked:". */
@@ -566,6 +568,7 @@ export async function story(
     entries.push({
       at: a.createdAt,
       text: `${why}: ${askedAbout[a.rule] ?? a.question}`,
+      mark: "asked",
     });
   }
   for (const { decision: d, rule } of decided) {
@@ -575,13 +578,14 @@ export async function story(
       entries.push({
         at: d.createdAt,
         text: `${who} chose ${proposed(p, currency)}`,
+        mark: "person",
       });
       continue;
     }
     const agreed = made.find((p) => p.id === d.proposalId);
     if (rule === "in_doubt") {
       const word = didWhat(d.choice, true, false, true);
-      entries.push({ at: d.createdAt, text: `${who} ${word}` });
+      entries.push({ at: d.createdAt, text: `${who} ${word}`, mark: "person" });
       continue;
     }
     const yes =
@@ -597,7 +601,7 @@ export async function story(
       take_over: "took over",
       went_out: verbs.went_out,
     }[d.choice];
-    entries.push({ at: d.createdAt, text: `${who} ${what}` });
+    entries.push({ at: d.createdAt, text: `${who} ${what}`, mark: "person" });
   }
   // With what a person made of their own choice after stopping it.
   const alone = new Set(own.map((p) => p.id));
@@ -618,6 +622,7 @@ export async function story(
     entries.push({
       at: x.at,
       text,
+      mark: "done",
       quote: tells ? x.p.reply : undefined,
       reply: tells,
       details: arrived ? [underReply[arrived]] : undefined,

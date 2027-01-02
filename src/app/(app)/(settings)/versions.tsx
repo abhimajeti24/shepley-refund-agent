@@ -1,7 +1,6 @@
 import type { Member } from "@/auth/guard";
 import { namesOf } from "@/auth/names";
 import { day } from "@/lib/format";
-import { sheet } from "../asks/screen";
 
 type Version = {
   version: number;
@@ -32,7 +31,7 @@ export async function Versions({
         Earlier versions
       </h2>
       {all.length ? (
-        <ul className={`mt-3 divide-y divide-line ${sheet}`}>
+        <ul className="mt-3 divide-y divide-line sheet">
           {all.map((v, i) => (
             <li key={v.version} className="px-4 py-4 sm:px-6">
               <h3 className="font-semibold tabular-nums">

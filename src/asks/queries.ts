@@ -1,4 +1,14 @@
-import { and, asc, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  sql,
+} from "drizzle-orm";
 import { arrival } from "@/api/arrival";
 import type { Tx } from "@/db/client";
 import {
@@ -71,6 +81,16 @@ export async function openAsks(tx: Tx) {
     .leftJoin(decisions, eq(decisions.askId, asks.id))
     .where(stillWaits)
     .orderBy(asc(asks.createdAt), asc(asks.id));
+}
+/** How many of them there are. */
+export async function stillWaiting(tx: Tx): Promise<number> {
+  const [{ n }] = await tx
+    .select({ n: count() })
+    .from(asks)
+    .innerJoin(cases, eq(cases.id, asks.caseId))
+    .leftJoin(decisions, eq(decisions.askId, asks.id))
+    .where(stillWaits);
+  return n;
 }
 export type OpenAsk = Awaited<ReturnType<typeof openAsks>>[number];
 

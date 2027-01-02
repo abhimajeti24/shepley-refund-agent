@@ -90,7 +90,7 @@ export function PeopleList({
         In this workspace
       </h2>
       <output className="block wrap-anywhere">{said}</output>
-      <ul className="-mx-4 mt-3 divide-y divide-line border-y border-line bg-paper sm:mx-0 sm:rounded-sm sm:border-x">
+      <ul className="sheet mt-3 divide-y divide-line">
         {people.map(({ id, email, about }) => (
           <li key={id} className="px-4 py-4 sm:px-6">
             <p className="font-semibold wrap-anywhere">{email}</p>

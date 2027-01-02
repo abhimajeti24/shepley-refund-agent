@@ -7,7 +7,6 @@ import { type Limits, limitVersions, startingLimits } from "@/gate/limits";
 import { CONNECT_FIRST, limitChanges, limitWords } from "@/lib/changes";
 import { builtIn } from "@/shop/policy";
 import { type Currency, currencyIn, storeOf } from "@/shop/store";
-import { sheet } from "../../asks/screen";
 import { note } from "../setting";
 import { KeepOpen, SignInAgain } from "../sign-in-again";
 import { Versions } from "../versions";
@@ -106,7 +105,7 @@ export default async function LimitsPage() {
 /** The limits as text, for someone who cannot change them now. */
 function Values({ limits, currency }: { limits: Limits; currency: Currency }) {
   return (
-    <dl className={`mt-6 divide-y divide-line ${sheet}`}>
+    <dl className="mt-6 divide-y divide-line sheet">
       {limitWords(limits, currency).map(({ name, value, note }) => (
         <div
           key={name}

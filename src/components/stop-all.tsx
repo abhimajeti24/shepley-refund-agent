@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { AuthError, requireMember } from "@/auth/guard";
 import { currentMember } from "@/auth/page";
 import { hasRole } from "@/auth/roles";
+import { Icon } from "@/components/icons";
 import { withWorkspace } from "@/db/client";
 import { stopAll } from "@/flows/start";
 import { stopped } from "@/shop/stop";
@@ -35,23 +36,24 @@ export async function StopAll() {
   const paused = await withWorkspace(member.workspaceId, stopped);
   if (!hasRole(member.role, "admin"))
     return paused ? (
-      <p className="my-2 rounded-sm bg-canary px-3 py-2 text-on-fill">
+      <p className="mb-2 basis-full rounded-sm bg-canary px-3 py-2 text-on-fill lg:mt-auto lg:mb-0 lg:basis-auto">
         Runs are stopped. Nothing goes out until an admin resumes them.
       </p>
     ) : null;
   return (
     <form
       action={setRuns.bind(null, member.workspaceId, !paused)}
-      className="my-2"
+      className="my-2 shrink-0 lg:mt-auto lg:mb-0"
     >
       <button
         type="submit"
-        className={`min-h-11 cursor-pointer rounded-sm px-4 transition-colors ${
+        className={`flex min-h-11 cursor-pointer items-center gap-x-2 rounded-sm px-3 transition-colors lg:w-full ${
           paused
             ? "bg-canary font-semibold text-on-fill hover:bg-canary/85"
-            : "border border-red text-red hover:bg-sheet"
+            : "border border-edge bg-paper hover:border-red hover:text-red"
         }`}
       >
+        <Icon name="stop" className="size-5 max-sm:hidden" />
         {paused ? "Runs stopped. Resume" : "Stop all runs"}
       </button>
     </form>

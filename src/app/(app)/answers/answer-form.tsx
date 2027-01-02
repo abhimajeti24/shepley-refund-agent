@@ -36,7 +36,7 @@ import { useSay } from "./said";
 const link =
   "inline-flex min-h-11 items-center text-carbon underline underline-offset-4 hover:no-underline";
 const box =
-  "min-h-11 rounded-sm border border-slate bg-paper px-3 text-ink caret-carbon aria-invalid:border-red";
+  "min-h-11 rounded-sm border border-edge bg-paper px-3 text-ink caret-carbon aria-invalid:border-red";
 
 type Days =
   | "daysLateAtLeast"
@@ -422,7 +422,7 @@ function AnswerForm({
           role="group"
           tabIndex={-1}
           aria-labelledby={`${ids}-overlap`}
-          className="mt-5 scroll-mt-32 rounded-sm border border-slate px-4 py-4"
+          className="mt-5 scroll-mt-32 rounded-sm border border-edge px-4 py-4"
         >
           <p id={`${ids}-overlap`} className="font-semibold">
             You already have {many ? "answers" : "an answer"} for some of these

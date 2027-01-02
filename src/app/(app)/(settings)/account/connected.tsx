@@ -48,7 +48,10 @@ export function Connected({
   }
 
   return (
-    <section aria-labelledby="apps" className="mt-10 border-t border-line pt-8">
+    <section
+      aria-labelledby="apps"
+      className="border-t border-line px-4 py-6 sm:px-6"
+    >
       <h2
         ref={heading}
         id="apps"

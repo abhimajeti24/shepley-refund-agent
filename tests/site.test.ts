@@ -1102,6 +1102,7 @@ describe("robots.txt", () => {
     ])
       expect(allowed(path), path).toBe(true);
     for (const path of [
+      "/home",
       "/asks",
       "/cases/abc",
       "/answers",

@@ -23,7 +23,7 @@ export function TextField({
         required
         aria-invalid={problem ? true : undefined}
         aria-describedby={`${id}-note`}
-        className="mt-1.5 block h-11 w-full rounded-sm border border-slate bg-paper px-3 caret-carbon aria-invalid:border-red"
+        className="mt-1.5 block h-11 w-full rounded-sm border border-edge bg-paper px-3 caret-carbon aria-invalid:border-red"
         {...rest}
       />
       <p

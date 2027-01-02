@@ -10,7 +10,6 @@ import { countsFor } from "@/memory/answers";
 import { answerDetail, editOf } from "@/memory/queries";
 import { builtIn } from "@/shop/policy";
 import { storeOf } from "@/shop/store";
-import { sheet } from "../../asks/screen";
 import { StateWord } from "../../cases/state";
 import { EditAnswer } from "../answer-form";
 import { AnswerButtons } from "../buttons";
@@ -50,7 +49,7 @@ export default async function AnswerPage({
 
   if (edit && (await searchParams).edit)
     return (
-      <article className={`px-4 py-5 sm:px-6 ${sheet}`}>
+      <article className="px-4 py-5 sm:px-6 sheet">
         {needsReview(stops) && (
           <div className="mb-5">
             <WhyReview
@@ -70,7 +69,7 @@ export default async function AnswerPage({
       <Link href="/answers" className={link}>
         All answers
       </Link>
-      <article className={`mt-2 ${sheet}`}>
+      <article className="mt-2 sheet">
         <header className="px-4 py-5 sm:px-6">
           <h1
             id={`ruling-${id}`}
